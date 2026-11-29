@@ -56,7 +56,10 @@
   }
   header h1 { font-size: 15px; margin: 0; color: var(--accent); letter-spacing: .3px; }
   header .spacer { flex: 1; }
-  header .folder { color: var(--dim); font-family: var(--mono); font-size: 12px; }
+  header .folder {
+    color: var(--dim); font-family: var(--mono); font-size: 12px;
+    max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   main { display: flex; min-height: calc(100vh - 46px); }
   nav {
     width: 320px; min-width: 320px; border-right: 1px solid var(--border);
@@ -165,7 +168,7 @@
 <body>
 <header>
   <h1>Dandy Webview</h1>
-  <span class="folder" id="folder-name">no folder open</span>
+  <span class="folder" id="folder-name" title="The folder being read">no folder open</span>
   <span class="spacer"></span>
   <button id="theme-toggle" title="Cycle the color theme (system, light, dark)">◐ Theme: system</button>
   <button id="reselect">Choose another folder</button>
@@ -192,6 +195,33 @@ const GROUPS = [
 ];
 
 const state = { root: null, files: [], filter: '', selection: null };
+
+/* The absolute path of this page (.../project/.dandy/dandy.html), filled in by
+   `dandy webview` as it writes the file — a browser folder handle carries no
+   path, so the command bakes it in. An unprocessed template keeps the token. */
+const PAGE_PATH = '__dandy_page_path__';
+const pathIsBaked = PAGE_PATH.indexOf('__dandy_page_path__') === -1;
+
+function parentOf(filePath) {
+  const trimmed = filePath.replace(/[\\/]+$/, '');
+  const separatorIndex = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+
+  return separatorIndex <= 0 ? trimmed : trimmed.slice(0, separatorIndex);
+}
+
+const DANDY_FOLDER_PATH = pathIsBaked ? parentOf(PAGE_PATH) : null;
+const PROJECT_PATH = DANDY_FOLDER_PATH ? parentOf(DANDY_FOLDER_PATH) : null;
+
+async function matchingBakedPath(directory) {
+  if (!pathIsBaked || !directory || directory.name !== '.dandy') return null;
+  try {
+    const pageHandle = await directory.getFileHandle('dandy.html');
+    const text = await (await pageHandle.getFile()).text();
+    return text.indexOf(DANDY_FOLDER_PATH) !== -1 ? DANDY_FOLDER_PATH : null;
+  } catch (error) {
+    return null;
+  }
+}
 
 /* ---------- theme ---------- */
 
@@ -388,6 +418,7 @@ async function readFileText(fileWrapper) {
 async function openFolder(handle) {
   state.root = handle;
   state.remembered = handle;
+  state.rootPath = await matchingBakedPath(handle);
   const files = [];
   await walk(handle, '', files);
   files.sort((a, b) => a.path.localeCompare(b.path));
@@ -588,7 +619,7 @@ function grantScreen(note) {
     };
 
     accessCard(
-      'One click to read ' + handle.name + '/',
+      'One click to read ' + (DANDY_FOLDER_PATH || handle.name + '/'),
       (note ? note + ' ' : '') +
         'The browser can only be pointed at a folder by you: press Enter (or the button) and ' +
         'confirm "' + handle.name + '" in the picker — it reopens right where it was.',
@@ -649,9 +680,12 @@ async function renderFile(file) {
 
 function renderOverview() {
   const content = clear(document.getElementById('content'));
-  document.getElementById('folder-name').textContent = state.root.name + '/';
+  const folderLabel = state.rootPath || state.root.name + '/';
+  const folderName = document.getElementById('folder-name');
+  folderName.textContent = folderLabel;
+  folderName.title = folderLabel;
 
-  content.appendChild(el('h2', 'page', state.root.name));
+  content.appendChild(el('h2', 'page', PROJECT_PATH || state.root.name));
 
   const totalBytes = state.files.reduce((sum, file) => sum + (file.size || 0), 0);
   const grid = el('div', 'stat-grid');
@@ -824,7 +858,7 @@ async function renderLog(file) {
   const query = state.filter.toLowerCase();
 
   const shown = entries.filter(
-    (entry) => !query || entry.join('\n').toLowerCase().includes(query),
+    (entry) => !query || [entry.title, ...entry.lines].join('\n').toLowerCase().includes(query),
   );
   content.appendChild(el('div', 'hit', entries.length + ' entries, ' + shown.length + ' shown'));
 
@@ -845,6 +879,23 @@ function parseLog(text) {
   const entries = [];
   let current = null;
   for (const line of text.split('\n')) {
+    if (line.trim().startsWith('{')) {
+      try {
+        const entry = JSON.parse(line);
+        if (current) entries.push(current);
+        const scope = [entry.session, entry.turn != null ? 'turn ' + entry.turn : null]
+          .filter((part) => part != null && part !== '')
+          .join(' · ');
+        const title =
+          (entry.timestamp || '') + ' · ' + (entry.context || 'error') + (scope ? ' · ' + scope : '');
+        const lines = [(entry.error_type || 'Error') + ': ' + (entry.message || '')];
+        if (entry.traceback) lines.push(...entry.traceback.split('\n'));
+        current = { title, lines };
+        continue;
+      } catch (error) {
+        /* not a JSONL entry; fall through to the legacy text format */
+      }
+    }
     const match = line.match(/^\[([^\]]+)\]\s*(.*)$/);
     if (match) {
       if (current) entries.push(current);

@@ -48,7 +48,13 @@ class SessionStore:
             session=session,
         )
 
-        write_to_file(record_path, record.model_dump_json(indent=2))
+        temporary_path = record_path.with_name(f'{record_path.name}.tmp')
+
+        try:
+            write_to_file(temporary_path, record.model_dump_json(indent=2))
+            temporary_path.replace(record_path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
         return record
 

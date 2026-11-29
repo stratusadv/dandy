@@ -99,12 +99,22 @@ and proceed" note instead of blocking.
 
 ## Skills
 
-The coding agent loads [skills](skill.md) from two directories at process start:
+The coding agent loads [skills](skill.md) from one built-in skill and two
+directories at process start:
 
-| Directory | Scope |
+| Source | Scope |
 |---|---|
+| `CLI_BUILTIN_SKILLS` (`dandy/application/agent/cli/intelligence/skills/`) | Built-in: shipped with Dandy, always registered |
 | `~/.config/dandy/skills/` | Global: every project on your machine |
 | `<project>/.dandy/skills/` | Project: this project only |
+
+The one built-in skill is the passive **`dandy_cli`** skill
+(`CliUsageSkill`): its prompt is a written guide to the CLI itself — the slash
+commands and one-shot flags, sessions, settings (`LLM_CONFIGS`, `CLI_CONFIG`,
+the `dandy.json` fallback), skills, attachments, and logs — so the agent can
+answer "how do I configure the CLI?" by activating it instead of guessing. A
+`SKILL.md` you write with the name `dandy_cli` replaces the built-in, and the
+replacement is reported as a `Skill skipped` notice.
 
 Each skill is a **folder holding a `SKILL.md`** (the Anthropic Agent Skills
 convention):
@@ -122,8 +132,8 @@ Always deploy with `just deploy`, never push tags by hand.
   `active` (defaults to `true`; a passive skill needs a `description`). Unknown keys
   are ignored; the markdown body is the skill `prompt`. File skills are prompt-only —
   they carry no typed methods.
-- **Project overrides global by name**: when both directories hold a skill with the
-  same final name, the project one wins.
+- **Project overrides global, and either overrides the built-in by name**: when
+  several sources hold a skill with the same final name, the later one wins.
 - Active skills put their prompt in the system message from the first turn; passive
   ones show only `name: description` until the model calls the built-in
   `activate_skill` tool. The loader (`dandy/application/skill/loader.py`) registers
@@ -217,21 +227,35 @@ In a git project, dandy makes sure `.dandy/` is in the project's `.gitignore`
 (adding the entry if it is missing), so saved sessions never show up as
 untracked files in `git status`. Non-git directories are left untouched.
 
-When the CLI hits an error — a failed turn, a failed init pass, or an
-unhandled crash at startup — it appends a timestamped entry with the full
-traceback to `.dandy/logs/errors.log` in the project, and trims the log to
-the newest 10000 lines after each write, so it stays small. Because the log
-lives under `.dandy/`, it is gitignored along with the sessions.
+When the CLI hits an error — a failed turn, a failed init pass, a failed
+session save, or an unhandled crash at startup — it appends one JSON line
+(timestamp, context, session name, turn number, error type, message, full
+traceback) to `.dandy/logs/errors.log` in the project. The log is append-only
+and rotates to `errors.log.1` (one kept generation) once it passes 1 MB, so
+entries are never trimmed mid-history and can be correlated with saved
+sessions. A failed turn or init pass also dumps the flight recorder — the
+newest 500 recorder events (requests, responses, retries, failures, tool
+calls), buffered in memory even when no recording is running — to
+`.dandy/logs/flight-<session>-<label>.json`, so the trail behind a failure
+survives for debugging. Because the logs live under `.dandy/`, they are
+gitignored along with the sessions.
 
 A saved session carries the full message history plus metadata: created/updated
-timestamps, the last request, the model and config name, and an estimated token
-count. `/sessions` shows the 30 most recent saved sessions as a numbered
+timestamps, the last request, the model and config name, an estimated token
+count, and an audit trail of how turns ended — the last turn's outcome
+(`success`, `error`, or `stopped`), its error (type, message, traceback, turn
+number, phase), a bounded log of the newest 50 turn outcomes, and any
+interrupted tool round preserved as evidence. `/sessions` shows the 30 most
+recent saved sessions as a numbered
 table with the most recently updated session on the bottom row (a hint line
-offers `/session-all` when there are more), `/session-all` shows every saved
+offers `/session-all` when there are more), marking sessions whose last turn
+errored or was stopped (`name (error)` / `name (stopped)`); `/session-all` shows every saved
 session, and `/resume [row|name]` (or the short `/s <row>`) loads the history
 back into the agent — by its table row
 number, its full name, or the most recently saved session when neither is
-given — so the next turn continues exactly where that conversation left off;
+given — so the next turn continues exactly where that conversation left off,
+with a one-line notice of how the last turn ended and a summary of any
+interrupted round fed to the model on the next turn;
 the command line does the same with `dandy -s <row|name>` or `dandy -r` (the
 most recently saved session) — with a request it runs one turn in that session
 and exits, without one it opens the REPL on it. `/delete <name>` (or `/d <name>`, and one-shot `dandy -d <name>`) removes

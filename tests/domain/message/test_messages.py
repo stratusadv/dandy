@@ -78,10 +78,11 @@ class TestDropIncompleteToolRound(TestCase):
         history = self._history_with_opening_exchange()
         history.add_message(role='assistant', tool_calls=[self._tool_call('call_1')])
 
-        drop_incomplete_tool_round(history)
+        dropped = drop_incomplete_tool_round(history)
 
         self.assertEqual(len(history.messages), 2)
         self.assertEqual(history.messages[-1].role, 'user')
+        self.assertEqual([message.role for message in dropped], ['assistant'])
 
     def test_partial_round_is_dropped(self) -> None:
         history = self._history_with_opening_exchange()
@@ -90,20 +91,22 @@ class TestDropIncompleteToolRound(TestCase):
         )
         history.add_message(role='tool', tool_call_id='call_1', text='Sunny and 80.')
 
-        drop_incomplete_tool_round(history)
+        dropped = drop_incomplete_tool_round(history)
 
         self.assertEqual(len(history.messages), 2)
         self.assertEqual(history.messages[-1].role, 'user')
+        self.assertEqual([message.role for message in dropped], ['assistant', 'tool'])
 
     def test_complete_round_is_kept(self) -> None:
         history = self._history_with_opening_exchange()
         history.add_message(role='assistant', tool_calls=[self._tool_call('call_1')])
         history.add_message(role='tool', tool_call_id='call_1', text='Sunny and 80.')
 
-        drop_incomplete_tool_round(history)
+        dropped = drop_incomplete_tool_round(history)
 
         self.assertEqual(len(history.messages), 4)
         self.assertEqual(history.messages[-1].role, 'tool')
+        self.assertEqual(dropped, [])
 
     def test_earlier_complete_rounds_are_untouched(self) -> None:
         history = self._history_with_opening_exchange()

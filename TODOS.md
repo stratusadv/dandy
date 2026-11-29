@@ -22,12 +22,12 @@ Please make sure to check off the tasks as they are completed for tracking progr
 
 ## v3.0.0a8
 
-- [ ] Add a dandy html interface for the whole `.dandy` folder so you can easily read and navigate the files.
-- [ ] Built in dandy Skill for know how to do things with in dandy.
-- [ ] Allow typing a message to inject context while the agent is running.
-- [ ] Large improvement to User Input.
+- [x] Add a dandy html interface for the whole `.dandy` folder so you can easily read and navigate the files.
+- [x] Built in dandy Skill for know how to do things with in dandy.
 
 ## v3.0.0a9
 
+- [ ] Allow typing a message to inject context while the agent is running.
+- [ ] Large improvement to User Input.
 - [ ] Background Processes
 

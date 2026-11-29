@@ -135,3 +135,15 @@ than a blank screen.
       live while the preference is `system`.
     - Why: the user asked for a light/dark toggle defaulting to the system
       setting; the page was dark-only.
+5. The page now names the folder it reads with its absolute path
+    - What: the template carries a `__dandy_page_path__` placeholder that
+      `write_webview_file` fills (JS-escaped) with the absolute path of the page
+      it just wrote; the page derives the `.dandy` and project paths from it.
+      The header shows the full `/abs/path/to/project/.dandy` path (with a
+      tooltip) and the overview heading shows the project root. A folder drop
+      only shows the baked path when its own `dandy.html` carries the same
+      baked path, so a foreign `.dandy` is never mislabelled — it falls back to
+      its handle name.
+    - Why: the user asked the webview to show the whole project path; a browser
+      folder handle carries no path, so the only honest source is the page's
+      own `file://` location, baked in by the command that wrote it.

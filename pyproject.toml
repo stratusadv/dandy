@@ -161,6 +161,9 @@ ignore_imports = [
     # New sessions are named through the naming bot, which reaches the same
     # documented application -> infrastructure seams as the CLI agent.
     "dandy.interfaces.cli.cli -> dandy.application.agent.cli.intelligence.bots.session_naming_bot",
+    # A failed turn dumps the recorder's in-memory flight buffer to the
+    # project's logs so the request/response trail survives for debugging.
+    "dandy.interfaces.cli.cli -> dandy.infrastructure.recorder.flight",
 ]
 
 [tool.coverage.run]

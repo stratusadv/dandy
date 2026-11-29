@@ -50,19 +50,20 @@ def compact_message_history(history: MessageHistory, max_context_tokens: int) ->
         del history.messages[start_index:end_index]
 
 
-def drop_incomplete_tool_round(history: MessageHistory) -> None:
+def drop_incomplete_tool_round(history: MessageHistory) -> list[Message]:
     """Drop the trailing tool round when its results never all arrived.
 
     A crash mid round leaves an assistant tool-call declaration followed by
     fewer tool results than declared calls (possibly none); replaying that
     round is invalid on the wire, so the whole round is dropped and the
     conversation ends at the last complete exchange. Complete conversations
-    are untouched.
+    are untouched. The dropped messages are returned so callers can preserve
+    them as evidence of the interrupted attempt.
     """
     messages = history.messages
 
     if not messages:
-        return
+        return []
 
     last_index = len(messages) - 1
     last_message = messages[last_index]
@@ -78,7 +79,7 @@ def drop_incomplete_tool_round(history: MessageHistory) -> None:
             or messages[declaration_index].role != 'assistant'
             or not messages[declaration_index].tool_calls
         ):
-            return
+            return []
 
         result_ids = {
             message.tool_call_id for message in messages[declaration_index + 1 : last_index + 1]
@@ -87,15 +88,18 @@ def drop_incomplete_tool_round(history: MessageHistory) -> None:
         declaration_index = last_index
         result_ids = set()
     else:
-        return
+        return []
 
     declaration = messages[declaration_index]
     declared_ids = {tool_call.get('id') for tool_call in declaration.tool_calls}
 
     if declared_ids <= result_ids:
-        return
+        return []
 
+    dropped_messages = messages[declaration_index : last_index + 1]
     del history.messages[declaration_index : last_index + 1]
+
+    return dropped_messages
 
 
 def _opening_exchange_end_index(history: MessageHistory) -> int:

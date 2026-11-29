@@ -1,3 +1,4 @@
+from collections import deque
 from pathlib import Path
 
 from dandy.shared.settings import settings
@@ -15,9 +16,15 @@ from dandy.infrastructure.recorder.renderer.json import JsonRecordingRenderer
 from dandy.infrastructure.recorder.renderer.markdown import MarkdownRecordingRenderer
 from dandy.infrastructure.recorder.renderer.renderer import BaseRecordingRenderer
 
+# The flight recorder keeps the newest events in memory even when no
+# recording is running, so a failed CLI turn can dump the recent
+# request/response/retry/failure trail to disk for debugging.
+FLIGHT_RECORDER_EVENT_LIMIT = 500
+
 
 class Recorder(Singleton):
     recordings: dict[str, Recording] = {}
+    flight_events: deque[Event] = deque(maxlen=FLIGHT_RECORDER_EVENT_LIMIT)
     renderers: dict[str, type[BaseRecordingRenderer]] = {
         'html': HtmlRecordingRenderer,
         'json': JsonRecordingRenderer,
@@ -26,6 +33,8 @@ class Recorder(Singleton):
 
     @classmethod
     def add_event(cls, event: Event) -> None:
+        cls.flight_events.append(event)
+
         for recording in cls.recordings.values():
             if recording.is_running:
                 recording.event_store.add_event(event)

@@ -1,7 +1,7 @@
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from dandy.application.agent.exceptions import AgentUsageError, AgentExternalError
 from dandy.application.agent.intel import AgentSession, SessionRecord
@@ -54,6 +54,26 @@ class TestSessionStore(TestCase):
         self.assertEqual(record.created_at, original_created_at)
         self.assertGreater(record.updated_at, original_created_at)
         self.assertEqual(self.store.load('one').last_request, 'Second request.')
+
+    def test_save_leaves_no_temporary_file_behind(self) -> None:
+        self.store.save('one', _make_session())
+
+        self.assertEqual([path.name for path in self.store.sessions_path.iterdir()], ['one.json'])
+
+    def test_failed_write_keeps_the_previous_record_intact(self) -> None:
+        self.store.save('one', _make_session())
+
+        with (
+            mock.patch(
+                'dandy.application.agent.session_store.write_to_file',
+                side_effect=OSError('disk full'),
+            ),
+            self.assertRaises(OSError),
+        ):
+            self.store.save('one', _make_session('Second request.'))
+
+        self.assertEqual(self.store.load('one').last_request, 'Fix the login bug.')
+        self.assertFalse(self.store._record_path('one').with_name('one.json.tmp').exists())
 
     def test_load_unknown_session_lists_available(self) -> None:
         self.store.save('one', _make_session())

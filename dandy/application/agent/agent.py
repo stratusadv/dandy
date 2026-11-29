@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import traceback
 from typing import TYPE_CHECKING, Callable, Sequence
 
 from pydantic import ValidationError
@@ -12,10 +13,20 @@ from dandy.application.agent.attachments import (
 )
 from dandy.application.agent.compaction import summarize_and_compact_history
 from dandy.application.agent.exceptions import AgentUsageError, AgentExternalError
-from dandy.application.agent.intel import AgentSession, AgentTurnIntel
+from dandy.application.agent.intel import (
+    TURN_LOG_ENTRY_LIMIT,
+    TURN_OUTCOME_ERROR,
+    TURN_OUTCOME_STOPPED,
+    TURN_OUTCOME_SUCCESS,
+    AgentSession,
+    AgentTurnIntel,
+    TurnErrorIntel,
+    TurnOutcomeIntel,
+)
 from dandy.application.agent.prompts import continuation_prompt
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
+from dandy.shared.utils import truncate_output
 from dandy.domain.guard.guard import GuardChain
 from dandy.domain.message.compaction import (
     COMPACTION_TARGET_RATIO,
@@ -23,7 +34,7 @@ from dandy.domain.message.compaction import (
     DEFAULT_CONTEXT_WINDOW,
     drop_incomplete_tool_round,
 )
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.message import Message, MessageHistory
 from dandy.domain.prompt.prompt import Prompt
 from dandy.domain.request.exceptions import LlmExternalError
 from dandy.domain.skill.skill import to_skill_instances
@@ -79,6 +90,10 @@ class Agent:
         self._guard_chain = GuardChain(self.guards or [])
         self._turn_count = 0
         self._pending_turn_note: str | None = None
+        self.last_turn_outcome: str | None = None
+        self.last_turn_error: TurnErrorIntel | None = None
+        self.turn_log: list[TurnOutcomeIntel] = []
+        self.interrupted_round: list[Message] = []
 
         if self.skills:
             self.bot.llm.skills.register(self.skills)
@@ -92,6 +107,11 @@ class Agent:
     @property
     def llm(self) -> LlmService:
         return self.bot.llm
+
+    @property
+    def turn_count(self) -> int:
+        """How many turns this conversation has run (reset by ``clear()``)."""
+        return self._turn_count
 
     def turn(
         self,
@@ -114,40 +134,92 @@ class Agent:
         and project-file attachments are named in the message text for the
         agent to read with its tools.
         """
+        phase = 'start'
+
+        try:
+            self._raise_if_stopped()
+
+            self._turn_count += 1
+            self.last_request = self._message_as_str(message)
+            self.max_context_tokens = self._resolve_context_size()
+            phase = 'prepare'
+            message = self._prepare_message(message, progress_callback, verbose_callback)
+            phase = 'guard_start'
+            self._watch_turn_start(message, verbose_callback)
+            phase = 'compaction'
+            self._compact_history_for_next_message(message, progress_callback)
+            phase = 'context_fit'
+            self._ensure_history_fits(message, attachments)
+
+            prompt = message
+            attachments = attachments or []
+
+            if attachments:
+                self._append_attachment_message(message, attachments)
+                prompt = None
+
+            phase = 'tool_loop'
+            result = self.bot.llm.tools.prompt_to_intel(
+                prompt=prompt,
+                tools=self.tools,
+                intel_class=self.intel_class,
+                message_history=self.history,
+                replace_message_history=True,
+                progress_callback=progress_callback,
+                verbose_callback=verbose_callback,
+                tool_call_callback=tool_call_callback,
+                max_tool_iterations=self.max_tool_rounds,
+                guards=self.guards,
+            )
+
+            phase = 'guard_end'
+            self._watch_turn_end(result, verbose_callback)
+        except (RunStoppedError, KeyboardInterrupt) as error:
+            self._record_turn_outcome(TURN_OUTCOME_STOPPED, error, phase)
+            raise
+        except Exception as error:
+            self._record_turn_outcome(TURN_OUTCOME_ERROR, error, phase)
+            raise
+        else:
+            self._record_turn_outcome(TURN_OUTCOME_SUCCESS)
+
+        return result
+
+    @staticmethod
+    def _raise_if_stopped() -> None:
         if stop_signal.is_set():
             raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
-        self._turn_count += 1
-        self.last_request = self._message_as_str(message)
-        self.max_context_tokens = self._resolve_context_size()
-        message = self._prepare_message(message, progress_callback, verbose_callback)
-        self._watch_turn_start(message, verbose_callback)
-        self._compact_history_for_next_message(message, progress_callback)
-        self._ensure_history_fits(message, attachments)
+    def _record_turn_outcome(
+        self, outcome: str, error: BaseException | None = None, phase: str = ''
+    ) -> None:
+        """Record how the turn ended so the session snapshot can carry it."""
+        self.last_turn_outcome = outcome
+        self.last_turn_error = None
 
-        prompt = message
-        attachments = attachments or []
+        if error is not None:
+            traceback_text = (
+                truncate_output(''.join(traceback.format_exception(error)))
+                if outcome == TURN_OUTCOME_ERROR
+                else ''
+            )
+            self.last_turn_error = TurnErrorIntel(
+                error_type=type(error).__name__,
+                message=str(error),
+                traceback_text=traceback_text,
+                turn_number=self._turn_count,
+                phase=phase,
+            )
 
-        if attachments:
-            self._append_attachment_message(message, attachments)
-            prompt = None
-
-        result = self.bot.llm.tools.prompt_to_intel(
-            prompt=prompt,
-            tools=self.tools,
-            intel_class=self.intel_class,
-            message_history=self.history,
-            replace_message_history=True,
-            progress_callback=progress_callback,
-            verbose_callback=verbose_callback,
-            tool_call_callback=tool_call_callback,
-            max_tool_iterations=self.max_tool_rounds,
-            guards=self.guards,
+        self.turn_log.append(
+            TurnOutcomeIntel(
+                turn_number=self._turn_count,
+                outcome=outcome,
+                error_type=self.last_turn_error.error_type if self.last_turn_error else None,
+                error_message=self.last_turn_error.message if self.last_turn_error else None,
+            )
         )
-
-        self._watch_turn_end(result, verbose_callback)
-
-        return result
+        del self.turn_log[:-TURN_LOG_ENTRY_LIMIT]
 
     def _prepare_message(
         self,
@@ -320,6 +392,10 @@ class Agent:
         self.bot.reset()
         self._turn_count = 0
         self._pending_turn_note = None
+        self.last_turn_outcome = None
+        self.last_turn_error = None
+        self.turn_log = []
+        self.interrupted_round = []
 
         for guard in self.guards or []:
             guard.reset()
@@ -330,9 +406,14 @@ class Agent:
         A crash mid tool round can leave the history ending on a tool-call
         declaration whose results never arrived; that round is invalid on
         the wire, so it is dropped from the live history before the snapshot
-        and the next turn continues from a well-formed conversation.
+        and the next turn continues from a well-formed conversation. The
+        dropped round is preserved in the snapshot's ``interrupted_round``
+        as evidence of the interrupted attempt.
         """
-        drop_incomplete_tool_round(self.history)
+        dropped_messages = drop_incomplete_tool_round(self.history)
+
+        if dropped_messages:
+            self.interrupted_round = dropped_messages
 
         return AgentSession(
             messages=list(self.history.messages),
@@ -340,12 +421,21 @@ class Agent:
             model=self.bot.llm.config.model,
             config=self.bot.llm.config.name,
             token_count=self.history.estimated_token_count,
+            last_turn_outcome=self.last_turn_outcome,
+            last_error=self.last_turn_error,
+            turn_log=list(self.turn_log),
+            interrupted_round=list(self.interrupted_round),
         )
 
     def load_session(self, session: AgentSession) -> None:
         """Replace the conversation with a saved snapshot and reset the bot."""
         self.history = MessageHistory(messages=list(session.messages))
         self.last_request = session.last_request
+        self.last_turn_outcome = session.last_turn_outcome
+        self.last_turn_error = session.last_error
+        self.turn_log = list(session.turn_log)
+        self.interrupted_round = list(session.interrupted_round)
+        self._turn_count = max((entry.turn_number for entry in self.turn_log), default=0)
         self.bot.reset()
 
     def save_session_json(self) -> str:

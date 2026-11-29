@@ -58,7 +58,32 @@ class TestWriteWebviewFile(TestCase):
 
         self.assertEqual(written_path, webview_file_path(self.project_path))
         self.assertEqual(written_path, Path(self.project_path, '.dandy', 'dandy.html'))
-        self.assertEqual(written_path.read_text(encoding='utf-8'), _TEMPLATE_PATH.read_text())
+        self.assertIn(
+            "const PAGE_PATH = '" + str(written_path) + "';",
+            written_path.read_text(encoding='utf-8'),
+        )
+
+    def test_bakes_the_page_path_into_the_written_page(self) -> None:
+        written_path = write_webview_file(self.project_path)
+
+        page = written_path.read_text(encoding='utf-8')
+
+        self.assertIn("const PAGE_PATH = '" + str(written_path) + "';", page)
+        self.assertIn("indexOf('__dandy_page_path__')", page)
+
+    def test_escapes_a_path_that_could_break_the_inline_script(self) -> None:
+        tricky_project = Path(self.project_path, 'a<b\\c')
+        written_path = write_webview_file(tricky_project)
+
+        page = written_path.read_text(encoding='utf-8')
+
+        self.assertIn("const PAGE_PATH = '", page)
+        self.assertIn('\\u003c', page)
+        self.assertIn('\\\\', page)
+        self.assertNotIn('<dandy.html', page)
+
+    def test_the_bundled_template_keeps_the_path_token(self) -> None:
+        self.assertIn('__dandy_page_path__', _TEMPLATE_PATH.read_text(encoding='utf-8'))
 
     def test_overwrites_a_stale_page(self) -> None:
         write_webview_file(self.project_path)

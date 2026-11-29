@@ -1,4 +1,4 @@
-__VERSION__ = '3.0.0a7'
+__VERSION__ = '3.0.0a8'
 
 # Cache
 
@@ -31,6 +31,7 @@ HTTP_RETRY_BACKOFF_MAX_SECONDS = 30  # The longest a retry pause is allowed to r
 
 CLI_WORKING_DIRECTORY = 'cli'
 WEBVIEW_HTML_FILE_NAME = 'dandy.html'
+LOGS_DIRECTORY_NAME = 'logs'
 
 # Agent
 

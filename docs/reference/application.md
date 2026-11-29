@@ -83,7 +83,7 @@ passive skill is unactivated. Access via `bot.llm.skills`.
 
 ### Skill file loader
 
-Loads prompt-only skills from `SKILL.md` files (the CLI skill directories, see
+Loads the built-in CLI skills plus prompt-only skills from `SKILL.md` files (the CLI skill directories, see
 [The CLI Agent - Skills](../user_guide/cli_agent.md#skills)):
 
 ::: dandy.application.skill.loader.load_skill_files
@@ -91,6 +91,10 @@ Loads prompt-only skills from `SKILL.md` files (the CLI skill directories, see
 ::: dandy.application.skill.loader.load_cli_skills
 
 ::: dandy.application.skill.loader.parse_skill_file
+
+::: dandy.application.agent.cli.intelligence.skills.cli_usage_skill.CliUsageSkill
+    options:
+        members: []
 
 ## Decision
 
@@ -157,6 +161,7 @@ Documented in [Agent](../user_guide/agent.md).
             - turn
             - run
             - llm
+            - turn_count
             - clear
             - save_session
             - load_session
@@ -166,6 +171,10 @@ Documented in [Agent](../user_guide/agent.md).
 ::: dandy.application.agent.intel.AgentTurnIntel
 
 ::: dandy.application.agent.intel.AgentSession
+
+::: dandy.application.agent.intel.TurnErrorIntel
+
+::: dandy.application.agent.intel.TurnOutcomeIntel
 
 ::: dandy.application.agent.intel.SessionRecord
 

@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import threading
 import time
 from datetime import UTC, datetime
@@ -8,11 +9,20 @@ from tempfile import TemporaryDirectory
 from typing import Callable
 from unittest import TestCase, mock
 
-from dandy.application.agent.intel import AgentSession, SessionRecord
+from dandy.application.agent.intel import (
+    TURN_OUTCOME_ERROR,
+    TURN_OUTCOME_STOPPED,
+    AgentSession,
+    SessionRecord,
+    TurnErrorIntel,
+)
 from dandy.application.agent.session import session
 from dandy.application.agent.session_store import SessionStore
 from dandy.application.agent.intelligence.tools.question import QuestionTool
+from dandy.infrastructure.recorder.events import Event, EventType
+from dandy.infrastructure.recorder.recorder import Recorder
 from dandy.interfaces.cli.cli import DandyCli
+from dandy.interfaces.cli.error_log import error_log_path
 from dandy.interfaces.cli.tui.banner import session_banner_line
 from dandy.interfaces.cli.tui.tui import tui
 from dandy.domain.skill.skill import BaseSkill
@@ -405,12 +415,126 @@ class TestDandyCli(TestCase):
             should_continue = self.cli.process_user_input('Fix the login bug')
 
         self.assertTrue(should_continue)
-        self.assertTrue(self.cli.last_turn_succeeded)
+        self.assertFalse(self.cli.last_turn_succeeded)
         mock_output.assert_called_once_with('Run stopped.')
         self.assertIsNotNone(self.cli.active_name)
         self.assertEqual(
             self.cli.session_store.load(self.cli.active_name).last_request, 'Fix the login bug'
         )
+
+    def test_sessions_table_marks_error_and_stopped_sessions(self) -> None:
+        self.cli.session_store.save('bad-turn', AgentSession(last_turn_outcome=TURN_OUTCOME_ERROR))
+        self.cli.session_store.save(
+            'halted-turn', AgentSession(last_turn_outcome=TURN_OUTCOME_STOPPED)
+        )
+        self.cli.session_store.save('good-turn', AgentSession())
+
+        with mock.patch.object(tui.printer, 'output') as mock_output:
+            self.cli.print_sessions()
+
+        table = mock_output.call_args[0][0]
+
+        self.assertIn('bad-turn (error)', table)
+        self.assertIn('halted-turn (stopped)', table)
+        self.assertIn('good-turn', table)
+        self.assertNotIn('good-turn (', table)
+
+    def test_resume_prints_the_last_turn_error_notice(self) -> None:
+        self.cli.session_store.save(
+            'broken',
+            AgentSession(
+                last_turn_outcome=TURN_OUTCOME_ERROR,
+                last_error=TurnErrorIntel(error_type='RuntimeError', message='provider exploded'),
+            ),
+        )
+
+        with (
+            mock.patch.object(tui.printer, 'error') as mock_error,
+            mock.patch.object(tui.printer, 'output'),
+        ):
+            self.cli.load_named_session('broken')
+
+        mock_error.assert_any_call(
+            error='Last turn failed', description='RuntimeError: provider exploded'
+        )
+
+    def test_resume_notes_a_stopped_last_turn(self) -> None:
+        self.cli.session_store.save('halted', AgentSession(last_turn_outcome=TURN_OUTCOME_STOPPED))
+
+        with mock.patch.object(tui.printer, 'output') as mock_output:
+            self.cli.load_named_session('halted')
+
+        printed_lines = [call.args[0] for call in mock_output.call_args_list]
+
+        self.assertIn(
+            'The last turn in this session was stopped before it finished.', printed_lines
+        )
+
+    @mock.patch('dandy.interfaces.cli.cli.session_name_for_request', return_value='Hello')
+    @mock.patch('dandy.application.agent.cli.cli_agent.CliAgent.turn')
+    def test_save_failure_does_not_crash_the_turn(
+        self, mock_turn: mock.MagicMock, _mock_naming: mock.MagicMock
+    ) -> None:
+        self.cli.agent.history.add_message(role='user', text='hello')
+        mock_turn.return_value = mock.MagicMock(text='answer')
+
+        with (
+            mock.patch.object(self.cli.session_store, 'save', side_effect=OSError('disk full')),
+            mock.patch.object(tui.printer, 'error') as mock_error,
+        ):
+            succeeded = self.cli.process_agent_input('hello')
+
+        self.assertTrue(succeeded)
+        mock_error.assert_any_call(error='Could not save the session', description='disk full')
+
+        log_content = error_log_path(self.temp_directory_path).read_text(encoding='utf-8')
+
+        self.assertIn('session save', log_content)
+
+    @mock.patch('dandy.interfaces.cli.cli.session_name_for_request', return_value='Broken Request')
+    def test_errored_empty_history_turn_still_saves(self, _mock_naming: mock.MagicMock) -> None:
+        def failing_turn(*_args: object, **_kwargs: object) -> None:
+            self.cli.agent.last_turn_outcome = TURN_OUTCOME_ERROR
+            message = 'boom before any message'
+
+            raise RuntimeError(message)
+
+        with (
+            mock.patch(
+                'dandy.application.agent.cli.cli_agent.CliAgent.turn', side_effect=failing_turn
+            ),
+            mock.patch.object(tui.printer, 'error'),
+        ):
+            self.cli.process_user_input('broken request')
+
+        self.assertIsNotNone(self.cli.active_name)
+
+        loaded = self.cli.session_store.load(self.cli.active_name)
+
+        self.assertEqual(loaded.last_turn_outcome, TURN_OUTCOME_ERROR)
+        self.assertEqual(len(loaded.messages), 0)
+
+    @mock.patch(
+        'dandy.application.agent.cli.cli_agent.CliAgent.turn', side_effect=RuntimeError('boom')
+    )
+    def test_failed_turn_flushes_the_flight_recorder(self, _mock_turn: mock.MagicMock) -> None:
+        Recorder.flight_events.clear()
+        self.addCleanup(Recorder.flight_events.clear)
+        Recorder.add_event(
+            Event(id='e1', object_name='Bot', callable_name='Process', type=EventType.FAILURE)
+        )
+
+        with mock.patch.object(tui.printer, 'error'):
+            self.cli.process_user_input('do something')
+
+        logs_path = Path(self.temp_directory_path, '.dandy', 'logs')
+        flight_files = list(logs_path.glob('flight-*.json'))
+
+        self.assertEqual(len(flight_files), 1)
+
+        payload = json.loads(flight_files[0].read_text(encoding='utf-8'))
+
+        self.assertEqual(payload['events'][0]['id'], 'e1')
 
     @mock.patch(
         'dandy.interfaces.cli.cli.session_name_for_request',
@@ -1153,3 +1277,16 @@ class TestDandyCliSkillLoading(TestCase):
         self.assertEqual(cli.agent.skills, [])
         self.assertEqual(cli.agent.bot.llm.skills.system_prompt_section(), '')
         self.assertEqual(cli.agent.bot.llm.skills.all_tool_names(), set())
+
+    def test_the_builtin_cli_usage_skill_is_registered(self) -> None:
+        with (
+            mock.patch('pathlib.Path.home', return_value=self.temp_directory_path / 'home'),
+            mock.patch.object(tui.printer, 'welcome'),
+        ):
+            cli = DandyCli()
+
+        builtin = next(skill for skill in cli.agent.skills if skill.name == 'dandy_cli')
+
+        self.assertFalse(builtin.active)
+        self.assertTrue(builtin.description)
+        self.assertIn('activate_skill', cli.agent.bot.llm.skills.all_tool_names())

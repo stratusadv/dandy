@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from dandy.application.agent.cli.intelligence.skills import CLI_BUILTIN_SKILLS
 from dandy.domain.skill.skill import BaseSkill
 from dandy.shared.constants import (
     DANDY_HOME_CONFIG_DIRECTORY_NAME,
@@ -149,14 +150,32 @@ def load_skill_files(directories: list[Path]) -> tuple[list[BaseSkill], list[str
 
 
 def load_cli_skills(project_base_path: Path) -> tuple[list[BaseSkill], list[str]]:
-    """Load the CLI skill directories: global, then project (project wins).
+    """Load the CLI skills: built-ins, then global, then project (user wins).
 
-    The global directory is ``~/.config/dandy/skills/`` and the project
-    directory is ``<project>/.dandy/skills/``.
+    The built-in skills (``CLI_BUILTIN_SKILLS``) are code-defined and always
+    registered. The global directory is ``~/.config/dandy/skills/`` and the
+    project directory is ``<project>/.dandy/skills/``. A user skill sharing a
+    built-in's name replaces it and the replacement is reported as an issue.
     """
     global_skills_dir = (
         Path.home() / '.config' / DANDY_HOME_CONFIG_DIRECTORY_NAME / SKILLS_DIRECTORY_NAME
     )
     project_skills_dir = Path(project_base_path, DANDY_LOCAL_DIRECTORY_NAME, SKILLS_DIRECTORY_NAME)
 
-    return load_skill_files([global_skills_dir, project_skills_dir])
+    file_skills, issues = load_skill_files([global_skills_dir, project_skills_dir])
+    file_skill_names = {skill.name for skill in file_skills}
+
+    skills: list[BaseSkill] = []
+
+    for skill_class in CLI_BUILTIN_SKILLS:
+        builtin_skill = skill_class()
+
+        if builtin_skill.name in file_skill_names:
+            issues.append(
+                f'built-in skill "{builtin_skill.name}" replaced by a user skill of the same name'
+            )
+            continue
+
+        skills.append(builtin_skill)
+
+    return sorted([*skills, *file_skills], key=lambda skill: skill.name), issues

@@ -4,7 +4,15 @@ from unittest import TestCase, mock
 
 from dandy.application.agent.agent import Agent
 from dandy.application.agent.exceptions import AgentUsageError, AgentExternalError
-from dandy.application.agent.intel import AgentSession, AgentTurnIntel
+from dandy.application.agent.intel import (
+    TURN_LOG_ENTRY_LIMIT,
+    TURN_OUTCOME_ERROR,
+    TURN_OUTCOME_STOPPED,
+    TURN_OUTCOME_SUCCESS,
+    AgentSession,
+    AgentTurnIntel,
+    TurnOutcomeIntel,
+)
 from tests.application.tool.intelligence.tools import ToolBot, WeatherTool
 from dandy.domain.guard.guard import Guard, GuardOutcome
 from dandy.domain.guard.repeat_guard import RepeatGuard
@@ -363,6 +371,61 @@ class TestAgentSession(TestCase):
             [message.role for message in self.agent.history.messages], ['system', 'user']
         )
 
+    def test_save_session_quarantines_the_dangling_round(self) -> None:
+        self.agent.history.add_message(role='system', text='You are a coding agent.')
+        self.agent.history.add_message(role='user', text='What is the weather in Austin?')
+        self.agent.history.add_message(
+            role='assistant',
+            tool_calls=[
+                {
+                    'id': 'call_1',
+                    'type': 'function',
+                    'function': {'name': 'get_weather', 'arguments': '{"location": "Austin"}'},
+                },
+                {
+                    'id': 'call_2',
+                    'type': 'function',
+                    'function': {'name': 'get_time', 'arguments': '{}'},
+                },
+            ],
+        )
+        self.agent.history.add_message(role='tool', tool_call_id='call_1', text='Sunny and 80.')
+
+        session = self.agent.save_session()
+
+        self.assertEqual([message.role for message in session.messages], ['system', 'user'])
+        self.assertEqual(
+            [message.role for message in session.interrupted_round], ['assistant', 'tool']
+        )
+        self.assertEqual(
+            [message.role for message in self.agent.interrupted_round], ['assistant', 'tool']
+        )
+
+        second_session = self.agent.save_session()
+
+        self.assertEqual(len(second_session.interrupted_round), 2)
+
+    def test_load_session_restores_the_interrupted_round_and_turn_numbering(self) -> None:
+        self.agent.history.add_message(role='user', text='hello')
+        self.agent.history.add_message(
+            role='assistant',
+            tool_calls=[
+                {
+                    'id': 'call_1',
+                    'type': 'function',
+                    'function': {'name': 'get_weather', 'arguments': '{}'},
+                }
+            ],
+        )
+        saved = self.agent.save_session()
+        saved.turn_log = [TurnOutcomeIntel(turn_number=3, outcome=TURN_OUTCOME_ERROR)]
+
+        fresh_agent = Agent(ToolBot(), tools=[WeatherTool()])
+        fresh_agent.load_session(saved)
+
+        self.assertEqual([message.role for message in fresh_agent.interrupted_round], ['assistant'])
+        self.assertEqual(fresh_agent.turn_count, 3)
+
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_clear_forgets_session_metadata(self, mock_post_request: mock.MagicMock) -> None:
         mock_post_request.side_effect = [content_response('{"text": "It is sunny.", "done": true}')]
@@ -414,6 +477,140 @@ class TestAgentSession(TestCase):
 
         self.assertEqual(len(self.agent.history), 0)
         self.assertIsNone(self.agent.last_request)
+
+
+class TestAgentTurnOutcomes(TestCase):
+    def setUp(self) -> None:
+        self.agent = Agent(ToolBot(), tools=[WeatherTool()])
+
+    def tearDown(self) -> None:
+        stop_signal.clear()
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_successful_turn_records_success(self, mock_post_request: mock.MagicMock) -> None:
+        mock_post_request.side_effect = [content_response('{"text": "It is sunny.", "done": true}')]
+
+        self.agent.turn('What is the weather in Austin?')
+
+        self.assertEqual(self.agent.last_turn_outcome, TURN_OUTCOME_SUCCESS)
+        self.assertIsNone(self.agent.last_turn_error)
+        self.assertEqual(len(self.agent.turn_log), 1)
+        self.assertEqual(self.agent.turn_log[0].turn_number, 1)
+        self.assertEqual(self.agent.turn_log[0].outcome, TURN_OUTCOME_SUCCESS)
+
+        session = self.agent.save_session()
+
+        self.assertEqual(session.last_turn_outcome, TURN_OUTCOME_SUCCESS)
+        self.assertIsNone(session.last_error)
+        self.assertEqual(len(session.turn_log), 1)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_failed_turn_records_error_with_traceback_and_phase(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.side_effect = RuntimeError('provider exploded')
+
+        with self.assertRaises(RuntimeError):
+            self.agent.turn('What is the weather in Austin?')
+
+        self.assertEqual(self.agent.last_turn_outcome, TURN_OUTCOME_ERROR)
+        error = self.agent.last_turn_error
+
+        self.assertIsNotNone(error)
+        self.assertEqual(error.error_type, 'RuntimeError')
+        self.assertEqual(error.message, 'provider exploded')
+        self.assertEqual(error.phase, 'tool_loop')
+        self.assertEqual(error.turn_number, 1)
+        self.assertIn('Traceback', error.traceback_text)
+
+        session = self.agent.save_session()
+
+        self.assertEqual(session.last_turn_outcome, TURN_OUTCOME_ERROR)
+        self.assertEqual(session.last_error.error_type, 'RuntimeError')
+
+        fresh_agent = Agent(ToolBot(), tools=[WeatherTool()])
+        fresh_agent.load_session(session)
+
+        self.assertEqual(fresh_agent.last_turn_outcome, TURN_OUTCOME_ERROR)
+        self.assertEqual(fresh_agent.last_turn_error.message, 'provider exploded')
+        self.assertEqual(fresh_agent.turn_count, 1)
+
+    def test_stop_before_the_turn_records_stopped(self) -> None:
+        stop_signal.set()
+
+        with self.assertRaises(RunStoppedError):
+            self.agent.turn('What is the weather in Austin?')
+
+        self.assertEqual(self.agent.last_turn_outcome, TURN_OUTCOME_STOPPED)
+        self.assertEqual(self.agent.last_turn_error.error_type, 'RunStoppedError')
+        self.assertEqual(self.agent.last_turn_error.traceback_text, '')
+        self.assertEqual(self.agent.save_session().last_turn_outcome, TURN_OUTCOME_STOPPED)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_mid_turn_stop_records_stopped_and_quarantines_the_open_round(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        def stop_after_first_response(*_args: object, **_kwargs: object) -> object:
+            stop_signal.set()
+            return tool_call_response('get_weather', '{"location": "Austin"}')
+
+        mock_post_request.side_effect = stop_after_first_response
+
+        with self.assertRaises(RunStoppedError):
+            self.agent.turn('What is the weather in Austin?')
+
+        self.assertEqual(self.agent.last_turn_outcome, TURN_OUTCOME_STOPPED)
+
+        session = self.agent.save_session()
+
+        self.assertEqual(session.last_turn_outcome, TURN_OUTCOME_STOPPED)
+        self.assertEqual([message.role for message in session.interrupted_round], ['assistant'])
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_turn_log_is_bounded_to_the_newest_entries(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        total_turns = TURN_LOG_ENTRY_LIMIT + 5
+        mock_post_request.side_effect = [
+            content_response('{"text": "ok", "done": true}') for _ in range(total_turns)
+        ]
+
+        for index in range(total_turns):
+            self.agent.turn(f'turn {index}')
+
+        self.assertEqual(len(self.agent.turn_log), TURN_LOG_ENTRY_LIMIT)
+        self.assertEqual(self.agent.turn_log[0].turn_number, 6)
+        self.assertEqual(self.agent.turn_log[-1].turn_number, total_turns)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_clear_resets_outcomes(self, mock_post_request: mock.MagicMock) -> None:
+        mock_post_request.side_effect = [content_response('{"text": "ok", "done": true}')]
+        self.agent.turn('hello')
+        self.agent.interrupted_round = list(self.agent.history.messages)
+
+        self.agent.clear()
+
+        self.assertIsNone(self.agent.last_turn_outcome)
+        self.assertIsNone(self.agent.last_turn_error)
+        self.assertEqual(self.agent.turn_log, [])
+        self.assertEqual(self.agent.interrupted_round, [])
+        self.assertEqual(self.agent.turn_count, 0)
+
+    def test_guard_turn_start_failure_records_the_phase(self) -> None:
+        agent = Agent(ToolBot(), tools=[WeatherTool()], guards=[_TurnStartFailingGuard()])
+
+        with self.assertRaises(AgentExternalError):
+            agent.turn('hello')
+
+        self.assertEqual(agent.last_turn_outcome, TURN_OUTCOME_ERROR)
+        self.assertEqual(agent.last_turn_error.phase, 'guard_start')
+
+    def test_context_fit_failure_records_the_phase(self) -> None:
+        with self.assertRaises(AgentExternalError):
+            self.agent.turn('x' * 700000)
+
+        self.assertEqual(self.agent.last_turn_outcome, TURN_OUTCOME_ERROR)
+        self.assertEqual(self.agent.last_turn_error.phase, 'context_fit')
 
 
 class TestAgentRun(TestCase):

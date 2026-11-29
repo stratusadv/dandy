@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import Field
 
@@ -11,6 +11,33 @@ class AgentTurnIntel(BaseIntel):
     done: bool = False
 
 
+TURN_OUTCOME_SUCCESS = 'success'
+TURN_OUTCOME_ERROR = 'error'
+TURN_OUTCOME_STOPPED = 'stopped'
+TURN_LOG_ENTRY_LIMIT = 50
+
+
+class TurnErrorIntel(BaseIntel):
+    """What went wrong in a turn: the exception, where, and its traceback."""
+
+    error_type: str
+    message: str
+    traceback_text: str = ''
+    turn_number: int = 0
+    phase: str = ''
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class TurnOutcomeIntel(BaseIntel):
+    """One entry in a session's bounded audit log of turn outcomes."""
+
+    turn_number: int
+    outcome: str
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    error_type: str | None = None
+    error_message: str | None = None
+
+
 class AgentSession(BaseIntel):
     """A snapshot of an agent's conversation and LLM context at one moment."""
 
@@ -19,6 +46,10 @@ class AgentSession(BaseIntel):
     model: str | None = None
     config: str | None = None
     token_count: int = 0
+    last_turn_outcome: str | None = None
+    last_error: TurnErrorIntel | None = None
+    turn_log: list[TurnOutcomeIntel] = Field(default_factory=list)
+    interrupted_round: list[Message] = Field(default_factory=list)
 
 
 class SessionRecord(BaseIntel):

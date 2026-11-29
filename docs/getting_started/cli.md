@@ -179,11 +179,14 @@ In the REPL (every command has a one-letter short):
 `dandy --webview` (or `-w`, or `/webview` in the REPL) writes a self-contained
 `dandy.html` into `<project>/.dandy/` and opens it. The page asks once which
 folder to read (the browser's directory picker, or drag the `.dandy` folder onto
-the page) and remembers it, then renders everything inside it:
+the page) and remembers it, then renders everything inside it. The header shows
+the absolute path of the folder it is reading and the overview is titled with
+your project root, so you always know which project you are looking at:
 
 - **Sessions** — every saved conversation as a message thread (roles, tool calls
   with their arguments, embedded images and audio, token counts), searchable
-- **Logs** — `logs/errors.log` split into one card per entry
+- **Logs** — `logs/errors.log` (JSONL) split into one card per entry, plus
+  flight-recorder dumps from failed turns
 - **Attachments** — sizes plus image, audio, video, and text previews
 - **Recordings** — recordings rendered inline, JSON recordings pretty-printed
 - **Skills and any other file** — shown as plain text
@@ -237,7 +240,8 @@ Everything lives under `<project>/.dandy/`, gitignored by default:
  ├── agent/sessions/<name>.json    one file per saved conversation
  ├── attachments/                  timestamped copies of non-media files pasted into a turn
  ├── recordings/                   optional recording renders
- ├── logs/errors.log               failures with full tracebacks (trimmed to 10000 lines)
+ ├── logs/errors.log               failures as JSONL with session/turn correlation (rotates at 1 MB)
+ ├── logs/flight-*.json            recorder event dumps from failed turns
  ├── dandy.html                    the browser reader written by /webview (see above)
  └── dandy.json                    optional project-scoped settings
 ```

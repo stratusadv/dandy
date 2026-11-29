@@ -126,11 +126,15 @@ Every agent can snapshot its conversation and restore it later, so a conversatio
 outlive the process:
 
 - **`save_session()`** returns an `AgentSession` — the full message history plus
-  metadata (last request, model name, config name, estimated token count). Before
+  metadata (last request, model name, config name, estimated token count) and the
+  turn audit trail (`last_turn_outcome`, `last_error`, a bounded `turn_log`, and
+  the quarantined `interrupted_round`). Before
   snapshotting it drops an incomplete trailing tool round (a tool-call declaration
   whose results never arrived is invalid on the wire), so a crash mid-round never
-  leaves a session that 400s at resume.
-- **`load_session(session)`** restores the history into a fresh `MessageHistory` and
+  leaves a session that 400s at resume; the dropped messages are preserved in
+  `interrupted_round` as evidence of the interrupted attempt.
+- **`load_session(session)`** restores the history and the outcome metadata into a
+  fresh `MessageHistory` and
   resets the bot, so the next `turn` continues exactly where the saved conversation
   left off.
 
@@ -221,9 +225,13 @@ round is doing.
 The pieces, from `dandy/application/agent/intel.py` and `session.py`:
 
 - **`AgentSession`** — the snapshot: `messages`, `last_request`, `model`, `config`,
-  `token_count`.
+  `token_count`, plus the audit trail: `last_turn_outcome`, `last_error`,
+  `turn_log`, `interrupted_round`.
+- **`TurnErrorIntel`** — what went wrong in a turn: exception type, message, capped
+  traceback, turn number, phase, timestamp.
+- **`TurnOutcomeIntel`** — one entry in the session's bounded log of turn outcomes.
 - **`SessionRecord`** — the on-disk shape: a named, timestamped `AgentSession`
-  (one JSON file per session under `.dandy/agent/sessions/`).
+  (one JSON file per session under `.dandy/agent/sessions/`, written atomically).
 - **`SessionNameIntel`** — the AI-generated title used to name a new session.
 - **`DandyCliSession`** (`session.py`) — the module-level `session` singleton holding
   `project_base_path` (set by the CLI entry point from the working directory) and

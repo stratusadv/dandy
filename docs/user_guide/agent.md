@@ -158,7 +158,13 @@ agent.load_session(store.load('my-task'))  # the conversation is back
 
 - `save_session()` returns an `AgentSession`: the full message history plus
   metadata (the last request, the model and config names, an estimated token
-count). `load_session(session)` restores the history into a fresh
+count) and an audit trail of how turns ended: `last_turn_outcome`
+(`success`/`error`/`stopped`), `last_error` (a `TurnErrorIntel` with the
+exception type, message, capped traceback, turn number, and phase), a bounded
+`turn_log` of the newest 50 `TurnOutcomeIntel` entries, and an
+`interrupted_round` preserving any tool round that was dropped from the live
+history because its results never all arrived. `load_session(session)`
+restores the history and that outcome metadata into a fresh
   `MessageHistory` and resets the bot, so the next `turn` continues exactly
   where the saved conversation left off.
 - `save_session_json()` / `load_session_json(session_json)` are the same

@@ -233,14 +233,38 @@ class TestLoadCliSkills(SkillDirsCase):
             skills, issues = load_cli_skills(project_base)
 
         self.assertEqual(issues, [])
-        self.assertEqual([skill.name for skill in skills], ['global_only', 'shared'])
-        self.assertEqual(skills[1].prompt, 'Project shared.')
+        self.assertEqual([skill.name for skill in skills], ['dandy_cli', 'global_only', 'shared'])
+        self.assertEqual(skills[2].prompt, 'Project shared.')
 
-    def test_missing_directories_load_nothing(self) -> None:
+    def test_missing_directories_load_only_the_builtin(self) -> None:
         fake_home = self.base_path / 'home'
 
         with patch('pathlib.Path.home', return_value=fake_home):
             skills, issues = load_cli_skills(self.base_path / 'nowhere')
 
-        self.assertEqual(skills, [])
+        self.assertEqual([skill.name for skill in skills], ['dandy_cli'])
         self.assertEqual(issues, [])
+
+    def test_builtin_skill_is_passive_with_a_description(self) -> None:
+        with patch('pathlib.Path.home', return_value=self.base_path / 'home'):
+            skills, _issues = load_cli_skills(self.base_path)
+
+        builtin = next(skill for skill in skills if skill.name == 'dandy_cli')
+
+        self.assertFalse(builtin.active)
+        self.assertTrue(builtin.description)
+        self.assertTrue(builtin.prompt)
+        self.assertEqual(builtin.tools, [])
+
+    def test_a_user_skill_named_like_the_builtin_replaces_it(self) -> None:
+        project_base = self.base_path / 'repo'
+        write_skill(project_base / '.dandy' / 'skills', 'dandy_cli', ACTIVE_SKILL)
+
+        with patch('pathlib.Path.home', return_value=self.base_path / 'home'):
+            loaded, load_issues = load_cli_skills(project_base)
+
+        self.assertEqual([skill.name for skill in loaded], ['dandy_cli'])
+        self.assertTrue(loaded[0].active)
+        self.assertEqual(len(load_issues), 1)
+        self.assertIn('dandy_cli', load_issues[0])
+        self.assertIn('replaced', load_issues[0])

@@ -639,3 +639,100 @@ class TestCliAgentGuards(TestCase):
         agent = CliAgent(guards=[guard])
 
         self.assertEqual(agent.guards, [guard])
+
+
+class TestCliAgentInterruptedRound(TestCase):
+    def setUp(self) -> None:
+        self.temp_directory_context = TemporaryDirectory()
+        self.temp_directory_path = Path(self.temp_directory_context.name)
+        self.original_project_base_path = session.project_base_path
+        session.project_base_path = self.temp_directory_path
+
+    def tearDown(self) -> None:
+        session.project_base_path = self.original_project_base_path
+        self.temp_directory_context.cleanup()
+
+    @staticmethod
+    def _message_text(message: dict) -> str:
+        content = message['content']
+
+        if isinstance(content, str):
+            return content
+
+        return ''.join(part.get('text') or '' for part in content or [])
+
+    def _agent_with_dangling_round(self) -> CliAgent:
+        agent = CliAgent()
+        agent.history.add_message(role='user', text='Fix the bug')
+        agent.history.add_message(
+            role='assistant',
+            tool_calls=[
+                {
+                    'id': 'call_1',
+                    'type': 'function',
+                    'function': {'name': 'read_file', 'arguments': '{"file_path": "a.py"}'},
+                }
+            ],
+        )
+        return agent
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_next_turn_carries_a_one_time_note_about_the_interrupted_attempt(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        agent = self._agent_with_dangling_round()
+        agent.save_session()
+        mock_post_request.side_effect = [
+            content_response('{"text": "Continued."}'),
+            content_response('{"text": "Again."}'),
+        ]
+
+        agent.turn('continue')
+
+        request_intel = mock_post_request.call_args_list[0].kwargs['request_intel']
+        user_texts = [
+            self._message_text(message)
+            for message in request_intel.json_data['messages']
+            if message['role'] == 'user'
+        ]
+
+        self.assertIn('interrupted', user_texts[-1])
+        self.assertIn('read_file', user_texts[-1])
+        self.assertIn('continue', user_texts[-1])
+        self.assertEqual(agent.interrupted_round, [])
+
+        agent.turn('and again')
+
+        second_intel = mock_post_request.call_args_list[1].kwargs['request_intel']
+        second_user_texts = [
+            self._message_text(message)
+            for message in second_intel.json_data['messages']
+            if message['role'] == 'user'
+        ]
+
+        self.assertEqual(second_user_texts[-1].strip(), 'and again')
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_resumed_session_restores_the_interrupted_round(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        agent = self._agent_with_dangling_round()
+        saved = agent.save_session()
+
+        fresh_agent = CliAgent()
+        fresh_agent.load_session(saved)
+
+        self.assertEqual([message.role for message in fresh_agent.interrupted_round], ['assistant'])
+
+        mock_post_request.side_effect = [content_response('{"text": "Continued."}')]
+        fresh_agent.turn(Prompt(input='continue'))
+
+        request_intel = mock_post_request.call_args_list[0].kwargs['request_intel']
+        user_texts = [
+            self._message_text(message)
+            for message in request_intel.json_data['messages']
+            if message['role'] == 'user'
+        ]
+
+        self.assertIn('interrupted', user_texts[-1])
+        self.assertIn('continue', user_texts[-1])

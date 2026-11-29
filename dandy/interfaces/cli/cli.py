@@ -4,10 +4,16 @@ from dandy.application.agent.attachments import detect_attachment_paths, prepare
 from dandy.application.agent.cli.intelligence.bots.session_naming_bot import SessionNamingBot
 from dandy.application.agent.cli.cli_agent import CliAgent
 from dandy.application.agent.exceptions import AgentExternalError
-from dandy.application.agent.intel import SessionRecord
+from dandy.application.agent.intel import (
+    TURN_OUTCOME_ERROR,
+    TURN_OUTCOME_STOPPED,
+    AgentSession,
+    SessionRecord,
+)
 from dandy.application.agent.session import session
 from dandy.application.agent.session_store import SessionStore
 from dandy.application.skill.loader import load_cli_skills
+from dandy.infrastructure.recorder.flight import save_flight_recording
 from dandy.interfaces.cli.commands import command_choices, resolve
 from dandy.interfaces.cli.error_log import log_cli_error
 from dandy.interfaces.cli.tui.tui import tui
@@ -141,7 +147,9 @@ class DandyCli:
         try:
             webview_path = open_webview(session.project_base_path)
         except OSError as error:
-            log_cli_error(session.project_base_path, 'webview', error)
+            log_cli_error(
+                session.project_base_path, 'webview', error, session_name=self.active_name
+            )
             tui.printer.error(error='Could not open the webview', description=str(error))
             return False
 
@@ -199,6 +207,12 @@ class DandyCli:
 
     def _session_row(self, number: int, record: SessionRecord) -> str:
         name = f'**{record.name}**' if record.name == self.active_name else record.name
+        outcome = record.session.last_turn_outcome
+
+        if outcome == TURN_OUTCOME_ERROR:
+            name = f'{name} (error)'
+        elif outcome == TURN_OUTCOME_STOPPED:
+            name = f'{name} (stopped)'
 
         return f'| {number} | {name} |'
 
@@ -239,8 +253,21 @@ class DandyCli:
         self.agent.load_session(agent_session)
         self.active_name = name
         tui.printer.output(f'Resumed session "{name}".')
+        self._print_last_turn_notice(agent_session)
 
         return True
+
+    @staticmethod
+    def _print_last_turn_notice(agent_session: AgentSession) -> None:
+        """Tell the user how the resumed session's last turn ended."""
+        if agent_session.last_turn_outcome == TURN_OUTCOME_ERROR:
+            error = agent_session.last_error
+            description = (
+                f'{error.error_type}: {error.message}' if error else 'The last turn failed.'
+            )
+            tui.printer.error(error='Last turn failed', description=description)
+        elif agent_session.last_turn_outcome == TURN_OUTCOME_STOPPED:
+            tui.printer.output('The last turn in this session was stopped before it finished.')
 
     def load_latest_session(self) -> bool:
         """Load the project's most recently saved session into the agent, if any."""
@@ -406,8 +433,18 @@ class DandyCli:
             )
         except RunStoppedError:
             tui.printer.output('Run stopped.')
+            succeeded = False
         except Exception as error:
-            log_cli_error(session.project_base_path, 'agent turn', error)
+            log_cli_error(
+                session.project_base_path,
+                'agent turn',
+                error,
+                session_name=self.active_name,
+                turn_number=self.agent.turn_count,
+            )
+            save_flight_recording(
+                session.project_base_path, self.active_name, f'turn-{self.agent.turn_count}'
+            )
             tui.printer.error(error='Dandy ran into an error', description=str(error))
             succeeded = False
         else:
@@ -419,7 +456,17 @@ class DandyCli:
             tui.printer.output(result_intel.text)
             tui.printer.file_change_sections(added_files, modified_files, removed_files)
         finally:
-            self._save_session_after_turn(user_input)
+            try:
+                self._save_session_after_turn(user_input)
+            except Exception as error:
+                log_cli_error(
+                    session.project_base_path,
+                    'session save',
+                    error,
+                    session_name=self.active_name,
+                    turn_number=self.agent.turn_count,
+                )
+                tui.printer.error(error='Could not save the session', description=str(error))
 
         return succeeded
 
@@ -443,7 +490,8 @@ class DandyCli:
             tui.printer.output('Run stopped.')
             return False
         except Exception as error:
-            log_cli_error(session.project_base_path, 'init', error)
+            log_cli_error(session.project_base_path, 'init', error, session_name=self.active_name)
+            save_flight_recording(session.project_base_path, self.active_name, 'init')
             tui.printer.error(error='Init failed', description=str(error))
             return False
 
@@ -463,7 +511,7 @@ class DandyCli:
         return True
 
     def _save_session_after_turn(self, user_input: str) -> None:
-        if len(self.agent.history) == 0:
+        if len(self.agent.history) == 0 and self.agent.last_turn_outcome != TURN_OUTCOME_ERROR:
             return
 
         if self.active_name is None:

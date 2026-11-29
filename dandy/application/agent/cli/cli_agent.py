@@ -11,7 +11,8 @@ from dandy.application.agent.session import session
 from dandy.application.agent.intelligence.tools import AGENT_TOOLS
 from dandy.application.agent.intelligence.tools.question import QuestionHandler, QuestionTool
 from dandy.domain.intel.intel import DefaultIntel
-from dandy.domain.message.message import MessageContent
+from dandy.domain.message.message import Message, MessageContent
+from dandy.domain.prompt.prompt import Prompt
 
 if TYPE_CHECKING:
     from dandy.domain.guard.guard import Guard
@@ -35,6 +36,67 @@ class CliAgent(Agent):
             intel_class=DefaultIntel,
             guards=guards,
         )
+
+    def _prepare_message(
+        self,
+        message: Prompt | str | None,
+        _progress_callback: Callable[[StoryBeat], None] | None = None,
+        _verbose_callback: Callable[[str], None] | None = None,
+    ) -> Prompt | str | None:
+        """Tell the model about an interrupted attempt before the next request.
+
+        When the previous turn died mid tool round, the quarantined round is
+        summarized into a one-time note prepended to the incoming message so
+        the model knows work may be half-done instead of silently retrying
+        from a rewound conversation.
+        """
+        if not self.interrupted_round:
+            return message
+
+        note = self._interrupted_round_note(self.interrupted_round)
+        self.interrupted_round = []
+
+        if message is None:
+            return note
+
+        message_text = message.to_str() if isinstance(message, Prompt) else message
+
+        return f'{note}\n\n{message_text}'
+
+    def _interrupted_round_note(self, interrupted_round: list[Message]) -> str:
+        opening = (
+            'The previous turn was interrupted before it finished. '
+            'It had requested these tool calls:'
+        )
+        lines = [opening]
+        call_lines = []
+
+        for message in interrupted_round:
+            for tool_call in message.tool_calls or []:
+                function = tool_call.get('function', {})
+                arguments = str(function.get('arguments', ''))
+
+                if len(arguments) > 200:
+                    arguments = f'{arguments[:200]}...'
+
+                call_lines.append(f'- {function.get("name", "unknown")}({arguments})')
+
+        lines.extend(call_lines[:8])
+
+        if len(call_lines) > 8:
+            lines.append(f'- ... and {len(call_lines) - 8} more')
+
+        if self.last_turn_error is not None:
+            lines.append(
+                f'It ended with {self.last_turn_error.error_type}: {self.last_turn_error.message}'
+            )
+
+        lines.append(
+            'Some results may be missing and work may be half-done; verify the current '
+            'state before repeating or continuing that work.'
+        )
+
+        return '\n'.join(lines)
 
     def reload_agents_md(self) -> str:
         """Re-read the project AGENTS.md and sync it into the system prompt.
