@@ -115,7 +115,7 @@ class TestSetConfigOverrides(TestCase):
         bot = Bot()
 
         with self.assertRaises(LlmUsageError):
-            bot.llm.set_config('DEFAULT', temprature=0.5)
+            bot.llm.set_config('DEFAULT', temperaturex=0.5)
 
     def test_out_of_range_option_override_raises(self) -> None:
         bot = Bot()
