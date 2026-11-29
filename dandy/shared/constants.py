@@ -23,9 +23,14 @@ DANDY_JSON_FILE_NAME = 'dandy.json'
 DANDY_HOME_CONFIG_DIRECTORY_NAME = 'dandy'
 DANDY_LOCAL_DIRECTORY_NAME = f'.{DANDY_HOME_CONFIG_DIRECTORY_NAME}'
 
+# HTTP
+
+HTTP_RETRY_BACKOFF_MAX_SECONDS = 30  # The longest a retry pause is allowed to run.
+
 # CLI
 
 CLI_WORKING_DIRECTORY = 'cli'
+WEBVIEW_HTML_FILE_NAME = 'dandy.html'
 
 # Agent
 

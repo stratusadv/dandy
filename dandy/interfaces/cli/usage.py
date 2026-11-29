@@ -41,7 +41,11 @@ def _usage_text() -> str:
             'the model as native content, other files are saved under '
             '.dandy/attachments/ for the agent to read. '
             'Pressing escape twice stops a running turn; '
-            'at the prompt, pressing escape twice exits the loop.\n'
+            'at the prompt, pressing escape twice exits the loop. '
+            '/webview (or /w) writes .dandy/dandy.html and opens it in your '
+            'browser: a self-contained reader for everything inside the '
+            '.dandy folder — sessions as rendered conversations, logs, '
+            'attachments, and recordings.\n'
         ),
     ]
 

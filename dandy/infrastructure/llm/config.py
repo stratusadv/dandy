@@ -113,7 +113,9 @@ class LlmConfig(HashMixin):
     def generate_request_body(self) -> LlmRequestBody:
         request_body_kwargs = self.options.model_dump(exclude_none=True)
 
-        return LlmRequestBody(model=self.model, **request_body_kwargs, stream=False)
+        return LlmRequestBody(
+            model=self.model, **request_body_kwargs, stream=settings.LLM_STREAM_RESPONSES
+        )
 
     @staticmethod
     def get_response_content(response_intel: HttpResponseIntel) -> str:

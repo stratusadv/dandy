@@ -51,6 +51,16 @@ few documented seams.
 
 ::: dandy.infrastructure.http.intel
 
+::: dandy.infrastructure.http.timeout
+    options:
+        members:
+            - get_connection_timeout
+
+::: dandy.infrastructure.http.streaming
+    options:
+        members:
+            - assemble_streamed_completion_body
+
 ::: dandy.infrastructure.http.exceptions
 
 ## File

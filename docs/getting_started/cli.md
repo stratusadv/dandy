@@ -130,6 +130,21 @@ DEBUG = False  # True adds a "↳" trace line per tool round
 missing names fall back to `DEFAULT`). Point it at a stronger model for a particular
 project and the banner's `Model` line confirms the switch.
 
+### Long generations
+
+A reasoning model can think for minutes before it answers. Three settings keep
+that from looking like a hung CLI:
+
+- `LLM_STREAM_RESPONSES` (default `True`) streams the completion, so the read
+  timeout only has to cover the gap between chunks. Set it `False` for a provider
+  whose chat completions endpoint rejects `stream: true`.
+- `HTTP_CONNECTION_TIMEOUT_SECONDS` (default `300`) is that read gap, and
+  `HTTP_CONNECTION_CONNECT_TIMEOUT_SECONDS` (default `10`) is how long to wait for
+  the connection to open, so an unreachable host still fails in seconds.
+- `HTTP_CONNECTION_RETRY_BACKOFF_SECONDS` (default `2`) is the first pause between
+  retries, doubling each attempt up to 30 seconds. Pressing escape twice ends a
+  pause immediately. Set it `0` to retry with no pause.
+
 ## Use it
 
 | Invocation | What it does |
@@ -146,7 +161,7 @@ project and the banner's `Model` line confirms the switch.
 One-shot modes exit with code `1` when the turn (or the resume) failed, so they
 script cleanly. The session commands have long and short one-shot flags
 (`--new`/`-n`, `--sessions`/`-s`, `--resume`/`-r`, `--delete`/`-d`,
-`--init`/`-i` — `dandy -h` shows the full table).
+`--init`/`-i`, `--webview`/`-w` — `dandy -h` shows the full table).
 In the REPL (every command has a one-letter short):
 
 - `/init` (or `/i`) — create or refresh `AGENTS.md` (folded into the agent's system prompt)
@@ -156,7 +171,34 @@ In the REPL (every command has a one-letter short):
 - `/resume [row|name]` (or `/r [row|name]`) — load one back into the agent by its table row number or name (the most recently saved session if neither is given)
 - `/delete <name>` (or `/d <name>`) — remove a saved conversation
 - `/paste` (or `/p`) — paste multi-line text from stdin until Ctrl-D (REPL-only; no one-shot flag)
+- `/webview` (or `/w`) — write `.dandy/dandy.html` and open it in your browser
 - `/quit` (or `/q`) — exit; **escape twice** stops a running turn, or exits at the prompt
+
+### Read the .dandy folder in your browser
+
+`dandy --webview` (or `-w`, or `/webview` in the REPL) writes a self-contained
+`dandy.html` into `<project>/.dandy/` and opens it. The page asks once which
+folder to read (the browser's directory picker, or drag the `.dandy` folder onto
+the page) and remembers it, then renders everything inside it:
+
+- **Sessions** — every saved conversation as a message thread (roles, tool calls
+  with their arguments, embedded images and audio, token counts), searchable
+- **Logs** — `logs/errors.log` split into one card per entry
+- **Attachments** — sizes plus image, audio, video, and text previews
+- **Recordings** — recordings rendered inline, JSON recordings pretty-printed
+- **Skills and any other file** — shown as plain text
+
+No server is involved, so the reader needs a browser with the File System Access
+API (Chrome, Edge, or another Chromium build); the page says so plainly elsewhere.
+It follows your browser's **light/dark setting automatically**, and the header's
+**◐ Theme** button cycles system → light → dark, remembering your pick and
+re-styling live if you stay on `system` and change the OS setting.
+A page cannot be handed a folder by itself — the browser only ever reveals local
+files after one deliberate user action — so the page is built around exactly one
+click: it remembers the folder you picked, restores it automatically whenever the
+browser still trusts the page, and otherwise shows a single
+**Allow access to .dandy/** button (Enter works too) that reopens the picker at
+the last place you used it. From the second visit on, that is the whole ritual.
 
 While it works, the CLI prints a running story (`Executing ↳ pytest -q`,
 `Reading ↳ src/foo.py lines 1-60`, ...), renders the final answer as markdown with
@@ -196,6 +238,7 @@ Everything lives under `<project>/.dandy/`, gitignored by default:
  ├── attachments/                  timestamped copies of non-media files pasted into a turn
  ├── recordings/                   optional recording renders
  ├── logs/errors.log               failures with full tracebacks (trimmed to 10000 lines)
+ ├── dandy.html                    the browser reader written by /webview (see above)
  └── dandy.json                    optional project-scoped settings
 ```
 

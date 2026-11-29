@@ -55,6 +55,13 @@ class TestDandyCli(TestCase):
             'dandy.interfaces.cli.tui.banner.load_cli_skills', return_value=([], [])
         )
         self.banner_loader_patcher.start()
+
+        backoff_patcher = mock.patch.object(
+            settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=0
+        )
+        backoff_patcher.start()
+        self.addCleanup(backoff_patcher.stop)
+
         self.cli = _construct_cli()
 
     def tearDown(self) -> None:

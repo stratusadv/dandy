@@ -22,7 +22,24 @@ DESKTOP_NOTIFICATIONS: bool = True
 FUTURES_MAX_WORKERS: int = 10
 
 HTTP_CONNECTION_RETRY_COUNT: int = 4
-HTTP_CONNECTION_TIMEOUT_SECONDS: int | None = 60
+
+# The first retry pause, doubling with each attempt up to the
+# HTTP_RETRY_BACKOFF_MAX_SECONDS cap. Set to 0 to retry immediately again.
+HTTP_CONNECTION_RETRY_BACKOFF_SECONDS: int = 2
+
+# The read gap: seconds to wait for the next byte once the connection is open.
+# With a streamed completion this only has to cover the gap between chunks; a
+# provider that cannot stream spends its whole generation inside this number.
+HTTP_CONNECTION_TIMEOUT_SECONDS: int | None = 300
+
+# How long to wait for the connection to open. Kept short on purpose, so an
+# unreachable host fails in seconds instead of waiting out the read timeout.
+HTTP_CONNECTION_CONNECT_TIMEOUT_SECONDS: int | None = 10
+
+# Stream the chat completion so the read timeout covers the gap between chunks
+# instead of the whole generation. Set False for a provider whose chat
+# completions endpoint does not support `stream: true`.
+LLM_STREAM_RESPONSES: bool = True
 
 LLM_CONFIGS = {
     'DEFAULT': {

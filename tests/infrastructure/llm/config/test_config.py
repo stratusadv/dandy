@@ -91,3 +91,18 @@ class TestLlmConfigIdentityProperties(TestCase):
 
         self.assertEqual(config.api_key, 'sk-test')
         self.assertEqual(config.http_request_intel.bearer_token, 'sk-test')
+
+
+class TestLlmConfigStreamResponses(TestCase):
+    def test_the_request_body_streams_by_default(self) -> None:
+        request_body = LlmConfig('DEFAULT').generate_request_body()
+
+        self.assertTrue(request_body.stream)
+        self.assertTrue(request_body.model_dump()['stream'])
+
+    def test_the_setting_reaches_the_request_body(self) -> None:
+        with mock.patch.object(settings, 'LLM_STREAM_RESPONSES', new=False):
+            request_body = LlmConfig('DEFAULT').generate_request_body()
+
+        self.assertFalse(request_body.stream)
+        self.assertFalse(request_body.model_dump()['stream'])

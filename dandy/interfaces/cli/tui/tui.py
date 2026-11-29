@@ -79,20 +79,24 @@ class Tui:
             desktop_notify(question_title, self.term)
 
             # NB: the heavy-right-quot glyph is the intended question prompt mark.
-            self._input_prefix = self.term.purple('❯ ')
+            self._input_prefix = self.term.blue('❯ ')
             self.printer.event(
-                text=f'\n{self.term.purple}{QuestionTool.action_label}{self.term.normal}'
+                text=f'\n{self.term.bold_blue}{QuestionTool.action_label}{self.term.normal}'
             )
+
             self.printer.event(
-                text=f'{self.term.purple}↳{self.term.normal} {linkify_file_paths(question_title)}'
+                text=f'{self.term.bold_blue}↳{self.term.normal} '
+                f'{linkify_file_paths(question_title)}'
             )
+
+            self.printer.event(text=f'{self.term.bold_blue}↓{self.term.normal}')
 
             for choice_index, choice in enumerate(choices or [], start=1):
                 self.printer.event(
-                    text=f'{self.term.purple}{choice_index}){self.term.normal} {choice}'
+                    text=f'{self.term.blue}{choice_index}){self.term.normal} {choice}'
                 )
 
-            self.printer.purple_divider()
+            self.printer.blue_divider()
 
         else:
             self._input_prefix = self.term.bold_blue('❯ ')
@@ -134,7 +138,7 @@ class Tui:
             self._render(clear_suggestion=True)
 
         if question:
-            self.printer.purple_divider()
+            self.printer.blue_divider()
         else:
             self.printer.blue_divider()
 

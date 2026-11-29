@@ -2,11 +2,13 @@ from unittest import TestCase, mock
 
 import requests
 
-from dandy.infrastructure.http.connector import HttpConnector
+from dandy.infrastructure.http.connector import HttpConnector, retry_backoff_seconds
 from dandy.infrastructure.http.exceptions import HttpConnectorError
 from dandy.infrastructure.http.intel import HttpRequestIntel, HttpResponseIntel
 from dandy.shared.cancellation import stop_signal
+from dandy.shared.constants import HTTP_RETRY_BACKOFF_MAX_SECONDS
 from dandy.shared.exceptions import RunStoppedError
+from dandy.shared.settings import settings
 
 
 def response(status_code: int, reason: str = 'Reason', text: str = 'Body') -> HttpResponseIntel:
@@ -14,6 +16,11 @@ def response(status_code: int, reason: str = 'Reason', text: str = 'Body') -> Ht
 
 
 class TestHttpConnector(TestCase):
+    def setUp(self) -> None:
+        backoff_patch = mock.patch.object(settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=0)
+        backoff_patch.start()
+        self.addCleanup(backoff_patch.stop)
+
     def make_request_intel(self) -> HttpRequestIntel:
         return HttpRequestIntel(method='POST', url='https://example.com/v1/test')
 
@@ -179,6 +186,68 @@ class TestHttpConnector(TestCase):
         # The first attempt ran and failed; the stop was noticed before the
         # second attempt was issued.
         self.assertEqual(mock_to_response.call_count, 1)
+
+    @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')
+    def test_retries_a_broken_stream_then_succeeds(self, mock_to_response: mock.MagicMock) -> None:
+        mock_to_response.side_effect = [
+            requests.exceptions.ChunkedEncodingError('Connection broken: IncompleteRead'),
+            response(200),
+        ]
+
+        result = HttpConnector.request_to_response(self.make_request_intel())
+
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(mock_to_response.call_count, 2)
+
+    @mock.patch('dandy.infrastructure.http.connector.stop_signal')
+    @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')
+    def test_retry_pauses_double_between_attempts(
+        self, mock_to_response: mock.MagicMock, mock_stop_signal: mock.MagicMock
+    ) -> None:
+        mock_stop_signal.is_set.return_value = False
+        mock_stop_signal.wait.return_value = False
+        mock_to_response.return_value = response(500)
+
+        with mock.patch.object(settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=2):
+            with self.assertRaises(HttpConnectorError):
+                HttpConnector.request_to_response(self.make_request_intel())
+
+        self.assertEqual(
+            mock_stop_signal.wait.call_args_list,
+            [mock.call(2), mock.call(4), mock.call(8), mock.call(16)],
+        )
+
+    @mock.patch('dandy.infrastructure.http.connector.stop_signal')
+    @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')
+    def test_a_stop_during_a_retry_pause_ends_the_request_at_once(
+        self, mock_to_response: mock.MagicMock, mock_stop_signal: mock.MagicMock
+    ) -> None:
+        mock_stop_signal.is_set.return_value = False
+        mock_stop_signal.wait.return_value = True
+        mock_to_response.return_value = response(500)
+
+        with self.assertRaises(RunStoppedError):
+            HttpConnector.request_to_response(self.make_request_intel())
+
+        self.assertEqual(mock_to_response.call_count, 1)
+
+
+class TestRetryBackoffSeconds(TestCase):
+    def test_the_pause_doubles_from_the_configured_base(self) -> None:
+        with mock.patch.object(settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=3):
+            schedule = [retry_backoff_seconds(attempt) for attempt in range(4)]
+
+        self.assertEqual(schedule, [3, 6, 12, 24])
+
+    def test_the_pause_stops_growing_at_the_cap(self) -> None:
+        with mock.patch.object(settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=8):
+            self.assertEqual(retry_backoff_seconds(3), HTTP_RETRY_BACKOFF_MAX_SECONDS)
+            self.assertEqual(retry_backoff_seconds(9), HTTP_RETRY_BACKOFF_MAX_SECONDS)
+
+    def test_a_zero_base_retries_immediately(self) -> None:
+        with mock.patch.object(settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=0):
+            self.assertEqual(retry_backoff_seconds(0), 0)
+            self.assertEqual(retry_backoff_seconds(4), 0)
 
 
 class TestHttpResponseIntel(TestCase):

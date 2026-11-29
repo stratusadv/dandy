@@ -5,7 +5,8 @@ import requests
 
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
-from dandy.shared.settings import settings
+from dandy.infrastructure.http.streaming import assemble_streamed_completion_body
+from dandy.infrastructure.http.timeout import get_connection_timeout
 from dandy.infrastructure.http.url import Url
 from dandy.domain.intel.intel import BaseIntel
 
@@ -45,6 +46,7 @@ class HttpRequestIntel(BaseIntel):
     files: dict | None = None
     json_data: dict | list | None = None
     bearer_token: str | None = None
+    stream: bool = False
 
     @property
     def json_str(self) -> str:
@@ -74,19 +76,44 @@ class HttpRequestIntel(BaseIntel):
         if stop_signal.is_set():
             raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
-        response = requests.request(
-            method=self.method,
-            url=url,
-            params=self.params,
-            headers=self.headers,
-            cookies=self.cookies,
-            data=self.data,
-            files=self.files,
-            json=self.json_data,
-            timeout=settings.HTTP_CONNECTION_TIMEOUT_SECONDS,
-        )
+        if self.stream:
+            return self._to_streamed_http_response_intel(url)
+
+        response = requests.request(**self._requests_kwargs(url), timeout=get_connection_timeout())
 
         return HttpResponseIntel.from_requests_response(response)
+
+    def _requests_kwargs(self, url: str) -> dict:
+        return {
+            'method': self.method,
+            'url': url,
+            'params': self.params,
+            'headers': self.headers,
+            'cookies': self.cookies,
+            'data': self.data,
+            'files': self.files,
+            'json': self.json_data,
+        }
+
+    def _to_streamed_http_response_intel(self, url: str) -> HttpResponseIntel:
+        response = requests.request(
+            **self._requests_kwargs(url), stream=True, timeout=get_connection_timeout()
+        )
+
+        try:
+            if not response.ok:
+                return HttpResponseIntel.from_requests_response(response)
+
+            json_data = assemble_streamed_completion_body(response.iter_lines())
+        finally:
+            response.close()
+
+        return HttpResponseIntel(
+            status_code=response.status_code,
+            reason=response.reason,
+            text=json.dumps(json_data),
+            json_data=json_data,
+        )
 
     def generate_headers(self) -> None:
         if self.bearer_token is not None:

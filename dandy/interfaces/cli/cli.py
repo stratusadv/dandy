@@ -11,6 +11,7 @@ from dandy.application.skill.loader import load_cli_skills
 from dandy.interfaces.cli.commands import command_choices, resolve
 from dandy.interfaces.cli.error_log import log_cli_error
 from dandy.interfaces.cli.tui.tui import tui
+from dandy.interfaces.cli.webview import open_webview
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.constants import AGENTS_MD_FILE_NAME
 from dandy.shared.exceptions import RunStoppedError
@@ -124,10 +125,29 @@ class DandyCli:
             'session-all': (self._process_session_all, (argument,)),
             'resume': (self._process_resume, (argument,)),
             'delete': (self._process_delete, (argument,)),
+            'webview': (self._process_webview, ()),
         }
 
         handler, handler_arguments = handlers[command.name]
         return handler(*handler_arguments)
+
+    def _process_webview(self) -> bool:
+        self.run_webview()
+
+        return True
+
+    def run_webview(self) -> bool:
+        """Refresh .dandy/dandy.html and open the folder browser in a browser."""
+        try:
+            webview_path = open_webview(session.project_base_path)
+        except OSError as error:
+            log_cli_error(session.project_base_path, 'webview', error)
+            tui.printer.error(error='Could not open the webview', description=str(error))
+            return False
+
+        tui.printer.output(f'Opened the .dandy folder browser at {webview_path}')
+
+        return True
 
     def _process_paste(self) -> bool:
         tui.printer.output('Paste multi-line text, then press Ctrl-D to send it.')

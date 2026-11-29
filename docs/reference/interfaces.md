@@ -49,6 +49,19 @@ config name, its model, the settings source file, and the `AGENTS.md` status).
 
 ::: dandy.interfaces.cli.utils.check_or_create_settings
 
+### The .dandy folder browser
+
+`dandy --webview` (and `/webview` in the REPL) copies the bundled
+`dandy/interfaces/cli/html_templates/dandy.html` into `<project>/.dandy/dandy.html`
+and opens it in the default browser, where it reads the whole `.dandy` folder
+through the browser's directory picker.
+
+::: dandy.interfaces.cli.webview.webview_file_path
+
+::: dandy.interfaces.cli.webview.write_webview_file
+
+::: dandy.interfaces.cli.webview.open_webview
+
 ### The command registry
 
 One table drives both surfaces: `CLI_COMMANDS` in `dandy/interfaces/cli/commands.py`

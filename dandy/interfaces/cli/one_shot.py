@@ -76,6 +76,9 @@ def _plan_for(command: CliCommand | None, name: str | None, request: str) -> One
     if command.name == 'init':
         return OneShotPlan(command='init') if not request else None
 
+    if command.name == 'webview':
+        return OneShotPlan(command='webview') if not request else None
+
     if command.name == 'delete':
         return OneShotPlan(command='delete', name=name) if not request else None
 

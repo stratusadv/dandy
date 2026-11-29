@@ -72,6 +72,7 @@ class LlmConnector(BaseConnector):
         http_connector = HttpConnector()
 
         self.llm_config.http_request_intel.json_data = self.request_body.model_dump()
+        self.llm_config.http_request_intel.stream = self.request_body.stream
 
         response_message = http_connector.request_to_response(
             request_intel=self.llm_config.http_request_intel

@@ -5,6 +5,7 @@ from unittest import TestCase, mock
 
 from blessed import Terminal
 
+from dandy.interfaces.cli.commands import commands_matching_prefix
 from dandy.interfaces.cli.tui.tui import tui
 from tests.interfaces.cli.intelligence.screen import MiniScreen, ScreenStdout
 
@@ -181,20 +182,21 @@ class TestTuiQuestionPrompt(TestCase):
         printed = self._printed_lines()
         term = self.term
 
-        self.assertEqual(len(printed), 6)
+        self.assertEqual(len(printed), 7)
         self.assertEqual(
-            printed[0], f'{term.normal}\n{term.purple}Asking{term.normal}{term.normal}'
+            printed[0], f'{term.normal}\n{term.bold_blue}Asking{term.normal}{term.normal}'
         )
         self.assertEqual(
-            printed[1], f'{term.normal}{term.purple}↳{term.normal} Which color?{term.normal}'
+            printed[1], f'{term.normal}{term.bold_blue}↳{term.normal} Which color?{term.normal}'
         )
-        self.assertIn('1)', printed[2])
-        self.assertIn('red', printed[2])
-        self.assertIn('2)', printed[3])
-        self.assertIn('blue', printed[3])
-        self.assertEqual(printed[4], term.purple('─' * term.width))
-        self.assertEqual(printed[5], term.purple('─' * term.width))
-        mock_write.assert_any_call(term.purple('❯ '))
+        self.assertEqual(printed[2], f'{term.normal}{term.bold_blue}↓{term.normal}{term.normal}')
+        self.assertIn('1)', printed[3])
+        self.assertIn('red', printed[3])
+        self.assertIn('2)', printed[4])
+        self.assertIn('blue', printed[4])
+        self.assertEqual(printed[5], term.blue('─' * term.width))
+        self.assertEqual(printed[6], term.blue('─' * term.width))
+        mock_write.assert_any_call(term.blue('❯ '))
 
     @mock.patch(
         'dandy.interfaces.cli.tui.notify._terminal_supports_notifications', return_value=True
@@ -224,7 +226,7 @@ class TestTuiQuestionPrompt(TestCase):
         self.assertNotIn('\x1b]9;', written)
 
     @mock.patch('sys.stdout.write')
-    def test_question_label_and_arrow_are_plain_purple_and_text_is_plain_black(
+    def test_question_label_and_arrows_are_bold_blue_and_choices_are_plain_blue(
         self, mock_write: mock.MagicMock
     ) -> None:
         with mock.patch.object(self.term, 'inkey', side_effect=[ESCAPE_KEY, ESCAPE_KEY]):
@@ -233,15 +235,17 @@ class TestTuiQuestionPrompt(TestCase):
         full = '\n'.join(self._printed_lines())
         term = self.term
 
-        self.assertIn(f'{term.purple}Asking', full)
-        self.assertIn(f'{term.purple}↳{term.normal} Which color?', full)
-        self.assertIn(f'{term.purple}1)', full)
-        self.assertIn(f'{term.purple}2)', full)
+        self.assertIn(f'{term.bold_blue}Asking', full)
+        self.assertIn(f'{term.bold_blue}↳{term.normal} Which color?', full)
+        self.assertIn(f'{term.bold_blue}↓', full)
+        self.assertIn(f'{term.blue}1)', full)
+        self.assertIn(f'{term.blue}2)', full)
+        self.assertNotIn(term.purple, full)
         self.assertNotIn(term.bold_purple, full)
         self.assertNotIn(term.bold_skyblue, full)
         self.assertNotIn(term.bold_grey, full)
         self.assertNotIn(term.bold_orange, full)
-        mock_write.assert_any_call(term.purple('❯ '))
+        mock_write.assert_any_call(term.blue('❯ '))
 
 
 class TestTuiCommandCompletion(TestCase):
@@ -292,9 +296,9 @@ class TestTuiCommandCompletion(TestCase):
 
     @staticmethod
     def _all_commands_suggestion(term: Terminal) -> str:
-        return term.grey(
-            '  /init   /new   /sessions   /session-all   /resume   /delete   /paste   /quit'
-        )
+        names = [command.name for command in commands_matching_prefix('')]
+
+        return term.grey('  ' + '   '.join(f'/{name}' for name in names))
 
     @mock.patch('sys.stdout.write')
     def test_slash_shows_all_commands_inline(self, mock_write: mock.MagicMock) -> None:

@@ -64,6 +64,8 @@ def _dispatch_one_shot(cli: 'DandyCli', plan: OneShotPlan) -> int:
 
     if plan.command == 'init':
         succeeded = cli.run_init()
+    elif plan.command == 'webview':
+        succeeded = cli.run_webview()
     elif plan.command == 'sessions' and name is None:
         cli.run_sessions_list()
         return 0

@@ -3,6 +3,9 @@ line-length = 100
 target-version = "py311"
 
 exclude = [
+    # Backplan docs and the scratch repro scripts kept beside them are planning
+    # artifacts, not shipped code, so they are never linted.
+    ".backplan",
     # The old docs site is read-only reference material (see AGENTS.md); it is
     # never linted, and its sample scripts are intentionally pre-v3 style.
     "archived_docs",

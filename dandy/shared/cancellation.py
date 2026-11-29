@@ -6,7 +6,8 @@ class StopSignal:
 
     The CLI sets it when the user presses escape twice while a turn is running;
     the agent, tool loop, LLM connector, and subprocess helpers all poll it at
-    safe checkpoints and stop the work.
+    safe checkpoints and stop the work, and pause through `wait` so a pause ends
+    the moment a stop is requested.
     """
 
     def __init__(self) -> None:
@@ -20,6 +21,14 @@ class StopSignal:
 
     def clear(self) -> None:
         self._event.clear()
+
+    def wait(self, timeout_seconds: float | None = None) -> bool:
+        """Block until the signal is set, or until the timeout passes.
+
+        Returns `True` when the signal is set, so a caller pausing between
+        retries wakes on the stop request instead of finishing its pause.
+        """
+        return self._event.wait(timeout_seconds)
 
 
 # Module-level singleton, mirroring the `session` singleton pattern. The CLI

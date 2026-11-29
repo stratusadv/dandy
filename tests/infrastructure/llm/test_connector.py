@@ -400,6 +400,45 @@ class TestLlmConnector(TestCase):
         self.assertEqual(len(connector.request_body.messages), 0)
 
 
+class TestLlmConnectorStreamFlag(TestCase):
+    def make_connector(self) -> LlmConnector:
+        return LlmConnector(
+            recorder_event_id='test-stream',
+            llm_config=LlmConfig('DEFAULT'),
+            intel_class=AnswerIntel,
+            system_prompt='System prompt.',
+        )
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_the_stream_flag_reaches_the_wire_body_and_the_transport(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.return_value = content_response('{"text": "Hello"}')
+
+        connector = self.make_connector()
+        connector.prompt_to_intel(prompt='Hi')
+
+        request_intel = mock_post_request.call_args.kwargs['request_intel']
+
+        self.assertTrue(request_intel.stream)
+        self.assertTrue(request_intel.json_data['stream'])
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_disabling_the_setting_turns_both_flags_off(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.return_value = content_response('{"text": "Hello"}')
+
+        with mock.patch.object(settings, 'LLM_STREAM_RESPONSES', new=False):
+            connector = self.make_connector()
+            connector.prompt_to_intel(prompt='Hi')
+
+        request_intel = mock_post_request.call_args.kwargs['request_intel']
+
+        self.assertFalse(request_intel.stream)
+        self.assertFalse(request_intel.json_data['stream'])
+
+
 class TestExtractCodeFenceJsonBody(TestCase):
     def test_single_fence_with_valid_json_returns_body(self) -> None:
         response = 'Preamble line.\n```javascript\n{"text": "hi"}\n```'

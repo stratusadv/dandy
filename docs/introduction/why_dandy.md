@@ -152,8 +152,15 @@ automatically:
 
 - A wrong-shape response is re-prompted with the validation errors until
   `prompt_retry_count` is exhausted.
-- HTTP timeouts, connection errors, and non-2xx responses are retried
-  (`HTTP_CONNECTION_RETRY_COUNT` times).
+- HTTP timeouts, connection errors, broken streams, and non-2xx responses are
+  retried (`HTTP_CONNECTION_RETRY_COUNT` times), pausing between attempts with a
+  doubling backoff (`HTTP_CONNECTION_RETRY_BACKOFF_SECONDS`, capped at 30s) that a
+  stop request cuts short at once.
+- Chat completions are streamed (`LLM_STREAM_RESPONSES`), so the read timeout
+  (`HTTP_CONNECTION_TIMEOUT_SECONDS`) only has to cover the gap between chunks
+  rather than a whole multi-minute generation, while a short connect timeout
+  (`HTTP_CONNECTION_CONNECT_TIMEOUT_SECONDS`) still fails an unreachable host in
+  seconds.
 - A decision that returns no choice, or too many, is re-prompted the same way.
 
 What is left after recovery is a deterministic, typed failure you can branch on —
