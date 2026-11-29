@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for working in the **Dandy** repository (v3.0.0a5) — a Python AI framework for building LLM-powered software (bots, prompts, structured intel, recording, caching, decoding).
+Guidance for working in the **Dandy** repository (v3.0.0a8) — a Python AI framework for building LLM-powered software (bots, prompts, structured intel, recording, caching, decoding).
 
 > This document is the **single source of truth** for agent rules in this repo. The previous `.github/copilot-instructions.md` was removed on 2026-09-06; all of its still-accurate content has been absorbed and updated here. When the two disagree, this file wins.
 >

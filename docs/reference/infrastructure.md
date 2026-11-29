@@ -123,6 +123,7 @@ recording container, and the renderers (HTML / JSON / Markdown).
     options:
         members:
             - add_event
+            - flight_events
             - start_recording
             - stop_recording
             - stop_all_recording
@@ -138,6 +139,8 @@ recording container, and the renderers (HTML / JSON / Markdown).
             - to_markdown_str
 
 ::: dandy.infrastructure.recorder.renderer.renderer.BaseRecordingRenderer
+
+::: dandy.infrastructure.recorder.flight.save_flight_recording
 
 ::: dandy.infrastructure.recorder.decorators
     options:
