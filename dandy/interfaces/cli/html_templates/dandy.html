@@ -1,0 +1,1016 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dandy Webview</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #12141a;
+    --panel: #191c24;
+    --panel-alt: #1f2330;
+    --border: #2c3140;
+    --text: #dfe3ec;
+    --dim: #8f97ab;
+    --accent: #6ba8ff;
+    --green: #7fce9b;
+    --purple: #b796f5;
+    --orange: #e3a86b;
+    --red: #e57373;
+    --selected: #24304a;
+    --primary-bg: #24304a;
+    --primary-border: #3a547c;
+    --drop-over: #1b2330;
+    --mark-bg: #4a3f22;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  :root[data-theme='light'] {
+    color-scheme: light;
+    --bg: #f7f8fa;
+    --panel: #ffffff;
+    --panel-alt: #eef1f6;
+    --border: #d5dae3;
+    --text: #1d2230;
+    --dim: #5f6879;
+    --accent: #1d5fd6;
+    --green: #1f7a4a;
+    --purple: #6b3fc4;
+    --orange: #9a5c14;
+    --red: #c23b3b;
+    --selected: #dbe7fb;
+    --primary-bg: #dce8fb;
+    --primary-border: #a9c4ee;
+    --drop-over: #e6effc;
+    --mark-bg: #ffe9a8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px;
+    padding: 10px 18px; border-bottom: 1px solid var(--border);
+    background: var(--panel); position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 15px; margin: 0; color: var(--accent); letter-spacing: .3px; }
+  header .spacer { flex: 1; }
+  header .folder { color: var(--dim); font-family: var(--mono); font-size: 12px; }
+  main { display: flex; min-height: calc(100vh - 46px); }
+  nav {
+    width: 320px; min-width: 320px; border-right: 1px solid var(--border);
+    background: var(--panel); padding: 14px; overflow-y: auto;
+    height: calc(100vh - 46px); position: sticky; top: 46px;
+  }
+  #content { flex: 1; padding: 22px 26px; overflow-x: hidden; min-width: 0; }
+  section.group { margin-bottom: 20px; }
+  section.group h2 {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px;
+    color: var(--dim); margin: 0 0 6px; display: flex; gap: 8px; align-items: baseline;
+  }
+  section.group h2 .count { color: var(--border); }
+  ul.items { list-style: none; margin: 0; padding: 0; }
+  ul.items li {
+    padding: 5px 8px; border-radius: 6px; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  ul.items li:hover { background: var(--panel-alt); }
+  ul.items li.selected { background: var(--selected); }
+  ul.items li .sub { color: var(--dim); font-size: 11px; font-family: var(--mono); }
+  input[type=search], input[type=text] {
+    width: 100%; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font: inherit;
+  }
+  button {
+    font: inherit; color: var(--text); background: var(--panel-alt);
+    border: 1px solid var(--border); border-radius: 7px; padding: 6px 12px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--primary-bg); border-color: var(--primary-border); }
+  .drop { border: 1px dashed var(--border); border-radius: 10px; padding: 18px; text-align: center; }
+  .drop.over { border-color: var(--accent); background: var(--drop-over); }
+  h2.page { margin: 0 0 4px; font-size: 20px; }
+  .meta { color: var(--dim); font-size: 12px; font-family: var(--mono); margin-bottom: 18px; }
+  .meta span { margin-right: 14px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 9px; margin-bottom: 12px; overflow: hidden;
+  }
+  .card > .head {
+    display: flex; gap: 10px; align-items: center; padding: 7px 12px;
+    background: var(--panel-alt); font-size: 12px; font-family: var(--mono);
+  }
+  .card > .head .badge {
+    padding: 1px 8px; border-radius: 20px; font-size: 11px; letter-spacing: .4px;
+    border: 1px solid currentColor;
+  }
+  .role-system { color: var(--dim); }
+  .role-user { color: var(--accent); }
+  .role-assistant { color: var(--green); }
+  .role-tool { color: var(--purple); }
+  .card .body { padding: 10px 14px; }
+  pre.text {
+    margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+    font-family: var(--mono); font-size: 12.5px;
+  }
+  pre.code {
+    margin: 6px 0 0; padding: 8px 10px; background: var(--bg);
+    border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere;
+    font-family: var(--mono); font-size: 12px; color: var(--orange);
+  }
+  details { margin-top: 6px; }
+  summary { cursor: pointer; color: var(--dim); font-size: 12px; font-family: var(--mono); }
+  img.media { max-width: 100%; border-radius: 8px; display: block; margin-top: 8px; }
+  audio { width: 100%; margin-top: 8px; }
+  .empty { color: var(--dim); font-style: italic; }
+  .notice {
+    max-width: 620px; margin: 40px auto; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 12px; padding: 26px 28px;
+  }
+  .notice h2 { margin-top: 0; }
+  .notice ul { padding-left: 18px; color: var(--dim); }
+  .stat-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 26px; }
+  .stat {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
+    padding: 10px 16px; min-width: 130px;
+  }
+  .stat .n { font-size: 21px; font-family: var(--mono); }
+  .stat .l { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
+  .hit { color: var(--dim); font-size: 12px; margin: 6px 0; }
+  .log-entry { border-left: 3px solid var(--red); }
+  .divider { border-top: 1px solid var(--border); margin: 18px 0; }
+  a { color: var(--accent); }
+  mark { background: var(--mark-bg); color: var(--text); border-radius: 2px; }
+</style>
+<script>
+  /* Applied before the body paints so the first frame already uses the theme the
+     visitor wants: their stored choice, or the browser/system setting when they
+     never chose one (the default). */
+  (function () {
+    var preference = 'system';
+    try {
+      var stored = localStorage.getItem('dandy-webview-theme');
+      if (stored === 'light' || stored === 'dark' || stored === 'system') preference = stored;
+    } catch (error) {
+      /* no storage available: fall back to following the system */
+    }
+    var systemIsDark = !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var theme = preference === 'system' ? (systemIsDark ? 'dark' : 'light') : preference;
+    document.documentElement.setAttribute('data-theme', theme);
+    window.__dandyThemePreference = preference;
+  })();
+</script>
+</head>
+<body>
+<header>
+  <h1>Dandy Webview</h1>
+  <span class="folder" id="folder-name">no folder open</span>
+  <span class="spacer"></span>
+  <button id="theme-toggle" title="Cycle the color theme (system, light, dark)">◐ Theme: system</button>
+  <button id="reselect">Choose another folder</button>
+</header>
+<main>
+  <nav id="nav">
+    <input type="search" id="filter" placeholder="Filter files and conversations">
+    <div class="hit" id="hit-count"></div>
+    <div id="groups"></div>
+  </nav>
+  <div id="content"></div>
+</main>
+
+<script>
+'use strict';
+
+const GROUPS = [
+  { kind: 'session', label: 'Sessions' },
+  { kind: 'log', label: 'Logs' },
+  { kind: 'attachment', label: 'Attachments' },
+  { kind: 'recording', label: 'Recordings' },
+  { kind: 'skill', label: 'Skills' },
+  { kind: 'other', label: 'Other files' },
+];
+
+const state = { root: null, files: [], filter: '', selection: null };
+
+/* ---------- theme ---------- */
+
+const THEME_ORDER = ['system', 'light', 'dark'];
+let themePreference = window.__dandyThemePreference || 'system';
+
+function systemTheme() {
+  return !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches
+    ? 'dark'
+    : 'light';
+}
+
+function applyTheme() {
+  const theme = themePreference === 'system' ? systemTheme() : themePreference;
+  document.documentElement.setAttribute('data-theme', theme);
+
+  const button = document.getElementById('theme-toggle');
+  if (button) {
+    button.textContent = '◐ Theme: ' + themePreference;
+    button.title = 'Current appearance: ' + theme + '. Click to switch (system, light, dark).';
+  }
+
+  try {
+    localStorage.setItem('dandy-webview-theme', themePreference);
+  } catch (error) {
+    /* storage refused (private mode): the choice still applies to this visit */
+  }
+}
+
+function installThemeToggle() {
+  document.getElementById('theme-toggle').addEventListener('click', () => {
+    const position = THEME_ORDER.indexOf(themePreference);
+    themePreference = THEME_ORDER[(position + 1) % THEME_ORDER.length];
+    applyTheme();
+  });
+
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (themePreference === 'system') applyTheme();
+    });
+  }
+
+  applyTheme();
+}
+
+const el = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+};
+
+const clear = (node) => { while (node.firstChild) node.removeChild(node.firstChild); return node; };
+
+const formatBytes = (size) => {
+  if (!Number.isFinite(size)) return '';
+  if (size < 1024) return size + ' B';
+  const units = ['KB', 'MB', 'GB'];
+  let value = size / 1024;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) { value /= 1024; index += 1; }
+  return value.toFixed(value < 10 ? 1 : 0) + ' ' + units[index];
+};
+
+const formatDate = (value) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+};
+
+const shortPath = (path) => path.split('/').slice(-1)[0];
+
+/* ---------- folder access ---------- */
+
+const IDB_NAME = 'dandy-webview';
+const PICKER_ID = 'dandy-folder';
+
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(IDB_NAME, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('handles');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function idbRemember(handle) {
+  const db = await idbOpen();
+  return new Promise((resolve) => {
+    const tx = db.transaction('handles', 'readwrite');
+    tx.objectStore('handles').put(handle, 'root');
+    tx.oncomplete = resolve;
+    tx.onerror = resolve;
+  });
+}
+
+async function idbRecall() {
+  const db = await idbOpen();
+  return new Promise((resolve) => {
+    const tx = db.transaction('handles', 'readonly');
+    const request = tx.objectStore('handles').get('root');
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => resolve(null);
+  });
+}
+
+function supportsDirectoryPicker() {
+  return typeof window.showDirectoryPicker === 'function';
+}
+
+async function pickDirectory() {
+  const handle = await window.showDirectoryPicker({ id: PICKER_ID, mode: 'read' });
+  await idbRemember(handle);
+  return handle;
+}
+
+async function permissionState(handle) {
+  if (!handle || !handle.queryPermission) return 'denied';
+  try {
+    return await handle.queryPermission({ mode: 'read' });
+  } catch (error) {
+    return 'denied';
+  }
+}
+
+async function grantReadPermission(handle) {
+  if (!handle.requestPermission) return 'denied';
+  try {
+    return await handle.requestPermission({ mode: 'read' });
+  } catch (error) {
+    return 'denied';
+  }
+}
+
+async function readDirectoryHandle(entry) {
+  if (entry.getAsFileSystemHandle) return await entry.getAsFileSystemHandle();
+  if (entry.kind === 'directory') return entry;
+  return null;
+}
+
+async function directoryFromDataTransfer(transfer) {
+  if (transfer.items) {
+    for (const item of transfer.items) {
+      if (item.kind !== 'filesystem') continue;
+      const entry = item.getAsFileSystemHandle
+        ? await item.getAsFileSystemHandle()
+        : item.webkitGetAsEntry && item.webkitGetAsEntry();
+      const handle = await readDirectoryHandle(entry);
+      if (handle && handle.name === '.dandy') return handle;
+      if (handle) return handle;
+    }
+  }
+  if (transfer.files && transfer.files.length && state.dropTarget) {
+    const missing = el('p', 'empty');
+    missing.textContent = 'A folder drop needs a browser with the File System Access API.';
+    state.dropTarget.appendChild(missing);
+  }
+  return null;
+}
+
+/* ---------- scanning ---------- */
+
+async function walk(directory, prefix, out) {
+  for await (const entry of directory.values()) {
+    const path = prefix ? prefix + '/' + entry.name : entry.name;
+    if (entry.kind === 'file') {
+      const file = { name: entry.name, path, handle: entry, kind: classify(path), size: null };
+      try {
+        file.size = (await entry.getFile()).size;
+      } catch (error) {
+        file.size = null;
+      }
+      out.push(file);
+    } else {
+      await walk(entry, path, out);
+    }
+  }
+}
+
+function classify(path) {
+  const parts = path.split('/');
+  if (parts[0] === 'agent' && parts[1] === 'sessions') return 'session';
+  if (parts[0] === 'logs' || /\.log$/i.test(path)) return 'log';
+  if (parts[0] === 'attachments') return 'attachment';
+  if (parts[0] === 'recordings') return 'recording';
+  if (parts[0] === 'skills') return 'skill';
+  return 'other';
+}
+
+async function readFileText(fileWrapper) {
+  const file = await fileWrapper.handle.getFile();
+  return await file.text();
+}
+
+async function openFolder(handle) {
+  state.root = handle;
+  state.remembered = handle;
+  const files = [];
+  await walk(handle, '', files);
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  state.files = files;
+  state.preloaded = false;
+  clear(groupsRoot());
+  renderNav();
+  renderOverview();
+  preloadSessionSummaries();
+}
+
+async function preloadSessionSummaries() {
+  const sessions = state.files.filter((file) => file.kind === 'session');
+  await Promise.all(
+    sessions.map(async (file) => {
+      try {
+        file.record = JSON.parse(await readFileText(file));
+      } catch (error) {
+        file.record = null;
+      }
+    }),
+  );
+  renderNav();
+  renderOverview();
+}
+
+/* ---------- navigation ---------- */
+
+function groupsRoot() {
+  return document.getElementById('groups');
+}
+
+function matchesFilter(file) {
+  if (!state.filter) return true;
+  const needle = state.filter.toLowerCase();
+  if (file.path.toLowerCase().includes(needle)) return true;
+  if (file.kind !== 'session' || !file.searchText) return false;
+  if (!file.searchLoaded) return true;
+  return file.searchText.toLowerCase().includes(needle);
+}
+
+async function preloadSessionSearch() {
+  const sessions = state.files.filter((file) => file.kind === 'session');
+  await Promise.all(
+    sessions.map(async (file) => {
+      try {
+        file.searchText = await readFileText(file);
+      } catch (error) {
+        file.searchText = '';
+      }
+      file.searchLoaded = true;
+    }),
+  );
+}
+
+function renderNav() {
+  const nav = clear(groupsRoot());
+  let shown = 0;
+
+  for (const group of GROUPS) {
+    const files = state.files.filter((file) => file.kind === group.kind && matchesFilter(file));
+    if (!files.length) continue;
+    shown += files.length;
+
+    const section = el('section', 'group');
+    const heading = el('h2', null, group.label);
+    heading.appendChild(el('span', 'count', String(files.length)));
+    section.appendChild(heading);
+
+    const list = el('ul', 'items');
+    for (const file of files.slice(0, 400)) {
+      list.appendChild(itemRow(file));
+    }
+    section.appendChild(list);
+    nav.appendChild(section);
+  }
+
+  const hits = document.getElementById('hit-count');
+  if (hits) hits.textContent = state.filter ? shown + ' matching file(s)' : '';
+  if (!shown) nav.appendChild(el('p', 'empty', 'Nothing matches that filter.'));
+}
+
+function itemRow(file) {
+  const row = el('li', null, null);
+  const label = el('div', null, displayLabel(file));
+  row.appendChild(label);
+
+  const detail = fileDetail(file);
+  if (detail) row.appendChild(el('div', 'sub', detail));
+
+  if (state.selection === file) row.classList.add('selected');
+  row.addEventListener('click', () => select(file));
+  file.row = row;
+  return row;
+}
+
+function displayLabel(file) {
+  if (file.kind === 'session') return file.record ? file.record.name : shortPath(file.path);
+  if (file.kind === 'skill') return shortPath(file.path.split('/').slice(0, -1).join('/'));
+  return shortPath(file.path);
+}
+
+function fileDetail(file) {
+  if (file.kind === 'session' && file.record) {
+    const session = file.record.session || {};
+    const pieces = [];
+    if (session.messages) pieces.push(session.messages.length + ' messages');
+    if (session.token_count) pieces.push(session.token_count.toLocaleString() + ' tokens');
+    if (session.model) pieces.push(session.model);
+    return pieces.join(' · ');
+  }
+  if (file.size !== null && file.size !== undefined) return formatBytes(file.size);
+  return '';
+}
+
+function select(file) {
+  state.selection = file;
+  document.querySelectorAll('ul.items li.selected').forEach((node) => node.classList.remove('selected'));
+  if (file.row) file.row.classList.add('selected');
+  renderFile(file);
+}
+
+/* ---------- views ---------- */
+
+function renderNotice(title, lines, actions) {
+  const content = clear(document.getElementById('content'));
+  const notice = el('div', 'notice');
+  notice.appendChild(el('h2', null, title));
+
+  const list = el('ul');
+  for (const line of lines) list.appendChild(el('li', null, line));
+  notice.appendChild(list);
+
+  const bar = el('div', null, null);
+  for (const action of actions) bar.appendChild(action);
+  notice.appendChild(bar);
+
+  state.dropTarget = notice;
+  content.appendChild(notice);
+  return notice;
+}
+
+function accessCard(title, hint, buttonLabel, onButton) {
+  const button = el('button', 'primary', buttonLabel);
+  button.addEventListener('click', onButton);
+
+  const notice = renderNotice(title, [hint], [button]);
+
+  const keyboard = (event) => {
+    if (event.key !== 'Enter') return;
+    if (event.target && event.target.tagName === 'BUTTON') return;
+    document.removeEventListener('keydown', keyboard);
+    button.click();
+  };
+  document.addEventListener('keydown', keyboard);
+
+  notice.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    notice.classList.add('over');
+  });
+  notice.addEventListener('dragleave', () => notice.classList.remove('over'));
+  notice.addEventListener('drop', async (event) => {
+    event.preventDefault();
+    notice.classList.remove('over');
+    const handle = await directoryFromDataTransfer(event.dataTransfer);
+    if (handle) {
+      await idbRemember(handle);
+      await openFolder(handle);
+    }
+  });
+  return notice;
+}
+
+async function openPickedFolder() {
+  try {
+    await openFolder(await pickDirectory());
+  } catch (error) {
+    if (error && error.name === 'AbortError') grantScreen('That folder was not selected.');
+    else showError(error);
+  }
+}
+
+function grantScreen(note) {
+  const handle = state.remembered;
+  if (handle) {
+    const retry = async () => {
+      let outcome = null;
+      try {
+        outcome = await grantReadPermission(handle);
+      } catch (error) {
+        outcome = null;
+      }
+      if (outcome === 'granted') {
+        await openFolder(handle);
+        return;
+      }
+      await openPickedFolder();
+    };
+
+    accessCard(
+      'One click to read ' + handle.name + '/',
+      (note ? note + ' ' : '') +
+        'The browser can only be pointed at a folder by you: press Enter (or the button) and ' +
+        'confirm "' + handle.name + '" in the picker — it reopens right where it was.',
+      'Allow access to ' + handle.name + '/',
+      retry,
+    );
+    return;
+  }
+
+  accessCard(
+    'Point me at a .dandy folder',
+    'Press Enter (or the button) and pick the .dandy directory of your Dandy project — the picker ' +
+      'reopens at the last place you used it, and your choice is remembered so later reloads ask ' +
+      'only once. Or drag the .dandy folder anywhere on this page.',
+    'Choose the .dandy folder',
+    openPickedFolder,
+  );
+}
+
+function unsupportedScreen() {
+  renderNotice(
+    'This browser cannot read local folders',
+    [
+      'Dandy Webview needs the File System Access API to read .dandy without a server.',
+      'Open this file in Chrome, Edge, or another Chromium based browser.',
+      'Firefox and Safari do not implement showDirectoryPicker yet.',
+    ],
+    [],
+  );
+}
+
+function showError(error) {
+  const content = clear(document.getElementById('content'));
+  const notice = el('div', 'notice');
+  notice.appendChild(el('h2', null, 'Something went wrong'));
+  notice.appendChild(el('p', null, String((error && error.message) || error)));
+  content.appendChild(notice);
+}
+
+function pageHeader(file) {
+  const content = clear(document.getElementById('content'));
+  content.appendChild(el('h2', 'page', displayLabel(file)));
+  content.appendChild(el('div', 'meta', file.path));
+  return content;
+}
+
+async function renderFile(file) {
+  try {
+    if (file.kind === 'session') await renderSession(file);
+    else if (file.kind === 'log') await renderLog(file);
+    else if (file.kind === 'attachment') await renderAttachment(file);
+    else if (file.kind === 'recording') await renderRecording(file);
+    else await renderText(file);
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function renderOverview() {
+  const content = clear(document.getElementById('content'));
+  document.getElementById('folder-name').textContent = state.root.name + '/';
+
+  content.appendChild(el('h2', 'page', state.root.name));
+
+  const totalBytes = state.files.reduce((sum, file) => sum + (file.size || 0), 0);
+  const grid = el('div', 'stat-grid');
+  const stats = [
+    [state.files.length, 'files'],
+    [formatBytes(totalBytes), 'on disk'],
+    [state.files.filter((f) => f.kind === 'session').length, 'sessions'],
+    [state.files.filter((f) => f.kind === 'log').length, 'logs'],
+    [state.files.filter((f) => f.kind === 'attachment').length, 'attachments'],
+    [state.files.filter((f) => f.kind === 'recording').length, 'recordings'],
+  ];
+  for (const [value, label] of stats) {
+    const stat = el('div', 'stat');
+    stat.appendChild(el('div', 'n', typeof value === 'number' ? value.toLocaleString() : value));
+    stat.appendChild(el('div', 'l', label));
+    grid.appendChild(stat);
+  }
+  content.appendChild(grid);
+
+  const recent = state.files
+    .filter((file) => file.kind === 'session' && file.record && file.record.session)
+    .map((file) => ({ file, record: file.record }))
+    .sort((a, b) => new Date(b.record.updated_at) - new Date(a.record.updated_at))
+    .slice(0, 8);
+
+  if (recent.length) {
+    content.appendChild(el('div', 'divider', null));
+    content.appendChild(el('h3', null, 'Most recent conversations'));
+    const list = el('ul', 'items');
+    for (const { file, record } of recent) {
+      const messageCount = (record.session.messages || []).length;
+      const row = el('li', null, record.name);
+      row.appendChild(el('div', 'sub', formatDate(record.updated_at) + ' · ' + messageCount + ' messages'));
+      row.addEventListener('click', () => select(file));
+      list.appendChild(row);
+    }
+    content.appendChild(list);
+  }
+
+  const note = el('p', 'hit', 'Pick anything on the left to inspect it.');
+  content.appendChild(note);
+}
+
+async function loadJson(file) {
+  if (file.record) return file.record;
+  file.record = JSON.parse(await readFileText(file));
+  return file.record;
+}
+
+async function renderSession(file) {
+  const content = pageHeader(file);
+  const record = await loadJson(file);
+  const session = record.session || {};
+  const messages = session.messages || [];
+
+  const meta = el('div', 'meta', null);
+  for (const piece of [
+    'created ' + formatDate(record.created_at),
+    'updated ' + formatDate(record.updated_at),
+    session.config ? 'config ' + session.config : '',
+    session.model ? 'model ' + session.model : '',
+    (session.token_count || 0).toLocaleString() + ' estimated tokens',
+    messages.length + ' messages',
+  ]) {
+    if (piece) meta.appendChild(el('span', null, piece));
+  }
+  content.replaceChildren(el('h2', 'page', record.name), meta);
+
+  if (session.last_request) {
+    const request = el('div', 'card');
+    const head = el('div', 'head', null);
+    head.appendChild(el('span', 'badge role-user', 'last request'));
+    request.appendChild(head);
+    const body = el('div', 'body');
+    body.appendChild(el('pre', 'text', session.last_request));
+    request.appendChild(body);
+    content.appendChild(request);
+  }
+
+  const callNames = new Map();
+  for (const message of messages) {
+    for (const call of message.tool_calls || []) {
+      if (call.id && call.function) callNames.set(call.id, call.function.name);
+    }
+  }
+
+  const thread = el('div');
+  content.appendChild(thread);
+  const render = (needle) => drawThread(thread, messages, callNames, needle);
+  file.renderThread = render;
+  render(state.filter);
+}
+
+function drawThread(thread, messages, callNames, needle) {
+  clear(thread);
+  const query = (needle || '').toLowerCase();
+
+  messages.forEach((message, index) => {
+    const text = messageText(message);
+    if (query && !text.toLowerCase().includes(query)) return;
+
+    const card = el('div', 'card');
+    const head = el('div', 'head');
+    head.appendChild(el('span', 'badge role-' + message.role, message.role));
+    head.appendChild(el('span', null, '#' + (index + 1)));
+    if (message.role === 'tool') {
+      head.appendChild(el('span', null, callNames.get(message.tool_call_id) || message.tool_call_id || ''));
+    }
+    card.appendChild(head);
+
+    const body = el('div', 'body');
+    appendMessageBody(body, message);
+    card.appendChild(body);
+    thread.appendChild(card);
+  });
+
+  if (!thread.children.length) {
+    thread.appendChild(el('p', 'empty', 'No message in this session matches the filter.'));
+  }
+}
+
+function messageText(message) {
+  const parts = (message.content || []).map((part) => part.text || part.type || '');
+  for (const call of message.tool_calls || []) {
+    if (call.function) parts.push(call.function.name + ' ' + call.function.arguments);
+  }
+  return parts.join('\n');
+}
+
+function appendMessageBody(body, message) {
+  for (const part of message.content || []) {
+    if (part.type === 'image_url' && part.image_url) {
+      const image = el('img', 'media');
+      image.src = part.image_url.url;
+      image.alt = 'attached image';
+      body.appendChild(image);
+      continue;
+    }
+    if (part.type === 'input_audio' && part.input_audio) {
+      const audio = el('audio');
+      audio.controls = true;
+      audio.src = 'data:audio/' + part.input_audio.format + ';base64,' + part.input_audio.data;
+      body.appendChild(audio);
+      continue;
+    }
+    if (part.text) body.appendChild(el('pre', 'text', part.text));
+  }
+
+  for (const call of message.tool_calls || []) {
+    const detail = el('details');
+    const summary = el('summary', null, 'tool call · ' + ((call.function && call.function.name) || '?'));
+    detail.appendChild(summary);
+    let args = call.function ? call.function.arguments : '';
+    try {
+      args = JSON.stringify(JSON.parse(args), null, 2);
+    } catch (error) {
+      /* keep the raw arguments when they are not JSON */
+    }
+    detail.appendChild(el('pre', 'code', args));
+    body.appendChild(detail);
+  }
+
+  if (!body.childNodes.length) body.appendChild(el('p', 'empty', '(no content)'));
+}
+
+async function renderLog(file) {
+  const content = pageHeader(file);
+  const text = await readFileText(file);
+  const entries = parseLog(text);
+  const query = state.filter.toLowerCase();
+
+  const shown = entries.filter(
+    (entry) => !query || entry.join('\n').toLowerCase().includes(query),
+  );
+  content.appendChild(el('div', 'hit', entries.length + ' entries, ' + shown.length + ' shown'));
+
+  for (const entry of shown) {
+    const card = el('div', 'card log-entry');
+    const head = el('div', 'head');
+    head.appendChild(el('span', 'badge role-tool', entry.title));
+    card.appendChild(head);
+    const body = el('div', 'body');
+    body.appendChild(el('pre', 'text', entry.lines.join('\n')));
+    card.appendChild(body);
+    content.appendChild(card);
+  }
+  if (!shown.length) content.appendChild(el('p', 'empty', 'Nothing matches the filter.'));
+}
+
+function parseLog(text) {
+  const entries = [];
+  let current = null;
+  for (const line of text.split('\n')) {
+    const match = line.match(/^\[([^\]]+)\]\s*(.*)$/);
+    if (match) {
+      if (current) entries.push(current);
+      current = { title: match[1] + ' · ' + match[2], lines: [] };
+      continue;
+    }
+    if (!current) current = { title: 'start of log', lines: [] };
+    if (line.trim() || current.lines.length) current.lines.push(line);
+  }
+  if (current) entries.push(current);
+  return entries.map((entry) => ({ title: entry.title, lines: entry.lines.join('\n').trimEnd().split('\n') }));
+}
+
+async function renderAttachment(file) {
+  const content = pageHeader(file);
+  const handleFile = await file.handle.getFile();
+  const url = URL.createObjectURL(handleFile);
+
+  const meta = el('div', 'meta');
+  meta.appendChild(el('span', null, formatBytes(handleFile.size) + ' · ' + (handleFile.type || 'unknown type')));
+  content.appendChild(meta);
+
+  const link = el('a', null, 'Open this file in a new tab');
+  link.href = url;
+  link.target = '_blank';
+  content.appendChild(link);
+  content.appendChild(el('div', 'divider', null));
+
+  if (handleFile.type.startsWith('image/')) {
+    const image = el('img', 'media');
+    image.src = url;
+    content.appendChild(image);
+    return;
+  }
+  if (handleFile.type.startsWith('audio/')) {
+    const audio = el('audio');
+    audio.controls = true;
+    audio.src = url;
+    content.appendChild(audio);
+    return;
+  }
+  if (handleFile.type.startsWith('video/')) {
+    const video = el('video');
+    video.controls = true;
+    video.src = url;
+    content.appendChild(video);
+    return;
+  }
+  if (/\.(json|md|txt|py|toml|yaml|yml|log|csv|ini|cfg|html|js|ts|css|xml)$/i.test(file.path)) {
+    content.appendChild(el('pre', 'text', await handleFile.text()));
+    return;
+  }
+  content.appendChild(el('p', 'empty', 'No preview available for this file type.'));
+}
+
+async function renderRecording(file) {
+  if (/\.(html|htm)$/i.test(file.path)) {
+    const handleFile = await file.handle.getFile();
+    const content = pageHeader(file);
+    const iframe = el('iframe');
+    iframe.src = URL.createObjectURL(handleFile);
+    iframe.style.width = '100%';
+    iframe.style.height = '80vh';
+    iframe.style.border = '1px solid var(--border)';
+    iframe.style.borderRadius = '9px';
+    iframe.style.background = '#fff';
+    content.appendChild(iframe);
+    return;
+  }
+  if (/\.json$/i.test(file.path)) {
+    const text = await readFileText(file);
+    let pretty = text;
+    try {
+      pretty = JSON.stringify(JSON.parse(text), null, 2);
+    } catch (error) {
+      /* show the raw recording when it is not valid JSON */
+    }
+    const content = pageHeader(file);
+    content.appendChild(el('pre', 'text', pretty));
+    return;
+  }
+  await renderText(file);
+}
+
+async function renderText(file) {
+  const content = pageHeader(file);
+  const handleFile = await file.handle.getFile();
+  if (handleFile.size > 2 * 1024 * 1024) {
+    content.appendChild(el('p', 'empty', 'File is larger than 2 MB, so it is not shown inline.'));
+    return;
+  }
+  content.appendChild(el('pre', 'text', await handleFile.text()));
+}
+
+/* ---------- wiring ---------- */
+
+function installFilter() {
+  const input = document.getElementById('filter');
+  input.addEventListener('input', async () => {
+    state.filter = input.value.trim();
+    if (state.filter && !state.preloaded) {
+      state.preloaded = true;
+      await preloadSessionSearch();
+    }
+    renderNav();
+    if (state.selection && state.selection.renderThread) {
+      state.selection.renderThread(state.filter);
+    }
+  });
+}
+
+function installReselect() {
+  document.getElementById('reselect').addEventListener('click', async () => {
+    try {
+      await openFolder(await pickDirectory());
+    } catch (error) {
+      if (!error || error.name !== 'AbortError') showError(error);
+    }
+  });
+}
+
+function installDropAnywhere() {
+  document.addEventListener('dragover', (event) => event.preventDefault());
+  document.addEventListener('drop', async (event) => {
+    if (!state.root) return;
+    event.preventDefault();
+    const handle = await directoryFromDataTransfer(event.dataTransfer);
+    if (handle) {
+      await idbRemember(handle);
+      await openFolder(handle);
+    }
+  });
+}
+
+async function boot() {
+  installThemeToggle();
+  installFilter();
+  installReselect();
+  installDropAnywhere();
+
+  if (!supportsDirectoryPicker()) {
+    unsupportedScreen();
+    return;
+  }
+
+  let handle = null;
+  try {
+    handle = await idbRecall();
+  } catch (error) {
+    handle = null;
+  }
+  state.remembered = handle;
+
+  if (handle && (await permissionState(handle)) === 'granted') {
+    try {
+      await openFolder(handle);
+      return;
+    } catch (error) {
+      /* fall through to the one-click grant screen */
+    }
+  }
+
+  grantScreen();
+}
+
+boot();
+</script>
+</body>
+</html>
