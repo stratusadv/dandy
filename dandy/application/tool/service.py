@@ -16,7 +16,6 @@ from dandy.domain.tool.tool import BaseTool, ToolHandler, ToolType, to_tool_inst
 from dandy.infrastructure.recorder.tool_events import recorder_add_tool_result_event
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
-from dandy.shared.interaction import context_inbox
 from dandy.shared.service.service import BaseService
 from dandy.shared.utils import (
     pascal_to_title_case,
@@ -138,27 +137,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                     tool_call_callback=tool_call_callback,
                 )
 
-            self._inject_context(verbose_callback)
-
             iteration_count += 1
-
-    def _inject_context(self, verbose_callback: Callable[[str], None] | None) -> None:
-        """Append mid-turn inbox messages as one user message at a round boundary.
-
-        Coalescing multiple submissions into a single user message avoids
-        consecutive user turns, which strict alternating-role endpoints reject.
-        """
-        texts = context_inbox.drain()
-
-        if not texts:
-            return
-
-        combined = '\n\n'.join(texts)
-        self.obj.messages.add_message(role='user', text=combined)
-
-        if verbose_callback is not None:
-            for text in texts:
-                verbose_callback(f'  + injected context: {_tool_preview(text)}')
 
     @staticmethod
     def _validate_no_tool_name_collision(

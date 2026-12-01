@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, cast
 
+from dandy.interfaces.cli.tui.highlight import highlight_code
 from dandy.interfaces.cli.tui.text import linkify_file_paths
 
 if TYPE_CHECKING:
@@ -18,7 +19,7 @@ class MarkdownRenderer:
     CLI already uses, so no extra library is required.
     """
 
-    _FENCE_PATTERN = re.compile(r'^(?P<fence>`{3,}|~{3,})\s*(?P<lang>\w*)\s*$')
+    _FENCE_PATTERN = re.compile(r'^(?P<fence>`{3,}|~{3,})\s*(?P<lang>[\w+#.-]*)\s*$')
     _HEADING_PATTERN = re.compile(r'^(?P<hashes>#{1,6})\s+(?P<text>.*)$')
     _HR_PATTERN = re.compile(r'^\s*(?P<marker>[-*_])\s*(?:(?P=marker)\s*){2,}$')
     _LIST_ITEM_PATTERN = re.compile(r'^\s*(?P<marker>[-*+]|\d+\.)\s+(?P<text>.*)$')
@@ -44,7 +45,11 @@ class MarkdownRenderer:
 
     def __init__(self, term: Terminal, width: int | None = None) -> None:
         self.term = term
-        self.width = width if width is not None else term.width
+        self._width = width
+
+    @property
+    def width(self) -> int:
+        return self._width if self._width is not None else self.term.width
 
     @staticmethod
     def _looks_numeric(text: str) -> bool:
@@ -228,14 +233,18 @@ class MarkdownRenderer:
 
     def _render_code_block(self, language: str, code_lines: list[str]) -> str:
         term = self.term
-        top = f'{term.bold_blue("┌─")} {term.cyan(language)}' if language else term.bold_blue('┌─')
-        rendered = [top]
-        bar = term.grey('│ ')
+        width = self.width
 
-        rendered.extend(
-            f'{bar}{term.yellow(code_line)}' if code_line else bar for code_line in code_lines
-        )
-        rendered.append(term.grey('└─'))
+        if language:
+            label = f' {language} '
+            trailing = max(0, width - 3 - len(label))
+            top = f'{term.grey("───")}{term.cyan(label)}{term.grey("─" * trailing)}'
+        else:
+            top = term.grey('─' * width)
+
+        rendered = [top]
+        rendered.extend(highlight_code(code_lines, language, term))
+        rendered.append(term.grey('─' * width))
 
         return '\n'.join(rendered)
 

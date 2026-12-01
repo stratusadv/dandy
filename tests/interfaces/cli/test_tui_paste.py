@@ -41,11 +41,8 @@ def _full_paste_key(text: str) -> FakeSequence:
 
 
 def _run_prompt(keys: list, kbhit: bool = True) -> str | None:
-    tui._pending_marker = ''
-    tui._inside_bracketed_paste = False
-    tui._buffer = []
-    tui._paste_blocks = set()
-    tui._escape_tracker.reset()
+    tui._router.reset()
+    tui._buffer.clear()
 
     with (
         mock.patch.object(tui.term, 'inkey', side_effect=list(keys)),
@@ -112,7 +109,7 @@ class TestTuiBracketedPaste(TestCase):
         result = _run_prompt(keys)
 
         self.assertEqual(result, 'first\nsecond')
-        self.assertEqual(len(tui._buffer), 1)
+        self.assertEqual(len(tui._buffer.blocks), 1)
 
     def test_enter_after_a_stale_escape_still_submits(self) -> None:
         # A typed newline while the held escape is pending flushes the escape
@@ -192,7 +189,7 @@ class TestTuiBracketedPaste(TestCase):
         result = _run_prompt(keys)
 
         self.assertIsNone(result)
-        self.assertEqual(tui._buffer, [])
+        self.assertEqual(tui._buffer.blocks, [])
 
     def test_backspace_after_typing_past_a_paste_only_removes_the_typed_char(self) -> None:
         keys = [

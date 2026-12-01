@@ -3,7 +3,6 @@ from typing import Callable
 from blessed import Terminal
 
 PasteDisplay = Callable[[str], str]
-BufferSnapshot = tuple[list[str], set[int], int]
 
 
 class InputBuffer:
@@ -52,17 +51,6 @@ class InputBuffer:
         self._blocks = []
         self._paste_blocks = set()
         self._cursor = 0
-
-    def snapshot(self) -> BufferSnapshot:
-        """Capture the current blocks, paste markers, and cursor position."""
-        return (list(self._blocks), set(self._paste_blocks), self._cursor)
-
-    def restore(self, snapshot: BufferSnapshot) -> None:
-        """Restore a previously captured buffer snapshot."""
-        blocks, paste_blocks, cursor = snapshot
-        self._blocks = list(blocks)
-        self._paste_blocks = set(paste_blocks)
-        self._cursor = cursor
 
     def replace(self, text: str) -> None:
         """Drop everything and hold `text` as typed input with the cursor at the end.
@@ -243,10 +231,6 @@ class InputBuffer:
             for index, block in enumerate(self._blocks)
         )
 
-    def cells_after_cursor(self) -> int:
-        """How many cells of the rendered display sit to the right of the cursor."""
-        return self.term.length(self.display()) - (self.cursor_column(0))
-
     def cell_count(self, prefix_cells: int) -> int:
         """The cells the whole line occupies, including the prompt prefix."""
         return prefix_cells + self.term.length(self.display())
@@ -264,13 +248,12 @@ class InputBuffer:
         """Where the cursor lands inside the rendered block: (visual row, 1-based column).
 
         The column is the 1-based cell the cursor sits *in* — the cell the next
-        typed character prints into, which is also what `CSI G` addresses. The
-        zone paints each visual row as its own write, so a character past a
-        full row starts the next row (eager wrap) and the cursor follows the
-        same math. The one exception is a cursor at the very end of a text that
-        fills the row exactly: the caret rests on that row's last cell (like a
-        real terminal's pending wrap) until the next character actually opens
-        the next row.
+        typed character prints into, which is also what `CSI G` addresses. A
+        character past a full row wraps onto the next row, and the cursor
+        follows the same math. The one exception is a cursor at the very end of
+        text that fills the row exactly: the caret rests on that row's last cell
+        (matching a real terminal's pending wrap) until the next character
+        actually opens the next row.
         """
         column = self.cursor_column(prefix_cells)
 

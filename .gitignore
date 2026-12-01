@@ -16,6 +16,7 @@ __pycache__/
 venv*/
 build/
 site/
+skills/
 dist/
 *jupyter/
 dandy.egg-info/
@@ -38,3 +39,4 @@ example_project_book.md
 example_book.md
 
 evals/runs/**
+.dandy/

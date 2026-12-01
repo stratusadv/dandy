@@ -15,7 +15,6 @@ from dandy.domain.tool.intel import ToolCallsIntel
 from dandy.domain.tool.tool import BaseTool
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RunStoppedError
-from dandy.shared.interaction import context_inbox
 
 from tests.application.tool.intelligence.intel import FinalAnswerIntel
 from tests.application.tool.intelligence.tools import ToolBot, WeatherTool
@@ -1310,63 +1309,3 @@ class TestGuardInjection(TestCase):
         self.assertNotIn('Note:', final_request_tool_contents[1])
         self.assertIn('Note:', final_request_tool_contents[2])
         self.assertIn('3 times in this conversation', final_request_tool_contents[2])
-
-
-class TestContextInjection(TestCase):
-    def setUp(self) -> None:
-        context_inbox.clear()
-        self.addCleanup(context_inbox.clear)
-
-    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
-    def test_messages_posted_mid_round_join_the_next_request_after_the_tool_results(
-        self, mock_post_request
-    ):
-        def respond(request_intel):
-            if mock_post_request.call_count == 1:
-                context_inbox.post('Also check the wind.')
-                context_inbox.post('And the humidity.')
-
-                return tool_call_response('get_weather', '{"location": "San Francisco"}')
-
-            return content_response('{"text": "Sunny and windy."}')
-
-        mock_post_request.side_effect = respond
-
-        bot = ToolBot()
-
-        result = bot.llm.tools.prompt_to_intel(
-            prompt='What is the weather in San Francisco?',
-            intel_class=FinalAnswerIntel,
-            tools=[HandleWeatherTool],
-        )
-
-        self.assertEqual(result.text, 'Sunny and windy.')
-
-        messages = get_request_messages(mock_post_request, 1)
-
-        self.assertEqual(
-            [message['role'] for message in messages],
-            ['system', 'user', 'assistant', 'tool', 'user'],
-        )
-        self.assertEqual(
-            messages[-1]['content'],
-            [{'type': 'text', 'text': 'Also check the wind.\n\nAnd the humidity.'}],
-        )
-        self.assertEqual(context_inbox.drain(), [])
-
-    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
-    def test_a_message_posted_during_the_final_answer_stays_drainable(self, mock_post_request):
-        def respond(request_intel):
-            context_inbox.post('for the next turn')
-
-            return content_response('{"text": "Done."}')
-
-        mock_post_request.side_effect = respond
-
-        bot = ToolBot()
-
-        bot.llm.tools.prompt_to_intel(
-            prompt='Hello', intel_class=FinalAnswerIntel, tools=[HandleWeatherTool]
-        )
-
-        self.assertEqual(context_inbox.drain(), ['for the next turn'])

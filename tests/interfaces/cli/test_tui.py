@@ -13,10 +13,10 @@ from tests.interfaces.cli.intelligence.screen import MiniScreen, ScreenStdout
 
 
 class FakeKey(str):
-    def __new__(cls, value: str, name: str) -> 'FakeKey':
+    def __new__(cls, value: str, name: str | None, *, is_sequence: bool = False) -> 'FakeKey':
         obj = super().__new__(cls, value)
         obj.name = name
-        obj.is_sequence = False
+        obj.is_sequence = is_sequence
         return obj
 
 
@@ -24,6 +24,17 @@ ESCAPE_KEY = FakeKey('\x1b', 'KEY_ESCAPE')
 ENTER_KEY = FakeKey('\n', 'KEY_ENTER')
 TAB_KEY = FakeKey('\t', 'KEY_TAB')
 BACKSPACE_KEY = FakeKey('\x7f', 'KEY_BACKSPACE')
+LEFT_KEY = FakeKey('\x1b[D', 'KEY_LEFT', is_sequence=True)
+RIGHT_KEY = FakeKey('\x1b[C', 'KEY_RIGHT', is_sequence=True)
+UP_KEY = FakeKey('\x1b[A', 'KEY_UP', is_sequence=True)
+DOWN_KEY = FakeKey('\x1b[B', 'KEY_DOWN', is_sequence=True)
+HOME_KEY = FakeKey('\x1b[H', 'KEY_HOME', is_sequence=True)
+END_KEY = FakeKey('\x1b[F', 'KEY_END', is_sequence=True)
+CTRL_LEFT_KEY = FakeKey('\x1b[1;5D', 'KEY_CTRL_LEFT', is_sequence=True)
+CTRL_RIGHT_KEY = FakeKey('\x1b[1;5C', 'KEY_CTRL_RIGHT', is_sequence=True)
+CTRL_W_KEY = FakeKey('\x17', 'KEY_CTRL_W', is_sequence=True)
+CTRL_U_KEY = FakeKey('\x15', 'KEY_CTRL_U', is_sequence=True)
+CTRL_K_KEY = FakeKey('\x0b', 'KEY_CTRL_K', is_sequence=True)
 
 
 class TestTuiEscapeExit(TestCase):
@@ -591,9 +602,11 @@ class TestTuiCommandCompletion(TestCase):
 
     def test_render_writes_the_suggestion_inline(self) -> None:
         tui._input_prefix = self.term.bold_blue('❯ ')
-        tui._buffer = ['/', 's']
-        tui._suggestions_enabled = True
+        tui._buffer.replace('/s')
+        tui._router.suggestions_enabled = True
         tui._suggestion_visible = False
+        tui._rendered_lines = 1
+        tui._cursor_row = 0
 
         with mock.patch('sys.stdout.write') as mock_write:
             tui._render()
@@ -614,9 +627,11 @@ class TestTuiCommandCompletion(TestCase):
 
     def test_render_clears_the_suggestion_when_matches_go_away(self) -> None:
         tui._input_prefix = self.term.bold_blue('❯ ')
-        tui._buffer = ['/', 'x']
-        tui._suggestions_enabled = True
+        tui._buffer.replace('/x')
+        tui._router.suggestions_enabled = True
         tui._suggestion_visible = True
+        tui._rendered_lines = 1
+        tui._cursor_row = 0
 
         with mock.patch('sys.stdout.write') as mock_write:
             tui._render()
@@ -628,9 +643,11 @@ class TestTuiCommandCompletion(TestCase):
 
     def test_clear_suggestion_render_omits_the_suggestion(self) -> None:
         tui._input_prefix = self.term.bold_blue('❯ ')
-        tui._buffer = ['/']
-        tui._suggestions_enabled = True
+        tui._buffer.replace('/')
+        tui._router.suggestions_enabled = True
         tui._suggestion_visible = True
+        tui._rendered_lines = 1
+        tui._cursor_row = 0
 
         with mock.patch('sys.stdout.write') as mock_write:
             tui._render(clear_suggestion=True)
@@ -885,3 +902,140 @@ class TestTuiMultiLineInput(TestCase):
         self.assertEqual(screen.line(1), '❯ abcdefghi')
         self.assertEqual(screen.line(2), '─' * self.screen_width)
         self.assertNotIn('kl', snapshots[-1])
+
+
+class TestTuiInlineEditingAndHistory(TestCase):
+    def setUp(self) -> None:
+        self.screen_width = 12
+        self.term = Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        self.term_patch = mock.patch.object(tui, 'term', self.term)
+        self.term_patch.start()
+        self.addCleanup(self.term_patch.stop)
+
+        self.printer_term_patch = mock.patch.object(tui.printer, 'term', self.term)
+        self.printer_term_patch.start()
+        self.addCleanup(self.printer_term_patch.stop)
+
+        self.width_patch = mock.patch.object(
+            Terminal, 'width', mock.PropertyMock(return_value=self.screen_width)
+        )
+        self.width_patch.start()
+        self.addCleanup(self.width_patch.stop)
+
+        self.cbreak_patch = mock.patch.object(self.term, 'cbreak')
+        self.cbreak_patch.start()
+        self.addCleanup(self.cbreak_patch.stop)
+
+        self.notifications_patch = mock.patch(
+            'dandy.interfaces.cli.tui.notify.notifications_enabled', return_value=False
+        )
+        self.notifications_patch.start()
+        self.addCleanup(self.notifications_patch.stop)
+
+        original_storage = tui.history._storage_path
+        original_entries = list(tui.history._entries)
+
+        def restore_history() -> None:
+            tui.history._storage_path = original_storage
+            tui.history._entries = original_entries
+            tui.history.reset()
+
+        self.addCleanup(restore_history)
+        tui.history._storage_path = None
+        tui.history._entries = []
+        tui.history.reset()
+
+    @staticmethod
+    def _keys(text: str) -> list[FakeKey]:
+        return [FakeKey(char, None) for char in text]
+
+    def _run(
+        self, keys: list, *, width: int | None = None, question: str | None = None
+    ) -> tuple[str | None, MiniScreen]:
+        screen_width = width or self.screen_width
+        screen = MiniScreen(width=screen_width)
+
+        with (
+            mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=screen_width)),
+            mock.patch.object(self.term, 'inkey', side_effect=list(keys)),
+            mock.patch('sys.stdout', ScreenStdout(screen)),
+        ):
+            result = tui.get_user_input(question=question)
+
+        return result, screen
+
+    def test_left_right_and_home_edit_inline_with_hardware_cursor(self) -> None:
+        result, screen = self._run(
+            [
+                *self._keys('ac'),
+                LEFT_KEY,
+                FakeKey('b', None),
+                HOME_KEY,
+                FakeKey('>', None),
+                ENTER_KEY,
+            ],
+            width=40,
+        )
+
+        self.assertEqual(result, '>abc')
+        self.assertEqual(screen.line(0), '─' * 40)
+        self.assertEqual(screen.line(1), '❯ >abc')
+        self.assertEqual(screen.line(2), '─' * 40)
+
+    def test_word_jumps_and_kill_keys_work_inline(self) -> None:
+        result, _screen = self._run(
+            [*self._keys('hello big world'), CTRL_LEFT_KEY, CTRL_W_KEY, ENTER_KEY], width=40
+        )
+
+        self.assertEqual(result, 'hello world')
+
+        result, _screen = self._run(
+            [*self._keys('prefix keep'), CTRL_LEFT_KEY, CTRL_U_KEY, ENTER_KEY], width=40
+        )
+
+        self.assertEqual(result, 'keep')
+
+        result, _screen = self._run(
+            [*self._keys('keep drop'), HOME_KEY, CTRL_RIGHT_KEY, CTRL_K_KEY, ENTER_KEY], width=40
+        )
+
+        self.assertEqual(result, 'keep')
+
+    def test_submitting_while_cursor_is_on_first_wrapped_row_preserves_all_rows(self) -> None:
+        # 12-cell width with 2-cell prefix: 'abcdefghijkl' wraps across 2 rows.
+        # Pressing Home puts the cursor back on row 0; pressing Enter must move
+        # below row 1 before printing the closing divider so row 1 is untouched.
+        result, screen = self._run(
+            [*self._keys('abcdefghijkl'), HOME_KEY, FakeKey('X', None), ENTER_KEY]
+        )
+
+        self.assertEqual(result, 'Xabcdefghijkl')
+        self.assertEqual(screen.line(0), '─' * self.screen_width)
+        self.assertEqual(screen.line(1), '❯ Xabcdefghi')
+        self.assertEqual(screen.line(2), 'jkl')
+        self.assertEqual(screen.line(3), '─' * self.screen_width)
+
+    def test_killing_to_end_from_first_wrapped_row_clears_released_rows(self) -> None:
+        result, screen = self._run(
+            [*self._keys('abcdefghijkl'), HOME_KEY, RIGHT_KEY, CTRL_K_KEY, ENTER_KEY]
+        )
+
+        self.assertEqual(result, 'a')
+        self.assertEqual(screen.line(0), '─' * self.screen_width)
+        self.assertEqual(screen.line(1), '❯ a')
+        self.assertEqual(screen.line(2), '─' * self.screen_width)
+
+    def test_history_recalls_previous_prompts_and_skips_question_answers(self) -> None:
+        first, _ = self._run([*self._keys('first prompt'), ENTER_KEY], width=40)
+        answer, _ = self._run([*self._keys('secret answer'), ENTER_KEY], width=40, question='Pick?')
+        recalled, _ = self._run([UP_KEY, ENTER_KEY], width=40)
+
+        self.assertEqual(first, 'first prompt')
+        self.assertEqual(answer, 'secret answer')
+        self.assertEqual(recalled, 'first prompt')
+        self.assertEqual(tui.history.entries, ['first prompt'])
+
+    def test_eof_from_inkey_returns_none_cleanly(self) -> None:
+        result, _ = self._run([''], width=40)
+
+        self.assertIsNone(result)

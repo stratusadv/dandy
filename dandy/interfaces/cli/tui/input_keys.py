@@ -34,13 +34,12 @@ KEYSTROKE_EXIT = 'exit'
 class KeyRouter:
     """The one keystroke table that edits an `InputBuffer`.
 
-    Both the idle prompt and the mid-turn render loop feed every keystroke
-    through `feed`, so typing, editing with the arrows and word jumps
-    (ctrl/alt arrows, alt+b/f, ctrl+W/U/K), history recall, tab completion,
-    the double-escape gesture, and bracketed paste behave
-    identically whether or not a turn is running. Each keystroke returns what it
+    The interactive prompt feeds every keystroke through `feed`, handling
+    typing, cursor movement with the arrows and word jumps (ctrl/alt arrows,
+    alt+b/f, ctrl+W/U/K), Home/End, history recall, tab completion, the
+    double-escape gesture, and bracketed paste. Each keystroke returns what it
     means to the caller: keep reading (`idle`), the buffer was submitted
-    (`submit`), or the double-escape gesture ended the session (`exit`).
+    (`submit`), or the double-escape gesture ended the prompt (`exit`).
 
     Up and down travel the wrapped visual rows of the input first (so a long
     request can be edited on any row) and only recall `InputHistory` once the
@@ -104,22 +103,29 @@ class KeyRouter:
             return self._on_escape_key(text)
 
         if self.pending_marker:
+            candidate = self.pending_marker + text
+
+            if any(
+                marker.startswith(candidate) for marker in (PASTE_START_MARKER, PASTE_END_MARKER)
+            ):
+                # A held escape or CSI may still be the start of a
+                # bracketed-paste marker (the terminal did not confirm bracketed
+                # paste mode, so blessed fragments the marker: a bare ESC or a
+                # lone CSI, then the '[200~'/'200~' or '[201~'/'201~' tail —
+                # sometimes delivered as a CSI keystroke). Keep collecting until
+                # the marker completes or a timeout flushes it as ordinary keys.
+                return self._on_pending_marker_char(text)
+
             # A named or sequence keystroke (arrows, Enter, Backspace, etc.)
-            # can never be a fragmented paste-marker tail ('[', '2', '0', '0',
-            # '~' arrive as plain characters with no key name). Flush the held
-            # bytes first and let this keystroke dispatch normally instead of
-            # splitting its ANSI sequence into literal text.
+            # that does not continue a paste marker should flush the held bytes
+            # first and dispatch normally instead of splitting its ANSI
+            # sequence into literal text.
             if getattr(key, 'is_sequence', False) or name is not None:
                 flushed = self.flush_pending_marker()
 
                 if flushed != KEYSTROKE_IDLE:
                     return flushed
             else:
-                # A held escape or CSI may still be the start of a
-                # bracketed-paste marker (the terminal did not confirm bracketed
-                # paste mode, so blessed fragments the marker: a bare ESC or a
-                # lone CSI, then the '200~'/'201~' tail). Keep collecting until
-                # the marker completes or a timeout flushes it as ordinary keys.
                 return self._on_pending_marker_char(text)
 
         if name == 'CSI' and text == '\x1b[':

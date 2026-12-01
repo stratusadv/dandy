@@ -176,40 +176,24 @@ tables), and a running "story" of tool beats ("Reading src/foo.py lines 1-10",
   state; `/d <name>` (`/delete <name>`) removes one;
   `/q` (`/quit`) or `/exit` stop the loop.
 - Commands are discoverable at the prompt: when you type `/` as the first
-  character, a grey line below the input lists every command matching
-  what you have typed so far, by full name or by short (it follows your
+  character, an inline grey suggestion tail beside the input lists every command
+  matching what you have typed so far, by full name or by short (it follows your
   keystrokes and backspaces, and disappears once you add a space or the prefix
   stops matching), and pressing **tab** completes the command to its full name
   (the unique match, or the longest common prefix when several match).
-- **The live input zone**: the bottom three rows of the terminal are pinned —
-  the live story line (the newest beat plus the thinking phrase, plus a
-  `⚡ N requests queued` badge and a `? <question>` note when either applies),
-  the `❯ ` input line, and the command-suggestion line. Everything the agent
-  prints (story beats, the final answer, dividers, errors) scrolls in the
-  region above them, so the zone never moves. The input line is a real editor:
-  **left/right** move the cursor, **ctrl+left/right** (or **alt+b/f**) jump
-  words, **Home/End** (or **ctrl+a/e**) jump the line, **backspace**
-  deletes before the cursor and **delete** after it, **ctrl+w** deletes the
-  word before the cursor, **ctrl+u** kills to the start of the line and
-  **ctrl+k** to its end, and **up/down** walk the
-  wrapped rows of a long input first and then the input history, which is
-  saved to `<project>/.dandy/input_history.json` (the newest 500 inputs) so it
-  survives a restart. A pasted block stays one unit
-  the arrows, word jumps, and backspace cross in a single move. The zone is
-  also live while
-  a turn runs: type a message, edit it with the arrows, and press
-  enter — a plain message is injected into the running conversation (the model
-  sees it on its next tool round, with an `⚡ Added to the running turn`
-  notice), while a `/command` waits for the turn to finish, badged
-  `⚡ N requests queued` on the story line. Anything the turn ended before
-  consuming runs as the next turn, in the order typed. Typing
-  never interrupts a running turn; only double-escape stops it. A parked agent
-  question owns the input line: enter there answers the question instead of
-  injecting. The whole feature is one setting: `LIVE_INPUT_ZONE = False` (or
-  `DANDY_LIVE_INPUT_ZONE=0`) restores the plain print-then-prompt behavior,
-  which stays the automatic path on non-TTY stdout (one-shot and piped runs)
-  and on screens shorter than 8 rows
-  (`dandy/interfaces/cli/tui/active_zone.py`).
+- **Inline editing and persistent history**: everything prints straight into
+  the terminal's natural scrollback (no alternate screen or pinned scroll
+  regions), and the `❯ ` prompt itself is a full inline editor: **left/right**
+  move the cursor, **ctrl+left/right** (or **alt+b/f**) jump words,
+  **Home/End** (or **ctrl+a/e**) jump the line, **backspace** deletes before
+  the cursor and **delete** after it, **ctrl+w** deletes the word before the
+  cursor, **ctrl+u** kills to the start of the line and **ctrl+k** to its end,
+  and **up/down** walk the wrapped rows of a long input first and then the
+  input history, which is saved to `<project>/.dandy/input_history.json` (the
+  newest 500 inputs) so it survives a restart. A pasted block stays one atomic
+  unit that the arrows, word jumps, and backspace cross in a single move
+  (`dandy/interfaces/cli/tui/tui.py`, `input_buffer.py`, `input_history.py`,
+  `input_keys.py`).
 - Pressing **escape twice within one second** stops a running turn (the agent, tool
   loop, and any running command are interrupted and the prompt returns); at the
   prompt, the same gesture exits the REPL — and it applies while an agent question is

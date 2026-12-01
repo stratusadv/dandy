@@ -93,25 +93,6 @@ one-shot flags cannot drift.
 
 ::: dandy.interfaces.cli.tui.story_progress.StoryProgress
 
-::: dandy.interfaces.cli.tui.active_zone.ActiveZone
-    options:
-        members:
-            - available
-            - enter
-            - exit
-            - park
-            - read_line
-            - pump
-            - arm_keys
-            - set_status
-            - badge_queued
-            - consume_queued
-            - set_question_note
-            - begin_question_input
-            - end_question_input
-
-::: dandy.interfaces.cli.tui.active_zone.live_input_zone_enabled
-
 ::: dandy.interfaces.cli.tui.input_buffer.InputBuffer
 
 ::: dandy.interfaces.cli.tui.input_history.InputHistory

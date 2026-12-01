@@ -62,14 +62,14 @@ def _isolate_cli_globals(test_case: TestCase) -> None:
     test_case.addCleanup(stop_signal.clear)
 
     original_capture = Recorder.capture_flight_events
-    original_history_path = tui.live_zone.history._storage_path
-    original_history_entries = list(tui.live_zone.history._entries)
+    original_history_path = tui.history._storage_path
+    original_history_entries = list(tui.history._entries)
 
     def restore() -> None:
         Recorder.capture_flight_events = original_capture
-        tui.live_zone.history._storage_path = original_history_path
-        tui.live_zone.history._entries = original_history_entries
-        tui.live_zone.history.reset()
+        tui.history._storage_path = original_history_path
+        tui.history._entries = original_history_entries
+        tui.history.reset()
 
     test_case.addCleanup(restore)
 
@@ -98,11 +98,6 @@ class TestDandyCli(TestCase):
         )
         backoff_patcher.start()
         self.addCleanup(backoff_patcher.stop)
-
-        # Keep CLI tests on the mocked get_user_input path even in an interactive PTY.
-        zone_patcher = mock.patch.object(tui.live_zone, 'available', return_value=False)
-        zone_patcher.start()
-        self.addCleanup(zone_patcher.stop)
 
         self.cli = _construct_cli()
 
@@ -147,7 +142,7 @@ class TestDandyCli(TestCase):
         mock_output.assert_called_once_with('Bye')
 
     def test_input_history_persists_under_the_project_dandy_directory(self) -> None:
-        tui.live_zone.history.push('remember this')
+        tui.history.push('remember this')
 
         history_path = Path(
             self.temp_directory_path, DANDY_LOCAL_DIRECTORY_NAME, INPUT_HISTORY_FILE_NAME

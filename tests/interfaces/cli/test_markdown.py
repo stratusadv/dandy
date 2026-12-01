@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import PropertyMock, patch
 
 from blessed import Terminal
 
@@ -30,6 +31,21 @@ class TestMarkdownRenderer(TestCase):
         self.assertIn('Title', rendered)
         self.assertIn('Subtitle', rendered)
         self.assertIn('─' * 40, rendered)
+
+    def test_render_tracks_live_terminal_width_after_resize(self) -> None:
+        term = Terminal(stream=io.StringIO())
+        renderer = MarkdownRenderer(term)
+
+        with patch.object(Terminal, 'width', new_callable=PropertyMock) as mock_width:
+            mock_width.return_value = 40
+            narrow = renderer.render('# Title\n\n---')
+
+            mock_width.return_value = 120
+            wide = renderer.render('# Title\n\n---')
+
+        self.assertIn('─' * 40, narrow)
+        self.assertNotIn('─' * 120, narrow)
+        self.assertIn('─' * 120, wide)
 
     def test_render_inline_styles_remove_markdown_markers(self) -> None:
         rendered = self.renderer.render('**bold** *italic* `code`')
@@ -64,13 +80,25 @@ class TestMarkdownRenderer(TestCase):
         self.assertIn('• top', rendered)
         self.assertIn('  • nested', rendered)
 
-    def test_render_code_fence_preserves_lines(self) -> None:
-        source = '```python\ndef f():\n    return 1\n```'
+    def test_render_code_fence_preserves_lines_without_left_pipe(self) -> None:
+        source = '```python\ndef f():\n\n    return 1\n```'
         rendered = self.renderer.render(source)
+        lines = rendered.splitlines()
 
-        self.assertIn('python', rendered)
-        self.assertIn('def f():', rendered)
-        self.assertIn('return 1', rendered)
+        self.assertIn('python', lines[0])
+        self.assertEqual(self.renderer.term.length(lines[0]), 40)
+        self.assertEqual(lines[1], 'def f():')
+        self.assertEqual(lines[2], '')
+        self.assertEqual(lines[3], '    return 1')
+        self.assertEqual(lines[4], '─' * 40)
+        self.assertNotIn('│', rendered)
+
+    def test_render_unlabeled_code_fence_uses_full_width_borders(self) -> None:
+        source = '```\necho hi\n```'
+        rendered = self.renderer.render(source)
+        lines = rendered.splitlines()
+
+        self.assertEqual(lines, ['─' * 40, 'echo hi', '─' * 40])
 
     def test_render_blockquote_prefixes_a_bar(self) -> None:
         rendered = self.renderer.render('> wise words')

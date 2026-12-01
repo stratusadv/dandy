@@ -33,3 +33,7 @@ Please make sure to check off the tasks as they are completed for tracking progr
 ## v3.0.0a10
 
 - [ ] Background Processes
+
+## v3.0.0 (Release)
+
+- [ ] Project Architecture Review

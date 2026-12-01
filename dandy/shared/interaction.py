@@ -99,36 +99,3 @@ class QuestionGate:
 # Module-level singleton, mirroring the `stop_signal` pattern: the CLI's
 # render loop and the agent's question tool both import and share this gate.
 question_gate = QuestionGate()
-
-
-class ContextInbox:
-    """A thread-safe mailbox for messages typed while an agent turn runs.
-
-    The UI thread `post`s each message the user submits mid-turn; the worker
-    thread's tool loop `drain`s the inbox at a round boundary and appends the
-    texts to the live conversation, so the model sees them on its next
-    request. Whatever the turn never consumed stays drainable, so the caller
-    can fall back to running it as a later request instead of losing it.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._texts: list[str] = []
-
-    def post(self, text: str) -> None:
-        with self._lock:
-            self._texts.append(text)
-
-    def drain(self) -> list[str]:
-        with self._lock:
-            texts = self._texts
-            self._texts = []
-
-        return texts
-
-    def clear(self) -> None:
-        with self._lock:
-            self._texts = []
-
-
-context_inbox = ContextInbox()

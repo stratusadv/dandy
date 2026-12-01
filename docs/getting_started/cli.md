@@ -144,12 +144,6 @@ that from looking like a hung CLI:
 - `HTTP_CONNECTION_RETRY_BACKOFF_SECONDS` (default `2`) is the first pause between
   retries, doubling each attempt up to 30 seconds. Pressing escape twice (within
   one second) ends a pause immediately. Set it `0` to retry with no pause.
-- `LIVE_INPUT_ZONE` (default `True`) pins the editable input line, the live
-  story line, and the command suggestions to the bottom of the terminal while
-  the REPL runs, so the arrows edit the input and a request typed mid-turn is
-  queued instead of lost. Set `False` (or `DANDY_LIVE_INPUT_ZONE=0`) to restore
-  the plain print-then-prompt prompt; non-TTY runs never use the zone anyway.
-  See [The TUI](../user_guide/cli_agent.md#the-tui).
 
 ## Use it
 

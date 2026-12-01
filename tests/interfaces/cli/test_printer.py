@@ -236,37 +236,6 @@ class TestPrinterStory(TestCase):
         self.mock_print = self.print_patch.start()
         self.addCleanup(self.print_patch.stop)
 
-    def test_status_line_truncates_a_wide_beat_instead_of_dropping_it(self) -> None:
-        progress = StoryProgress(
-            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
-        )
-        progress._rotating_evaluating_phrase = lambda: 'musing'
-        progress.update(StoryBeat(label='Executing', description='pytest tests -x ' + 'y' * 200))
-
-        with mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=40)):
-            line = progress.status_line()
-
-        # The beat is the content the user is following: a long beat truncates
-        # to make room for the phrase, it is never dropped (which would read as
-        # the grey phrase overwriting the story line).
-        self.assertIn('pytest', line)
-        self.assertIn('✦ musing', line)
-        self.assertLessEqual(progress.term.length(line), 40)
-
-    def test_status_line_keeps_the_beat_beside_the_phrase(self) -> None:
-        progress = StoryProgress(
-            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
-        )
-        progress._rotating_evaluating_phrase = lambda: 'musing'
-        progress.update(StoryBeat(label='Reading', description='src/a.py'))
-
-        with mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=120)):
-            line = progress.status_line()
-
-        self.assertIn('↳', line)
-        self.assertIn('src/a.py', line)
-        self.assertIn('✦ musing', line)
-
     def test_settled_frame_is_plain_text_without_duration(self) -> None:
         progress = StoryProgress(Terminal(stream=io.StringIO()))
         frame = progress.settled_frame(StoryBeat(description='Reading the test file.'))
