@@ -15,8 +15,11 @@ from dandy.shared.constants import (
 )
 from dandy.shared.files import read_from_file, remove_file, write_to_file
 
-_SESSION_NAME_SLUG_CHARACTER_LIMIT = 40
+_SESSION_NAME_SLUG_CHARACTER_LIMIT = 100
 _SESSION_DATE_FORMAT = '%Y-%m-%d-%H-%M'
+_SESSION_DATE_PREFIX_PATTERN = re.compile(
+    r'^(?:\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-|\d{4}-\d{2}-\d{2}-(?!\d{2}-\d{2}$))(?=.+)'
+)
 
 
 class SessionStore:
@@ -84,10 +87,10 @@ class SessionStore:
         """Resolve a user-typed resume selection to a session name.
 
         An empty selection means 'latest' and returns None. A positive
-        integer is a 1-based row of the saved sessions sorted oldest first,
-        so the most recently updated session is always the last row. Any
-        other value is used as an exact session name. An unknown row or
-        name raises `AgentExternalError` listing what is available.
+        integer is a 1-based recency number (1 is the most recently updated
+        session on the bottom row of `/s`, 2 is the second most recent, and
+        so on). Any other value is used as an exact session name. An unknown
+        row or name raises `AgentExternalError` listing what is available.
         """
         stripped = selection.strip()
 
@@ -96,7 +99,7 @@ class SessionStore:
 
         if stripped.isdigit():
             row_number = int(stripped)
-            records = sorted(self.list_sessions(), key=lambda record: record.updated_at)
+            records = self.list_sessions()
 
             if 1 <= row_number <= len(records):
                 return records[row_number - 1].name
@@ -105,11 +108,23 @@ class SessionStore:
 
         return self._resolve_name(stripped)
 
+    @staticmethod
+    def display_name(name: str) -> str:
+        """Format a stored session name as a title with any leading date stripped."""
+        stripped = _SESSION_DATE_PREFIX_PATTERN.sub('', name)
+        return stripped.replace('-', ' ').title()
+
     def _resolve_name(self, name: str) -> str:
         try:
             self._load_record(name)
         except AgentExternalError:
             records = self.list_sessions()
+            normalized = self.display_name(name).casefold()
+
+            for record in records:
+                if self.display_name(record.name).casefold() == normalized:
+                    return record.name
+
             self._raise_unknown_selection(f'session "{name}"', records)
 
         return name
@@ -188,4 +203,13 @@ class SessionStore:
     @staticmethod
     def _slugify(text: str) -> str:
         slug = re.sub(r'[^a-z0-9]+', '-', text.lower()).strip('-')
-        return slug[:_SESSION_NAME_SLUG_CHARACTER_LIMIT].rstrip('-')
+
+        if len(slug) <= _SESSION_NAME_SLUG_CHARACTER_LIMIT:
+            return slug
+
+        clipped = slug[:_SESSION_NAME_SLUG_CHARACTER_LIMIT]
+
+        if '-' in clipped and slug[_SESSION_NAME_SLUG_CHARACTER_LIMIT] != '-':
+            clipped = clipped.rsplit('-', 1)[0]
+
+        return clipped.rstrip('-')

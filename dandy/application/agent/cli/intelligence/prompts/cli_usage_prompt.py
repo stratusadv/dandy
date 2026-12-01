@@ -66,8 +66,9 @@ def cli_usage_prompt() -> Prompt:
                 ),
                 '`/delete <name>` (`/d`) - delete a saved session.',
                 (
-                    '`/webview` (`/w`) - write `.dandy/dandy.html` and open a browser '
-                    "viewer for the project's `.dandy` folder (sessions, logs, skills)."
+                    '`/webview` (`/w`) - open the live local browser viewer (also shown '
+                    "on the welcome banner) for the project's `.dandy` folder "
+                    '(sessions, logs, skills).'
                 ),
                 (
                     '`/paste` (`/p`) - read multi-line text from stdin until Ctrl-D and '

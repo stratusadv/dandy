@@ -122,14 +122,14 @@ class TestSessionStore(TestCase):
         self.assertIsNone(self.store.resolve_selection(''))
         self.assertIsNone(self.store.resolve_selection('   '))
 
-    def test_resolve_selection_number_picks_the_row_oldest_first(self) -> None:
+    def test_resolve_selection_number_picks_most_recent_first(self) -> None:
         self._write_record('oldest', updated_at=datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC))
         self._write_record('middle', updated_at=datetime(2026, 1, 2, 0, 0, 0, tzinfo=UTC))
         self._write_record('newest', updated_at=datetime(2026, 1, 3, 0, 0, 0, tzinfo=UTC))
 
-        self.assertEqual(self.store.resolve_selection('1'), 'oldest')
+        self.assertEqual(self.store.resolve_selection('1'), 'newest')
         self.assertEqual(self.store.resolve_selection('2'), 'middle')
-        self.assertEqual(self.store.resolve_selection('3'), 'newest')
+        self.assertEqual(self.store.resolve_selection('3'), 'oldest')
 
     def test_resolve_selection_unknown_number_lists_available(self) -> None:
         self._write_record('oldest', updated_at=datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC))
@@ -150,10 +150,21 @@ class TestSessionStore(TestCase):
         with self.assertRaises(AgentExternalError):
             self.store.resolve_selection('0')
 
-    def test_resolve_selection_falls_back_to_exact_name(self) -> None:
+    def test_display_name_strips_leading_date_prefix_and_title_cases(self) -> None:
+        self.assertEqual(SessionStore.display_name('2026-11-02-10-00-fix-auth'), 'Fix Auth')
+        self.assertEqual(SessionStore.display_name('2026-11-02-fix-auth'), 'Fix Auth')
+        self.assertEqual(SessionStore.display_name('custom-name'), 'Custom Name')
+        self.assertEqual(SessionStore.display_name('2026-11-02-10-00'), '2026 11 02 10 00')
+
+    def test_resolve_selection_falls_back_to_exact_or_display_name(self) -> None:
         self._write_record('one', updated_at=datetime(2026, 1, 2, 0, 0, 0, tzinfo=UTC))
+        self._write_record(
+            '2026-11-02-10-00-fix-auth', updated_at=datetime(2026, 1, 3, 0, 0, 0, tzinfo=UTC)
+        )
 
         self.assertEqual(self.store.resolve_selection('one'), 'one')
+        self.assertEqual(self.store.resolve_selection('fix-auth'), '2026-11-02-10-00-fix-auth')
+        self.assertEqual(self.store.resolve_selection('Fix Auth'), '2026-11-02-10-00-fix-auth')
 
     def test_resolve_selection_unknown_name_lists_available(self) -> None:
         self._write_record('one', updated_at=datetime(2026, 1, 2, 0, 0, 0, tzinfo=UTC))
@@ -168,6 +179,21 @@ class TestSessionStore(TestCase):
         name = self.store.new_name('Fix the Login, Bug!')
 
         self.assertEqual(name, f'{datetime.now(UTC).strftime("%Y-%m-%d-%H-%M")}-fix-the-login-bug')
+
+    def test_new_name_keeps_ten_word_titles_and_clips_on_word_boundary(self) -> None:
+        ten_word_title = 'Add Dependency Free Syntax Highlighting For Fenced Code Blocks In Cli'
+        name = self.store.new_name(ten_word_title)
+
+        self.assertTrue(
+            name.endswith('-add-dependency-free-syntax-highlighting-for-fenced-code-blocks-in-cli')
+        )
+        self.assertEqual(SessionStore.display_name(name), ten_word_title)
+
+        very_long = ' '.join(['configuration'] * 12)
+        clipped = SessionStore.display_name(self.store.new_name(very_long))
+
+        self.assertLessEqual(len(clipped), 100)
+        self.assertTrue(clipped.endswith('Configuration'))
 
     def test_new_name_falls_back_for_empty_slug(self) -> None:
         name = self.store.new_name('!!!')

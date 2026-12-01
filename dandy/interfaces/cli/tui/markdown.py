@@ -30,7 +30,7 @@ class MarkdownRenderer:
         r'|(?P<bold>\*\*(?:(?!\*\*).)+\*\*)'
         r'|(?P<strike>~~(?:(?!~~).)+~~)'
         r'|(?P<image>!\[[^\]\n]*\]\([^)\n]+\))'
-        r'|(?P<link>\[[^\]\n]+\]\([^)\n]+\))'
+        r'|(?P<link>\[[^\]\n]*\]\([^)\n]+\))'
         r'|(?P<italic>(?<!\w)[*_](?![*_\s])(?:(?![*_]).)+[*_])(?!\w)'
         r'|(?P<html></?[a-zA-Z][^>]*>)'
     )
@@ -55,14 +55,16 @@ class MarkdownRenderer:
     def _looks_numeric(text: str) -> bool:
         return re.match(r'^\s*[-+]?\d[\d,.]*\s*$', text) is not None
 
-    def render(self, markdown: str) -> str:
+    def render(self, markdown: str, expand_table_column: int | None = None) -> str:
         if not markdown:
             return ''
 
-        rendered = self._render_blocks(markdown.split('\n'))
+        rendered = self._render_blocks(
+            markdown.split('\n'), expand_table_column=expand_table_column
+        )
         return '\n\n'.join(part for part in rendered if part)
 
-    def _render_blocks(self, lines: list[str]) -> list[str]:
+    def _render_blocks(self, lines: list[str], expand_table_column: int | None = None) -> list[str]:
         rendered: list[str] = []
         index = 0
 
@@ -77,18 +79,36 @@ class MarkdownRenderer:
 
             if block is not None:
                 kind, data, index = block
-                rendered.append(self._render_block(kind, data))
+                rendered.append(
+                    self._render_block(kind, data, expand_table_column=expand_table_column)
+                )
                 continue
 
-            paragraph_lines: list[str] = []
+            paragraph_lines: list[str] = [stripped]
+            index += 1
 
             while index < len(lines) and lines[index].strip():
+                if self._starts_block(lines, index):
+                    break
+
                 paragraph_lines.append(lines[index].strip())
                 index += 1
 
             rendered.append(self._render_paragraph(' '.join(paragraph_lines)))
 
         return rendered
+
+    def _starts_block(self, lines: list[str], index: int) -> bool:
+        stripped = lines[index].strip()
+
+        return (
+            self._FENCE_PATTERN.match(stripped) is not None
+            or self._HEADING_PATTERN.match(stripped) is not None
+            or self._HR_PATTERN.match(stripped) is not None
+            or stripped.startswith('>')
+            or self._LIST_ITEM_PATTERN.match(lines[index]) is not None
+            or self._table_start(lines, index)
+        )
 
     def _block_from_lines(self, lines: list[str], index: int) -> tuple[str, object, int] | None:
         parsers = (
@@ -119,10 +139,11 @@ class MarkdownRenderer:
 
         fence = match.group('fence')
         language = match.group('lang')
+        closing_fence = re.compile(rf'^{re.escape(fence[0])}{{{len(fence)},}}$')
         code_lines: list[str] = []
         cursor = index + 1
 
-        while cursor < len(lines) and not lines[cursor].strip().startswith(fence[0] * 3):
+        while cursor < len(lines) and closing_fence.match(lines[cursor].strip()) is None:
             code_lines.append(lines[cursor])
             cursor += 1
 
@@ -192,7 +213,7 @@ class MarkdownRenderer:
 
         return (header_cells, body_rows), cursor
 
-    def _render_block(self, kind: str, data: object) -> str:
+    def _render_block(self, kind: str, data: object, expand_table_column: int | None = None) -> str:
         if kind == 'code':
             language, code_lines = cast('tuple[str, list[str]]', data)
             rendered = self._render_code_block(language, code_lines)
@@ -207,7 +228,9 @@ class MarkdownRenderer:
             rendered = self._render_list(cast('list[tuple[int, str, str]]', data))
         elif kind == 'table':
             header_cells, body_rows = cast('tuple[list[str], list[list[str]]]', data)
-            rendered = self._render_table(header_cells, body_rows)
+            rendered = self._render_table(
+                header_cells, body_rows, expand_column=expand_table_column
+            )
         else:
             rendered = ''
 
@@ -302,16 +325,42 @@ class MarkdownRenderer:
 
         return '\n'.join(rendered)
 
-    def _render_table(self, header_cells: list[str], body_rows: list[list[str]]) -> str:
+    @staticmethod
+    def _fit_column_widths(
+        natural_widths: list[int], available: int, expand_column: int | None = None
+    ) -> list[int]:
+        widths = list(natural_widths)
+
+        while sum(widths) > available:
+            widest = max(range(len(widths)), key=widths.__getitem__)
+
+            if widths[widest] <= 1:
+                break
+
+            widths[widest] -= 1
+
+        if (
+            expand_column is not None
+            and 0 <= expand_column < len(widths)
+            and sum(widths) < available
+        ):
+            widths[expand_column] += available - sum(widths)
+
+        return widths
+
+    def _render_table(
+        self, header_cells: list[str], body_rows: list[list[str]], expand_column: int | None = None
+    ) -> str:
         all_rows = [header_cells, *body_rows]
         column_count = max((len(row) for row in all_rows), default=1)
         padded_rows = [row + [''] * (column_count - len(row)) for row in all_rows]
         styled_rows = [[self._apply_inline(cell) for cell in row] for row in padded_rows]
-        content_width = max(10, (self.width - column_count * 3 - 1) // column_count)
-        column_widths = [
-            min(max(self.term.length(row[column]) for row in styled_rows), content_width)
+        natural_widths = [
+            max(self.term.length(row[column]) for row in styled_rows)
             for column in range(column_count)
         ]
+        available = max(column_count, self.width - (column_count * 3 + 1))
+        column_widths = self._fit_column_widths(natural_widths, available, expand_column)
         wrapped_rows = [
             [self.term.wrap(cell, width=column_widths[column]) for column, cell in enumerate(row)]
             for row in styled_rows

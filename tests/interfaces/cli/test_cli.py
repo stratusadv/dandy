@@ -128,18 +128,21 @@ class TestDandyCli(TestCase):
 
     @mock.patch.object(tui, 'get_user_input', side_effect=KeyboardInterrupt)
     @mock.patch.object(tui.printer, 'output')
+    @mock.patch.object(tui.printer, 'blue_divider')
     @mock.patch.object(tui.printer, 'bold_green_divider')
     def test_run_exits_cleanly_on_ctrl_c(
         self,
         mock_green_divider: mock.MagicMock,
+        mock_blue_divider: mock.MagicMock,
         mock_output: mock.MagicMock,
         mock_get_user_input: mock.MagicMock,
     ) -> None:
         self.cli.run()
 
         mock_get_user_input.assert_called_once_with()
-        mock_green_divider.assert_called_once_with()
-        mock_output.assert_called_once_with('Bye')
+        mock_green_divider.assert_not_called()
+        mock_blue_divider.assert_called_once_with()
+        mock_output.assert_called_once_with('... Bye')
 
     def test_input_history_persists_under_the_project_dandy_directory(self) -> None:
         tui.history.push('remember this')
@@ -166,8 +169,8 @@ class TestDandyCli(TestCase):
     ) -> None:
         self.cli.run()
 
-        mock_green_divider.assert_called_once_with()
-        mock_output.assert_called_once_with('Bye')
+        mock_green_divider.assert_not_called()
+        mock_output.assert_called_once_with('... Bye')
 
     @mock.patch('dandy.application.agent.cli.cli_agent.CliAgent.turn')
     @mock.patch.object(tui.printer, 'bold_green_divider')
@@ -475,10 +478,10 @@ class TestDandyCli(TestCase):
 
         table = mock_output.call_args[0][0]
 
-        self.assertIn('bad-turn (error)', table)
-        self.assertIn('halted-turn (stopped)', table)
-        self.assertIn('good-turn', table)
-        self.assertNotIn('good-turn (', table)
+        self.assertIn('Bad Turn (error)', table)
+        self.assertIn('Halted Turn (stopped)', table)
+        self.assertIn('Good Turn', table)
+        self.assertNotIn('Good Turn (', table)
 
     def test_resume_prints_the_last_turn_error_notice(self) -> None:
         self.cli.session_store.save(
@@ -619,7 +622,7 @@ class TestDandyCli(TestCase):
         succeeded = self.cli.run_in_session('2', 'Keep going')
 
         self.assertTrue(succeeded)
-        self.assertEqual(self.cli.active_name, '2026-11-02-10-00-newest')
+        self.assertEqual(self.cli.active_name, '2026-11-01-10-00-oldest')
         self.assertEqual(mock_turn.call_args[0][0], 'Keep going')
 
     @mock.patch.object(tui.printer, 'error')
@@ -736,7 +739,10 @@ class TestDandyCli(TestCase):
         self.cli.process_user_input('/sessions')
 
         table = mock_output.call_args[0][0]
-        self.assertIn('**' + self.cli.active_name + '**', table)
+        self.assertIn(
+            '**' + self.cli.session_store.display_name(self.cli.active_name) + '**', table
+        )
+        self.assertNotIn(self.cli.active_name, table)
         self.assertIn('| # | Session |', table)
 
     @mock.patch.object(tui.printer, 'output')
@@ -763,12 +769,16 @@ class TestDandyCli(TestCase):
         self.cli.process_user_input('/sessions')
 
         table = mock_output.call_args[0][0]
-        self.assertIn('| # | Session |', table)
-        self.assertNotIn('Updated', table)
-        self.assertIn('| 1 | 2026-11-01-10-00-oldest |', table)
-        self.assertIn('| 2 | 2026-11-02-10-00-newest |', table)
-        self.assertLess(table.index('| 1 |'), table.index('| 2 |'))
-        self.assertIn('newest is on the bottom row', table)
+        self.assertEqual(mock_output.call_args.kwargs, {'expand_table_column': 1})
+        self.assertIn('| # | Session | Updated |', table)
+        oldest_ts = datetime(2026, 11, 1, 10, 0, tzinfo=UTC).astimezone().strftime('%Y-%m-%d %H:%M')
+        newest_ts = datetime(2026, 11, 2, 10, 0, tzinfo=UTC).astimezone().strftime('%Y-%m-%d %H:%M')
+        self.assertIn(f'| 2 | Oldest | {oldest_ts} |', table)
+        self.assertIn(f'| 1 | Newest | {newest_ts} |', table)
+        self.assertNotIn('2026-11-01-10-00-oldest', table)
+        self.assertNotIn('2026-11-02-10-00-newest', table)
+        self.assertLess(table.index('| 2 |'), table.index('| 1 |'))
+        self.assertIn('`#1` (bottom row) is the newest', table)
 
     @mock.patch.object(tui.printer, 'output')
     def test_sessions_table_shows_only_the_thirty_most_recent(
@@ -786,10 +796,10 @@ class TestDandyCli(TestCase):
         self.cli.process_user_input('/sessions')
 
         table = mock_output.call_args[0][0]
-        self.assertIn('session-34', table)
-        self.assertIn('session-05', table)
-        self.assertNotIn('session-04', table)
-        self.assertNotIn('session-00', table)
+        self.assertIn('Session 34', table)
+        self.assertIn('Session 05', table)
+        self.assertNotIn('Session 04', table)
+        self.assertNotIn('Session 00', table)
         self.assertIn('30 most recent of 35', table)
         self.assertIn('/session-all', table)
 
@@ -807,8 +817,8 @@ class TestDandyCli(TestCase):
         self.cli.process_user_input('/session-all')
 
         table = mock_output.call_args[0][0]
-        self.assertIn('session-00', table)
-        self.assertIn('session-34', table)
+        self.assertIn('Session 00', table)
+        self.assertIn('Session 34', table)
         self.assertNotIn('most recent of', table)
 
     @mock.patch.object(tui.printer, 'output')
@@ -824,7 +834,7 @@ class TestDandyCli(TestCase):
         self.cli.process_user_input('/a')
 
         table = mock_output.call_args[0][0]
-        self.assertIn('oldest', table)
+        self.assertIn('Oldest', table)
 
     @mock.patch.object(tui.printer, 'output')
     def test_session_all_with_row_resumes_that_session(self, mock_output: mock.MagicMock) -> None:
@@ -842,7 +852,7 @@ class TestDandyCli(TestCase):
         with mock.patch.object(self.cli.agent, 'load_session'):
             self.cli.process_user_input('/session-all 2')
 
-        self.assertEqual(self.cli.active_name, '2026-11-02-10-00-newest')
+        self.assertEqual(self.cli.active_name, '2026-11-01-10-00-oldest')
         self.assertIn('Resumed session', mock_output.call_args[0][0])
 
     @mock.patch.object(tui.printer, 'output')
@@ -861,12 +871,12 @@ class TestDandyCli(TestCase):
         with mock.patch.object(self.cli.agent, 'load_session'):
             self.cli.process_user_input('/r 1')
 
-        self.assertEqual(self.cli.active_name, '2026-11-01-10-00-oldest')
+        self.assertEqual(self.cli.active_name, '2026-11-02-10-00-newest')
 
         with mock.patch.object(self.cli.agent, 'load_session'):
             self.cli.process_user_input('/r 2')
 
-        self.assertEqual(self.cli.active_name, '2026-11-02-10-00-newest')
+        self.assertEqual(self.cli.active_name, '2026-11-01-10-00-oldest')
 
     @mock.patch.object(tui.printer, 'output')
     def test_sessions_short_form_by_row_number_loads_that_session(
@@ -1066,7 +1076,9 @@ class TestDandyCli(TestCase):
         self.cli.process_user_input('/s')
 
         table = mock_output.call_args[0][0]
-        self.assertIn('**' + self.cli.active_name + '**', table)
+        self.assertIn(
+            '**' + self.cli.session_store.display_name(self.cli.active_name) + '**', table
+        )
         self.assertIn('| # | Session |', table)
 
     @mock.patch('dandy.application.agent.cli.cli_agent.CliAgent.turn')
@@ -1154,7 +1166,7 @@ class TestDandyCli(TestCase):
         self.cli.session_store.save('keeper', _make_agent_session('hello'))
 
         self.assertTrue(self.cli.run_sessions_list())
-        self.assertIn('keeper', mock_output.call_args[0][0])
+        self.assertIn('Keeper', mock_output.call_args[0][0])
 
     @mock.patch.object(tui.printer, 'output')
     def test_run_delete_removes_the_session_and_succeeds(self, mock_output: mock.MagicMock) -> None:
@@ -1239,7 +1251,7 @@ class TestCliQuestionWiring(TestCase):
             answers: list[str] = []
 
             def worker() -> None:
-                answers.append(DandyCli._ask_user('Which color?', ['red', 'blue'], None))
+                answers.append(DandyCli._ask_user('Which color?', ['red', 'blue']))
 
             thread = threading.Thread(target=worker, daemon=True)
             thread.start()

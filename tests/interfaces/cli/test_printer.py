@@ -12,10 +12,12 @@ from blessed import Terminal
 from blessed.keyboard import Keystroke
 
 from dandy.application.agent.session import session
+from dandy.interfaces.cli.tui.ascii import DANDY_ASCII
 from dandy.interfaces.cli.tui.banner import (
     agents_md_banner_line,
     agents_md_status,
     config_banner_line,
+    project_dir_banner_line,
     format_verbose_duration,
     skills_banner_line,
 )
@@ -89,7 +91,7 @@ class TestConfigBannerLine(TestCase):
     def tearDown(self) -> None:
         self.temp_directory_context.cleanup()
 
-    def test_config_line_shows_config_model_source_and_agents_md_status(self) -> None:
+    def test_config_line_shows_config_model_and_source(self) -> None:
         module = types.ModuleType('fake_settings_module')
         module.__file__ = '/home/user/project/dandy_settings.py'
 
@@ -104,16 +106,11 @@ class TestConfigBannerLine(TestCase):
             mock.patch('dandy.shared.settings.settings.settings._user_settings', new=module),
             mock.patch('dandy.shared.settings.settings.settings._json_settings_path', new=None),
         ):
-            line = config_banner_line(self.project_base_path)
+            line = config_banner_line()
 
-        self.assertEqual(
-            line,
-            'DEFAULT (stratus.turbo) [/home/user/project/dandy_settings.py] · AGENTS.md Missing',
-        )
+        self.assertEqual(line, 'DEFAULT (stratus.turbo) [/home/user/project/dandy_settings.py]')
 
     def test_config_line_uses_the_json_settings_path_when_present(self) -> None:
-        (self.project_base_path / 'AGENTS.md').write_text('docs', encoding='utf-8')
-
         with (
             mock.patch('dandy.interfaces.cli.tui.banner.get_cli_llm_config', return_value='CODING'),
             mock.patch(
@@ -129,12 +126,23 @@ class TestConfigBannerLine(TestCase):
                 new=self.project_base_path / '.dandy' / 'dandy.json',
             ),
         ):
-            line = config_banner_line(self.project_base_path)
+            line = config_banner_line()
 
         self.assertEqual(
-            line,
-            f'CODING (stratus.max) [{self.project_base_path / ".dandy" / "dandy.json"}] '
-            '· AGENTS.md Found',
+            line, f'CODING (stratus.max) [{self.project_base_path / ".dandy" / "dandy.json"}]'
+        )
+
+    def test_project_dir_line_shows_path_and_agents_md_status(self) -> None:
+        self.assertEqual(
+            project_dir_banner_line(self.project_base_path),
+            f'{self.project_base_path} · AGENTS.md Missing',
+        )
+
+        (self.project_base_path / 'AGENTS.md').write_text('docs', encoding='utf-8')
+
+        self.assertEqual(
+            project_dir_banner_line(self.project_base_path),
+            f'{self.project_base_path} · AGENTS.md Found',
         )
 
 
@@ -691,9 +699,7 @@ class TestPrinterStory(TestCase):
             sleep(0.5)
             return 'done'
 
-        def question_handler(
-            question: str, choices: list[str], index: int, total: int | None
-        ) -> str | None:
+        def question_handler(question: str, choices: list[str]) -> str | None:
             return 'blue'
 
         self.printer.run_timed_task(
@@ -717,9 +723,7 @@ class TestPrinterStory(TestCase):
             sleep(0.3)
             return 'done'
 
-        def question_handler(
-            question: str, choices: list[str], index: int, total: int | None
-        ) -> str | None:
+        def question_handler(question: str, choices: list[str]) -> str | None:
             self.mock_write.reset_mock()
             return 'blue'
 
@@ -742,9 +746,7 @@ class TestPrinterStory(TestCase):
             release.wait()
             return 'done'
 
-        def question_handler(
-            question: str, choices: list[str], index: int, total: int | None
-        ) -> str | None:
+        def question_handler(question: str, choices: list[str]) -> str | None:
             self.mock_write.reset_mock()
             return 'blue'
 
@@ -964,10 +966,8 @@ class TestPrinterStory(TestCase):
         def work(update: Callable[[StoryBeat], None]) -> object:
             return {'answer': gate.ask('Which color?', ['red', 'blue'])}
 
-        def question_handler(
-            question: str, choices: list[str], index: int, total: int | None
-        ) -> str | None:
-            prompts.append((question, choices, index, total))
+        def question_handler(question: str, choices: list[str]) -> str | None:
+            prompts.append((question, choices))
             return 'blue'
 
         result = self.printer.run_timed_task(
@@ -975,7 +975,7 @@ class TestPrinterStory(TestCase):
         )
 
         self.assertEqual(result, {'answer': 'blue'})
-        self.assertEqual(prompts, [('Which color?', ['red', 'blue'], 1, None)])
+        self.assertEqual(prompts, [('Which color?', ['red', 'blue'])])
         self.assertIsNone(gate.pending)
 
     def test_run_timed_task_question_prompt_lands_on_a_fresh_line(self) -> None:
@@ -986,9 +986,7 @@ class TestPrinterStory(TestCase):
             sleep(0.3)
             return {'answer': gate.ask('Which color?', ['red', 'blue'])}
 
-        def question_handler(
-            question: str, choices: list[str], index: int, total: int | None
-        ) -> str | None:
+        def question_handler(question: str, choices: list[str]) -> str | None:
             written = [str(call.args[0]) for call in self.mock_write.call_args_list if call.args]
             self.assertIn(written[-1], ('\x1b[1A\r', '\r'))
             self.assertEqual(question, 'Which color?')
@@ -1014,9 +1012,7 @@ class TestPrinterStory(TestCase):
 
             return 'unreachable'
 
-        def question_handler(
-            question: str, choices: list[str], index: int, total: int | None
-        ) -> str | None:
+        def question_handler(question: str, choices: list[str]) -> str | None:
             return None
 
         with self.assertRaises(RunStoppedError):
@@ -1430,3 +1426,60 @@ class TestPrinterFileChangeSections(TestCase):
         self.assertEqual(lines[4], '')
         self.assertEqual(lines[8], '')
         self.assertIn(f'{term.red}◈ {term.normal}', lines[11])
+
+
+class TestPrinterWelcome(TestCase):
+    def setUp(self) -> None:
+        self.temp_directory_context = TemporaryDirectory()
+        self.project_base_path = Path(self.temp_directory_context.name)
+        self.original_project_base_path = session.project_base_path
+        session.project_base_path = self.project_base_path
+        self.printer = Printer(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
+
+    def tearDown(self) -> None:
+        session.project_base_path = self.original_project_base_path
+        self.temp_directory_context.cleanup()
+
+    def test_welcome_prints_grey_divider_above_logo_and_blue_divider_directly_below(self) -> None:
+        with (
+            mock.patch('builtins.print') as mock_print,
+            mock.patch(
+                'dandy.interfaces.cli.tui.printer.config_banner_line',
+                return_value='DEFAULT (test-model) [dandy_settings.py]',
+            ),
+            mock.patch(
+                'dandy.interfaces.cli.tui.printer.skills_banner_line', return_value='none found'
+            ),
+        ):
+            self.printer.welcome()
+
+        lines = [call.args[0] if call.args else '' for call in mock_print.call_args_list]
+        term = self.printer.term
+
+        self.assertEqual(lines[0], '')
+        self.assertEqual(lines[1], term.bold_grey('─' * term.width))
+        self.assertEqual(lines[2], term.bold_blue(DANDY_ASCII))
+        self.assertEqual(lines[3], term.bold_blue('─' * term.width))
+        self.assertTrue(lines[4].startswith(term.bold_blue('Version      : ')))
+        self.assertNotIn('Webview', lines[4])
+
+    def test_welcome_shows_webview_url_after_version_with_bullet(self) -> None:
+        with (
+            mock.patch('builtins.print') as mock_print,
+            mock.patch(
+                'dandy.interfaces.cli.tui.printer.config_banner_line',
+                return_value='DEFAULT (test-model) [dandy_settings.py]',
+            ),
+            mock.patch(
+                'dandy.interfaces.cli.tui.printer.skills_banner_line', return_value='none found'
+            ),
+        ):
+            self.printer.welcome(webview_url='http://127.0.0.1:47312')
+
+        lines = [call.args[0] if call.args else '' for call in mock_print.call_args_list]
+        term = self.printer.term
+
+        self.assertTrue(lines[4].startswith(term.bold_blue('Version      : ')))
+        self.assertTrue(lines[4].endswith(' · Webview http://127.0.0.1:47312'))

@@ -100,6 +100,54 @@ class TestMarkdownRenderer(TestCase):
 
         self.assertEqual(lines, ['─' * 40, 'echo hi', '─' * 40])
 
+    def test_render_code_fence_immediately_after_paragraph_is_not_swallowed(self) -> None:
+        source = 'Intro text:\n```python\ndef f():\n    return 1\n```\nAfter `to_str()` call.'
+        rendered = self.renderer.render(source)
+
+        self.assertNotIn('`', rendered)
+        self.assertIn('Intro text:', rendered)
+        self.assertIn('─── python ', rendered)
+        self.assertIn('def f():\n    return 1', rendered)
+        self.assertIn('After to_str() call.', rendered)
+
+    def test_render_four_backtick_fence_allows_nested_triple_backticks(self) -> None:
+        source = '````markdown\n```python\nx = 1\n```\n````'
+        rendered = self.renderer.render(source)
+        lines = rendered.splitlines()
+
+        self.assertIn('markdown', lines[0])
+        self.assertEqual(lines[1], '```python')
+        self.assertEqual(lines[2], 'x = 1')
+        self.assertEqual(lines[3], '```')
+        self.assertEqual(lines[4], '─' * 40)
+
+    def test_render_paragraph_breaks_before_adjacent_block_elements(self) -> None:
+        source = (
+            'Lead paragraph\n'
+            '## Heading\n'
+            'Before list\n'
+            '- item one\n'
+            'Before quote\n'
+            '> quoted\n'
+            'Before rule\n'
+            '---\n'
+            'Before table\n'
+            '| A | B |\n'
+            '| --- | --- |\n'
+            '| 1 | 2 |'
+        )
+        rendered = self.renderer.render(source)
+
+        self.assertNotIn('## Heading', rendered)
+        self.assertIn('Heading', rendered)
+        self.assertIn('• item one', rendered)
+        self.assertIn('│ quoted', rendered)
+        self.assertIn('┌', rendered)
+        self.assertLess(rendered.index('Lead paragraph'), rendered.index('Heading'))
+        self.assertLess(rendered.index('Before list'), rendered.index('• item one'))
+        self.assertLess(rendered.index('Before quote'), rendered.index('│ quoted'))
+        self.assertLess(rendered.index('Before table'), rendered.index('┌'))
+
     def test_render_blockquote_prefixes_a_bar(self) -> None:
         rendered = self.renderer.render('> wise words')
 
@@ -142,6 +190,20 @@ class TestMarkdownRenderer(TestCase):
 
         self.assertEqual(len(lines), 5)
         self.assertEqual(len({self.renderer.term.length(line) for line in lines}), 1)
+
+    def test_render_table_expands_selected_column_to_full_terminal_width(self) -> None:
+        renderer = MarkdownRenderer(Terminal(stream=io.StringIO()), width=80)
+        source = (
+            '| # | Session | Updated |\n| --- | --- | --- |\n| 1 | fix-auth | 2026-11-02 10:00 |'
+        )
+        rendered = renderer.render(source, expand_table_column=1)
+        lines = rendered.splitlines()
+
+        self.assertEqual(len(lines), 5)
+        self.assertEqual({renderer.term.length(line) for line in lines}, {80})
+        # Compact left/right columns while the middle Session column absorbs extra width.
+        self.assertIn('│ 1 │ fix-auth', lines[3])
+        self.assertTrue(lines[3].endswith('│ 2026-11-02 10:00 │'))
 
     def test_render_mixed_document_keeps_block_order(self) -> None:
         source = '# Build\n\nRun the steps:\n\n- make\n- test\n\n```sh\necho ok\n```\n\nDone.'

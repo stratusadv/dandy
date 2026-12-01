@@ -28,7 +28,7 @@ the [command registry](#the-command-registry)).
 TUI, and processes each typed message as an agent turn. The REPL auto-saves the
 conversation after every turn; the commands are `/new [name]` (fresh conversation,
 optionally pre-named), `/sessions [row|name]` (list the 30 most recent saved
-sessions as a numbered table, newest on the bottom row, or load one by row
+sessions as a full-width numbered table with timestamps, `#1` (newest) on the bottom row, or load one by row
 number or name), `/session-all [row|name]` (list every saved session — or load
 one by row number or name, REPL-only),
 `/resume [row|name]` (load one by row number or name, or the most recently
@@ -36,14 +36,19 @@ saved one if neither is given), `/delete <name>`, and `/quit` (or `/exit`),
 and every command also has a one-letter short (`/n`, `/s`, `/a`, `/r`, `/d`,
 `/q` — `/i` for `/init`); escape twice within one second stops a running turn and,
 at the prompt, exits the REPL.
-The welcome banner shows a session-status line and a `Config` line (the CLI's
-config name, its model, the settings source file, and the `AGENTS.md` status).
+The welcome banner shows a `Config` line (the CLI's config name, its model,
+and the settings source file), a `Project Dir` line with the `AGENTS.md` status,
+and a session-status line.
 
 ::: dandy.interfaces.cli.cli.DandyCli
 
 ::: dandy.interfaces.cli.tui.banner.session_banner_line
 
+::: dandy.interfaces.cli.tui.banner.version_banner_line
+
 ::: dandy.interfaces.cli.tui.banner.config_banner_line
+
+::: dandy.interfaces.cli.tui.banner.project_dir_banner_line
 
 ::: dandy.interfaces.cli.tui.banner.agents_md_status
 
@@ -51,10 +56,16 @@ config name, its model, the settings source file, and the `AGENTS.md` status).
 
 ### The .dandy folder browser
 
-`dandy --webview` (and `/webview` in the REPL) copies the bundled
-`dandy/interfaces/cli/html_templates/dandy.html` into `<project>/.dandy/dandy.html`
-and opens it in the default browser, where it reads the whole `.dandy` folder
-through the browser's directory picker.
+The REPL starts a read-only localhost [`WebviewServer`][dandy.interfaces.cli.webview.WebviewServer]
+on an obscure high port and prints its URL on the welcome banner's `Version`
+line (`<version> · Webview http://127.0.0.1:<port>`). `/webview` in the REPL
+opens that running URL, and standalone `dandy --webview` (`-w`) serves `.dandy`
+over localhost until Ctrl+C. Static file export helpers remain available for
+writing a standalone `.dandy/dandy.html`.
+
+::: dandy.interfaces.cli.webview.WebviewServer
+
+::: dandy.interfaces.cli.webview.serve_webview
 
 ::: dandy.interfaces.cli.webview.webview_file_path
 

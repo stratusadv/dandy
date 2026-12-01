@@ -292,30 +292,15 @@ class TestTuiQuestionPrompt(TestCase):
         mock_write.assert_any_call(term.blue('❯ '))
 
     @mock.patch('sys.stdout.write')
-    def test_single_question_label_has_no_count(self, mock_write: mock.MagicMock) -> None:
+    def test_question_label_reads_asking_question(self, mock_write: mock.MagicMock) -> None:
         with mock.patch.object(self.term, 'inkey', side_effect=[ESCAPE_KEY, ESCAPE_KEY]):
-            tui.get_user_input(question='Which color?', choices=['red'], index=1, total=1)
+            tui.get_user_input(question='Which color?', choices=['red'])
 
         full = '\n'.join(self._printed_lines())
         term = self.term
 
         self.assertIn(f'{term.bold_blue}Asking Question{term.normal}', full)
         self.assertIn(f'{term.bold_blue}↳{term.normal} Which color?', full)
-        self.assertNotIn('of 1', full)
-
-    @mock.patch('sys.stdout.write')
-    def test_series_question_count_prints_next_to_the_label(
-        self, mock_write: mock.MagicMock
-    ) -> None:
-        with mock.patch.object(self.term, 'inkey', side_effect=[ESCAPE_KEY, ESCAPE_KEY]):
-            tui.get_user_input(question='Which color?', choices=['red', 'blue'], index=1, total=3)
-
-        full = '\n'.join(self._printed_lines())
-        term = self.term
-
-        self.assertIn(f'{term.bold_blue}Asking 1 of 3 Questions{term.normal}', full)
-        self.assertIn(f'{term.bold_blue}↳{term.normal} Which color?', full)
-        self.assertNotIn('(1 of 3)', full)
 
 
 class TestTuiCommandCompletion(TestCase):

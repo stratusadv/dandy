@@ -40,8 +40,8 @@ def _usage_text() -> str:
             '.dandy/attachments/ for the agent to read. '
             'Pressing escape twice within one second stops a running turn; '
             'at the prompt, the same gesture exits the loop. '
-            '/webview (or /w) writes .dandy/dandy.html and opens it in your '
-            'browser: a self-contained reader for everything inside the '
+            '/webview (or /w) opens the live local webview (also shown on the '
+            'welcome banner) in your browser: a reader for everything inside the '
             '.dandy folder — sessions as rendered conversations, logs, '
             'attachments, and recordings.\n'
         ),

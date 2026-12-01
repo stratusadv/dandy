@@ -175,9 +175,11 @@
   <h1>Dandy Webview</h1>
   <span class="folder" id="folder-name" title="The folder being read">no folder open</span>
   <span class="spacer"></span>
+  <button id="refresh" hidden title="Reload the live .dandy folder from Dandy">↻ Refresh</button>
   <button id="theme-toggle" title="Cycle the color theme (system, light, dark)">◐ Theme: system</button>
   <button id="reselect">Choose another folder</button>
 </header>
+<input type="file" id="folder-input" webkitdirectory directory multiple hidden>
 <main>
   <nav id="nav">
     <input type="search" id="filter" placeholder="Filter files and conversations">
@@ -217,12 +219,26 @@ function parentOf(filePath) {
 const DANDY_FOLDER_PATH = pathIsBaked ? parentOf(PAGE_PATH) : null;
 const PROJECT_PATH = DANDY_FOLDER_PATH ? parentOf(DANDY_FOLDER_PATH) : null;
 
+function textMatchesBakedPath(text) {
+  if (!DANDY_FOLDER_PATH) return false;
+  if (text.indexOf(DANDY_FOLDER_PATH) !== -1) return true;
+  /* Windows paths are backslash-escaped inside the baked JS string literal. */
+  const escaped = DANDY_FOLDER_PATH.replace(/\\/g, '\\\\');
+  return text.indexOf(escaped) !== -1;
+}
+
 async function matchingBakedPath(directory) {
   if (!pathIsBaked || !directory || directory.name !== '.dandy') return null;
   try {
+    if (directory._virtualFiles) {
+      const pageFile = directory._virtualFiles.find((file) => file.path === 'dandy.html');
+      if (!pageFile) return null;
+      const text = await readFileText(pageFile);
+      return textMatchesBakedPath(text) ? DANDY_FOLDER_PATH : null;
+    }
     const pageHandle = await directory.getFileHandle('dandy.html');
     const text = await (await pageHandle.getFile()).text();
-    return text.indexOf(DANDY_FOLDER_PATH) !== -1 ? DANDY_FOLDER_PATH : null;
+    return textMatchesBakedPath(text) ? DANDY_FOLDER_PATH : null;
   } catch (error) {
     return null;
   }
@@ -342,8 +358,106 @@ function supportsDirectoryPicker() {
   return typeof window.showDirectoryPicker === 'function';
 }
 
+function supportsDirectoryInput() {
+  const input = document.getElementById('folder-input');
+  return Boolean(input && ('webkitdirectory' in input || 'directory' in input));
+}
+
+function directoryFromFileList(fileList) {
+  const rawFiles = Array.from(fileList || []);
+  if (!rawFiles.length) return null;
+
+  const firstPath = (rawFiles[0].webkitRelativePath || rawFiles[0].name).replace(/\\/g, '/');
+  let rootName = firstPath.includes('/') ? firstPath.split('/')[0] : '.dandy';
+  let entries = [];
+
+  for (const rawFile of rawFiles) {
+    const fullPath = (rawFile.webkitRelativePath || rawFile.name).replace(/\\/g, '/');
+    const slash = fullPath.indexOf('/');
+    const path = slash === -1 ? rawFile.name : fullPath.slice(slash + 1);
+    if (!path) continue;
+    entries.push({ rawFile, path });
+  }
+
+  /* If the user picked the project root (for instance because dotfiles are
+     hidden in Linux/macOS file dialogs), zoom straight into its .dandy/ subfolder. */
+  if (rootName !== '.dandy') {
+    const dandyEntries = entries
+      .filter((entry) => entry.path.startsWith('.dandy/'))
+      .map((entry) => ({ rawFile: entry.rawFile, path: entry.path.slice('.dandy/'.length) }))
+      .filter((entry) => entry.path);
+    if (dandyEntries.length) {
+      rootName = '.dandy';
+      entries = dandyEntries;
+    }
+  }
+
+  const files = entries.map(({ rawFile, path }) => ({
+    name: rawFile.name,
+    path,
+    handle: { getFile: async () => rawFile },
+    kind: classify(path),
+    size: rawFile.size,
+  }));
+
+  return { name: rootName, _virtualFiles: files };
+}
+
+let cancelPendingInputPick = null;
+
+function pickDirectoryViaInput() {
+  if (cancelPendingInputPick) cancelPendingInputPick();
+
+  return new Promise((resolve, reject) => {
+    const input = document.getElementById('folder-input');
+    input.value = '';
+    let settled = false;
+
+    const cleanup = () => {
+      input.removeEventListener('change', onChange);
+      input.removeEventListener('cancel', onCancel);
+      if (cancelPendingInputPick === abort) cancelPendingInputPick = null;
+    };
+
+    const abort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(Object.assign(new Error('Folder selection cancelled.'), { name: 'AbortError' }));
+    };
+
+    const onChange = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const handle = directoryFromFileList(input.files);
+      if (handle) resolve(handle);
+      else reject(Object.assign(new Error('Folder selection cancelled.'), { name: 'AbortError' }));
+    };
+
+    const onCancel = () => abort();
+
+    cancelPendingInputPick = abort;
+    input.addEventListener('change', onChange, { once: true });
+    input.addEventListener('cancel', onCancel, { once: true });
+    input.click();
+  });
+}
+
 async function pickDirectory() {
-  return await window.showDirectoryPicker({ id: PICKER_ID, mode: 'read' });
+  if (supportsDirectoryPicker()) {
+    try {
+      return await window.showDirectoryPicker({ id: PICKER_ID, mode: 'read' });
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
+      if (!supportsDirectoryInput()) throw error;
+      return await pickDirectoryViaInput();
+    }
+  }
+  if (supportsDirectoryInput()) {
+    return await pickDirectoryViaInput();
+  }
+  throw new Error('This browser cannot pick local folders.');
 }
 
 /* True when the folder belongs to THIS project: its dandy.html (at the folder
@@ -356,7 +470,7 @@ async function bakedTextMatches(directory) {
       let folder = directory;
       if (childName) folder = await directory.getDirectoryHandle(childName);
       const text = await (await (await folder.getFileHandle(fileName)).getFile()).text();
-      if (text.indexOf(DANDY_FOLDER_PATH) !== -1) return true;
+      if (textMatchesBakedPath(text)) return true;
     } catch (error) {
       /* this shape does not fit this folder: try the next one */
     }
@@ -370,6 +484,7 @@ async function handleMatchesProject(handle) {
 }
 
 async function rememberIfThisProject(handle) {
+  if (!handle || handle._virtualFiles) return;
   if (await handleMatchesProject(handle)) await idbRemember(handle);
 }
 
@@ -391,27 +506,85 @@ async function grantReadPermission(handle) {
   }
 }
 
-async function readDirectoryHandle(entry) {
-  if (entry.getAsFileSystemHandle) return await entry.getAsFileSystemHandle();
-  if (entry.kind === 'directory') return entry;
-  return null;
+function readAllWebkitEntries(reader) {
+  return new Promise((resolve, reject) => {
+    const entries = [];
+    const nextBatch = () => {
+      reader.readEntries((batch) => {
+        if (!batch.length) {
+          resolve(entries);
+          return;
+        }
+        entries.push(...batch);
+        nextBatch();
+      }, reject);
+    };
+    nextBatch();
+  });
+}
+
+function webkitFileFromEntry(fileEntry) {
+  return new Promise((resolve, reject) => fileEntry.file(resolve, reject));
+}
+
+async function walkWebkitEntry(dirEntry, prefix, out) {
+  const children = await readAllWebkitEntries(dirEntry.createReader());
+  for (const child of children) {
+    const path = prefix ? prefix + '/' + child.name : child.name;
+    if (child.isFile) {
+      const rawFile = await webkitFileFromEntry(child);
+      out.push({
+        name: child.name,
+        path,
+        handle: { getFile: async () => rawFile },
+        kind: classify(path),
+        size: rawFile.size,
+      });
+    } else if (child.isDirectory) {
+      await walkWebkitEntry(child, path, out);
+    }
+  }
+}
+
+async function directoryFromWebkitEntry(dirEntry) {
+  let target = dirEntry;
+  if (dirEntry.name !== '.dandy') {
+    const children = await readAllWebkitEntries(dirEntry.createReader());
+    const nested = children.find((child) => child.isDirectory && child.name === '.dandy');
+    if (nested) target = nested;
+  }
+  const files = [];
+  await walkWebkitEntry(target, '', files);
+  return { name: target.name, _virtualFiles: files };
 }
 
 async function directoryFromDataTransfer(transfer) {
   if (transfer.items) {
+    let fallback = null;
     for (const item of transfer.items) {
-      if (item.kind !== 'filesystem') continue;
-      const entry = item.getAsFileSystemHandle
-        ? await item.getAsFileSystemHandle()
-        : item.webkitGetAsEntry && item.webkitGetAsEntry();
-      const handle = await readDirectoryHandle(entry);
-      if (handle && handle.name === '.dandy') return handle;
-      if (handle) return handle;
+      if (item.kind !== 'file') continue;
+      if (item.getAsFileSystemHandle) {
+        const handle = await item.getAsFileSystemHandle();
+        if (handle && handle.kind === 'directory') {
+          if (handle.name === '.dandy') return handle;
+          if (!fallback) fallback = handle;
+        }
+        continue;
+      }
+      if (item.webkitGetAsEntry) {
+        const entry = item.webkitGetAsEntry();
+        if (entry && entry.isDirectory) {
+          const handle = await directoryFromWebkitEntry(entry);
+          if (handle.name === '.dandy') return handle;
+          if (!fallback) fallback = handle;
+        }
+      }
     }
+    if (fallback) return fallback;
   }
   if (transfer.files && transfer.files.length && state.dropTarget) {
     const missing = el('p', 'empty');
-    missing.textContent = 'A folder drop needs a browser with the File System Access API.';
+    missing.textContent = 'Drop the .dandy folder itself (not individual files), or use the button above.';
     state.dropTarget.appendChild(missing);
   }
   return null;
@@ -451,13 +624,70 @@ async function readFileText(fileWrapper) {
   return await file.text();
 }
 
+function isServerMode() {
+  return Boolean(
+    window.location && (window.location.protocol === 'http:' || window.location.protocol === 'https:'),
+  );
+}
+
+function serverFileHandle(filePath) {
+  return {
+    getFile: async () => {
+      const response = await fetch('/api/file?path=' + encodeURIComponent(filePath), { cache: 'no-store' });
+      if (!response.ok) throw new Error('Could not read ' + filePath + ' (HTTP ' + response.status + ')');
+      const contentType = (response.headers.get('content-type') || '').split(';')[0].trim();
+      const buffer = await response.arrayBuffer();
+      return new Blob([buffer], { type: contentType });
+    },
+  };
+}
+
+async function openServerFolder() {
+  const selectedPath = state.selection ? state.selection.path : null;
+  const response = await fetch('/api/index', { cache: 'no-store' });
+  if (!response.ok) throw new Error('Could not load .dandy index (HTTP ' + response.status + ')');
+  const data = await response.json();
+
+  state.root = { name: data.root_name || '.dandy', _serverMode: true };
+  state.remembered = null;
+  state.rootPath = data.dandy_path || DANDY_FOLDER_PATH;
+  state.projectPath = data.project_path || PROJECT_PATH;
+  state.preloaded = false;
+  state.selection = null;
+
+  const files = (data.files || []).map((entry) => ({
+    name: entry.name,
+    path: entry.path,
+    handle: serverFileHandle(entry.path),
+    kind: classify(entry.path),
+    size: entry.size,
+    summary: entry.summary || null,
+  }));
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  state.files = files;
+
+  clear(groupsRoot());
+  renderNav();
+
+  const previous = selectedPath && files.find((file) => file.path === selectedPath);
+  if (previous) {
+    select(previous);
+  } else {
+    renderOverview();
+  }
+}
+
 async function openFolder(handle) {
   state.root = handle;
-  state.remembered = handle;
+  state.remembered = handle._virtualFiles ? null : handle;
   state.rootPath = await matchingBakedPath(handle);
+  state.projectPath = null;
+  state.selection = null;
   await rememberIfThisProject(handle);
-  const files = [];
-  await walk(handle, '', files);
+  const files = handle._virtualFiles ? handle._virtualFiles.slice() : [];
+  if (!handle._virtualFiles) {
+    await walk(handle, '', files);
+  }
   files.sort((a, b) => a.path.localeCompare(b.path));
   state.files = files;
   state.preloaded = false;
@@ -560,20 +790,39 @@ function itemRow(file) {
   return row;
 }
 
+function sessionSummary(file) {
+  if (file.record) {
+    const session = file.record.session || {};
+    return {
+      name: file.record.name,
+      updated_at: file.record.updated_at,
+      message_count: (session.messages || []).length,
+      token_count: session.token_count,
+      model: session.model,
+    };
+  }
+  return file.summary || null;
+}
+
 function displayLabel(file) {
-  if (file.kind === 'session') return file.record ? file.record.name : shortPath(file.path);
+  if (file.kind === 'session') {
+    const summary = sessionSummary(file);
+    return (summary && summary.name) || shortPath(file.path);
+  }
   if (file.kind === 'skill') return shortPath(file.path.split('/').slice(0, -1).join('/'));
   return shortPath(file.path);
 }
 
 function fileDetail(file) {
-  if (file.kind === 'session' && file.record) {
-    const session = file.record.session || {};
-    const pieces = [];
-    if (session.messages) pieces.push(session.messages.length + ' messages');
-    if (session.token_count) pieces.push(session.token_count.toLocaleString() + ' tokens');
-    if (session.model) pieces.push(session.model);
-    return pieces.join(' · ');
+  if (file.kind === 'session') {
+    const summary = sessionSummary(file);
+    if (summary) {
+      const pieces = [];
+      if (summary.message_count != null) pieces.push(summary.message_count + ' messages');
+      if (summary.token_count) pieces.push(summary.token_count.toLocaleString() + ' tokens');
+      if (summary.model) pieces.push(summary.model);
+      return pieces.join(' · ');
+    }
   }
   if (file.size !== null && file.size !== undefined) return formatBytes(file.size);
   return '';
@@ -608,16 +857,18 @@ function renderNotice(title, lines, actions) {
 
 function accessCard(title, hint, buttonLabel, onButton) {
   const button = el('button', 'primary', buttonLabel);
-  button.addEventListener('click', onButton);
-
-  const notice = renderNotice(title, [hint], [button]);
-
   const keyboard = (event) => {
     if (event.key !== 'Enter') return;
     if (event.target && event.target.tagName === 'BUTTON') return;
     document.removeEventListener('keydown', keyboard);
     button.click();
   };
+  button.addEventListener('click', () => {
+    document.removeEventListener('keydown', keyboard);
+    onButton();
+  });
+
+  const notice = renderNotice(title, [hint], [button]);
   document.addEventListener('keydown', keyboard);
 
   notice.addEventListener('dragover', (event) => {
@@ -628,6 +879,7 @@ function accessCard(title, hint, buttonLabel, onButton) {
   notice.addEventListener('drop', async (event) => {
     event.preventDefault();
     notice.classList.remove('over');
+    document.removeEventListener('keydown', keyboard);
     const handle = await directoryFromDataTransfer(event.dataTransfer);
     if (handle) {
       await openFolder(handle);
@@ -673,11 +925,18 @@ function grantScreen(note) {
     return;
   }
 
+  const hint = supportsDirectoryPicker()
+    ? (note ? note + ' ' : '') +
+      'Press Enter (or the button) and pick the .dandy directory of your Dandy project — the picker ' +
+      'reopens at the last place you used it, and your choice is remembered so later reloads ask ' +
+      'only once. Or drag the .dandy folder anywhere on this page.'
+    : (note ? note + ' ' : '') +
+      'Press Enter (or the button) and pick the .dandy (or project) directory of your Dandy project, or drag the ' +
+      '.dandy folder anywhere on this page.';
+
   accessCard(
     'Point me at a .dandy folder',
-    'Press Enter (or the button) and pick the .dandy directory of your Dandy project — the picker ' +
-      'reopens at the last place you used it, and your choice is remembered so later reloads ask ' +
-      'only once. Or drag the .dandy folder anywhere on this page.',
+    hint,
     'Choose the .dandy folder',
     openPickedFolder,
   );
@@ -687,9 +946,8 @@ function unsupportedScreen() {
   renderNotice(
     'This browser cannot read local folders',
     [
-      'Dandy Webview needs the File System Access API to read .dandy without a server.',
-      'Open this file in Chrome, Edge, or another Chromium based browser.',
-      'Firefox and Safari do not implement showDirectoryPicker yet.',
+      'Dandy Webview needs a browser that can pick local folders without a server.',
+      'Open this file in Chrome, Edge, Firefox, or Safari.',
     ],
     [],
   );
@@ -729,7 +987,7 @@ function renderOverview() {
   folderName.textContent = folderLabel;
   folderName.title = folderLabel;
 
-  content.appendChild(el('h2', 'page', PROJECT_PATH || state.root.name));
+  content.appendChild(el('h2', 'page', state.projectPath || PROJECT_PATH || state.root.name));
 
   const totalBytes = state.files.reduce((sum, file) => sum + (file.size || 0), 0);
   const grid = el('div', 'stat-grid');
@@ -750,19 +1008,19 @@ function renderOverview() {
   content.appendChild(grid);
 
   const recent = state.files
-    .filter((file) => file.kind === 'session' && file.record && file.record.session)
-    .map((file) => ({ file, record: file.record }))
-    .sort((a, b) => new Date(b.record.updated_at) - new Date(a.record.updated_at))
+    .filter((file) => file.kind === 'session' && sessionSummary(file))
+    .map((file) => ({ file, summary: sessionSummary(file) }))
+    .sort((a, b) => new Date(b.summary.updated_at) - new Date(a.summary.updated_at))
     .slice(0, 8);
 
   if (recent.length) {
     content.appendChild(el('div', 'divider', null));
     content.appendChild(el('h3', null, 'Most recent conversations'));
     const list = el('ul', 'items');
-    for (const { file, record } of recent) {
-      const messageCount = (record.session.messages || []).length;
-      const row = el('li', null, record.name);
-      row.appendChild(el('div', 'sub', formatDate(record.updated_at) + ' · ' + messageCount + ' messages'));
+    for (const { file, summary } of recent) {
+      const messageCount = summary.message_count || 0;
+      const row = el('li', null, summary.name || shortPath(file.path));
+      row.appendChild(el('div', 'sub', formatDate(summary.updated_at) + ' · ' + messageCount + ' messages'));
       row.addEventListener('click', () => select(file));
       list.appendChild(row);
     }
@@ -1053,6 +1311,10 @@ function installFilter() {
 
 function installReselect() {
   document.getElementById('reselect').addEventListener('click', async () => {
+    if (!supportsDirectoryPicker() && !supportsDirectoryInput()) {
+      unsupportedScreen();
+      return;
+    }
     try {
       await openFolder(await pickDirectory());
     } catch (error) {
@@ -1073,13 +1335,40 @@ function installDropAnywhere() {
   });
 }
 
+function installRefresh() {
+  const button = document.getElementById('refresh');
+  if (!button || !isServerMode()) return;
+  button.hidden = false;
+  button.addEventListener('click', async () => {
+    try {
+      await openServerFolder();
+    } catch (error) {
+      showError(error);
+    }
+  });
+}
+
 async function boot() {
   installThemeToggle();
+  installRefresh();
   installFilter();
   installReselect();
   installDropAnywhere();
 
+  if (isServerMode()) {
+    try {
+      await openServerFolder();
+    } catch (error) {
+      showError(error);
+    }
+    return;
+  }
+
   if (!supportsDirectoryPicker()) {
+    if (supportsDirectoryInput()) {
+      grantScreen();
+      return;
+    }
     unsupportedScreen();
     return;
   }

@@ -19,7 +19,7 @@ from dandy.interfaces.cli.commands import command_choices, resolve
 from dandy.interfaces.cli.error_log import log_cli_error
 from dandy.interfaces.cli.tui.input_history import INPUT_HISTORY_FILE_NAME
 from dandy.interfaces.cli.tui.tui import tui
-from dandy.interfaces.cli.webview import open_webview
+from dandy.interfaces.cli.webview import WebviewServer, open_webview_url, serve_webview
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.constants import AGENTS_MD_FILE_NAME, DANDY_LOCAL_DIRECTORY_NAME
 from dandy.shared.exceptions import RunStoppedError
@@ -67,6 +67,7 @@ class DandyCli:
         )
         self.active_name: str | None = None
         self.last_turn_succeeded: bool = True
+        self.webview_server: WebviewServer | None = None
 
         for issue in skill_issues:
             tui.printer.error(error='Skill skipped', description=issue)
@@ -82,18 +83,14 @@ class DandyCli:
         sys.stdout.flush()
 
     @staticmethod
-    def _ask_user(question: str, choices: list[str], question_total: int | None) -> str:
+    def _ask_user(question: str, choices: list[str]) -> str:
         """Block the agent until the user answers its question (stop-safe)."""
-        return question_gate.ask(question, choices, stop_signal, total=question_total)
+        return question_gate.ask(question, choices, stop_signal)
 
     @staticmethod
-    def _prompt_question(
-        question: str, choices: list[str], index: int, question_total: int | None
-    ) -> str | None:
+    def _prompt_question(question: str, choices: list[str]) -> str | None:
         """The UI side of an agent question: one prompt on the main thread."""
-        return tui.get_user_input(
-            question=question, choices=choices, index=index, total=question_total
-        )
+        return tui.get_user_input(question=question, choices=choices)
 
     def process_user_input(self, user_input: str) -> bool:
         """Process one user input, returning False to stop the loop.
@@ -144,23 +141,65 @@ class DandyCli:
         handler, handler_arguments = handlers[command.name]
         return handler(*handler_arguments)
 
-    def _process_webview(self) -> bool:
-        self.run_webview()
+    def _start_webview_server(self) -> str | None:
+        if self.webview_server is not None and self.webview_server.url is not None:
+            return self.webview_server.url
 
+        server = WebviewServer(session.project_base_path)
+
+        try:
+            url = server.start()
+        except OSError as error:
+            log_cli_error(
+                session.project_base_path, 'webview', error, session_name=self.active_name
+            )
+            return None
+
+        self.webview_server = server
+        return url
+
+    def _stop_webview_server(self) -> None:
+        if self.webview_server is not None:
+            self.webview_server.stop()
+            self.webview_server = None
+
+    def _process_webview(self) -> bool:
+        url = self._start_webview_server()
+
+        if url is None:
+            tui.printer.error(
+                error='Could not open the webview',
+                description='Failed to start the local webview server.',
+            )
+            return True
+
+        try:
+            open_webview_url(url)
+        except OSError as error:
+            log_cli_error(
+                session.project_base_path, 'webview', error, session_name=self.active_name
+            )
+            tui.printer.error(error='Could not open the webview', description=str(error))
+            return True
+
+        tui.printer.output(f'Opened the .dandy webview at {url}')
         return True
 
     def run_webview(self) -> bool:
-        """Refresh .dandy/dandy.html and open the folder browser in a browser."""
+        """Serve the project's .dandy folder over localhost and open it in a browser."""
         try:
-            webview_path = open_webview(session.project_base_path)
+            serve_webview(
+                session.project_base_path,
+                on_ready=lambda url: tui.printer.output(
+                    f'Serving the .dandy webview at {url} (press Ctrl+C to stop).'
+                ),
+            )
         except OSError as error:
             log_cli_error(
                 session.project_base_path, 'webview', error, session_name=self.active_name
             )
             tui.printer.error(error='Could not open the webview', description=str(error))
             return False
-
-        tui.printer.output(f'Opened the .dandy folder browser at {webview_path}')
 
         return True
 
@@ -213,7 +252,8 @@ class DandyCli:
         return True
 
     def _session_row(self, number: int, record: SessionRecord) -> str:
-        name = f'**{record.name}**' if record.name == self.active_name else record.name
+        display = self.session_store.display_name(record.name)
+        name = f'**{display}**' if record.name == self.active_name else display
         outcome = record.session.last_turn_outcome
 
         if outcome == TURN_OUTCOME_ERROR:
@@ -221,7 +261,9 @@ class DandyCli:
         elif outcome == TURN_OUTCOME_STOPPED:
             name = f'{name} (stopped)'
 
-        return f'| {number} | {name} |'
+        timestamp = record.updated_at.astimezone().strftime('%Y-%m-%d %H:%M')
+
+        return f'| {number} | {name} | {timestamp} |'
 
     def resolve_session_selection(self, selection: str) -> str | None:
         """Resolve a typed row number or session name, printing the error and None on a miss."""
@@ -305,45 +347,36 @@ class DandyCli:
         return True
 
     def print_sessions(self, show_all: bool = False) -> None:
-        records = self.session_store.list_sessions()
+        newest_first = self.session_store.list_sessions()
 
-        if not records:
+        if not newest_first:
             tui.printer.output('No sessions saved yet. The first turn saves this conversation.')
             return
 
-        oldest_first = sorted(records, key=lambda record: record.updated_at)
+        visible = newest_first if show_all else newest_first[:SESSION_TABLE_ROW_LIMIT]
+        numbered_oldest_first = list(reversed(list(enumerate(visible, start=1))))
         resume_hint = (
-            '\n\nResume one with `/r <row>` or its name — the newest is on the bottom row.'
+            '\n\nResume one with `/r <row>` or its name — `#1` (bottom row) is the newest.'
         )
 
-        if show_all:
-            start_number = 1
+        if show_all or len(visible) >= len(newest_first):
             footer = resume_hint
         else:
-            shown = len(oldest_first[-SESSION_TABLE_ROW_LIMIT:])
-            start_number = len(oldest_first) - shown + 1
             footer = (
-                f'\n\nShowing the {shown} most recent of {len(oldest_first)} sessions — '
+                f'\n\nShowing the {len(visible)} most recent of {len(newest_first)} sessions — '
                 'use /session-all for every one.'
-                if shown < len(oldest_first)
-                else ''
             ) + resume_hint
 
         table = (
-            '| # | Session |\n'
-            '|---|---|\n'
+            '| # | Session | Updated |\n'
+            '|---|---|---|\n'
             + '\n'.join(
-                self._session_row(number, record)
-                for number, record in zip(
-                    range(start_number, len(oldest_first) + 1),
-                    oldest_first[start_number - 1 :],
-                    strict=True,
-                )
+                self._session_row(number, record) for number, record in numbered_oldest_first
             )
             + footer
         )
 
-        tui.printer.output(table)
+        tui.printer.output(table, expand_table_column=1)
 
     def run_in_session(self, selection: str | None, request: str) -> bool:
         """Resume a saved session (the latest if no name) and run one turn inside it.
@@ -421,8 +454,6 @@ class DandyCli:
 
         for issue in attachment_issues:
             tui.printer.error(error='Attachment failed', description=issue)
-
-        question_gate.begin()
 
         try:
             result_intel = tui.printer.run_timed_task(
@@ -533,7 +564,8 @@ class DandyCli:
             self.agent.clear()
             self.active_name = new_name or None
 
-        tui.printer.welcome()
+        webview_url = self._start_webview_server()
+        tui.printer.welcome(webview_url=webview_url)
 
         try:
             while True:
@@ -545,9 +577,10 @@ class DandyCli:
                 if not self.process_user_input(user_input):
                     break
         except KeyboardInterrupt:
-            pass
+            print()
+            tui.printer.blue_divider()
         finally:
             stop_signal.set()
+            self._stop_webview_server()
 
-        tui.printer.bold_green_divider()
-        tui.printer.output('Bye')
+        tui.printer.output('... Bye')

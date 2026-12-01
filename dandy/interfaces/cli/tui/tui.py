@@ -65,20 +65,12 @@ class Tui:
         print(self.term.clear)
 
     def get_user_input(
-        self,
-        question: str | None = None,
-        choices: list[str] | None = None,
-        index: int = 1,
-        total: int | None = None,
+        self, question: str | None = None, choices: list[str] | None = None
     ) -> str | None:
         if question:
             desktop_notify(question, self.term)
 
-            question_label = (
-                f'{QuestionTool.action_label} {index} of {total} Questions'
-                if total is not None and total > 1
-                else f'{QuestionTool.action_label} Question'
-            )
+            question_label = f'{QuestionTool.action_label} Question'
 
             # NB: the heavy-right-quot glyph is the intended question prompt mark.
             self._input_prefix = self.term.blue('❯ ')

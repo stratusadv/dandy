@@ -57,7 +57,7 @@ conversation accumulates in it.
 When the project root contains an `AGENTS.md` file, its content is folded into the
 `CodingBot` guidelines as a **Project Instructions** section, so it
 is part of the system message for every turn (and for one-shot mode). The file is read
-at agent construction, and the welcome banner's `Config` line carries a short
+at agent construction, and the welcome banner's `Project Dir` line carries a short
 `AGENTS.md Found` / `AGENTS.md Missing` status.
 
 To create or refresh the file, the CLI has an **init pass**: type `/init` in the REPL
@@ -86,11 +86,7 @@ project-aware toolset (`dandy/application/agent/intelligence/tools/`):
 - **Questions** — `question`, on the CLI agent only (the init pass does
   not ask): the model pauses the turn, shows you a question with
   optional numbered choices, and waits for your answer (a choice number or
-  free text), which it receives as the tool result. When the model is
-  about to ask a series of questions it passes `question_total` (the
-  total it expects to ask), and the label above the question then carries
-  the running count (`Asking 1 of 4 Questions`); a single question reads
-  `Asking Question`.
+  free text), which it receives as the tool result.
 
 Every path resolves against the session's `project_base_path` and refuses paths that
 escape it; every `handle()` returns a string and never raises, so the model can always
@@ -265,8 +261,8 @@ count, and an audit trail of how turns ended — the last turn's outcome
 (`success`, `error`, or `stopped`), its error (type, message, traceback, turn
 number, phase), a bounded log of the newest 50 turn outcomes, and any
 interrupted tool round preserved as evidence. `/sessions` shows the 30 most
-recent saved sessions as a numbered
-table with the most recently updated session on the bottom row (a hint line
+recent saved sessions as a full-width numbered table with an `Updated`
+timestamp column and `#1` (the most recently updated session) on the bottom row (a hint line
 offers `/session-all` when there are more), marking sessions whose last turn
 errored or was stopped (`name (error)` / `name (stopped)`); `/session-all` shows every saved
 session, and `/resume [row|name]` (or the short `/s <row>`) loads the history

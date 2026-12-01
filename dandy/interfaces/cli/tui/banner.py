@@ -4,7 +4,7 @@ from dandy.application.agent.session_store import SessionStore
 from dandy.application.skill.loader import load_cli_skills
 from dandy.domain.skill.skill import BaseSkill
 from dandy.infrastructure.llm.config import LlmConfig
-from dandy.shared.constants import AGENTS_MD_FILE_NAME
+from dandy.shared.constants import __VERSION__, AGENTS_MD_FILE_NAME
 from dandy.shared.settings.load import get_cli_llm_config
 
 
@@ -33,6 +33,14 @@ def format_verbose_duration(seconds: float) -> str:
     return ''.join(parts) if len(parts) == 1 else ' and '.join(parts)
 
 
+def version_banner_line(webview_url: str | None = None) -> str:
+    """The welcome banner Version line, with the live Webview URL when running."""
+    if webview_url:
+        return f'{__VERSION__} · Webview {webview_url}'
+
+    return __VERSION__
+
+
 def agents_md_banner_line(project_base_path: Path) -> str:
     """The welcome banner line summarizing the project's AGENTS.md."""
     agents_md_path = Path(project_base_path, AGENTS_MD_FILE_NAME)
@@ -49,22 +57,24 @@ def agents_md_banner_line(project_base_path: Path) -> str:
 
 
 def agents_md_status(project_base_path: Path) -> str:
-    """The short AGENTS.md status shown inside the welcome Config line."""
+    """The short AGENTS.md status shown on the welcome Project Dir line."""
     if Path(project_base_path, AGENTS_MD_FILE_NAME).is_file():
         return 'AGENTS.md Found'
 
     return 'AGENTS.md Missing'
 
 
-def config_banner_line(project_base_path: Path) -> str:
-    """The welcome banner Config line: config + model, source file, AGENTS.md status."""
+def config_banner_line() -> str:
+    """The welcome banner Config line: config + model and settings source file."""
     config_name = get_cli_llm_config('CODING')
     model = LlmConfig(config_name).model
 
-    return (
-        f'{config_name} ({model}) [{settings_source_path()}] · '
-        f'{agents_md_status(project_base_path)}'
-    )
+    return f'{config_name} ({model}) [{settings_source_path()}]'
+
+
+def project_dir_banner_line(project_base_path: Path) -> str:
+    """The welcome banner Project Dir line: path and AGENTS.md status."""
+    return f'{project_base_path} · {agents_md_status(project_base_path)}'
 
 
 def settings_source_path() -> str:

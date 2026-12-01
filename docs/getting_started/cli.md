@@ -166,22 +166,23 @@ In the REPL (every command has a one-letter short):
 
 - `/init` (or `/i`) — create or refresh `AGENTS.md` (folded into the agent's system prompt)
 - `/new [name]` (or `/n [name]`) — start a fresh conversation, optionally pre-named
-- `/sessions [row|name]` (or `/s [row|name]`) — table of the 30 most recent saved conversations numbered oldest-to-newest (the newest session is on the bottom row); with a row number or name, load that one
+- `/sessions [row|name]` (or `/s [row|name]`) — full-width table of the 30 most recent saved conversations with timestamps, numbered with `#1` (newest) on the bottom row (`#2` second most recent, etc.); with a row number or name, load that one
 - `/session-all [row|name]` (or `/a [row|name]`) — table of *every* saved conversation (REPL-only); with a row number or name, load that one
 - `/resume [row|name]` (or `/r [row|name]`) — load one back into the agent by its table row number or name (the most recently saved session if neither is given)
 - `/delete <name>` (or `/d <name>`) — remove a saved conversation
 - `/paste` (or `/p`) — paste multi-line text from stdin until Ctrl-D (REPL-only; no one-shot flag)
-- `/webview` (or `/w`) — write `.dandy/dandy.html` and open it in your browser
+- `/webview` (or `/w`) — open the live local webview for `.dandy/` in your browser
 - `/quit` (or `/q`) — exit; **escape twice within one second** stops a running turn, or exits at the prompt
 
 ### Read the .dandy folder in your browser
 
-`dandy --webview` (or `-w`, or `/webview` in the REPL) writes a self-contained
-`dandy.html` into `<project>/.dandy/` and opens it. The page asks once which
-folder to read (the browser's directory picker, or drag the `.dandy` folder onto
-the page) and remembers it, then renders everything inside it. The header shows
-the absolute path of the folder it is reading and the overview is titled with
-your project root, so you always know which project you are looking at:
+While the REPL is running, Dandy automatically starts a read-only local webview
+server on `127.0.0.1` (using an obscure high port) and prints its URL on the
+welcome banner's `Version` line (`<version> · Webview http://127.0.0.1:<port>`).
+Click the link, run `/webview` (`/w`) inside the REPL, or run standalone
+`dandy --webview` (`-w`) to open the browser reader directly — it autoloads the
+current project's `.dandy/` folder immediately in Chrome, Edge, Firefox, and
+Safari with zero permission prompts and a **↻ Refresh** button for live updates:
 
 - **Sessions** — every saved conversation as a message thread (roles, tool calls
   with their arguments, embedded images and audio, token counts), searchable
@@ -191,17 +192,11 @@ your project root, so you always know which project you are looking at:
 - **Recordings** — recordings rendered inline, JSON recordings pretty-printed
 - **Skills and any other file** — shown as plain text
 
-No server is involved, so the reader needs a browser with the File System Access
-API (Chrome, Edge, or another Chromium build); the page says so plainly elsewhere.
 It follows your browser's **light/dark setting automatically**, and the header's
 **◐ Theme** button cycles system → light → dark, remembering your pick and
-re-styling live if you stay on `system` and change the OS setting.
-A page cannot be handed a folder by itself — the browser only ever reveals local
-files after one deliberate user action — so the page is built around exactly one
-click: it remembers the folder you picked, restores it automatically whenever the
-browser still trusts the page, and otherwise shows a single
-**Allow access to .dandy/** button (Enter works too) that reopens the picker at
-the last place you used it. From the second visit on, that is the whole ritual.
+re-styling live if you stay on `system` and change the OS setting. The header's
+**Choose another folder** button (and drag-and-drop) still lets you inspect any
+other `.dandy` folder from disk.
 
 While it works, the CLI prints a running story (`Executing ↳ pytest -q`,
 `Reading ↳ src/foo.py lines 1-60`, ...), renders the final answer as markdown with

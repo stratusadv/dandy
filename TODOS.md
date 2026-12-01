@@ -32,7 +32,9 @@ Please make sure to check off the tasks as they are completed for tracking progr
 
 ## v3.0.0a10
 
-- [ ] Background Processes
+- [ ] Browser Tool (Vision Required)
+- [ ] Substantial Improvement to System Prompt
+- [ ] Background Agent
 
 ## v3.0.0 (Release)
 

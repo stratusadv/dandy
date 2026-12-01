@@ -23,17 +23,7 @@ class TestQuestionToolSchema(TestCase):
                 'title': 'Choices',
             },
         )
-        self.assertEqual(
-            parameters['properties']['question_total'],
-            {
-                'anyOf': [{'type': 'integer'}, {'type': 'null'}],
-                'default': None,
-                'title': 'Question Total',
-            },
-        )
-
-    def test_description_mentions_the_question_total(self) -> None:
-        self.assertIn('question_total', QuestionTool.description)
+        self.assertNotIn('question_total', parameters['properties'])
 
 
 class TestQuestionToolHandle(TestCase):
@@ -41,28 +31,28 @@ class TestQuestionToolHandle(TestCase):
         self.assertEqual(QuestionTool().handle('Which color?'), QuestionTool.NO_USER_ANSWER)
 
     def test_handle_returns_the_answer_from_the_injected_ask_user(self) -> None:
-        seen: list[tuple[str, list[str], int | None]] = []
+        seen: list[tuple[str, list[str]]] = []
 
-        def ask_user(question: str, choices: list[str], question_total: int | None) -> str:
-            seen.append((question, choices, question_total))
+        def ask_user(question: str, choices: list[str]) -> str:
+            seen.append((question, choices))
             return 'blue'
 
         tool = QuestionTool(ask_user=ask_user)
 
-        self.assertEqual(tool.handle('Which color?', ['red', 'blue'], 4), 'blue')
-        self.assertEqual(seen, [('Which color?', ['red', 'blue'], 4)])
+        self.assertEqual(tool.handle('Which color?', ['red', 'blue']), 'blue')
+        self.assertEqual(seen, [('Which color?', ['red', 'blue'])])
 
     def test_handle_normalizes_missing_choices_to_an_empty_list(self) -> None:
-        seen: list[tuple[str, list[str], int | None]] = []
+        seen: list[tuple[str, list[str]]] = []
 
-        def ask_user(question: str, choices: list[str], question_total: int | None) -> str:
-            seen.append((question, choices, question_total))
+        def ask_user(question: str, choices: list[str]) -> str:
+            seen.append((question, choices))
             return 'free text'
 
         tool = QuestionTool(ask_user=ask_user)
 
         self.assertEqual(tool.handle('What should I call it?'), 'free text')
-        self.assertEqual(seen, [('What should I call it?', [], None)])
+        self.assertEqual(seen, [('What should I call it?', [])])
 
     def test_question_tool_does_not_emit_a_story_beat(self) -> None:
         self.assertFalse(QuestionTool.emits_story_beat)

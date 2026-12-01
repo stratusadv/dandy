@@ -13,8 +13,10 @@ from dandy.interfaces.cli.tui.ascii import DANDY_ASCII
 from dandy.interfaces.cli.tui.banner import (
     config_banner_line,
     format_verbose_duration,
+    project_dir_banner_line,
     session_banner_line,
     skills_banner_line,
+    version_banner_line,
 )
 from dandy.interfaces.cli.tui.escape_tracker import EscapeTracker
 from dandy.interfaces.cli.tui.markdown import MarkdownRenderer
@@ -22,7 +24,6 @@ from dandy.interfaces.cli.tui.notify import desktop_notify
 from dandy.interfaces.cli.tui.story_progress import StoryProgress
 from dandy.interfaces.cli.tui.text import linkify_file_paths
 from dandy.shared.cancellation import StopSignal
-from dandy.shared.constants import __VERSION__
 from dandy.shared.interaction import QuestionGate
 
 T = TypeVar('T')
@@ -53,14 +54,17 @@ class Printer:
     def bold_red_divider(self) -> None:
         print(self.term.bold_red('─' * self.term.width), flush=True)
 
-    def welcome(self) -> None:
-        print(self.term.bold_blue(f'\n{DANDY_ASCII}\n'))
+    def welcome(self, webview_url: str | None = None) -> None:
+        print()
+        self.bold_grey_divider()
+        print(self.term.bold_blue(DANDY_ASCII))
         self.bold_blue_divider()
-        print(self.term.bold_blue('Version      : ') + __VERSION__)
+        print(self.term.bold_blue('Version      : ') + version_banner_line(webview_url))
+        print(self.term.bold_blue('Config       : ') + config_banner_line())
         print(
-            self.term.bold_blue('Config       : ') + config_banner_line(session.project_base_path)
+            self.term.bold_blue('Project Dir  : ')
+            + project_dir_banner_line(session.project_base_path)
         )
-        print(self.term.bold_blue('Project Dir  : ') + str(session.project_base_path))
         print(
             self.term.bold_blue('Sessions     : ')
             + session_banner_line(SessionStore.for_project(session.project_base_path))
@@ -75,7 +79,7 @@ class Printer:
         work: Callable[[Callable[[StoryBeat], None]], T],
         stop_signal: StopSignal | None = None,
         question_gate: QuestionGate | None = None,
-        question_handler: Callable[[str, list[str], int, int | None], str | None] | None = None,
+        question_handler: Callable[[str, list[str]], str | None] | None = None,
     ) -> T:
         """Run `work(update_beat)` while animating a story of AI summary beats.
 
@@ -105,8 +109,8 @@ class Printer:
         When a `question_gate` is given, a question the worker parks there pauses
         the animation: the calling thread (the only one allowed to touch the
         terminal) settles every beat the render loop has not printed yet, prints
-        the question, and asks `question_handler(question, choices, index,
-        total)`, delivering its result to the gate. A `None` result means the
+        the question, and asks `question_handler(question, choices)`,
+        delivering its result to the gate. A `None` result means the
         user stopped the run.
         """
         start_time = perf_counter()
@@ -162,12 +166,7 @@ class Printer:
             sys.stdout.write(progress.pause_at_fresh_line())
             sys.stdout.flush()
             settled_count = len(progress.beats)
-            answer = question_handler(
-                pending_question.question,
-                pending_question.choices,
-                pending_question.index,
-                pending_question.total,
-            )
+            answer = question_handler(pending_question.question, pending_question.choices)
             question_gate.deliver(answer)
             progress.resume_animation()
 
@@ -233,8 +232,10 @@ class Printer:
     def event(self, text: str, end: str = '\n') -> None:
         print(f'{self.term.normal}{text}{self.term.normal}', end=end, flush=True)
 
-    def output(self, output: str) -> None:
-        rendered_output = self.markdown_renderer.render(output)
+    def output(self, output: str, expand_table_column: int | None = None) -> None:
+        rendered_output = self.markdown_renderer.render(
+            output, expand_table_column=expand_table_column
+        )
 
         for line in rendered_output.splitlines():
             sleep(0.02)
