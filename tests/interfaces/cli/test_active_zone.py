@@ -1,3 +1,4 @@
+import io
 import threading
 from unittest import TestCase, mock
 
@@ -9,6 +10,7 @@ from dandy.interfaces.cli.tui.input_buffer import InputBuffer
 from dandy.interfaces.cli.tui.input_history import InputHistory
 from dandy.interfaces.cli.tui.input_keys import KEYSTROKE_IDLE, KEYSTROKE_SUBMIT, KeyRouter
 from dandy.interfaces.cli.tui.printer import Printer
+from dandy.shared.cancellation import stop_signal
 from tests.interfaces.cli.intelligence.screen import MiniScreen, ScreenStdout
 
 WIDTH = 60
@@ -16,32 +18,36 @@ HEIGHT = 12
 
 
 class FakeKey(str):
-    def __new__(cls, value: str, name: str) -> 'FakeKey':
+    def __new__(cls, value: str, name: str | None, *, is_sequence: bool = False) -> 'FakeKey':
         obj = super().__new__(cls, value)
         obj.name = name
-        obj.is_sequence = False
+        obj.is_sequence = is_sequence
         return obj
 
 
-ENTER_KEY = FakeKey('\n', 'KEY_ENTER')
-BACKSPACE_KEY = FakeKey('\x7f', 'KEY_BACKSPACE')
-ESCAPE_KEY = FakeKey('\x1b', 'KEY_ESCAPE')
-LEFT_KEY = FakeKey('\x1b[D', 'KEY_LEFT')
-RIGHT_KEY = FakeKey('\x1b[C', 'KEY_RIGHT')
-UP_KEY = FakeKey('\x1b[A', 'KEY_UP')
-DOWN_KEY = FakeKey('\x1b[B', 'KEY_DOWN')
-HOME_KEY = FakeKey('\x1b[H', 'KEY_HOME')
-CTRL_LEFT_KEY = FakeKey('\x1b[1;5D', 'KEY_CTRL_LEFT')
-CTRL_RIGHT_KEY = FakeKey('\x1b[1;5C', 'KEY_CTRL_RIGHT')
-ALT_B_KEY = FakeKey('\x1bb', 'KEY_ALT_B')
-ALT_F_KEY = FakeKey('\x1bf', 'KEY_ALT_F')
-CTRL_W_KEY = FakeKey('\x17', 'KEY_CTRL_W')
-CTRL_U_KEY = FakeKey('\x15', 'KEY_CTRL_U')
-CTRL_K_KEY = FakeKey('\x0b', 'KEY_CTRL_K')
+ENTER_KEY = FakeKey('\n', 'KEY_ENTER', is_sequence=True)
+BACKSPACE_KEY = FakeKey('\x7f', 'KEY_BACKSPACE', is_sequence=True)
+ESCAPE_KEY = FakeKey('\x1b', 'KEY_ESCAPE', is_sequence=True)
+LEFT_KEY = FakeKey('\x1b[D', 'KEY_LEFT', is_sequence=True)
+RIGHT_KEY = FakeKey('\x1b[C', 'KEY_RIGHT', is_sequence=True)
+UP_KEY = FakeKey('\x1b[A', 'KEY_UP', is_sequence=True)
+DOWN_KEY = FakeKey('\x1b[B', 'KEY_DOWN', is_sequence=True)
+HOME_KEY = FakeKey('\x1b[H', 'KEY_HOME', is_sequence=True)
+CTRL_LEFT_KEY = FakeKey('\x1b[1;5D', 'KEY_CTRL_LEFT', is_sequence=True)
+CTRL_RIGHT_KEY = FakeKey('\x1b[1;5C', 'KEY_CTRL_RIGHT', is_sequence=True)
+ALT_B_KEY = FakeKey('\x1bb', 'KEY_ALT_B', is_sequence=True)
+ALT_F_KEY = FakeKey('\x1bf', 'KEY_ALT_F', is_sequence=True)
+CTRL_W_KEY = FakeKey('\x17', 'KEY_CTRL_W', is_sequence=True)
+CTRL_U_KEY = FakeKey('\x15', 'KEY_CTRL_U', is_sequence=True)
+CTRL_K_KEY = FakeKey('\x0b', 'KEY_CTRL_K', is_sequence=True)
 
 
 def _chars(text: str) -> list[FakeKey]:
     return [FakeKey(char, None) for char in text]
+
+
+def _make_terminal() -> Terminal:
+    return Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
 
 
 def _stub_keys(target: object, keys: list) -> None:
@@ -53,21 +59,13 @@ def _stub_keys(target: object, keys: list) -> None:
     )
 
 
-def _terminal(width: int = WIDTH, height: int = HEIGHT) -> Terminal:
-    """A styled terminal with a pinned size (blessed takes both from the tty)."""
-    term = Terminal(force_styling='default')
-    mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=width)).start()
-    mock.patch.object(Terminal, 'height', mock.PropertyMock(return_value=height)).start()
-
-    return term
-
-
 class TestKeyRouterEditing(TestCase):
     def setUp(self) -> None:
-        self.buffer = InputBuffer(Terminal(force_styling='default'))
+        term = _make_terminal()
+        self.buffer = InputBuffer(term)
         self.history = InputHistory()
         self.router = KeyRouter(
-            term=Terminal(force_styling='default'),
+            term=term,
             buffer=self.buffer,
             history=self.history,
             escape_tracker=EscapeTracker(),
@@ -138,6 +136,24 @@ class TestKeyRouterEditing(TestCase):
         self._feed([*_chars('ab'), LEFT_KEY, LEFT_KEY, RIGHT_KEY])
 
         self.assertEqual(self.buffer.text, 'ab')
+
+    def test_escape_then_left_arrow_moves_cursor_without_inserting_sequence(self) -> None:
+        self._feed([*_chars('ab'), ESCAPE_KEY, LEFT_KEY])
+
+        self.assertEqual(self.buffer.text, 'ab')
+        self.assertEqual(self.buffer.cursor, 1)
+
+    def test_escape_then_enter_still_submits(self) -> None:
+        outcomes = self._feed([*_chars('go'), ESCAPE_KEY, ENTER_KEY])
+
+        self.assertEqual(outcomes[-1], KEYSTROKE_SUBMIT)
+        self.assertEqual(self.buffer.text, 'go')
+
+    def test_escape_then_raw_carriage_return_still_submits(self) -> None:
+        outcomes = self._feed([*_chars('go'), ESCAPE_KEY, FakeKey('\r', None)])
+
+        self.assertEqual(outcomes[-1], KEYSTROKE_SUBMIT)
+        self.assertEqual(self.buffer.text, 'go')
 
     def test_ctrl_arrows_jump_words(self) -> None:
         self._feed([*_chars('hello world'), CTRL_LEFT_KEY])
@@ -213,7 +229,13 @@ class TestActiveZoneScreen(TestCase):
         tty_patch.start()
         self.addCleanup(tty_patch.stop)
 
-        self.zone = ActiveZone(Terminal(force_styling='default'), enabled=True)
+        stdin_tty_patch = mock.patch(
+            'dandy.interfaces.cli.tui.active_zone._stdin_is_tty', return_value=True
+        )
+        stdin_tty_patch.start()
+        self.addCleanup(stdin_tty_patch.stop)
+
+        self.zone = ActiveZone(_make_terminal(), enabled=True)
         self.zone.enter()
 
     def _type(self, keys: list):
@@ -314,9 +336,25 @@ class TestActiveZoneScreen(TestCase):
         self.assertIn('/sessions', self.screen.line(HEIGHT - 1))
         self.assertNotIn('/sessions', self.screen.line(self._prompt_row()))
 
-    def test_printing_does_not_leave_the_caret_above_the_input_line(self) -> None:
-        from dandy.interfaces.cli.tui.printer import Printer
+    def test_suggestions_are_hidden_during_question_input(self) -> None:
+        self.zone.begin_question_input()
+        self._type(_chars('/s'))
 
+        self.assertEqual(self.screen.line(HEIGHT - 1), '')
+
+    def test_question_input_preserves_mid_turn_draft_and_skips_history(self) -> None:
+        self._type(_chars('draft text'))
+        self.zone.begin_question_input()
+
+        self.assertEqual(self.zone.buffer.text, '')
+
+        self._type([*_chars('blue'), ENTER_KEY])
+        self.zone.end_question_input()
+
+        self.assertEqual(self.zone.buffer.text, 'draft text')
+        self.assertEqual(self.zone.history.entries, [])
+
+    def test_printing_does_not_leave_the_caret_above_the_input_line(self) -> None:
         printer = Printer(self.zone.term)
         printer.attach_zone(self.zone)
 
@@ -352,6 +390,12 @@ class TestActiveZoneScreen(TestCase):
 
         self.assertTrue(events.escape_pair)
 
+    def test_read_line_returns_none_on_stdin_eof(self) -> None:
+        _stub_keys(self.zone, [])
+
+        with mock.patch.object(self.zone.term, 'cbreak'):
+            self.assertIsNone(self.zone.read_line())
+
     def test_queued_count_shows_on_the_status_row(self) -> None:
         self.zone.set_status('✦ musing')
         self.zone.badge_queued()
@@ -369,6 +413,13 @@ class TestActiveZoneScreen(TestCase):
         self.zone.set_question_note('Which color?')
 
         self.assertIn('? Which color?', self.screen.line(self._status_row()))
+
+    def test_over_wide_question_note_renders_truncated_instead_of_vanishing(self) -> None:
+        self.zone.set_question_note('Which color ' + 'very-long-option ' * 10)
+
+        status = self.screen.line(self._status_row())
+
+        self.assertIn('? Which color', status)
 
     def test_a_long_input_grows_the_zone_upward_and_shrinks_back(self) -> None:
         prefix_cells = self.zone.term.length(self.zone._idle_prefix)
@@ -389,6 +440,43 @@ class TestActiveZoneScreen(TestCase):
         self.assertEqual(self.screen.line(self._status_row()), '')
         self.assertEqual(self.screen.line(self._prompt_row()), '❯')
 
+    def test_shrinking_from_three_wrapped_rows_clears_every_released_row(self) -> None:
+        prefix_cells = self.zone.term.length(self.zone._idle_prefix)
+        text = 'w' * (WIDTH * 2 + WIDTH - prefix_cells)
+
+        self.zone.set_status('✦ busy')
+        self._type(_chars(text))
+
+        self.assertEqual(self.zone._rows, 5)
+
+        self.zone.buffer.clear()
+        self.zone.paint()
+
+        self.assertEqual(self.zone._rows, 3)
+        self.assertEqual(self.screen.line(HEIGHT - 5), '')
+        self.assertEqual(self.screen.line(HEIGHT - 4), '')
+        self.assertIn('busy', self.screen.line(self._status_row()))
+        self.assertEqual(self.screen.line(self._prompt_row()), '❯')
+
+    def test_segments_reset_sgr_on_bare_reset_and_keep_color_codes_containing_zero(self) -> None:
+        reset = '\x1b[m'
+        # After the idle prefix closes with '\x1b[m', the next visual segment
+        # must not carry the prefix's bold-blue style forward.
+        styled_line = f'{self.zone._idle_prefix}' + 'a' * (WIDTH + 5)
+        segments = self.zone._segments(styled_line, WIDTH)
+
+        self.assertEqual(len(segments), 2)
+        self.assertFalse(segments[1].startswith('\x1b[34m'))
+        self.assertNotIn(self.zone.term.bold_blue('')[0:4], segments[1])
+
+        # A color code ending in '0m' (e.g. \x1b[30m) is NOT a reset, so it
+        # must stay open across the wrap boundary until \x1b[m or \x1b[0m.
+        color_line = f'\x1b[30m{"b" * (WIDTH + 5)}{reset}'
+        color_segments = self.zone._segments(color_line, WIDTH)
+
+        self.assertEqual(len(color_segments), 2)
+        self.assertTrue(color_segments[1].startswith('\x1b[30m'))
+
 
 class TestActiveZoneAvailability(TestCase):
     def tearDown(self) -> None:
@@ -401,8 +489,9 @@ class TestActiveZoneAvailability(TestCase):
             height=mock.PropertyMock(return_value=HEIGHT),
             is_a_tty=True,
         ).start()
+        mock.patch('dandy.interfaces.cli.tui.active_zone._stdin_is_tty', return_value=True).start()
 
-        zone = ActiveZone(Terminal(force_styling='default'), enabled=False)
+        zone = ActiveZone(_make_terminal(), enabled=False)
         zone.enter()
 
         self.assertFalse(zone.is_active)
@@ -414,8 +503,23 @@ class TestActiveZoneAvailability(TestCase):
             height=mock.PropertyMock(return_value=6),
             is_a_tty=True,
         ).start()
+        mock.patch('dandy.interfaces.cli.tui.active_zone._stdin_is_tty', return_value=True).start()
 
-        zone = ActiveZone(Terminal(force_styling='default'), enabled=True)
+        zone = ActiveZone(_make_terminal(), enabled=True)
+        zone.enter()
+
+        self.assertFalse(zone.is_active)
+
+    def test_non_tty_stdout_keeps_the_plain_prompt(self) -> None:
+        mock.patch.multiple(
+            Terminal,
+            width=mock.PropertyMock(return_value=WIDTH),
+            height=mock.PropertyMock(return_value=HEIGHT),
+            is_a_tty=False,
+        ).start()
+        mock.patch('dandy.interfaces.cli.tui.active_zone._stdin_is_tty', return_value=True).start()
+
+        zone = ActiveZone(_make_terminal(), enabled=True)
         zone.enter()
 
         self.assertFalse(zone.is_active)
@@ -425,10 +529,11 @@ class TestActiveZoneAvailability(TestCase):
             Terminal,
             width=mock.PropertyMock(return_value=WIDTH),
             height=mock.PropertyMock(return_value=HEIGHT),
-            is_a_tty=False,
+            is_a_tty=True,
         ).start()
+        mock.patch('dandy.interfaces.cli.tui.active_zone._stdin_is_tty', return_value=False).start()
 
-        zone = ActiveZone(Terminal(force_styling='default'), enabled=True)
+        zone = ActiveZone(_make_terminal(), enabled=True)
         zone.enter()
 
         self.assertFalse(zone.is_active)
@@ -439,39 +544,28 @@ class TestPrinterZoneRun(TestCase):
 
     def setUp(self) -> None:
         self.screen = MiniScreen(width=WIDTH, height=HEIGHT)
-        self.stdout_patch = mock.patch('sys.stdout', new=ScreenStdout(self.screen))
-        self.stdout_patch.start()
-        self.addCleanup(self.stdout_patch.stop)
-
+        mock.patch('sys.stdout', new=ScreenStdout(self.screen)).start()
         mock.patch.dict('os.environ', {}, clear=True).start()
-        self.addCleanup(lambda: mock.patch.dict('os.environ', {}, clear=True).stop())
-
-        notify_patch = mock.patch('dandy.interfaces.cli.tui.notify.os_desktop_notify')
-        notify_patch.start()
-        self.addCleanup(notify_patch.stop)
-
-        enabled_patch = mock.patch(
+        mock.patch('dandy.interfaces.cli.tui.notify.os_desktop_notify').start()
+        mock.patch(
             'dandy.interfaces.cli.tui.notify.notifications_enabled', return_value=False
-        )
-        enabled_patch.start()
-        self.addCleanup(enabled_patch.stop)
-
+        ).start()
         mock.patch.object(Terminal, 'cbreak').start()
-        self.addCleanup(lambda: mock.patch.object(Terminal, 'cbreak').stop())
-
         mock.patch.multiple(
             Terminal,
             width=mock.PropertyMock(return_value=WIDTH),
             height=mock.PropertyMock(return_value=HEIGHT),
             is_a_tty=True,
         ).start()
+        mock.patch('dandy.interfaces.cli.tui.active_zone._stdin_is_tty', return_value=True).start()
         self.addCleanup(mock.patch.stopall)
 
     def test_a_request_typed_mid_turn_is_queued_not_interrupting(self) -> None:
-        zone = ActiveZone(Terminal(force_styling='default'), enabled=True)
+        term = _make_terminal()
+        zone = ActiveZone(term, enabled=True)
         zone.enter()
 
-        printer = Printer(Terminal(force_styling='default'))
+        printer = Printer(term)
         printer.attach_zone(zone)
 
         _stub_keys(zone, [*_chars('more work'), ENTER_KEY])
@@ -504,6 +598,8 @@ class TestCliQueueDrain(TestCase):
         )
         enabled_patch.start()
         self.addCleanup(enabled_patch.stop)
+        stop_signal.clear()
+        self.addCleanup(stop_signal.clear)
 
     def test_queued_requests_run_in_order_after_the_current_turn(self) -> None:
         from dandy.interfaces.cli.cli import DandyCli

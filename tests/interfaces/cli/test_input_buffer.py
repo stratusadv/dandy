@@ -1,3 +1,4 @@
+import io
 from unittest import TestCase
 
 from blessed import Terminal
@@ -7,7 +8,9 @@ from dandy.interfaces.cli.tui.input_buffer import InputBuffer
 
 class TestInputBufferEditing(TestCase):
     def setUp(self) -> None:
-        self.buffer = InputBuffer(Terminal(force_styling='default'))
+        self.buffer = InputBuffer(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
 
     def test_typing_appends_in_order(self) -> None:
         for character in 'hello':
@@ -86,7 +89,8 @@ class TestInputBufferEditing(TestCase):
 class TestInputBufferWordOperations(TestCase):
     def setUp(self) -> None:
         self.buffer = InputBuffer(
-            Terminal(force_styling='default'), paste_display=lambda text: '[PASTE]'
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO()),
+            paste_display=lambda text: '[PASTE]',
         )
 
     def test_word_left_jumps_to_the_start_of_each_word(self) -> None:
@@ -206,7 +210,8 @@ class TestInputBufferWordOperations(TestCase):
 class TestInputBufferPasteBlocks(TestCase):
     def setUp(self) -> None:
         self.buffer = InputBuffer(
-            Terminal(force_styling='default'), paste_display=lambda text: '[PASTE]'
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO()),
+            paste_display=lambda text: '[PASTE]',
         )
 
     def test_a_paste_is_one_block_that_backspace_removes_at_once(self) -> None:
@@ -280,7 +285,8 @@ class TestInputBufferGeometry(TestCase):
 
     def setUp(self) -> None:
         self.buffer = InputBuffer(
-            Terminal(force_styling='default'), paste_display=lambda text: '[P]'
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO()),
+            paste_display=lambda text: '[P]',
         )
 
     def test_cell_count_includes_the_prefix(self) -> None:

@@ -1346,12 +1346,12 @@ class TestContextInjection(TestCase):
 
         self.assertEqual(
             [message['role'] for message in messages],
-            ['system', 'user', 'assistant', 'tool', 'user', 'user'],
+            ['system', 'user', 'assistant', 'tool', 'user'],
         )
         self.assertEqual(
-            messages[-2]['content'], [{'type': 'text', 'text': 'Also check the wind.'}]
+            messages[-1]['content'],
+            [{'type': 'text', 'text': 'Also check the wind.\n\nAnd the humidity.'}],
         )
-        self.assertEqual(messages[-1]['content'], [{'type': 'text', 'text': 'And the humidity.'}])
         self.assertEqual(context_inbox.drain(), [])
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')

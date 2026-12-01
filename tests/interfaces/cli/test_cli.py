@@ -56,8 +56,33 @@ def _construct_cli() -> DandyCli:
         return DandyCli()
 
 
+def _isolate_cli_globals(test_case: TestCase) -> None:
+    """Save and restore process-wide CLI singletons mutated by DandyCli."""
+    stop_signal.clear()
+    test_case.addCleanup(stop_signal.clear)
+
+    original_capture = Recorder.capture_flight_events
+    original_history_path = tui.live_zone.history._storage_path
+    original_history_entries = list(tui.live_zone.history._entries)
+
+    def restore() -> None:
+        Recorder.capture_flight_events = original_capture
+        tui.live_zone.history._storage_path = original_history_path
+        tui.live_zone.history._entries = original_history_entries
+        tui.live_zone.history.reset()
+
+    test_case.addCleanup(restore)
+
+    notify_patcher = mock.patch(
+        'dandy.interfaces.cli.tui.notify.notifications_enabled', return_value=False
+    )
+    notify_patcher.start()
+    test_case.addCleanup(notify_patcher.stop)
+
+
 class TestDandyCli(TestCase):
     def setUp(self) -> None:
+        _isolate_cli_globals(self)
         self.temp_directory_context = TemporaryDirectory()
         self.temp_directory_path = Path(self.temp_directory_context.name)
         self.original_project_base_path = session.project_base_path
@@ -73,6 +98,11 @@ class TestDandyCli(TestCase):
         )
         backoff_patcher.start()
         self.addCleanup(backoff_patcher.stop)
+
+        # Keep CLI tests on the mocked get_user_input path even in an interactive PTY.
+        zone_patcher = mock.patch.object(tui.live_zone, 'available', return_value=False)
+        zone_patcher.start()
+        self.addCleanup(zone_patcher.stop)
 
         self.cli = _construct_cli()
 
@@ -1169,6 +1199,7 @@ class TestSessionBannerLine(TestCase):
 
 class TestCliQuestionWiring(TestCase):
     def setUp(self) -> None:
+        _isolate_cli_globals(self)
         self.temp_directory_context = TemporaryDirectory()
         self.temp_directory_path = Path(self.temp_directory_context.name)
         self.original_project_base_path = session.project_base_path
@@ -1229,6 +1260,7 @@ class TestCliQuestionWiring(TestCase):
 
 class TestDandyCliSkillLoading(TestCase):
     def setUp(self) -> None:
+        _isolate_cli_globals(self)
         self.temp_directory_context = TemporaryDirectory()
         self.temp_directory_path = Path(self.temp_directory_context.name)
         self.original_project_base_path = session.project_base_path

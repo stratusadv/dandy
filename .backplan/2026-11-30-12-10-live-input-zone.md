@@ -227,7 +227,7 @@ behavior) when the zone cannot be established or when stdin is not a TTY
 - `python -m unittest discover -v -t . ./tests` (CI runner): **Ran 1283 tests — OK (skipped=29)**.
 - `just lint-imports`: **Contracts: 6 kept, 0 broken** (no new cross-layer edges).
 - `ruff check .`: **All checks passed**; `ruff format --check .`: **498 files already formatted**.
-- `codespell dandy tests docs AGENTS.md`: clean (only pre-existing `unparseable`/`keep-alives` hits outside this change).
+- `codespell dandy tests docs AGENTS.md`: clean (only pre-existing spelling hits outside this change).
 - `mkdocs build --strict`: **built with zero warnings/errors**.
 - New hermetic coverage: `tests/interfaces/cli/test_input_buffer.py` (22), `test_input_history.py` (9), `test_active_zone.py` (27, incl. DECSTBM-emulator screen tests and CLI queue-drain tests), `test_zone_questions.py` (4: question-owns-the-row, numeric choice, mid-turn double-escape stop, fallback loop), `test_mid_turn_queue.py` (1 end-to-end: first request → run → arrow-edited follow-up typed mid-turn → queued → ran as the second turn with the corrected text).
 

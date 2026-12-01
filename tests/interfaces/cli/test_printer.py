@@ -1,3 +1,4 @@
+import io
 import os
 import threading
 import types
@@ -214,7 +215,7 @@ class TestPrinterStory(TestCase):
         self.env_patch.start()
         self.addCleanup(self.env_patch.stop)
 
-        self.printer = Printer(Terminal())
+        self.printer = Printer(Terminal(stream=io.StringIO()))
 
         self.os_notify_patch = mock.patch('dandy.interfaces.cli.tui.notify.os_desktop_notify')
         self.os_notify_patch.start()
@@ -236,7 +237,9 @@ class TestPrinterStory(TestCase):
         self.addCleanup(self.print_patch.stop)
 
     def test_status_line_truncates_a_wide_beat_instead_of_dropping_it(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         progress._rotating_evaluating_phrase = lambda: 'musing'
         progress.update(StoryBeat(label='Executing', description='pytest tests -x ' + 'y' * 200))
 
@@ -251,7 +254,9 @@ class TestPrinterStory(TestCase):
         self.assertLessEqual(progress.term.length(line), 40)
 
     def test_status_line_keeps_the_beat_beside_the_phrase(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         progress._rotating_evaluating_phrase = lambda: 'musing'
         progress.update(StoryBeat(label='Reading', description='src/a.py'))
 
@@ -263,7 +268,7 @@ class TestPrinterStory(TestCase):
         self.assertIn('✦ musing', line)
 
     def test_settled_frame_is_plain_text_without_duration(self) -> None:
-        progress = StoryProgress(Terminal())
+        progress = StoryProgress(Terminal(stream=io.StringIO()))
         frame = progress.settled_frame(StoryBeat(description='Reading the test file.'))
 
         self.assertIn('Reading the test file.', frame)
@@ -275,7 +280,9 @@ class TestPrinterStory(TestCase):
             'dandy.interfaces.cli.tui.story_progress.thinking_phrase',
             return_value='Polishing a Cufflink',
         ):
-            progress = StoryProgress(Terminal(force_styling='default'))
+            progress = StoryProgress(
+                Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+            )
             frame = progress.frame(StoryBeat(description='Checking the forecast now.'))
 
         lines = frame.split('\n')
@@ -291,7 +298,9 @@ class TestPrinterStory(TestCase):
             'dandy.interfaces.cli.tui.story_progress.thinking_phrase',
             return_value='Polishing a Cufflink',
         ):
-            progress = StoryProgress(Terminal(force_styling='default'))
+            progress = StoryProgress(
+                Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+            )
             beat = StoryBeat(description='Checking the forecast now.')
 
             animating_frame = progress.frame(beat)
@@ -307,7 +316,9 @@ class TestPrinterStory(TestCase):
         self.assertNotIn('Polishing a Cufflink', settled_frame)
 
     def test_animating_frame_holds_the_phrase_for_three_seconds(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         beat = StoryBeat(description='Checking the forecast now.')
 
@@ -339,7 +350,9 @@ class TestPrinterStory(TestCase):
         self.assertEqual(mock_choice.call_count, 2)
 
     def test_frames_style_label_skyblue_and_description_plain(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         beat = StoryBeat(label='Reading', description='src/foo.py lines 1-10')
 
@@ -357,7 +370,9 @@ class TestPrinterStory(TestCase):
         self.assertIn('lines 1-10', settled_frame)
 
     def test_frames_style_mutating_label_purple(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         beat = StoryBeat(label='Writing', description='src/foo.py', can_mutate_state=True)
 
@@ -373,7 +388,9 @@ class TestPrinterStory(TestCase):
         self.assertIn('src/foo.py', settled_frame)
 
     def test_frames_style_system_affecting_label_orange(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         beat = StoryBeat(
             label='Executing',
@@ -392,7 +409,9 @@ class TestPrinterStory(TestCase):
         self.assertIn('pytest -q', settled_frame)
 
     def test_frames_style_dangerous_label_red_wins_over_orange_and_purple(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         beat = StoryBeat(
             label='Executing',
@@ -413,7 +432,9 @@ class TestPrinterStory(TestCase):
         self.assertIn('rm -rf .', settled_frame)
 
     def test_narration_beat_renders_bold_blue(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         beat = StoryBeat(description='Let me check the weather.', kind='narration')
 
@@ -432,7 +453,9 @@ class TestPrinterStory(TestCase):
             'dandy.interfaces.cli.tui.story_progress.thinking_phrase',
             return_value='Polishing a Cufflink',
         ):
-            progress = StoryProgress(Terminal(force_styling='default'))
+            progress = StoryProgress(
+                Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+            )
             term = progress.term
             beat = StoryBeat(
                 description='Compacting my thoughts into a more manageable size', kind='compaction'
@@ -453,7 +476,9 @@ class TestPrinterStory(TestCase):
         self.assertNotIn(term.bold_blue, settled_frame)
 
     def test_tool_beat_renders_an_arrow_in_the_label_color(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         beat = StoryBeat(label='Reading', description='src/foo.py')
         mutating = StoryBeat(label='Executing', description='pytest -q', can_mutate_state=True)
@@ -473,7 +498,9 @@ class TestPrinterStory(TestCase):
             self.assertIn(f'{term.bold_red}↳{term.normal} ', frame)
 
     def test_multiline_beat_animates_folded_on_one_line(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         description = 'pytest -q\nimport blessed\nprint(1)'
         beat = StoryBeat(label='Executing', description=description)
@@ -500,7 +527,9 @@ class TestPrinterStory(TestCase):
             self.assertTrue(settled_lines[index].endswith(term.clear_eol()))
 
     def test_settled_frame_clears_each_overwritten_line(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         description = (
             'a long first line that overwrites the animating line\nsecond line\nthird line'
@@ -517,7 +546,9 @@ class TestPrinterStory(TestCase):
         self.assertEqual(lines[3], '\r')
 
     def test_settling_after_multiple_ticks_clears_the_phrase_line(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         term = progress.term
         beat = StoryBeat(label='Reading', description='src/a.py')
 
@@ -541,7 +572,9 @@ class TestPrinterStory(TestCase):
             'dandy.interfaces.cli.tui.story_progress.thinking_phrase',
             return_value='Polishing a Cufflink',
         ):
-            progress = StoryProgress(Terminal(force_styling='default'))
+            progress = StoryProgress(
+                Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+            )
             frame = progress.tick_frame()
             term = progress.term
 
@@ -553,7 +586,9 @@ class TestPrinterStory(TestCase):
 
     def test_first_beat_settles_the_placeholder_before_animating(self) -> None:
         beat = StoryBeat(label='Reading', description='src/a.py')
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
 
         progress.tick_frame()
         progress.update(beat)
@@ -570,7 +605,9 @@ class TestPrinterStory(TestCase):
         self.assertNotIn('Reading', settled)
 
     def test_pause_at_fresh_line_settles_and_lands_on_the_carry_line(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         beat = StoryBeat(label='Reading', description='src/a.py')
 
         progress.update(beat)
@@ -585,12 +622,16 @@ class TestPrinterStory(TestCase):
         next_frame = progress.frame(StoryBeat(description='After the pause.'))
         self.assertTrue(next_frame.startswith('\r'))
 
-        fresh = StoryProgress(Terminal(force_styling='default'))
+        fresh = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
 
         self.assertEqual(fresh.pause_at_fresh_line(), '\r')
 
     def test_pause_at_fresh_line_on_the_placeholder_clears_only_the_phrase_line(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
 
         progress.tick_frame()
         pause = progress.pause_at_fresh_line()
@@ -615,7 +656,9 @@ class TestPrinterStory(TestCase):
             'dandy.interfaces.cli.tui.story_progress.thinking_phrase',
             return_value='Polishing a Cufflink',
         ):
-            progress = StoryProgress(Terminal(force_styling='default'))
+            progress = StoryProgress(
+                Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+            )
 
             progress.tick_frame()
             self.assertTrue(progress.is_animating)
@@ -635,7 +678,9 @@ class TestPrinterStory(TestCase):
             self.assertFalse(progress.is_animating)
 
     def test_settle_animation_clears_a_leftover_placeholder(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
 
         # Nothing animated yet: nothing to clear.
         self.assertEqual(progress.settle_animation(), '')
@@ -657,7 +702,9 @@ class TestPrinterStory(TestCase):
 
     def test_settle_animation_is_a_no_op_for_a_live_real_beat(self) -> None:
         beat = StoryBeat(label='Reading', description='src/a.py')
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
 
         progress.update(beat)
         progress.frame(beat)
@@ -1139,7 +1186,9 @@ class TestPrinterStory(TestCase):
 
 class TestStoryProgressHeadingGrouping(TestCase):
     def setUp(self) -> None:
-        self.progress = StoryProgress(Terminal(force_styling='default'))
+        self.progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
 
     def test_first_labeled_beat_gets_a_heading(self) -> None:
         beat = StoryBeat(label='Reading', description='src/a.py')
@@ -1303,7 +1352,9 @@ class TestLinkifyFilePaths(TestCase):
         self.assertIn(f'\x1b]8;;{expected_uri}\x1b\\/etc/hosts\x1b]8;;\x1b\\', linked)
 
     def test_frames_link_file_paths_in_tool_beats(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         beat = StoryBeat(label='Reading', description='src/foo.py lines 1-10')
 
         animating_frame = progress.frame(beat)
@@ -1316,7 +1367,9 @@ class TestLinkifyFilePaths(TestCase):
             self.assertIn('lines 1-10', frame)
 
     def test_description_only_beats_are_not_linked(self) -> None:
-        progress = StoryProgress(Terminal(force_styling='default'))
+        progress = StoryProgress(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
         beat = StoryBeat(description='Checking src/foo.py now.', kind='narration')
 
         animating_frame = progress.frame(beat)
@@ -1332,7 +1385,9 @@ class TestPrinterFileChangeSections(TestCase):
         self.project_base_path = Path(self.temp_directory_context.name)
         self.original_project_base_path = session.project_base_path
         session.project_base_path = self.project_base_path
-        self.printer = Printer(Terminal(force_styling='default'))
+        self.printer = Printer(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
 
         self.print_patch = mock.patch('builtins.print')
         self.mock_print = self.print_patch.start()

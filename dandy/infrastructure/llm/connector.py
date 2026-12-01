@@ -4,22 +4,20 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from dandy.shared.cancellation import stop_signal
-from dandy.shared.connector.connector import BaseConnector
-from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
-from dandy.shared.constants import EMPTY_COMPLETION_RETRY_COUNT
-from dandy.infrastructure.http.connector import HttpConnector, retry_backoff_seconds
-from dandy.infrastructure.http.exceptions import HttpConnectorError
 from dandy.domain.intel.factory import IntelFactory
 from dandy.domain.intel.intel import DefaultIntel
-from dandy.domain.tool.arguments import canonical_tool_calls, is_tool_arguments_rejection
-from dandy.infrastructure.llm.fenced_json import extract_code_fence_json_body
-from dandy.domain.request.exceptions import LlmUsageError, LlmExternalError
+from dandy.domain.prompt.prompt import Prompt
+from dandy.domain.request.exceptions import LlmExternalError, LlmUsageError
 from dandy.domain.request.prompts import (
     service_empty_completion_prompt,
     service_system_validation_error_prompt,
 )
-from dandy.domain.prompt.prompt import Prompt
+from dandy.domain.tool.arguments import canonical_tool_calls, is_tool_arguments_rejection
+from dandy.domain.tool.intel import ToolCallIntel, ToolCallsIntel
+from dandy.domain.tool.tool import ToolType, to_tool_instances
+from dandy.infrastructure.http.connector import HttpConnector, retry_backoff_seconds
+from dandy.infrastructure.http.exceptions import HttpConnectorError
+from dandy.infrastructure.llm.fenced_json import extract_code_fence_json_body
 from dandy.infrastructure.recorder.llm_events import (
     recorder_add_llm_failure_event,
     recorder_add_llm_request_event,
@@ -27,9 +25,11 @@ from dandy.infrastructure.recorder.llm_events import (
     recorder_add_llm_retry_event,
     recorder_add_llm_success_event,
 )
-from dandy.domain.tool.intel import ToolCallIntel, ToolCallsIntel
 from dandy.infrastructure.recorder.tool_events import recorder_add_tool_call_event
-from dandy.domain.tool.tool import ToolType, to_tool_instances
+from dandy.shared.cancellation import stop_signal
+from dandy.shared.connector.connector import BaseConnector
+from dandy.shared.constants import EMPTY_COMPLETION_RETRY_COUNT
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,8 +39,8 @@ if TYPE_CHECKING:
     from dandy.application.diligence.handler import DiligenceHandler
     from dandy.domain.intel.typing import IntelType
     from dandy.domain.message.message import MessageHistory
-    from dandy.infrastructure.llm.config import LlmConfig
     from dandy.infrastructure.http.intel import HttpResponseIntel
+    from dandy.infrastructure.llm.config import LlmConfig
 
 
 class LlmConnector(BaseConnector):
@@ -132,13 +132,18 @@ class LlmConnector(BaseConnector):
     def _first_choice(json_data: dict | list | None) -> dict:
         """The first completion choice, or a clear error naming what came back.
 
-        A gateway can answer 200 with a body that carries no choices (an error
-        payload, an overloaded reply), which would otherwise surface as a bare
-        ``KeyError`` with nothing to tell the user which request body shape broke.
+        A gateway can answer 200 with a body that carries no choices or a choice
+        without a message object (an error payload, an overloaded reply), which
+        would otherwise surface as a bare ``KeyError`` or ``AttributeError`` with
+        nothing to tell the user which response shape broke.
         """
         choices = json_data.get('choices') if isinstance(json_data, dict) else None
 
-        if not choices or not isinstance(choices[0], dict):
+        if (
+            not choices
+            or not isinstance(choices[0], dict)
+            or not isinstance(choices[0].get('message'), dict)
+        ):
             message = (
                 f'The LLM response carried no completion choice. Received: {str(json_data)[:500]}'
             )
@@ -200,16 +205,21 @@ class LlmConnector(BaseConnector):
         if self.pre_diligence_handler is not None:
             self.pre_diligence_handler.apply(llm_connector=self)
 
-        response_intel_object = self._request_to_intel()
+        try:
+            response_intel_object = self._request_to_intel()
 
-        if self.post_diligence_handler is not None:
-            self.post_diligence_handler.apply(llm_connector=self)
+            if self.post_diligence_handler is not None:
+                self.post_diligence_handler.apply(llm_connector=self)
 
-            if self.post_diligence_handler.requires_new_llm_request:
-                response_intel_object = self._request_to_intel()
-
-        self.empty_completion_attempt = 0
-        self.retry_history_mark = None
+                if self.post_diligence_handler.requires_new_llm_request:
+                    response_intel_object = self._request_to_intel()
+        except Exception:
+            self._roll_back_retry_history()
+            raise
+        finally:
+            self.prompt_retry_attempt = 0
+            self.empty_completion_attempt = 0
+            self.retry_history_mark = None
 
         return response_intel_object
 

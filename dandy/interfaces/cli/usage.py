@@ -1,5 +1,3 @@
-from blessed import Terminal
-
 from dandy.interfaces.cli.commands import CLI_COMMANDS, flag_usage
 from dandy.interfaces.cli.tui.tui import tui
 
@@ -56,17 +54,14 @@ _USAGE = _usage_text()
 
 
 def print_usage() -> None:
-    term = Terminal()
-    print(term.bold_blue('\n Dandy') + term.normal + _USAGE)
+    print(tui.term.bold_blue('\n Dandy') + tui.term.normal + _USAGE)
 
 
 def print_banner() -> None:
-    arg_term = Terminal()
-
     print()
 
     tui.printer.bold_grey_divider()
 
-    print(arg_term.bold_blue('\U0001f3a9 Dandy'))
+    print(tui.term.bold_blue('\U0001f3a9 Dandy'))
 
     tui.printer.bold_blue_divider()

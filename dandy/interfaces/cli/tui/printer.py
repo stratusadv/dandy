@@ -10,9 +10,6 @@ from dandy.application.agent.intelligence.tools.question.question_tool import Qu
 from dandy.application.agent.session import session
 from dandy.application.agent.session_store import SessionStore
 from dandy.domain.tool.beat import StoryBeat
-from dandy.shared.cancellation import StopSignal
-from dandy.shared.constants import __VERSION__
-from dandy.shared.interaction import QuestionGate
 from dandy.interfaces.cli.tui.ascii import DANDY_ASCII
 from dandy.interfaces.cli.tui.banner import (
     config_banner_line,
@@ -25,6 +22,9 @@ from dandy.interfaces.cli.tui.markdown import MarkdownRenderer
 from dandy.interfaces.cli.tui.notify import desktop_notify
 from dandy.interfaces.cli.tui.story_progress import StoryProgress
 from dandy.interfaces.cli.tui.text import linkify_file_paths
+from dandy.shared.cancellation import StopSignal
+from dandy.shared.constants import __VERSION__
+from dandy.shared.interaction import QuestionGate
 
 T = TypeVar('T')
 
@@ -240,16 +240,23 @@ class Printer:
     def _ask_in_zone(self, pending) -> str | None:  # noqa: ANN001 - a PendingQuestion
         """Print a parked question into the scrollback and take the answer from the zone."""
         zone = self.live_zone
-        title = (
-            pending.question
-            if pending.total is None
-            else f'{pending.question} ({pending.index} of {pending.total})'
+        desktop_notify(pending.question, self.term)
+
+        question_label = (
+            f'{QuestionTool.action_label} {pending.index} of {pending.total} Questions'
+            if pending.total is not None and pending.total > 1
+            else f'{QuestionTool.action_label} Question'
         )
-        desktop_notify(title, self.term)
+        note = (
+            f'{pending.question} ({pending.index} of {pending.total})'
+            if pending.total is not None and pending.total > 1
+            else pending.question
+        )
 
         block = (
-            f'\n{self.term.bold_blue}{QuestionTool.action_label}{self.term.normal}\n\r'
-            f'{self.term.bold_blue}↳{self.term.normal} {linkify_file_paths(title)}\n\r'
+            f'\n{self.term.bold_blue}{question_label}{self.term.normal}\n\r'
+            f'{self.term.bold_blue}↳{self.term.normal} '
+            f'{linkify_file_paths(pending.question)}\n\r\n\r'
         )
 
         for index, choice in enumerate(pending.choices or [], start=1):
@@ -258,7 +265,7 @@ class Printer:
         block += f'{self.term.blue("─" * self.term.width)}\n'
 
         self._scroll(block)
-        zone.set_question_note(title)
+        zone.set_question_note(note)
         zone.begin_question_input()
 
         try:

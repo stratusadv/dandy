@@ -13,7 +13,7 @@ from dandy.interfaces.cli.tui.printer import Printer
 
 class TestMarkdownRenderer(TestCase):
     def setUp(self) -> None:
-        self.renderer = MarkdownRenderer(Terminal(), width=40)
+        self.renderer = MarkdownRenderer(Terminal(stream=io.StringIO()), width=40)
 
     def test_render_empty_markdown_returns_empty_string(self) -> None:
         self.assertEqual(self.renderer.render(''), '')
@@ -130,7 +130,9 @@ class TestMarkdownFileLinks(TestCase):
         self.project_base_path = Path(self.temp_directory_context.name)
         self.original_project_base_path = session.project_base_path
         session.project_base_path = self.project_base_path
-        self.renderer = MarkdownRenderer(Terminal(force_styling='default'), width=40)
+        self.renderer = MarkdownRenderer(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO()), width=40
+        )
 
     def tearDown(self) -> None:
         session.project_base_path = self.original_project_base_path
@@ -199,7 +201,7 @@ class TestMarkdownFileLinks(TestCase):
 
 class TestPrinterMarkdownOutput(TestCase):
     def test_output_prints_rendered_markdown(self) -> None:
-        printer = Printer(Terminal())
+        printer = Printer(Terminal(stream=io.StringIO()))
 
         with contextlib.redirect_stdout(io.StringIO()) as buffer:
             printer.output('# Title\n\nPlain text.')

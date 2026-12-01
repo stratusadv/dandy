@@ -2,8 +2,8 @@ import sys
 from pathlib import Path
 
 from dandy.application.agent.attachments import detect_attachment_paths, prepare_turn_attachments
-from dandy.application.agent.cli.intelligence.bots.session_naming_bot import SessionNamingBot
 from dandy.application.agent.cli.cli_agent import CliAgent
+from dandy.application.agent.cli.intelligence.bots.session_naming_bot import SessionNamingBot
 from dandy.application.agent.exceptions import AgentExternalError
 from dandy.application.agent.intel import (
     TURN_OUTCOME_ERROR,
@@ -590,6 +590,12 @@ class DandyCli:
         tui.printer.bold_green_divider()
         tui.printer.output('Bye')
 
+    def _discard_pending_requests(self) -> None:
+        """Drop queued and inboxed mid-turn requests after an explicit stop."""
+        self.request_queue.clear()
+        context_inbox.clear()
+        tui.live_zone.clear_queued()
+
     def _drain_request_queue(self) -> bool:
         """Run every request typed while the last turn was running, in order.
 
@@ -598,9 +604,14 @@ class DandyCli:
         nothing typed mid-turn is lost; entries the turn already injected are
         skipped. Each text goes through the same input path as a typed message
         (so a `/command` is a command and a request is a full turn with session
-        save and file sections), and a submission that typed further requests
-        while it ran is drained by the next pass.
+        save and file sections), and any further requests typed while a drained
+        turn runs are re-drained before the next iteration. If the user stopped
+        a turn explicitly, pending requests are discarded rather than launched.
         """
+        if stop_signal.is_set():
+            self._discard_pending_requests()
+            return True
+
         leftovers = context_inbox.drain()
 
         while self.request_queue:
@@ -615,5 +626,11 @@ class DandyCli:
 
             if not self.process_user_input(text):
                 return False
+
+            if stop_signal.is_set():
+                self._discard_pending_requests()
+                return True
+
+            leftovers.extend(context_inbox.drain())
 
         return True

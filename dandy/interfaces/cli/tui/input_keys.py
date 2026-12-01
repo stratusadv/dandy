@@ -104,12 +104,23 @@ class KeyRouter:
             return self._on_escape_key(text)
 
         if self.pending_marker:
-            # A held escape or CSI may still be the start of a
-            # bracketed-paste marker (the terminal did not confirm bracketed
-            # paste mode, so blessed fragments the marker: a bare ESC or a
-            # lone CSI, then the '200~'/'201~' tail). Keep collecting until
-            # the marker completes or a timeout flushes it as ordinary keys.
-            return self._on_pending_marker_char(text)
+            # A named or sequence keystroke (arrows, Enter, Backspace, etc.)
+            # can never be a fragmented paste-marker tail ('[', '2', '0', '0',
+            # '~' arrive as plain characters with no key name). Flush the held
+            # bytes first and let this keystroke dispatch normally instead of
+            # splitting its ANSI sequence into literal text.
+            if getattr(key, 'is_sequence', False) or name is not None:
+                flushed = self.flush_pending_marker()
+
+                if flushed != KEYSTROKE_IDLE:
+                    return flushed
+            else:
+                # A held escape or CSI may still be the start of a
+                # bracketed-paste marker (the terminal did not confirm bracketed
+                # paste mode, so blessed fragments the marker: a bare ESC or a
+                # lone CSI, then the '200~'/'201~' tail). Keep collecting until
+                # the marker completes or a timeout flushes it as ordinary keys.
+                return self._on_pending_marker_char(text)
 
         if name == 'CSI' and text == '\x1b[':
             # A bare CSI (ESC + '[') is what blessed resolves a paste marker
@@ -301,7 +312,7 @@ class KeyRouter:
             marker.startswith(self.pending_marker)
             for marker in (PASTE_START_MARKER, PASTE_END_MARKER)
         ):
-            self.flush_pending_marker()
+            return self.flush_pending_marker()
 
         return KEYSTROKE_IDLE
 
@@ -327,8 +338,10 @@ class KeyRouter:
             if character == '\x1b':
                 continue
 
-            if self.feed(character) == KEYSTROKE_EXIT:
-                outcome = KEYSTROKE_EXIT
+            replayed = self.feed(character)
+
+            if replayed != KEYSTROKE_IDLE:
+                outcome = replayed
 
         return outcome
 

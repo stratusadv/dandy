@@ -1,4 +1,4 @@
-__VERSION__ = '3.0.0a8'
+__VERSION__ = '3.0.0a9'
 
 # Cache
 

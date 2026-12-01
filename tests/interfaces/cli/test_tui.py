@@ -1,3 +1,4 @@
+import io
 import os
 import types
 from pathlib import Path
@@ -143,8 +144,8 @@ class TestTuiChoices(TestCase):
 
         self.assertIsNone(result)
 
-        printed = ' '.join(
-            str(call.args[0]) for call in self.mock_print.call_args_list if call.args
+        printed = tui.term.strip_seqs(
+            ' '.join(str(call.args[0]) for call in self.mock_print.call_args_list if call.args)
         )
 
         self.assertIn('Which color?', printed)
@@ -165,7 +166,7 @@ class TestTuiQuestionPrompt(TestCase):
         self.env_patch.start()
         self.addCleanup(self.env_patch.stop)
 
-        self.term = Terminal(force_styling='default')
+        self.term = Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
         self.term_patch = mock.patch.object(tui, 'term', self.term)
         self.term_patch.start()
         self.addCleanup(self.term_patch.stop)
@@ -321,7 +322,7 @@ class TestTuiCommandCompletion(TestCase):
         self.session_patch.start()
         self.addCleanup(self.session_patch.stop)
 
-        self.term = Terminal(force_styling='default')
+        self.term = Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
         self.term_patch = mock.patch.object(tui, 'term', self.term)
         self.term_patch.start()
         self.addCleanup(self.term_patch.stop)
@@ -642,7 +643,7 @@ class TestTuiCommandCompletion(TestCase):
 
 class TestTuiCommandCompletionScreen(TestCase):
     def setUp(self) -> None:
-        self.term = Terminal(force_styling='default')
+        self.term = Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
         self.term_patch = mock.patch.object(tui, 'term', self.term)
         self.term_patch.start()
         self.addCleanup(self.term_patch.stop)
@@ -750,7 +751,7 @@ class TestTuiMultiLineInput(TestCase):
     def setUp(self) -> None:
         self.screen_width = 12
 
-        self.term = Terminal(force_styling='default')
+        self.term = Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
         self.term_patch = mock.patch.object(tui, 'term', self.term)
         self.term_patch.start()
         self.addCleanup(self.term_patch.stop)

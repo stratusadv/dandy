@@ -1,17 +1,17 @@
-"""Keep stored tool-call arguments valid JSON.
+"""Keep stored tool-call arguments valid JSON objects.
 
 Strict chat-completions endpoints (litellm in front of hosted vLLM, for one)
 validate the history they are sent: one assistant tool call whose
-``function.arguments`` is not valid JSON turns the whole request into a 400 that
-no retry can fix. The model produces exactly that when a stream stops mid
-argument, and when it sends no arguments at all.
+``function.arguments`` is not a valid JSON object turns the whole request into
+a 400 that no retry can fix. The model produces exactly that when a stream
+stops mid argument, and when it sends no arguments at all.
 
 The tool loop is deliberately lenient about malformed arguments -- it reports the
 mistake back as the call's tool result so the model can recover -- so the
 leniency has to stop at the conversation boundary: the message that is stored and
-replayed carries canonical JSON. An unparseable blob becomes an empty object, so
-the call stays in the conversation next to the tool result explaining it, while
-the request stays valid on the wire.
+replayed carries canonical JSON. An unparsable or non-object blob becomes an
+empty object, so the call stays in the conversation next to the tool result
+explaining it, while the request stays valid on the wire.
 """
 
 import json
@@ -28,22 +28,28 @@ _TOOL_ARGUMENT_REJECTIONS = (
 
 
 def canonical_tool_call_arguments(arguments: Any) -> str:
-    """The argument blob as valid JSON, changed as little as possible.
+    """The argument blob as a valid JSON object, changed as little as possible.
 
-    Text that already parses is returned untouched (a provider only needs valid
-    JSON, not a particular spacing). Anything unparseable or missing becomes an
-    empty object, which is what the endpoint requires and what the paired tool
-    result already explains.
+    Text that already parses to a JSON object is returned untouched (a provider
+    only needs valid JSON, not a particular spacing). Anything unparsable,
+    non-object, or missing becomes an empty object, which is what the endpoint
+    requires and what the paired tool result already explains.
     """
     if arguments is None or (isinstance(arguments, str) and not arguments.strip()):
         return EMPTY_ARGUMENTS
 
     if not isinstance(arguments, str):
+        if not isinstance(arguments, dict):
+            return EMPTY_ARGUMENTS
+
         return json.dumps(arguments, separators=(',', ':'))
 
     try:
-        json.loads(arguments)
+        parsed = json.loads(arguments)
     except ValueError:
+        return EMPTY_ARGUMENTS
+
+    if not isinstance(parsed, dict):
         return EMPTY_ARGUMENTS
 
     return arguments

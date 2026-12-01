@@ -4,6 +4,16 @@ from typing import TYPE_CHECKING, Callable, Sequence
 
 from pydantic import ValidationError
 
+from dandy.application.agent.compaction import summarize_and_compact_history
+from dandy.domain.guard.defaults import default_guards
+from dandy.domain.guard.guard import Guard, GuardChain, GuardEvent
+from dandy.domain.intel.factory import IntelFactory
+from dandy.domain.message.compaction import COMPACTION_TARGET_RATIO, DEFAULT_CONTEXT_WINDOW
+from dandy.domain.request.exceptions import LlmExternalError, LlmUsageError
+from dandy.domain.tool.beat import StoryBeat
+from dandy.domain.tool.intel import ToolCallIntel, ToolCallsIntel
+from dandy.domain.tool.tool import BaseTool, ToolHandler, ToolType, to_tool_instances
+from dandy.infrastructure.recorder.tool_events import recorder_add_tool_result_event
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 from dandy.shared.interaction import context_inbox
@@ -13,16 +23,6 @@ from dandy.shared.utils import (
     pydantic_validation_error_to_str,
     truncate_output,
 )
-from dandy.application.agent.compaction import summarize_and_compact_history
-from dandy.domain.guard.defaults import default_guards
-from dandy.domain.guard.guard import Guard, GuardChain, GuardEvent
-from dandy.domain.intel.factory import IntelFactory
-from dandy.domain.request.exceptions import LlmUsageError, LlmExternalError
-from dandy.domain.message.compaction import COMPACTION_TARGET_RATIO, DEFAULT_CONTEXT_WINDOW
-from dandy.domain.tool.beat import StoryBeat
-from dandy.domain.tool.intel import ToolCallIntel, ToolCallsIntel
-from dandy.infrastructure.recorder.tool_events import recorder_add_tool_result_event
-from dandy.domain.tool.tool import BaseTool, ToolType, ToolHandler, to_tool_instances
 
 if TYPE_CHECKING:
     from dandy.application.skill.service import SkillService
@@ -143,11 +143,21 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
             iteration_count += 1
 
     def _inject_context(self, verbose_callback: Callable[[str], None] | None) -> None:
-        """Append mid-turn inbox messages to the conversation at a round boundary."""
-        for text in context_inbox.drain():
-            self.obj.messages.add_message(role='user', text=text)
+        """Append mid-turn inbox messages as one user message at a round boundary.
 
-            if verbose_callback is not None:
+        Coalescing multiple submissions into a single user message avoids
+        consecutive user turns, which strict alternating-role endpoints reject.
+        """
+        texts = context_inbox.drain()
+
+        if not texts:
+            return
+
+        combined = '\n\n'.join(texts)
+        self.obj.messages.add_message(role='user', text=combined)
+
+        if verbose_callback is not None:
+            for text in texts:
                 verbose_callback(f'  + injected context: {_tool_preview(text)}')
 
     @staticmethod

@@ -3,6 +3,7 @@ from typing import Callable
 from blessed import Terminal
 
 PasteDisplay = Callable[[str], str]
+BufferSnapshot = tuple[list[str], set[int], int]
 
 
 class InputBuffer:
@@ -51,6 +52,17 @@ class InputBuffer:
         self._blocks = []
         self._paste_blocks = set()
         self._cursor = 0
+
+    def snapshot(self) -> BufferSnapshot:
+        """Capture the current blocks, paste markers, and cursor position."""
+        return (list(self._blocks), set(self._paste_blocks), self._cursor)
+
+    def restore(self, snapshot: BufferSnapshot) -> None:
+        """Restore a previously captured buffer snapshot."""
+        blocks, paste_blocks, cursor = snapshot
+        self._blocks = list(blocks)
+        self._paste_blocks = set(paste_blocks)
+        self._cursor = cursor
 
     def replace(self, text: str) -> None:
         """Drop everything and hold `text` as typed input with the cursor at the end.

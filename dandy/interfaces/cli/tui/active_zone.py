@@ -1,4 +1,5 @@
 import os
+import sys
 from collections.abc import Callable
 from re import compile as re_compile
 from typing import NamedTuple
@@ -7,7 +8,7 @@ from blessed import Terminal
 
 from dandy.interfaces.cli.tui.completion import completion_for, suggestion_text
 from dandy.interfaces.cli.tui.escape_tracker import EscapeTracker
-from dandy.interfaces.cli.tui.input_buffer import InputBuffer
+from dandy.interfaces.cli.tui.input_buffer import BufferSnapshot, InputBuffer
 from dandy.interfaces.cli.tui.input_history import InputHistory
 from dandy.interfaces.cli.tui.input_keys import KEYSTROKE_EXIT, KEYSTROKE_SUBMIT, KeyRouter
 from dandy.interfaces.cli.tui.text import linkify_file_paths
@@ -25,6 +26,27 @@ MINIMUM_ZONE_HEIGHT = 8
 # One SGR (style) escape sequence: a paint segments the input line on cell
 # boundaries only, never inside a style sequence.
 _SGR_SEQUENCE = re_compile(r'\x1b\[[0-9;]*m')
+
+
+def _stdin_is_tty() -> bool:
+    """Whether standard input is attached to an interactive TTY."""
+    try:
+        return bool(sys.stdin.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _apply_sgr_style(open_styles: list[str], sequence: str) -> list[str]:
+    """Update the list of open SGR sequences for one matched SGR escape."""
+    params = sequence[2:-1].split(';')
+
+    if params in ([''], ['0']):
+        return []
+
+    if '0' in params:
+        return [sequence]
+
+    return [*open_styles, sequence]
 
 
 def live_input_zone_enabled() -> bool:
@@ -48,8 +70,8 @@ class ZoneEvents(NamedTuple):
 
     `submitted` carries the texts the user submitted (the caller routes each
     into the running conversation or the next-request queue), and `escape_pair`
-    reports the double-escape gesture, which
-    stops a running turn exactly as it does at the idle prompt.
+    reports the double-escape gesture (or stdin EOF), which stops a running turn
+    or exits at the idle prompt.
     """
 
     submitted: list[str]
@@ -75,9 +97,9 @@ class ActiveZone:
     drains the keystrokes typed while an agent turn runs; an enter there does not
     interrupt the turn — the text is handed back to the caller to route.
 
-    The class is entirely optional: `available()` is false for non-TTY stdin, a
-    screen too short to carve, or the LIVE_INPUT_ZONE kill-switch, and then the
-    zone never touches the screen and the caller keeps the plain
+    The class is entirely optional: `available()` is false for non-TTY stdin or
+    stdout, a screen too short to carve, or the LIVE_INPUT_ZONE kill-switch, and
+    then the zone never touches the screen and the caller keeps the plain
     print-and-prompt behavior it always had.
     """
 
@@ -111,12 +133,14 @@ class ActiveZone:
         self._rows = ZONE_ROW_COUNT
         self._active = False
         self._paste_armed = False
+        self._in_question = False
+        self._saved_draft: BufferSnapshot | None = None
         self._held_submissions: list[str] = []
         self._enabled = enabled and bool(term.height) and term.height >= MINIMUM_ZONE_HEIGHT
 
     def available(self) -> bool:
         """Whether the zone can own the bottom rows of this terminal."""
-        return self._enabled and self.term.is_a_tty and self.term.does_styling
+        return self._enabled and self.term.is_a_tty and self.term.does_styling and _stdin_is_tty()
 
     @property
     def is_active(self) -> bool:
@@ -183,9 +207,10 @@ class ActiveZone:
         """Block on the input row until enter submits or the double escape exits.
 
         Returns the submitted text (already echoed into the scrollback), or None
-        when the double-escape gesture ended the session. When one drain yields
-        several submissions (a pasted burst with embedded newlines), the extras
-        are held and returned by the following calls before any new key is read.
+        when the double-escape gesture or stdin EOF ended the session. When one
+        drain yields several submissions (a pasted burst with embedded
+        newlines), the extras are held and returned by the following calls
+        before any new key is read.
         """
         self._router.reset()
 
@@ -224,40 +249,70 @@ class ActiveZone:
         """
         self._router.reset()
 
+    def _apply_outcome(
+        self, outcome: str, submitted: list[str], *, stop_on_submit: bool
+    ) -> ZoneEvents | None:
+        if outcome == KEYSTROKE_EXIT:
+            return ZoneEvents(submitted, True)
+
+        if outcome == KEYSTROKE_SUBMIT:
+            submitted.append(self._submit())
+
+            if stop_on_submit:
+                return ZoneEvents(submitted, False)
+
+        return None
+
     def _drain(self, blocking: bool) -> ZoneEvents:
         submitted: list[str] = []
 
         while True:
             if blocking:
                 if self._router.pending_marker and not self._has_input():
-                    self._flush_marker()
-
+                    result = self._apply_outcome(
+                        self._flush_marker(), submitted, stop_on_submit=True
+                    )
+                    if result is not None:
+                        return result
                     continue
 
                 key = self._read_blocking()
+
+                if not key:
+                    if not self._router.pending_marker:
+                        # A blocking read with no timeout only returns empty on EOF.
+                        return ZoneEvents(submitted, True)
+
+                    result = self._apply_outcome(
+                        self._flush_marker(), submitted, stop_on_submit=True
+                    )
+                    if result is not None:
+                        return result
+                    continue
             else:
                 if not self._has_input():
                     if self._router.pending_marker:
-                        self._flush_marker()
+                        result = self._apply_outcome(
+                            self._flush_marker(), submitted, stop_on_submit=False
+                        )
+                        if result is not None:
+                            return result
 
                     return ZoneEvents(submitted, False)
 
                 key = self._read_nonblocking()
 
-            outcome = self._feed(key)
+            result = self._apply_outcome(self._feed(key), submitted, stop_on_submit=blocking)
+            if result is not None:
+                return result
 
-            if outcome == KEYSTROKE_EXIT:
-                return ZoneEvents(submitted, True)
+    def _flush_marker(self) -> str:
+        outcome = self._router.flush_pending_marker()
 
-            if outcome == KEYSTROKE_SUBMIT:
-                submitted.append(self._submit())
-
-                if blocking:
-                    return ZoneEvents(submitted, False)
-
-    def _flush_marker(self) -> None:
-        if self._router.flush_pending_marker() == KEYSTROKE_EXIT:
+        if outcome == KEYSTROKE_EXIT:
             self._router.reset()
+
+        return outcome
 
     def _read_blocking(self):  # noqa: ANN202 - blessed returns a Keystroke
         return self.term.inkey(timeout=self._router.pending_timeout)
@@ -276,7 +331,7 @@ class ActiveZone:
 
         if not key and self._router.pending_marker:
             # A held marker tail timed out: those bytes were typed by hand.
-            self._flush_marker()
+            return self._flush_marker()
 
         return outcome
 
@@ -284,7 +339,10 @@ class ActiveZone:
         """Echo the submitted line into the scrollback and clear the input row."""
         text = self.buffer.text
         self.buffer.clear()
-        self.history.push(text)
+
+        if not self._in_question:
+            self.history.push(text)
+
         self._echo(text)
         self.paint()
 
@@ -293,13 +351,17 @@ class ActiveZone:
     def _echo(self, text: str) -> None:
         self._write(f'{self.park()}{self._prefix}{linkify_file_paths(text)}\n')
 
-    def remember(self, text: str) -> None:
-        """Record a submitted input for up/down recall (the question prompt path)."""
-        self.history.push(text)
-
     def consume_queued(self) -> None:
         """One queued request left the queue: refresh the status row's count."""
         self.queued_count = max(0, self.queued_count - 1)
+        self.paint()
+
+    def clear_queued(self) -> None:
+        """Reset the queued-request badge (e.g. after a stopped run clears its queue)."""
+        if self.queued_count == 0:
+            return
+
+        self.queued_count = 0
         self.paint()
 
     def badge_queued(self) -> None:
@@ -324,7 +386,13 @@ class ActiveZone:
         self.paint()
 
     def begin_question_input(self, suggestions_enabled: bool = False) -> None:
-        """Switch the input row to a parked agent question's prompt."""
+        """Switch the input row to a parked agent question's prompt.
+
+        Any in-progress mid-turn draft is saved so `end_question_input` can
+        restore it once the user answers the question.
+        """
+        self._saved_draft = self.buffer.snapshot()
+        self._in_question = True
         self._prefix = self._question_prefix
         self._router.suggestions_enabled = suggestions_enabled
         self._router.reset()
@@ -332,11 +400,18 @@ class ActiveZone:
         self.paint()
 
     def end_question_input(self) -> None:
-        """Restore the idle prompt after an answer was delivered."""
+        """Restore the idle prompt and any saved draft after an answer was delivered."""
+        self._in_question = False
         self._prefix = self._idle_prefix
         self._router.suggestions_enabled = True
         self._router.reset()
-        self.buffer.clear()
+
+        if self._saved_draft is not None:
+            self.buffer.restore(self._saved_draft)
+            self._saved_draft = None
+        else:
+            self.buffer.clear()
+
         self._question_note = ''
         self.paint()
 
@@ -365,14 +440,18 @@ class ActiveZone:
             self._carve()
 
             if releasing is not None and releasing < self._height - rows:
-                # The input unwrapped: the released row rejoins the scroll
-                # region carrying the old (wider) zone's text; wipe it so no
-                # stale status or segment line survives above the zone.
-                self._write(self._place(releasing, ''))
+                # The input unwrapped: every released row rejoins the scroll
+                # region carrying the old (wider) zone's text; wipe them all so
+                # no stale status or segment line survives above the zone.
+                self._write(self._clear_rows(releasing, self._height - rows))
 
-        _plain, styled_suggestion = suggestion_text(
-            self.term, self.buffer.text, prefix_cells, width
-        )
+        if self._router.suggestions_enabled:
+            _plain, styled_suggestion = suggestion_text(
+                self.term, self.buffer.text, prefix_cells, width
+            )
+        else:
+            styled_suggestion = ''
+
         top = self._height - self._rows
         first_input_row = top + 1
 
@@ -435,7 +514,7 @@ class ActiveZone:
             if sequence_match:
                 sequence = sequence_match.group()
                 segments[-1] += sequence
-                open_styles = [] if '0m' in sequence else [*open_styles, sequence]
+                open_styles = _apply_sgr_style(open_styles, sequence)
                 index = sequence_match.end()
 
                 continue
@@ -486,9 +565,9 @@ class ActiveZone:
         line = '   '.join(parts)
 
         if self.term.length(line) > width:
-            # Only one part can be shown: the newest notice is the one the user
-            # is waiting on, and the story line simply does not print this tick.
-            return parts[-1] if len(parts) > 1 else ''
+            # Show the newest notice (truncated by `_place` if still over-wide),
+            # rather than dropping it completely when the terminal is narrow.
+            return parts[-1]
 
         return line
 
@@ -537,7 +616,5 @@ class ActiveZone:
         self._paste_armed = False
 
     def _write(self, data: str) -> None:
-        import sys  # noqa: PLC0415 - the stdout every tui paint shares, patched whole in tests
-
         sys.stdout.write(data)
         sys.stdout.flush()

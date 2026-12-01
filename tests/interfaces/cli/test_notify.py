@@ -1,3 +1,4 @@
+import io
 import os
 import types
 from pathlib import Path
@@ -110,7 +111,7 @@ class TestTerminalSupportProbe(TestCase):
         self.notify_module.start()
         self.addCleanup(self.notify_module.stop)
 
-        self.term = Terminal()
+        self.term = Terminal(stream=io.StringIO())
 
         self.stdout_patch = mock.patch('sys.stdout.write')
         self.mock_write = self.stdout_patch.start()
@@ -189,7 +190,7 @@ class TestDesktopNotify(TestCase):
             mock.patch('sys.stdout.write') as mock_write,
             mock.patch('sys.stdout.flush') as mock_flush,
         ):
-            desktop_notify('Which color?', Terminal())
+            desktop_notify('Which color?', Terminal(stream=io.StringIO()))
 
         mock_write.assert_called_once_with('\x1b]9;proj — Which color?\x07')
         mock_flush.assert_called_once()
@@ -204,7 +205,7 @@ class TestDesktopNotify(TestCase):
             ),
             mock.patch('sys.stdout.write') as mock_write,
         ):
-            desktop_notify('Which color?', Terminal())
+            desktop_notify('Which color?', Terminal(stream=io.StringIO()))
 
         written = ''.join(str(call.args[0]) for call in mock_write.call_args_list if call.args)
         self.assertNotIn('\x1b]9;', written)
@@ -222,7 +223,7 @@ class TestDesktopNotify(TestCase):
                 ),
                 mock.patch('sys.stdout.write'),
             ):
-                desktop_notify('Which color?', Terminal())
+                desktop_notify('Which color?', Terminal(stream=io.StringIO()))
 
         self.mock_os_notify.assert_called_once_with('Which color?')
 
@@ -231,7 +232,7 @@ class TestDesktopNotify(TestCase):
             mock.patch('dandy.interfaces.cli.tui.notify.notifications_enabled', return_value=False),
             mock.patch('sys.stdout.write') as mock_write,
         ):
-            desktop_notify('Which color?', Terminal())
+            desktop_notify('Which color?', Terminal(stream=io.StringIO()))
 
         mock_write.assert_not_called()
         self.mock_os_notify.assert_not_called()
@@ -245,7 +246,7 @@ class TestDesktopNotify(TestCase):
             ),
             mock.patch('sys.stdout.write', side_effect=OSError('no tty')),
         ):
-            desktop_notify('Which color?', Terminal())
+            desktop_notify('Which color?', Terminal(stream=io.StringIO()))
 
         self.mock_os_notify.assert_called_once_with('proj — Which color?')
 
@@ -259,6 +260,6 @@ class TestDesktopNotify(TestCase):
             mock.patch('sys.stdout.write'),
             mock.patch('sys.stdout.flush', side_effect=OSError('no tty')),
         ):
-            desktop_notify('Which color?', Terminal())
+            desktop_notify('Which color?', Terminal(stream=io.StringIO()))
 
         self.mock_os_notify.assert_called_once_with('proj — Which color?')

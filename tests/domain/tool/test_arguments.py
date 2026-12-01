@@ -29,8 +29,9 @@ class TestCanonicalToolCallArguments(TestCase):
     def test_a_parsed_mapping_is_dumped_directly(self) -> None:
         self.assertEqual(canonical_tool_call_arguments({'a': 1}), '{"a":1}')
 
-    def test_a_json_value_that_is_not_an_object_is_kept(self) -> None:
-        self.assertEqual(canonical_tool_call_arguments('[1, 2]'), '[1, 2]')
+    def test_a_non_object_json_value_becomes_an_empty_object(self) -> None:
+        for arguments in ('[1, 2]', 'null', '123', '"text"', [1, 2]):
+            self.assertEqual(canonical_tool_call_arguments(arguments), '{}')
 
 
 class TestCanonicalToolCalls(TestCase):

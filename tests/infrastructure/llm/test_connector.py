@@ -12,6 +12,7 @@ from dandy.infrastructure.http.intel import HttpResponseIntel
 from dandy.infrastructure.llm.config import LlmConfig
 from dandy.infrastructure.llm.connector import LlmConnector
 from dandy.infrastructure.llm.fenced_json import extract_code_fence_json_body
+from dandy.shared.exceptions import RunStoppedError
 from dandy.shared.settings import settings
 
 
@@ -573,6 +574,95 @@ class TestLlmConnector(TestCase):
             connector.prompt_to_intel(prompt='Hi')
 
         self.assertEqual(mock_post_request.call_count, 1)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_reused_connector_gets_full_empty_completion_retry_budget_after_exhaustion(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.side_effect = [
+            empty_response('stop'),
+            empty_response('stop'),
+            empty_response('stop'),
+            empty_response('stop'),
+            empty_response('stop'),
+            content_response('{"text": "Recovered"}'),
+        ]
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        with self.assertRaises(LlmExternalError):
+            connector.prompt_to_intel(prompt='First')
+
+        self.assertEqual(mock_post_request.call_count, 3)
+
+        result = connector.prompt_to_intel(prompt='Second')
+
+        self.assertEqual(result.text, 'Recovered')
+        self.assertEqual(mock_post_request.call_count, 6)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_reused_connector_gets_full_validation_retry_budget_after_exhaustion(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.side_effect = [
+            content_response('not json'),
+            content_response('not json'),
+            content_response('not json'),
+            content_response('not json'),
+            content_response('not json'),
+            content_response('{"text": "Recovered"}'),
+        ]
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        with self.assertRaises(LlmExternalError):
+            connector.prompt_to_intel(prompt='First')
+
+        self.assertEqual(mock_post_request.call_count, 3)
+
+        result = connector.prompt_to_intel(prompt='Second')
+
+        self.assertEqual(result.text, 'Recovered')
+        self.assertEqual(mock_post_request.call_count, 6)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_http_or_stop_error_mid_retry_rolls_back_retry_scaffolding(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        for error in (HttpConnectorError('503'), RunStoppedError('stopped')):
+            with self.subTest(error=type(error).__name__):
+                mock_post_request.reset_mock()
+                mock_post_request.side_effect = [content_response('not valid'), error]
+
+                connector = self.make_connector(intel_class=AnswerIntel)
+                history = MessageHistory()
+
+                with self.assertRaises(type(error)):
+                    connector.prompt_to_intel(
+                        prompt='Hi', message_history=history, replace_message_history=True
+                    )
+
+                self.assertEqual([message.role for message in history], ['system', 'user'])
+                self.assertNotIn('not valid', str(history.messages))
+                self.assertEqual(connector.prompt_retry_attempt, 0)
+                self.assertEqual(connector.empty_completion_attempt, 0)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_response_with_missing_or_null_message_raises_clear_error(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        for choice in ({}, {'message': None}, {'message': 'not-a-dict'}):
+            with self.subTest(choice=choice):
+                mock_post_request.return_value = HttpResponseIntel(
+                    status_code=200, json_data={'choices': [choice]}
+                )
+
+                connector = self.make_connector(intel_class=AnswerIntel)
+
+                with self.assertRaises(LlmExternalError) as context:
+                    connector.prompt_to_intel(prompt='Hi')
+
+                self.assertIn('no completion choice', str(context.exception))
 
 
 class TestLlmConnectorStreamFlag(TestCase):

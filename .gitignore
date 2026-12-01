@@ -1,6 +1,8 @@
 __pycache__/
 .coverage/
-.dandy*/
+.dandy/*
+*/.dandy/*
+!.dandy/skills/
 .idea/
 .import_linter_cache/
 .junie/
@@ -36,4 +38,3 @@ example_project_book.md
 example_book.md
 
 evals/runs/**
-.dandy/

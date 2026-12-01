@@ -1,3 +1,4 @@
+import io
 import threading
 import types
 from unittest import TestCase, mock
@@ -15,7 +16,7 @@ HEIGHT = 14
 
 
 class FakeKey(str):
-    def __new__(cls, value: str, name: str) -> 'FakeKey':
+    def __new__(cls, value: str, name: str | None) -> 'FakeKey':
         obj = super().__new__(cls, value)
         obj.name = name
         obj.is_sequence = False
@@ -27,6 +28,10 @@ ENTER_KEY = FakeKey('\n', 'KEY_ENTER')
 
 def _chars(text: str) -> list[FakeKey]:
     return [FakeKey(char, None) for char in text]
+
+
+def _make_terminal() -> Terminal:
+    return Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
 
 
 class TestZoneQuestionAndStop(TestCase):
@@ -41,6 +46,7 @@ class TestZoneQuestionAndStop(TestCase):
             height=mock.PropertyMock(return_value=HEIGHT),
             is_a_tty=True,
         ).start()
+        mock.patch('dandy.interfaces.cli.tui.active_zone._stdin_is_tty', return_value=True).start()
         mock.patch.object(Terminal, 'cbreak').start()
         mock.patch(
             'dandy.interfaces.cli.tui.notify.notifications_enabled', return_value=False
@@ -49,7 +55,7 @@ class TestZoneQuestionAndStop(TestCase):
         mock.patch.dict('os.environ', {}, clear=True).start()
         self.addCleanup(mock.patch.stopall)
 
-        self.term = Terminal(force_styling='default')
+        self.term = _make_terminal()
 
     def _printer_with_zone(self, keys: list):
         zone = ActiveZone(self.term, enabled=True)
@@ -84,6 +90,32 @@ class TestZoneQuestionAndStop(TestCase):
         self.assertTrue(answered.is_set())
         self.assertEqual(result, 'blue')
         self.assertEqual(zone.buffer.text, '')
+        self.assertEqual(zone.history.entries, [])
+
+        scrollback = '\n'.join(self.screen.line(row) for row in range(HEIGHT - 3))
+        self.assertIn('Asking 1 of 2 Questions', scrollback)
+        self.assertIn('Which color?', scrollback)
+
+    def test_a_single_question_uses_singular_header_and_preserves_mid_turn_draft(self) -> None:
+        printer, zone = self._printer_with_zone([*_chars('blue'), ENTER_KEY])
+        zone.buffer.insert('in-progress follow up')
+        gate = QuestionGate()
+        signal = StopSignal()
+
+        def work(update) -> str:
+            return gate.ask('Which color?', ['red', 'blue'], signal)
+
+        result = printer.run_timed_task(
+            task='pick', work=work, stop_signal=signal, question_gate=gate
+        )
+
+        self.assertEqual(result, 'blue')
+        self.assertEqual(zone.buffer.text, 'in-progress follow up')
+        self.assertEqual(zone.history.entries, [])
+
+        scrollback = '\n'.join(self.screen.line(row) for row in range(HEIGHT - 3))
+        self.assertIn('Asking Question', scrollback)
+        self.assertNotIn('Asking 1 of', scrollback)
 
     def test_a_number_answer_resolves_to_the_choice(self) -> None:
         printer, _zone = self._printer_with_zone([*_chars('2'), ENTER_KEY])
