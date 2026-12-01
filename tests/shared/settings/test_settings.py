@@ -1,10 +1,10 @@
 import importlib
+from types import SimpleNamespace
 from unittest import TestCase, mock
 
-from dandy.shared.settings import default_settings
-from dandy.shared.settings import DandySettings, settings
 from dandy.shared.exceptions import DandyConfigurationError
-from dandy.shared.settings.load import get_settings_module_name
+from dandy.shared.settings import DandySettings, default_settings, settings
+from dandy.shared.settings.load import get_settings_module_name, has_cli_llm_config
 
 
 class TestSettings(TestCase):
@@ -40,3 +40,37 @@ class TestSettings(TestCase):
 
         default_settings.BASE_PATH = original_default_base_path
         settings_module.BASE_PATH = original_settings_base_path
+
+
+class TestHasCliLlmConfig(TestCase):
+    def test_returns_false_when_task_is_none_or_missing(self) -> None:
+        fake_settings = SimpleNamespace(
+            CLI_CONFIG={'VISION': None, 'AUDIO': ''},
+            LLM_CONFIGS={'VISION': {'MODEL': 'gpt-vision'}},
+        )
+
+        with mock.patch('dandy.shared.settings.settings.settings', fake_settings):
+            self.assertFalse(has_cli_llm_config('VISION'))
+            self.assertFalse(has_cli_llm_config('AUDIO'))
+            self.assertFalse(has_cli_llm_config('UNKNOWN'))
+
+    def test_returns_false_when_target_config_or_model_is_missing(self) -> None:
+        fake_settings = SimpleNamespace(
+            CLI_CONFIG={'VISION': 'VISION', 'AUDIO': 'AUDIO', 'CODING': 'MISSING'},
+            LLM_CONFIGS={'VISION': {'MODEL': None}, 'AUDIO': {'MODEL': '   '}},
+        )
+
+        with mock.patch('dandy.shared.settings.settings.settings', fake_settings):
+            self.assertFalse(has_cli_llm_config('VISION'))
+            self.assertFalse(has_cli_llm_config('AUDIO'))
+            self.assertFalse(has_cli_llm_config('CODING'))
+
+    def test_returns_true_when_task_maps_to_config_with_model(self) -> None:
+        fake_settings = SimpleNamespace(
+            CLI_CONFIG={'VISION': 'VISION', 'AUDIO': 'DEFAULT'},
+            LLM_CONFIGS={'DEFAULT': {'MODEL': 'gpt-omni'}, 'VISION': {'MODEL': 'gpt-vision'}},
+        )
+
+        with mock.patch('dandy.shared.settings.settings.settings', fake_settings):
+            self.assertTrue(has_cli_llm_config('VISION'))
+            self.assertTrue(has_cli_llm_config('AUDIO'))

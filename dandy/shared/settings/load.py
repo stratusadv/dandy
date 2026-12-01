@@ -32,6 +32,35 @@ def get_cli_llm_config(task: str) -> str:
     return 'DEFAULT'
 
 
+def has_cli_llm_config(task: str) -> bool:
+    """Return whether a CLI task maps to an LLM config with a model assigned."""
+    from dandy.shared.settings.settings import settings  # noqa: PLC0415
+
+    cli_config = getattr(settings, 'CLI_CONFIG', None)
+
+    if not isinstance(cli_config, dict):
+        return False
+
+    config_name = cli_config.get(task)
+
+    if not isinstance(config_name, str) or not config_name:
+        return False
+
+    llm_configs = getattr(settings, 'LLM_CONFIGS', None)
+
+    if not isinstance(llm_configs, dict):
+        return False
+
+    entry = llm_configs.get(config_name)
+
+    if not isinstance(entry, dict):
+        return False
+
+    model = entry.get('MODEL')
+
+    return isinstance(model, str) and bool(model.strip())
+
+
 _REQUIRED_DEFAULT_CONFIG_KEYS = ('HOST', 'PORT', 'API_KEY', 'MODEL')
 
 

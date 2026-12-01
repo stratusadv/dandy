@@ -2,8 +2,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from dandy.application.agent.cli.intelligence.bots.init_bot import InitBot
 from dandy.application.agent.cli.cli_agent import CliAgent
+from dandy.application.agent.cli.intelligence.bots.init_bot import InitBot
 from dandy.application.agent.cli.intelligence.prompts.init_prompts import init_prompt
 from dandy.application.agent.session import session
 from dandy.shared.settings.load import get_cli_llm_config
@@ -16,6 +16,13 @@ class TestInitBot(TestCase):
 
         self.assertEqual(bot.llm_config, get_cli_llm_config('CODING'))
         self.assertIn('### Writing AGENTS.md', bot.guidelines.to_str())
+        self.assertIn('under 150 lines', bot.guidelines.to_str())
+
+    def test_init_bot_system_prompt_omits_json_schema_constraints(self) -> None:
+        system_prompt = InitBot().llm.build_system_prompt()
+
+        self.assertNotIn('## Constraints', system_prompt)
+        self.assertNotIn('Your response must be valid JSON', system_prompt)
 
 
 class TestInitPrompt(TestCase):

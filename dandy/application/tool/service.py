@@ -12,7 +12,7 @@ from dandy.domain.message.compaction import COMPACTION_TARGET_RATIO, DEFAULT_CON
 from dandy.domain.request.exceptions import LlmExternalError, LlmUsageError
 from dandy.domain.tool.beat import StoryBeat
 from dandy.domain.tool.intel import ToolCallIntel, ToolCallsIntel
-from dandy.domain.tool.tool import BaseTool, ToolHandler, ToolType, to_tool_instances
+from dandy.domain.tool.tool import BaseTool, ToolHandler, ToolResult, ToolType, to_tool_instances
 from dandy.infrastructure.recorder.tool_events import recorder_add_tool_result_event
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
@@ -24,6 +24,8 @@ from dandy.shared.utils import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from dandy.application.skill.service import SkillService
     from dandy.domain.intel.typing import IntelType
     from dandy.domain.prompt.prompt import Prompt
@@ -116,6 +118,9 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
             if intel.summary and progress_callback is not None:
                 progress_callback(StoryBeat(description=intel.summary, kind='narration'))
 
+            pending_image_paths: list[Path] = []
+            pending_audio_paths: list[Path] = []
+
             for tool_call in intel:
                 if stop_signal.is_set():
                     raise RunStoppedError(RUN_STOPPED_MESSAGE)
@@ -125,7 +130,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                         f'  - {tool_call.name} args: {_tool_preview(tool_call.arguments)}'
                     )
 
-                self._process_tool_call(
+                image_paths, audio_paths = self._process_tool_call(
                     tool_call=tool_call,
                     tools_by_name=tools_by_name,
                     tool_functions=tool_functions,
@@ -136,8 +141,21 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                     verbose_callback=verbose_callback,
                     tool_call_callback=tool_call_callback,
                 )
+                pending_image_paths.extend(image_paths)
+                pending_audio_paths.extend(audio_paths)
+
+            self._append_pending_media(pending_image_paths, pending_audio_paths)
 
             iteration_count += 1
+
+    def _append_pending_media(self, image_paths: list[Path], audio_paths: list[Path]) -> None:
+        if image_paths or audio_paths:
+            self.obj.messages.add_message(
+                role='user',
+                text='Media loaded by the previous tool call(s).',
+                image_file_paths=image_paths or None,
+                audio_file_paths=audio_paths or None,
+            )
 
     @staticmethod
     def _validate_no_tool_name_collision(
@@ -190,7 +208,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         progress_callback: Callable[[StoryBeat], None] | None = None,
         verbose_callback: Callable[[str], None] | None = None,
         tool_call_callback: Callable[[str, dict[str, object]], None] | None = None,
-    ) -> None:
+    ) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
         tool = tools_by_name.get(tool_call.name)
 
         if tool is None:
@@ -229,7 +247,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
             self.obj.messages.add_message(
                 role='tool', tool_call_id=tool_call.id, text=feedback_text
             )
-            return
+            return (), ()
 
         tool_function = tool_functions.get(tool_call.name)
 
@@ -253,7 +271,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                     f'be validated: {pydantic_validation_error_to_str(error)}'
                 ),
             )
-            return
+            return (), ()
 
         arguments_kwargs = arguments_intel.model_dump()
 
@@ -278,7 +296,17 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         if tool_call_callback is not None:
             tool_call_callback(tool_call.name, arguments_kwargs)
 
-        result_text = result if isinstance(result, str) else result.model_dump_json()
+        image_paths: tuple[Path, ...] = ()
+        audio_paths: tuple[Path, ...] = ()
+
+        if isinstance(result, ToolResult):
+            result_text = result.text
+            image_paths = result.image_file_paths
+            audio_paths = result.audio_file_paths
+        elif isinstance(result, str):
+            result_text = result
+        else:
+            result_text = result.model_dump_json()
 
         result_text = truncate_output(result_text)
 
@@ -302,6 +330,8 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         )
 
         self.obj.messages.add_message(role='tool', tool_call_id=tool_call.id, text=feedback_text)
+
+        return image_paths, audio_paths
 
     def reset(self) -> None:
         pass

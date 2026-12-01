@@ -8,7 +8,7 @@ Please make sure to check off the tasks as they are completed for tracking progr
 - [x] When you answer questions and the models is thinking you don't get the processing animation.
 - [x] Show skills loaded with top 20 active and top 20 passive in the brackets to show which are passive vs active and 
   show `...` if there is more than 20 in a group.
-- [x] Activate skill action_output method is not returning anything or did'nt on the skill i loaded
+- [x] Activate skill action_output method is not returning anything or didn't on the skill i loaded
 - [x] Change wording of `Activate Skill` to `Using Skill`
 - [x] Change wording `Started a new conversation` to `Started a new session!`
 - [x] Session show last 30 sessions and then if you use /session-all it shows all
@@ -29,11 +29,11 @@ Please make sure to check off the tasks as they are completed for tracking progr
 
 - [x] Allow typing a message to inject context while the agent is running.
 - [x] Large improvement to User Input like being able move around with arrows, ctrl+ to jump words, hitting up to go to the previous session inputs ETC.
+- [x] Self initiated Audio & Video Processing
+- [x] Substantial Improvement to System Prompt
 
 ## v3.0.0a10
 
-- [ ] Browser Tool (Vision Required)
-- [ ] Substantial Improvement to System Prompt
 - [ ] Background Agent
 
 ## v3.0.0 (Release)

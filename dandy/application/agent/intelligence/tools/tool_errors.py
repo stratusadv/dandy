@@ -3,8 +3,9 @@ from functools import wraps
 from typing import ParamSpec
 
 from dandy.domain.intel.intel import BaseIntel
+from dandy.domain.tool.tool import ToolResult
 
-_ToolResult = str | BaseIntel
+_ToolResult = str | BaseIntel | ToolResult
 
 _P = ParamSpec('_P')
 

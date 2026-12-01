@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -9,7 +10,17 @@ from dandy.shared.cancellation import StopSignal
 from dandy.shared.hashing import HashMixin
 from dandy.shared.subprocess import run_subprocess
 
-ToolHandler = Callable[[BaseIntel | str], str | BaseIntel]
+
+@dataclass(frozen=True)
+class ToolResult:
+    """A tool output carrying text plus optional image or audio files for the model."""
+
+    text: str
+    image_file_paths: tuple[Path, ...] = ()
+    audio_file_paths: tuple[Path, ...] = ()
+
+
+ToolHandler = Callable[[BaseIntel | str], str | BaseIntel | ToolResult]
 
 
 class BaseTool(HashMixin, ABC):
@@ -87,7 +98,7 @@ class BaseTool(HashMixin, ABC):
         return intel_class
 
     @abstractmethod
-    def handle(self, *args: Any, **kwargs: Any) -> str | BaseIntel:
+    def handle(self, *args: Any, **kwargs: Any) -> str | BaseIntel | ToolResult:
         """Execute the tool for the given keyword arguments.
 
         Subclasses override this with typed named parameters; the signature

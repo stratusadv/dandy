@@ -1,9 +1,9 @@
-from dandy.domain.prompt.prompt import Prompt
+from dandy.application.agent.cli.intelligence.prompts.narration_prompt import _narration_section
 from dandy.application.agent.cli.intelligence.prompts.path_prompt import _paths_section
 from dandy.application.agent.cli.intelligence.prompts.tool_calling_prompt import (
     _tool_calling_section,
 )
-from dandy.application.agent.cli.intelligence.prompts.narration_prompt import _narration_section
+from dandy.domain.prompt.prompt import Prompt
 
 
 def init_guidelines_prompt() -> Prompt:
@@ -33,27 +33,44 @@ def init_guidelines_prompt() -> Prompt:
                     'write_file call; do not build it up with edit_file.'
                 ),
                 (
-                    'Cover what an AI coding agent needs to work in this repository: '
-                    'orientation (what the project is and where things live), essential '
-                    'commands (build, test, lint, run), structure and conventions, and '
-                    'non-obvious gotchas.'
+                    'Keep AGENTS.md concise (target under 150 lines) and focus only on '
+                    'non-inferable facts that change how an agent works: exact build, test, '
+                    'lint, and run commands, non-obvious architecture boundaries, generated '
+                    'or forbidden paths, and repo-specific gotchas.'
+                ),
+                (
+                    'Skip generic directory tours or boilerplate an agent can infer directly '
+                    'from manifests and file listings.'
                 ),
                 'Only document what you verified in the project; do not invent commands or paths.',
-                'Keep it concise and factual -- no placeholders, no TODOs, no filler.',
+                'No placeholders, no TODOs, and no filler.',
                 'Never include secrets, API keys, or credentials.',
             ]
         )
-        .prompt(_narration_section(examples=['"Scanning the project layout to see what exists."']))
+        .prompt(
+            _narration_section(
+                examples=[
+                    '"Checking the project manifest and task runner for build and test commands."'
+                ]
+            )
+        )
         .prompt(
             _tool_calling_section(
                 never_paste_text=(
-                    'Never paste file content or tool arguments as a javascript or JSON '
+                    'Never paste file content or tool arguments as a JSON or JavaScript '
                     'code block in your message text.'
                 )
             )
         )
         .sub_heading('Response Format')
-        .list(['When you are done, give a short plain-text summary of what AGENTS.md covers.'])
+        .list(
+            [
+                (
+                    'When you are done, stop calling tools and give a short Markdown summary '
+                    'of what AGENTS.md covers — never wrap your answer in JSON.'
+                )
+            ]
+        )
     )
 
 

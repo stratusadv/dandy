@@ -10,15 +10,15 @@ if TYPE_CHECKING:
 
 from dandy.application.agent.cli.cli_agent import CliAgent
 from dandy.application.agent.exceptions import AgentExternalError
-from dandy.application.agent.session import session
 from dandy.application.agent.intelligence.tools.question import QuestionTool
-from dandy.shared.settings import settings
+from dandy.application.agent.session import session
 from dandy.domain.guard.context_guard import ContextPressureGuard
+from dandy.domain.message.compaction import DEFAULT_CONTEXT_WINDOW, compact_message_history
+from dandy.domain.message.message import MessageHistory
+from dandy.domain.prompt.prompt import Prompt
 from dandy.domain.request.exceptions import LlmExternalError
 from dandy.infrastructure.http.intel import HttpResponseIntel
-from dandy.domain.message.message import MessageHistory
-from dandy.domain.message.compaction import DEFAULT_CONTEXT_WINDOW, compact_message_history
-from dandy.domain.prompt.prompt import Prompt
+from dandy.shared.settings import settings
 from tests.application.agent.intelligence.llm_responses import content_response, tool_call_response
 
 
@@ -573,11 +573,11 @@ class TestCliAgentQuestionTool(TestCase):
     def _question_tools(agent: CliAgent) -> list[QuestionTool]:
         return [tool for tool in agent.tools if isinstance(tool, QuestionTool)]
 
-    def test_tools_include_one_question_tool(self) -> None:
+    def test_tools_omit_question_tool_without_ask_user(self) -> None:
         agent = CliAgent()
 
-        self.assertEqual(len(self._question_tools(agent)), 1)
-        self.assertIsNone(self._question_tools(agent)[0].ask_user)
+        self.assertEqual(self._question_tools(agent), [])
+        self.assertFalse(agent.bot.interactive)
 
     def test_ask_user_reaches_the_question_tool(self) -> None:
         def ask_user(question: str, choices: list[str]) -> str:
@@ -585,7 +585,9 @@ class TestCliAgentQuestionTool(TestCase):
 
         agent = CliAgent(ask_user=ask_user)
 
+        self.assertEqual(len(self._question_tools(agent)), 1)
         self.assertIs(self._question_tools(agent)[0].ask_user, ask_user)
+        self.assertTrue(agent.bot.interactive)
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_turn_feeds_the_user_answer_back_to_the_model(
@@ -613,23 +615,18 @@ class TestCliAgentQuestionTool(TestCase):
         self.assertIn('blue', json.dumps(tool_messages))
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
-    def test_turn_without_ask_user_gets_the_no_user_answer(
+    def test_turn_without_ask_user_omits_question_from_tool_schema(
         self, mock_post_request: mock.MagicMock
     ) -> None:
         agent = CliAgent()
-        mock_post_request.side_effect = [
-            tool_call_response('question', '{"question": "Which color should the banner be?"}'),
-            content_response('{"text": "Assumed blue."}'),
-        ]
+        mock_post_request.side_effect = [content_response('{"text": "Assumed blue."}')]
 
         agent.turn('Make the banner a color I like')
 
-        second_call_messages = (
-            mock_post_request.call_args_list[1].kwargs['request_intel'].json_data['messages']
-        )
-        tool_messages = [message for message in second_call_messages if message['role'] == 'tool']
+        request_intel = mock_post_request.call_args_list[0].kwargs['request_intel']
+        tool_names = [tool['function']['name'] for tool in request_intel.json_data['tools']]
 
-        self.assertIn('No user is available', json.dumps(tool_messages))
+        self.assertNotIn('question', tool_names)
 
 
 class TestCliAgentGuards(TestCase):

@@ -45,6 +45,20 @@ class TestSnippet(TestCase):
 
         self.assertEqual(new_snippet.to_str(), f'**{label}**: {text}\n')
 
+    def test_triple_backtick_adds_newline_after_opening_fence(self):
+        rendered = snippet.UnorderedListSnippet(
+            items=['"One"', '"Two"'], triple_backtick=True
+        ).to_str()
+
+        self.assertEqual(rendered, '```\n- "One"\n- "Two"\n```\n')
+
+    def test_triple_backtick_preserves_inner_label(self):
+        rendered = snippet.TextSnippet(
+            text='x = 1', triple_backtick=True, triple_backtick_inner_label='python'
+        ).to_str()
+
+        self.assertEqual(rendered, '```python\nx = 1\n```\n')
+
     def test_ordered_list_snippet(self):
         snippet.OrderedListSnippet(items=self.items)
 

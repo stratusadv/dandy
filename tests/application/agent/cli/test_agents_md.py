@@ -33,5 +33,6 @@ class TestAgentsMdSection(TestCase):
         rendered = agents_md_section('# Project notes\n\nUse make test.').to_str()
 
         self.assertIn('### Project Instructions', rendered)
+        self.assertIn('direct user instructions override them', rendered)
         self.assertIn('# Project notes', rendered)
         self.assertIn('Use make test.', rendered)

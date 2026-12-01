@@ -66,12 +66,12 @@ class BaseSnippet(ABC):
             if self.triple_backtick_outer_label:
                 snippet_str += f'**{self.triple_backtick_outer_label}**\n'
 
-            snippet_str += '```'
+            inner_label = self.triple_backtick_inner_label or ''
+            body = self._to_str()
+            opening_newline = '' if body.startswith('\n') else '\n'
+            closing_newline = '' if body.endswith('\n') else '\n'
 
-            if self.triple_backtick_inner_label:
-                snippet_str += f'{self.triple_backtick_inner_label}\n'
-
-            snippet_str += f'{self._to_str()}```\n'
+            snippet_str += f'```{inner_label}{opening_newline}{body}{closing_newline}```\n'
         else:
             snippet_str += self._to_str()
 

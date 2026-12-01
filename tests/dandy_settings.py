@@ -44,9 +44,9 @@ LLM_CONFIGS = {
 }
 
 CLI_CONFIG = {
-    'AUDIO': None,
+    'AUDIO': 'AUDIO',
     'CODING': 'THINKING',
     'SIMPLE': 'DEFAULT',
     'THINKING': 'THINKING',
-    'VISION': None,
+    'VISION': 'VISION',
 }

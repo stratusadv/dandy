@@ -7,21 +7,25 @@ from dandy.application.agent.cli.agents_md import read_agents_md
 from dandy.application.agent.cli.intelligence.bots.coding_bot import CodingBot
 from dandy.application.agent.cli.intelligence.bots.init_bot import InitBot
 from dandy.application.agent.cli.intelligence.prompts.init_prompts import init_prompt
-from dandy.application.agent.session import session
-from dandy.application.agent.intelligence.tools import AGENT_TOOLS
+from dandy.application.agent.intelligence.tools import AGENT_TOOLS, AUDIO_TOOLS, VISION_TOOLS
 from dandy.application.agent.intelligence.tools.question import QuestionHandler, QuestionTool
+from dandy.application.agent.session import session
 from dandy.domain.intel.intel import DefaultIntel
 from dandy.domain.message.message import Message, MessageContent
 from dandy.domain.prompt.prompt import Prompt
+from dandy.shared.settings.load import has_cli_llm_config
 
 if TYPE_CHECKING:
     from dandy.domain.guard.guard import Guard
     from dandy.domain.skill.skill import SkillType
     from dandy.domain.tool.beat import StoryBeat
+    from dandy.domain.tool.tool import ToolType
 
 
 class CliAgent(Agent):
     """Multi-turn coding agent that keeps the conversation across turns."""
+
+    bot: CodingBot
 
     def __init__(
         self,
@@ -29,9 +33,37 @@ class CliAgent(Agent):
         skills: list[SkillType] | None = None,
         guards: Sequence[Guard] | None = None,
     ) -> None:
+        interactive = ask_user is not None
+        vision_enabled = has_cli_llm_config('VISION')
+        audio_enabled = has_cli_llm_config('AUDIO')
+
+        tools: list[ToolType] = [*AGENT_TOOLS]
+
+        if vision_enabled:
+            tools.extend(VISION_TOOLS)
+
+        if audio_enabled:
+            tools.extend(AUDIO_TOOLS)
+
+        if interactive:
+            tools.append(QuestionTool(ask_user=ask_user))
+        vision_enabled = has_cli_llm_config('VISION')
+        audio_enabled = has_cli_llm_config('AUDIO')
+
+        tools: list[ToolType] = [*AGENT_TOOLS]
+
+        if vision_enabled:
+            tools.extend(VISION_TOOLS)
+
+        if audio_enabled:
+            tools.extend(AUDIO_TOOLS)
+
+        if interactive:
+            tools.append(QuestionTool(ask_user=ask_user))
+
         super().__init__(
-            bot=CodingBot(),
-            tools=[*AGENT_TOOLS, QuestionTool(ask_user=ask_user)],
+            bot=CodingBot(interactive=interactive, vision=vision_enabled, audio=audio_enabled),
+            tools=tools,
             skills=skills,
             intel_class=DefaultIntel,
             guards=guards,
@@ -106,7 +138,7 @@ class CliAgent(Agent):
         regenerated AGENTS.md applies to the next turn without a /new.
         Returns the refreshed system prompt text.
         """
-        self.bot.guidelines = self.bot.build_guidelines()
+        self.bot.refresh_system_prompt()
         system_prompt = self.bot.llm.rebuild_system_prompt()
 
         if self.history.has_system_message:

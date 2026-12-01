@@ -191,7 +191,7 @@ version = { attr = "dandy.shared.constants.__VERSION__" }
 
 [tool.codespell]
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file
-skip = '.git*,*.svg,*.css,.cache,.npm'
+skip = '.git*,.backplan,*.svg,*.css,.cache,.npm'
 check-hidden = true
 # ignore-regex = ''
 ignore-words-list = 'doesnt'

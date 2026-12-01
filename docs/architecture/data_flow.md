@@ -58,7 +58,7 @@ Your validated Intel
   target Intel, the connector uses it as the answer. Multiple fences or a non-validating
   body changes nothing — you get the normal retry path.
 - **Prose tolerance for `DefaultIntel`.** When the target is the "whatever the model
-  said" model and the response is unparseable prose, the raw text lands in
+  said" model and the response is unparsable prose, the raw text lands in
   `DefaultIntel.text` instead of raising. Agent REPLs answer free-form questions because
   of this one fallback.
 - **Tools clear strict mode.** Passing `tools` clears `response_format` on the request —

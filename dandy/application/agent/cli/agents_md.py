@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from dandy.shared.files import file_exists, read_from_file
 from dandy.domain.prompt.prompt import Prompt
+from dandy.shared.files import file_exists, read_from_file
 
 
 def read_agents_md(agents_md_path: Path) -> str | None:
@@ -21,7 +21,8 @@ def agents_md_section(agents_md: str) -> Prompt:
         .sub_heading('Project Instructions')
         .text(
             'The project provides the following instructions for AI coding agents. '
-            'Follow them whenever they apply to your work.'
+            'Follow them whenever they apply to your work; direct user instructions '
+            'override them.'
         )
         .text(agents_md)
     )

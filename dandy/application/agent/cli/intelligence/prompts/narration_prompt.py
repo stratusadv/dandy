@@ -6,9 +6,11 @@ def _narration_section(examples: list[str]) -> Prompt:
         Prompt()
         .sub_heading('Narration')
         .text(
-            'Begin every message that calls a tool with one short, natural sentence '
-            'narrating the step you are about to take. For example:',
-            label='Narrate each tool call',
+            'When calling tools, you may include one brief sentence explaining why '
+            'you are taking the next step (not just restating the tool name). '
+            'Always include it in the same response as the tool call — never send '
+            'a standalone narration message without a tool call. For example:',
+            label='Narrate your intent',
         )
         .list(examples, triple_backtick=True)
         .text('This narration is shown to the user as your running thoughts.')

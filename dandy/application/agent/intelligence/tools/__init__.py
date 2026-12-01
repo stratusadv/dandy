@@ -12,6 +12,12 @@ from dandy.application.agent.intelligence.tools.file import (
     WriteFileTool,
 )
 from dandy.application.agent.intelligence.tools.git import GIT_TOOLS, GitDiffTool, GitStatusTool
+from dandy.application.agent.intelligence.tools.media import (
+    AUDIO_TOOLS,
+    VISION_TOOLS,
+    ListenAudioTool,
+    ViewImageTool,
+)
 from dandy.application.agent.intelligence.tools.question import (
     QUESTION_TOOLS,
     QuestionHandler,
@@ -29,12 +35,14 @@ AGENT_TOOLS: list[ToolType] = [
 
 __all__ = [
     'AGENT_TOOLS',
+    'AUDIO_TOOLS',
     'CLOCK_TOOLS',
     'CODE_EDITING_TOOLS',
     'COMMAND_TOOLS',
     'GIT_TOOLS',
     'QUESTION_TOOLS',
     'SEARCH_TOOLS',
+    'VISION_TOOLS',
     'ClockTool',
     'CreateDirectoryTool',
     'DeleteFileTool',
@@ -42,10 +50,12 @@ __all__ = [
     'GitDiffTool',
     'GitStatusTool',
     'ListDirectoryTool',
+    'ListenAudioTool',
     'QuestionHandler',
     'QuestionTool',
     'ReadFileTool',
     'RunCommandTool',
     'SearchFilesTool',
+    'ViewImageTool',
     'WriteFileTool',
 ]

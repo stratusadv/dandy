@@ -3,12 +3,6 @@ from typing import Any, Iterator, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
-from dandy.shared.files import encode_file_to_base64, get_file_extension_from_url_string
-from dandy.shared.hashing import HashMixin, dump_model
-from dandy.shared.media import (
-    get_audio_format_from_base64_string,
-    get_image_mime_type_from_base64_string,
-)
 from dandy.domain.tokens.estimate import (
     TOKEN_COUNT_REQUEST_OVERHEAD,
     TOKEN_COUNT_ROLE_OVERHEAD,
@@ -19,6 +13,12 @@ from dandy.domain.tokens.estimate import (
     get_estimated_token_count_for_tool_calls,
 )
 from dandy.domain.tool.arguments import canonical_tool_calls
+from dandy.shared.files import encode_file_to_base64, get_file_extension_from_url_string
+from dandy.shared.hashing import HashMixin, dump_model
+from dandy.shared.media import (
+    get_audio_format_from_base64_string,
+    get_image_mime_type_from_base64_string,
+)
 
 RoleLiteralStr = Literal['user', 'assistant', 'system', 'tool']
 DetailLiteralStr = Literal['auto', 'low', 'high']
@@ -264,7 +264,7 @@ class MessageHistory(HashMixin, BaseModel):
         image_file_paths: list[Path | str] | None = None,
         image_base64_strings: list[str] | None = None,
         audio_urls: list[str] | None = None,
-        audio_file_paths: list[str] | None = None,
+        audio_file_paths: list[Path | str] | None = None,
         audio_base64_strings: list[str] | None = None,
         tool_call_id: str | None = None,
         tool_calls: list[dict] | None = None,
