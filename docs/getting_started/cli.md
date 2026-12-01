@@ -142,8 +142,14 @@ that from looking like a hung CLI:
   `HTTP_CONNECTION_CONNECT_TIMEOUT_SECONDS` (default `10`) is how long to wait for
   the connection to open, so an unreachable host still fails in seconds.
 - `HTTP_CONNECTION_RETRY_BACKOFF_SECONDS` (default `2`) is the first pause between
-  retries, doubling each attempt up to 30 seconds. Pressing escape twice ends a
-  pause immediately. Set it `0` to retry with no pause.
+  retries, doubling each attempt up to 30 seconds. Pressing escape twice (within
+  one second) ends a pause immediately. Set it `0` to retry with no pause.
+- `LIVE_INPUT_ZONE` (default `True`) pins the editable input line, the live
+  story line, and the command suggestions to the bottom of the terminal while
+  the REPL runs, so the arrows edit the input and a request typed mid-turn is
+  queued instead of lost. Set `False` (or `DANDY_LIVE_INPUT_ZONE=0`) to restore
+  the plain print-then-prompt prompt; non-TTY runs never use the zone anyway.
+  See [The TUI](../user_guide/cli_agent.md#the-tui).
 
 ## Use it
 
@@ -172,7 +178,7 @@ In the REPL (every command has a one-letter short):
 - `/delete <name>` (or `/d <name>`) — remove a saved conversation
 - `/paste` (or `/p`) — paste multi-line text from stdin until Ctrl-D (REPL-only; no one-shot flag)
 - `/webview` (or `/w`) — write `.dandy/dandy.html` and open it in your browser
-- `/quit` (or `/q`) — exit; **escape twice** stops a running turn, or exits at the prompt
+- `/quit` (or `/q`) — exit; **escape twice within one second** stops a running turn, or exits at the prompt
 
 ### Read the .dandy folder in your browser
 
@@ -185,7 +191,7 @@ your project root, so you always know which project you are looking at:
 
 - **Sessions** — every saved conversation as a message thread (roles, tool calls
   with their arguments, embedded images and audio, token counts), searchable
-- **Logs** — `logs/errors.log` (JSONL) split into one card per entry, plus
+- **Logs** — `logs/errors.log` split into one card per entry, plus
   flight-recorder dumps from failed turns
 - **Attachments** — sizes plus image, audio, video, and text previews
 - **Recordings** — recordings rendered inline, JSON recordings pretty-printed
@@ -240,7 +246,7 @@ Everything lives under `<project>/.dandy/`, gitignored by default:
  ├── agent/sessions/<name>.json    one file per saved conversation
  ├── attachments/                  timestamped copies of non-media files pasted into a turn
  ├── recordings/                   optional recording renders
- ├── logs/errors.log               failures as JSONL with session/turn correlation (rotates at 1 MB)
+ ├── logs/errors.log               failures as text entries with session/turn correlation (rotates at 1 MB)
  ├── logs/flight-*.json            recorder event dumps from failed turns
  ├── dandy.html                    the browser reader written by /webview (see above)
  └── dandy.json                    optional project-scoped settings

@@ -45,7 +45,7 @@ def _run_prompt(keys: list, kbhit: bool = True) -> str | None:
     tui._inside_bracketed_paste = False
     tui._buffer = []
     tui._paste_blocks = set()
-    tui._escape_count = 0
+    tui._escape_tracker.reset()
 
     with (
         mock.patch.object(tui.term, 'inkey', side_effect=list(keys)),

@@ -124,6 +124,8 @@ recording container, and the renderers (HTML / JSON / Markdown).
         members:
             - add_event
             - flight_events
+            - capture_flight_events
+            - should_capture
             - start_recording
             - stop_recording
             - stop_all_recording

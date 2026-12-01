@@ -88,8 +88,9 @@ project-aware toolset (`dandy/application/agent/intelligence/tools/`):
   optional numbered choices, and waits for your answer (a choice number or
   free text), which it receives as the tool result. When the model is
   about to ask a series of questions it passes `question_total` (the
-  total it expects to ask) on each call, and the prompt then shows the
-  running count at the end of the question (`Which color? (1 of 4)`).
+  total it expects to ask), and the label above the question then carries
+  the running count (`Asking 1 of 4 Questions`); a single question reads
+  `Asking Question`.
 
 Every path resolves against the session's `project_base_path` and refuses paths that
 escape it; every `handle()` returns a string and never raises, so the model can always
@@ -175,17 +176,50 @@ tables), and a running "story" of tool beats ("Reading src/foo.py lines 1-10",
   state; `/d <name>` (`/delete <name>`) removes one;
   `/q` (`/quit`) or `/exit` stop the loop.
 - Commands are discoverable at the prompt: when you type `/` as the first
-  character, a grey tail on the input line itself lists every command matching
+  character, a grey line below the input lists every command matching
   what you have typed so far, by full name or by short (it follows your
   keystrokes and backspaces, and disappears once you add a space or the prefix
   stops matching), and pressing **tab** completes the command to its full name
   (the unique match, or the longest common prefix when several match).
-- Pressing **escape twice** stops a running turn (the agent, tool loop, and
-  any running command are interrupted and the prompt returns); at the prompt,
-  pressing **escape twice** exits the REPL — and the same rule applies while
-  an agent question is on screen: double escape skips the answer and stops
-  the run. After an answered question the thinking-phrase animation resumes,
-  so the model's work on your answer stays visible until the next story beat.
+- **The live input zone**: the bottom three rows of the terminal are pinned —
+  the live story line (the newest beat plus the thinking phrase, plus a
+  `⚡ N requests queued` badge and a `? <question>` note when either applies),
+  the `❯ ` input line, and the command-suggestion line. Everything the agent
+  prints (story beats, the final answer, dividers, errors) scrolls in the
+  region above them, so the zone never moves. The input line is a real editor:
+  **left/right** move the cursor, **ctrl+left/right** (or **alt+b/f**) jump
+  words, **Home/End** (or **ctrl+a/e**) jump the line, **backspace**
+  deletes before the cursor and **delete** after it, **ctrl+w** deletes the
+  word before the cursor, **ctrl+u** kills to the start of the line and
+  **ctrl+k** to its end, and **up/down** walk the
+  wrapped rows of a long input first and then the input history, which is
+  saved to `<project>/.dandy/input_history.json` (the newest 500 inputs) so it
+  survives a restart. A pasted block stays one unit
+  the arrows, word jumps, and backspace cross in a single move. The zone is
+  also live while
+  a turn runs: type a message, edit it with the arrows, and press
+  enter — a plain message is injected into the running conversation (the model
+  sees it on its next tool round, with an `⚡ Added to the running turn`
+  notice), while a `/command` waits for the turn to finish, badged
+  `⚡ N requests queued` on the story line. Anything the turn ended before
+  consuming runs as the next turn, in the order typed. Typing
+  never interrupts a running turn; only double-escape stops it. A parked agent
+  question owns the input line: enter there answers the question instead of
+  injecting. The whole feature is one setting: `LIVE_INPUT_ZONE = False` (or
+  `DANDY_LIVE_INPUT_ZONE=0`) restores the plain print-then-prompt behavior,
+  which stays the automatic path on non-TTY stdout (one-shot and piped runs)
+  and on screens shorter than 8 rows
+  (`dandy/interfaces/cli/tui/active_zone.py`).
+- Pressing **escape twice within one second** stops a running turn (the agent, tool
+  loop, and any running command are interrupted and the prompt returns); at the
+  prompt, the same gesture exits the REPL — and it applies while an agent question is
+  on screen too: double escape skips the answer and stops the run. Presses more than
+  a second apart are unrelated single escapes and never stop anything, and once the
+  gesture has fired further escapes are silent. A request already on the wire cannot
+  be cancelled, so the stop lands at the next checkpoint — the next streamed chunk,
+  the next tool call, or the next retry — rather than instantly mid-generation.
+  After an answered question the thinking-phrase animation resumes, so the model's
+  work on your answer stays visible until the next story beat.
 - `DEBUG = True` in settings prints one line per tool-round event to stdout.
 - **Desktop notifications**: when a request completes (or the `AGENTS.md`
   init pass finishes) and whenever the agent parks a question on screen, the
@@ -228,16 +262,17 @@ In a git project, dandy makes sure `.dandy/` is in the project's `.gitignore`
 untracked files in `git status`. Non-git directories are left untouched.
 
 When the CLI hits an error — a failed turn, a failed init pass, a failed
-session save, or an unhandled crash at startup — it appends one JSON line
-(timestamp, context, session name, turn number, error type, message, full
-traceback) to `.dandy/logs/errors.log` in the project. The log is append-only
+session save, or an unhandled crash at startup — it appends a plain-text entry
+(a `[timestamp] context · session · turn` header line plus the full traceback)
+to `.dandy/logs/errors.log` in the project. The log is append-only
 and rotates to `errors.log.1` (one kept generation) once it passes 1 MB, so
 entries are never trimmed mid-history and can be correlated with saved
 sessions. A failed turn or init pass also dumps the flight recorder — the
 newest 500 recorder events (requests, responses, retries, failures, tool
-calls), buffered in memory even when no recording is running — to
-`.dandy/logs/flight-<session>-<label>.json`, so the trail behind a failure
-survives for debugging. Because the logs live under `.dandy/`, they are
+calls) — to `.dandy/logs/flight-<session>-<label>.json`, so the trail behind a
+failure survives for debugging. The CLI arms `Recorder.capture_flight_events`
+when it starts, which is what makes the recorder builders feed that buffer while
+no recording runs. Because the logs live under `.dandy/`, they are
 gitignored along with the sessions.
 
 A saved session carries the full message history plus metadata: created/updated

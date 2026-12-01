@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
@@ -26,11 +25,11 @@ def _raise_and_log(
         return log_cli_error(project_base_path, context, error, session_name, turn_number)
 
 
-def _log_entries(log_path: Path) -> list[dict]:
+def _log_entries(log_path: Path) -> list[str]:
     return [
-        json.loads(line)
-        for line in log_path.read_text(encoding='utf-8').splitlines()
-        if line.strip()
+        entry.strip()
+        for entry in log_path.read_text(encoding='utf-8').split('\n\n')
+        if entry.strip()
     ]
 
 
@@ -49,7 +48,7 @@ class TestLogCliError(TestCase):
     def tearDown(self) -> None:
         self.temp_directory_context.cleanup()
 
-    def test_logs_one_json_line_with_context_exception_and_traceback(self) -> None:
+    def test_logs_a_text_entry_with_context_exception_and_traceback(self) -> None:
         log_path = _raise_and_log(self.project_base_path, 'agent turn')
 
         self.assertEqual(log_path, error_log_path(self.project_base_path))
@@ -58,13 +57,12 @@ class TestLogCliError(TestCase):
 
         self.assertEqual(len(entries), 1)
         entry = entries[0]
+        header, *body = entry.splitlines()
 
-        self.assertEqual(entry['context'], 'agent turn')
-        self.assertEqual(entry['error_type'], 'ValueError')
-        self.assertEqual(entry['message'], 'boom')
-        self.assertIn('Traceback (most recent call last):', entry['traceback'])
-        self.assertIn('_raise_and_log', entry['traceback'])
-        self.assertIn('timestamp', entry)
+        self.assertRegex(header, r'^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] agent turn$')
+        self.assertIn('Traceback (most recent call last):', entry)
+        self.assertIn('_raise_and_log', entry)
+        self.assertEqual(body[-1], 'ValueError: boom')
 
     def test_new_errors_are_appended_after_existing_entries(self) -> None:
         _raise_and_log(self.project_base_path, 'first context')
@@ -73,16 +71,17 @@ class TestLogCliError(TestCase):
         entries = _log_entries(error_log_path(self.project_base_path))
 
         self.assertEqual(len(entries), 2)
-        self.assertEqual(entries[0]['context'], 'first context')
-        self.assertEqual(entries[1]['context'], 'second context')
+        self.assertIn('first context', entries[0])
+        self.assertIn('second context', entries[1])
 
     def test_correlates_the_entry_with_a_session_and_turn(self) -> None:
         _raise_and_log(self.project_base_path, 'agent turn', 'my-session', 4)
 
-        entry = _log_entries(error_log_path(self.project_base_path))[0]
+        header = _log_entries(error_log_path(self.project_base_path))[0].splitlines()[0]
 
-        self.assertEqual(entry['session'], 'my-session')
-        self.assertEqual(entry['turn'], 4)
+        self.assertIn('agent turn', header)
+        self.assertIn('session "my-session"', header)
+        self.assertIn('turn 4', header)
 
     def test_rotates_to_one_kept_generation_when_the_size_cap_is_passed(self) -> None:
         log_path = error_log_path(self.project_base_path)
@@ -99,7 +98,7 @@ class TestLogCliError(TestCase):
         entries = _log_entries(log_path)
 
         self.assertEqual(len(entries), 1)
-        self.assertEqual(entries[0]['context'], 'agent turn')
+        self.assertIn('agent turn', entries[0])
 
     def test_write_failure_returns_none_without_raising(self) -> None:
         blocker_path = Path(self.project_base_path, '.dandy', 'logs')
@@ -143,9 +142,8 @@ class TestCliErrorLogIntegration(TestCase):
 
         entry = _log_entries(log_path)[0]
 
-        self.assertEqual(entry['context'], 'agent turn')
-        self.assertEqual(entry['error_type'], 'RuntimeError')
-        self.assertEqual(entry['message'], 'turn boom')
+        self.assertIn('agent turn', entry)
+        self.assertIn('RuntimeError: turn boom', entry)
 
     @mock.patch(
         'dandy.application.agent.cli.cli_agent.CliAgent.run_init_pass',
@@ -163,6 +161,5 @@ class TestCliErrorLogIntegration(TestCase):
 
         entry = _log_entries(log_path)[0]
 
-        self.assertEqual(entry['context'], 'init')
-        self.assertEqual(entry['error_type'], 'RuntimeError')
-        self.assertEqual(entry['message'], 'init boom')
+        self.assertIn('init', entry)
+        self.assertIn('RuntimeError: init boom', entry)

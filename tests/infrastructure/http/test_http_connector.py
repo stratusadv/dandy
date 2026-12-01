@@ -43,6 +43,30 @@ class TestHttpConnector(TestCase):
         self.assertEqual(mock_to_response.call_count, 1)
 
     @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')
+    def test_a_client_error_is_not_retried(self, mock_to_response: mock.MagicMock) -> None:
+        mock_to_response.return_value = response(
+            400, reason='Bad Request', text='{"error": "arguments must be valid JSON"}'
+        )
+
+        with self.assertRaises(HttpConnectorError) as context:
+            HttpConnector.request_to_response(self.make_request_intel())
+
+        self.assertEqual(mock_to_response.call_count, 1)
+        self.assertIn('rejected', str(context.exception))
+        self.assertIn('arguments must be valid JSON', str(context.exception))
+
+    @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')
+    def test_a_rate_limited_response_is_still_retried(
+        self, mock_to_response: mock.MagicMock
+    ) -> None:
+        mock_to_response.side_effect = [response(429), response(429), response(200)]
+
+        result = HttpConnector.request_to_response(self.make_request_intel())
+
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(mock_to_response.call_count, 3)
+
+    @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')
     def test_retries_timeouts_then_succeeds(self, mock_to_response: mock.MagicMock) -> None:
         mock_to_response.side_effect = [
             requests.exceptions.Timeout(),

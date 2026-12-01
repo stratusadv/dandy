@@ -4,7 +4,7 @@ from typing import Callable
 from unittest import TestCase
 
 from dandy.shared.cancellation import StopSignal
-from dandy.shared.interaction import QuestionGate, STOPPED_ANSWER, UserQuestion
+from dandy.shared.interaction import ContextInbox, QuestionGate, STOPPED_ANSWER, UserQuestion
 
 
 class TestQuestionGate(TestCase):
@@ -97,3 +97,34 @@ class TestQuestionGate(TestCase):
 
         self.assertEqual(answers, ['yes', 'no'])
         self.assertIsNone(gate.pending)
+
+
+class TestContextInbox(TestCase):
+    def test_drain_returns_posted_texts_in_order_and_empties_the_inbox(self) -> None:
+        inbox = ContextInbox()
+        inbox.post('first')
+        inbox.post('second')
+
+        self.assertEqual(inbox.drain(), ['first', 'second'])
+        self.assertEqual(inbox.drain(), [])
+
+    def test_clear_drops_everything_without_returning_it(self) -> None:
+        inbox = ContextInbox()
+        inbox.post('dropped')
+        inbox.clear()
+
+        self.assertEqual(inbox.drain(), [])
+
+    def test_posts_from_another_thread_are_drained_whole(self) -> None:
+        inbox = ContextInbox()
+        count = 200
+
+        def worker() -> None:
+            for index in range(count):
+                inbox.post(str(index))
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        thread.join(timeout=2)
+
+        self.assertEqual(inbox.drain(), [str(index) for index in range(count)])

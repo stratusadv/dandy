@@ -56,6 +56,8 @@ token usage, run time, and the event store. Renderers project it to HTML, JSON, 
 Markdown without mutating it. Useful `Recorder` methods:
 
 - `is_recording` — whether a recording is live.
+- `should_capture()` — whether events are worth building: a recording is live or
+  `capture_flight_events` is armed.
 - `get_recording(name)` — the recording object (events included).
 - `delete_recording(name)`, `delete_all_recordings()` — cleanup.
 - `to_html_str / to_json_str / to_markdown_str` — in-memory renderings.
@@ -66,3 +68,9 @@ The per-subsystem event builders live in the recorder adapter next to the things
 observe: `bot_events.py`, `llm_events.py`, `tool_events.py`, `decision_events.py`,
 `diligence_events.py`. Each is a [documented seam](../architecture/layering.md#documented-seams):
 the application emits, the adapter shapes and stores.
+
+Every builder returns early unless `Recorder.should_capture()`: shaping events costs
+work nobody asked for, so capture is off by default. Hosts that diagnose failures
+after the fact opt in with `Recorder.capture_flight_events` — the CLI does it at
+startup via `arm_flight_recording()` — which is what fills the bounded flight buffer
+the failure dumps are written from.

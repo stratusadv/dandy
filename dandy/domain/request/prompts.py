@@ -50,6 +50,24 @@ def service_system_prompt(
     return prompt
 
 
+def service_empty_completion_prompt(finish_reason: str | None) -> Prompt:
+    """Ask again for an answer the provider returned nothing for."""
+    reason = finish_reason or 'unknown'
+
+    return (
+        Prompt()
+        .text(
+            'Your previous response arrived empty: it carried no text and no tool call, '
+            'so none of your work was received.'
+        )
+        .text(f'The provider reported the finish reason as "{reason}".')
+        .text(
+            'Answer the previous request again now, completely, reusing what you already '
+            'know instead of repeating a request that was already answered.'
+        )
+    )
+
+
 def service_system_validation_error_prompt(error: ValidationError) -> Prompt:
     return (
         Prompt()

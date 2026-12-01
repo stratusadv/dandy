@@ -25,11 +25,19 @@ FLIGHT_RECORDER_EVENT_LIMIT = 500
 class Recorder(Singleton):
     recordings: dict[str, Recording] = {}
     flight_events: deque[Event] = deque(maxlen=FLIGHT_RECORDER_EVENT_LIMIT)
+    # Set by hosts that want the bounded flight buffer filled even while no formal
+    # recording runs (the CLI does), so a failed turn can be diagnosed afterwards.
+    capture_flight_events: bool = False
     renderers: dict[str, type[BaseRecordingRenderer]] = {
         'html': HtmlRecordingRenderer,
         'json': JsonRecordingRenderer,
         'markdown': MarkdownRecordingRenderer,
     }
+
+    @classmethod
+    def should_capture(cls) -> bool:
+        """Whether events are worth building: a recording runs or flight capture is on."""
+        return cls.is_recording() or cls.capture_flight_events
 
     @classmethod
     def add_event(cls, event: Event) -> None:

@@ -25,6 +25,7 @@ from dandy.domain.tool.beat import StoryBeat
 from dandy.shared.cancellation import StopSignal
 from dandy.shared.exceptions import RunStoppedError
 from dandy.shared.interaction import QuestionGate
+from tests.interfaces.cli.intelligence.clocks import stepping_clock
 
 
 class TestFormatVerboseDuration(TestCase):
@@ -233,6 +234,33 @@ class TestPrinterStory(TestCase):
         self.print_patch = mock.patch('builtins.print')
         self.mock_print = self.print_patch.start()
         self.addCleanup(self.print_patch.stop)
+
+    def test_status_line_truncates_a_wide_beat_instead_of_dropping_it(self) -> None:
+        progress = StoryProgress(Terminal(force_styling='default'))
+        progress._rotating_evaluating_phrase = lambda: 'musing'
+        progress.update(StoryBeat(label='Executing', description='pytest tests -x ' + 'y' * 200))
+
+        with mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=40)):
+            line = progress.status_line()
+
+        # The beat is the content the user is following: a long beat truncates
+        # to make room for the phrase, it is never dropped (which would read as
+        # the grey phrase overwriting the story line).
+        self.assertIn('pytest', line)
+        self.assertIn('✦ musing', line)
+        self.assertLessEqual(progress.term.length(line), 40)
+
+    def test_status_line_keeps_the_beat_beside_the_phrase(self) -> None:
+        progress = StoryProgress(Terminal(force_styling='default'))
+        progress._rotating_evaluating_phrase = lambda: 'musing'
+        progress.update(StoryBeat(label='Reading', description='src/a.py'))
+
+        with mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=120)):
+            line = progress.status_line()
+
+        self.assertIn('↳', line)
+        self.assertIn('src/a.py', line)
+        self.assertIn('✦ musing', line)
 
     def test_settled_frame_is_plain_text_without_duration(self) -> None:
         progress = StoryProgress(Terminal())
@@ -818,7 +846,7 @@ class TestPrinterStory(TestCase):
         escape = Keystroke('\x1b')
         queued = [escape, escape]
 
-        def inkey_side_effect(timeout: float = 0) -> Keystroke:
+        def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
             return queued.pop(0) if queued else Keystroke('')
 
         mock_inkey.side_effect = inkey_side_effect
@@ -847,7 +875,7 @@ class TestPrinterStory(TestCase):
         # blessed may deliver two quick escapes as one keystroke.
         queued = [Keystroke('\x1b\x1b')]
 
-        def inkey_side_effect(timeout: float = 0) -> Keystroke:
+        def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
             return queued.pop(0) if queued else Keystroke('')
 
         mock_inkey.side_effect = inkey_side_effect
@@ -870,7 +898,7 @@ class TestPrinterStory(TestCase):
 
         queued = [Keystroke('\x1b'), Keystroke('a')]
 
-        def inkey_side_effect(timeout: float = 0) -> Keystroke:
+        def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
             return queued.pop(0) if queued else Keystroke('')
 
         mock_inkey.side_effect = inkey_side_effect
@@ -986,6 +1014,127 @@ class TestPrinterStory(TestCase):
 
         self.assertTrue(stop_signal.is_set())
         self.assertIsNone(gate.pending)
+
+    @mock.patch.object(Terminal, 'inkey')
+    def test_run_timed_task_reads_keystrokes_without_the_escape_delay(
+        self, mock_inkey: mock.MagicMock
+    ) -> None:
+        # blessed holds a bare escape for ESCDELAY (350ms) to look for an
+        # escape sequence; the story loop parses none, and that hold would
+        # stretch a deliberate two-press gesture past the stop window.
+        release = threading.Event()
+
+        def work(update: Callable[[StoryBeat], None]) -> object:
+            release.wait(5)
+            return 'done'
+
+        queued = [Keystroke('\x1b'), Keystroke('\x1b')]
+
+        def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
+            return queued.pop(0) if queued else Keystroke('')
+
+        mock_inkey.side_effect = inkey_side_effect
+        threading.Timer(0.3, release.set).start()
+
+        with mock.patch('dandy.interfaces.cli.tui.escape_tracker.perf_counter', return_value=0.0):
+            self.printer.run_timed_task(task='stop me', work=work, stop_signal=StopSignal())
+
+        self.assertIn(mock.call(timeout=0, esc_delay=0.0), mock_inkey.call_args_list)
+
+    @mock.patch.object(Terminal, 'inkey')
+    def test_run_timed_task_presses_outside_the_window_do_not_stop(
+        self, mock_inkey: mock.MagicMock
+    ) -> None:
+        stop_signal = StopSignal()
+        release = threading.Event()
+
+        def work(update: Callable[[StoryBeat], None]) -> object:
+            release.wait(5)
+            return 'done'
+
+        queued = [Keystroke('\x1b'), Keystroke('\x1b'), Keystroke('\x1b'), Keystroke('\x1b')]
+
+        def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
+            return queued.pop(0) if queued else Keystroke('')
+
+        mock_inkey.side_effect = inkey_side_effect
+
+        # The clock advances two seconds per escape press: every escape lands
+        # well outside the window of the one before it, so they are single
+        # escapes rather than the stop gesture.
+        with mock.patch(
+            'dandy.interfaces.cli.tui.escape_tracker.perf_counter',
+            side_effect=stepping_clock(step_seconds=2.0),
+        ):
+            threading.Timer(0.3, release.set).start()
+
+            result = self.printer.run_timed_task(
+                task='keep going', work=work, stop_signal=stop_signal
+            )
+
+        self.assertEqual(result, 'done')
+        self.assertFalse(stop_signal.is_set())
+
+        printed_lines = [str(call.args[0]) for call in self.mock_print.call_args_list if call.args]
+        self.assertFalse(any('Stopping...' in line for line in printed_lines))
+
+    @mock.patch.object(Terminal, 'inkey')
+    def test_run_timed_task_presses_after_the_stop_never_repeat_the_notice(
+        self, mock_inkey: mock.MagicMock
+    ) -> None:
+        stop_signal = StopSignal()
+        release = threading.Event()
+
+        def work(update: Callable[[StoryBeat], None]) -> object:
+            release.wait(5)
+            return 'done'
+
+        # A user hammering escape: the gesture completes on the second press and
+        # every further press is silent.
+        queued = [Keystroke('\x1b')] * 8
+
+        def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
+            return queued.pop(0) if queued else Keystroke('')
+
+        mock_inkey.side_effect = inkey_side_effect
+
+        threading.Timer(0.4, release.set).start()
+
+        with mock.patch('dandy.interfaces.cli.tui.escape_tracker.perf_counter', return_value=0.0):
+            self.printer.run_timed_task(task='stop me', work=work, stop_signal=stop_signal)
+
+        printed_lines = [str(call.args[0]) for call in self.mock_print.call_args_list if call.args]
+        notices = [line for line in printed_lines if 'Stopping...' in line]
+
+        self.assertEqual(len(notices), 1)
+        self.assertTrue(stop_signal.is_set())
+
+    @mock.patch.object(Terminal, 'flushinp', return_value='')
+    def test_run_timed_task_flushes_keystrokes_typed_during_the_run(
+        self, mock_flushinp: mock.MagicMock
+    ) -> None:
+        # Escapes pressed while stopping stay in the terminal buffer; the next
+        # prompt would read them as its own input (including toward its own
+        # double-escape exit), so the run drops them on the way out.
+        def work(update: Callable[[StoryBeat], None]) -> object:
+            return 'done'
+
+        result = self.printer.run_timed_task(task='fix bug', work=work)
+
+        self.assertEqual(result, 'done')
+        mock_flushinp.assert_called_once_with()
+
+    @mock.patch.object(Terminal, 'flushinp', side_effect=OSError('no tty'))
+    def test_run_timed_task_survives_an_unflushable_stdin(
+        self, mock_flushinp: mock.MagicMock
+    ) -> None:
+        def work(update: Callable[[StoryBeat], None]) -> object:
+            return 'done'
+
+        result = self.printer.run_timed_task(task='fix bug', work=work)
+
+        self.assertEqual(result, 'done')
+        mock_flushinp.assert_called_once_with()
 
 
 class TestStoryProgressHeadingGrouping(TestCase):

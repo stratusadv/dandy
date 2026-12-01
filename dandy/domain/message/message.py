@@ -18,6 +18,7 @@ from dandy.domain.tokens.estimate import (
     get_estimated_token_count_for_string,
     get_estimated_token_count_for_tool_calls,
 )
+from dandy.domain.tool.arguments import canonical_tool_calls
 
 RoleLiteralStr = Literal['user', 'assistant', 'system', 'tool']
 DetailLiteralStr = Literal['auto', 'low', 'high']
@@ -84,6 +85,28 @@ class Message(HashMixin, BaseModel):
         return ''.join(
             message_content.text or '' for message_content in self.content if message_content.text
         )
+
+    def canonicalize_tool_call_arguments(self) -> int:
+        """Rewrite this message's tool-call arguments to valid JSON.
+
+        Returns how many argument blobs changed, so a caller can tell whether the
+        repair is worth a retry.
+        """
+        if not self.tool_calls:
+            return 0
+
+        canonical_calls = canonical_tool_calls(self.tool_calls)
+        changed = sum(
+            1
+            for original, canonical in zip(self.tool_calls, canonical_calls, strict=True)
+            if (original.get('function') or {}).get('arguments')
+            != canonical['function']['arguments']
+        )
+
+        if changed:
+            self.tool_calls = canonical_calls
+
+        return changed
 
     def _token_count_fingerprint(self) -> tuple:
         content_key = tuple(
@@ -228,6 +251,10 @@ class MessageHistory(HashMixin, BaseModel):
     @property
     def has_system_message(self) -> bool:
         return len(self.messages) > 0 and self.messages[0].role == 'system'
+
+    def canonicalize_tool_call_arguments(self) -> int:
+        """Make every stored tool call replayable; returns how many arguments changed."""
+        return sum(message.canonicalize_tool_call_arguments() for message in self.messages)
 
     def add_message(
         self,

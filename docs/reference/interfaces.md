@@ -34,8 +34,8 @@ one by row number or name, REPL-only),
 `/resume [row|name]` (load one by row number or name, or the most recently
 saved one if neither is given), `/delete <name>`, and `/quit` (or `/exit`),
 and every command also has a one-letter short (`/n`, `/s`, `/a`, `/r`, `/d`,
-`/q` — `/i` for `/init`); escape twice stops a running turn and, at the prompt,
-exits the REPL.
+`/q` — `/i` for `/init`); escape twice within one second stops a running turn and,
+at the prompt, exits the REPL.
 The welcome banner shows a session-status line and a `Config` line (the CLI's
 config name, its model, the settings source file, and the `AGENTS.md` status).
 
@@ -92,6 +92,31 @@ one-shot flags cannot drift.
 ::: dandy.interfaces.cli.tui.printer.Printer
 
 ::: dandy.interfaces.cli.tui.story_progress.StoryProgress
+
+::: dandy.interfaces.cli.tui.active_zone.ActiveZone
+    options:
+        members:
+            - available
+            - enter
+            - exit
+            - park
+            - read_line
+            - pump
+            - arm_keys
+            - set_status
+            - badge_queued
+            - consume_queued
+            - set_question_note
+            - begin_question_input
+            - end_question_input
+
+::: dandy.interfaces.cli.tui.active_zone.live_input_zone_enabled
+
+::: dandy.interfaces.cli.tui.input_buffer.InputBuffer
+
+::: dandy.interfaces.cli.tui.input_history.InputHistory
+
+::: dandy.interfaces.cli.tui.input_keys.KeyRouter
 
 ::: dandy.interfaces.cli.tui.markdown.MarkdownRenderer
     options:

@@ -4,7 +4,12 @@ class MiniScreen:
     Supports the sequences the Tui emits: printable text, CR, LF (with scroll,
     returning to the left margin as real terminals do),
     CSI K (clear to end of line), CSI A/B/C/D (relative cursor movement),
-    and CSI m (SGR, ignored). A full line wraps on the next character or line
+    CSI G (column absolute), CSI d (line absolute), CSI r (the DECSTBM scroll
+    region), CSI s/u (save/restore cursor), and CSI m (SGR, ignored). With a
+    scroll region set, region-relative semantics apply the way xterm does
+    without DECOM: vertical movement and scrolling stay inside the region
+    while absolute line addressing still reaches the whole screen.
+    A full line wraps on the next character or line
     break (delayed wrap, like xterm). Other CSI sequences (device status
     queries, mode reports) are consumed and ignored, matching a real terminal,
     as are DCS/OSC/SOS/PM string sequences (blessed emits kitty-keyboard and
@@ -24,6 +29,11 @@ class MiniScreen:
         self.lines = [[' '] * width for _ in range(height)]
         self.row = 0
         self.col = 0
+        # The DECSTBM scroll region, 0-based and inclusive; a normal screen
+        # scrolls as a whole, so the region starts as the full screen.
+        self.region_top = 0
+        self.region_bottom = height - 1
+        self._saved: tuple[int, int] | None = None
 
     def feed(self, data: str) -> None:
         index = 0
@@ -70,20 +80,63 @@ class MiniScreen:
         final = data[final_index]
         digits = ''.join(char for char in params if char.isdigit())
         amount = int(digits) if digits else 1
+        values = [int(part) for part in params.split(';') if part.isdigit()]
 
         if final == 'K':
             for column in range(self.col, self.width):
                 self.lines[self.row][column] = ' '
+        elif final == 'J':
+            self._clear_display(amount)
         elif final == 'A':
-            self.row = max(0, self.row - amount)
+            floor = self.region_top if self.row >= self.region_top else 0
+            self.row = max(floor, self.row - amount)
         elif final == 'B':
             self.row = min(self.height - 1, self.row + amount)
         elif final == 'C':
             self.col = min(self.width - 1, self.col + amount)
         elif final == 'D':
             self.col = max(0, self.col - amount)
+        elif final in 'Hf':
+            self.row = min(self.height - 1, (values[0] if values else 1) - 1)
+            self.col = min(self.width - 1, (values[1] if len(values) > 1 else 1) - 1)
+        elif final == 'd':
+            self.row = min(self.height - 1, amount - 1)
+        elif final == 'G':
+            self.col = min(self.width - 1, amount - 1)
+        elif final == 'r':
+            self._set_region(values)
+        elif final == 's':
+            self._saved = (self.row, self.col)
+        elif final == 'u' and self._saved is not None:
+            self.row, self.col = self._saved
 
         return final_index + 1
+
+    def _set_region(self, values: list[int]) -> None:
+        if not values:
+            self.region_top = 0
+            self.region_bottom = self.height - 1
+        elif len(values) == 1:
+            self.region_top = 0
+            self.region_bottom = min(self.height - 1, values[0] - 1)
+        else:
+            self.region_top = min(self.height - 1, values[0] - 1)
+            self.region_bottom = min(self.height - 1, values[1] - 1)
+
+        # Setting a region homes the cursor, like a real terminal does.
+        self.row = 0
+        self.col = 0
+
+    def _clear_display(self, amount: int) -> None:
+        if amount == 2:
+            rows = range(self.height)
+        elif amount == 0:
+            rows = list(range(self.row + 1))
+        else:
+            rows = list(range(self.row))
+
+        for row in rows:
+            self.lines[row] = [' '] * self.width
 
     def _put(self, char: str) -> None:
         if self.col >= self.width:
@@ -103,13 +156,32 @@ class MiniScreen:
         self.col += width
 
     def _line_feed(self) -> None:
-        self.row += 1
-        self.col = 0
+        if self.row > self.region_bottom:
+            # Below the region (the pinned zone rows): a line feed or a wrap
+            # just moves down, never scrolling the region above.
+            self.row = min(self.height - 1, self.row + 1)
+            self.col = 0
 
-        if self.row >= self.height:
-            del self.lines[0]
-            self.lines.append([' '] * self.width)
-            self.row = self.height - 1
+            return
+
+        if self.row < self.region_bottom:
+            self.row += 1
+            self.col = 0
+
+            return
+
+        # At the region's bottom row the screen scrolls the region by one line
+        # (the row above the region, if any, is never touched) and the cursor
+        # stays on the region's bottom row.
+        if self.region_bottom > self.region_top:
+            del self.lines[self.region_top]
+            self.lines.insert(self.region_bottom, [' '] * self.width)
+        else:
+            # A one-line region just erases it, like a real terminal.
+            self.lines[self.region_top] = [' '] * self.width
+
+        self.row = self.region_bottom
+        self.col = 0
 
     def line(self, row: int) -> str:
         return ''.join(self.lines[row]).rstrip()

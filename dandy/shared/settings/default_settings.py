@@ -41,6 +41,13 @@ HTTP_CONNECTION_CONNECT_TIMEOUT_SECONDS: int | None = 10
 # completions endpoint does not support `stream: true`.
 LLM_STREAM_RESPONSES: bool = True
 
+# Pin the input line, the live story line, and the command suggestions to the
+# bottom of the terminal while a turn runs, so the request typed mid-turn is
+# queued instead of lost and the arrows edit the input. Set False to keep the
+# plain print-then-prompt behavior; the env override DANDY_LIVE_INPUT_ZONE wins
+# either way, and non-TTY runs never use the zone at all.
+LIVE_INPUT_ZONE: bool = True
+
 LLM_CONFIGS = {
     'DEFAULT': {
         'HOST': os.getenv('AI_API_HOST'),

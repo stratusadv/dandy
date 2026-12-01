@@ -14,7 +14,7 @@ _EVENT_OBJECT_NAME = 'Decision Service'
 
 
 def recorder_add_process_decision_value_event(decision: Decision, event_id: str) -> None:
-    if not Recorder.is_recording():
+    if not Recorder.should_capture():
         return
 
     processed_mapping = {}
@@ -41,7 +41,7 @@ def recorder_add_process_decision_value_event(decision: Decision, event_id: str)
 
 
 def recorder_add_chosen_values_event(chosen_values_keys: dict[Any, str], event_id: str) -> None:
-    if not Recorder.is_recording():
+    if not Recorder.should_capture():
         return
 
     processed_chosen_mappings = {}

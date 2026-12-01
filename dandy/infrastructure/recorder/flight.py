@@ -7,6 +7,17 @@ from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME, LOGS_DIRECTORY_NA
 from dandy.infrastructure.recorder.recorder import Recorder
 
 
+def arm_flight_recording() -> None:
+    """Start filling the flight buffer so a later failure has a trail to dump.
+
+    Event builders only do their work while a formal recording runs, unless a host
+    asks for capture. The CLI always does: its post-mortem files are written after a
+    failure, when no recording is running, and without capture the buffer holds
+    almost nothing about the request that failed.
+    """
+    Recorder.capture_flight_events = True
+
+
 def save_flight_recording(
     project_base_path: Path, session_name: str | None, label: str
 ) -> Path | None:

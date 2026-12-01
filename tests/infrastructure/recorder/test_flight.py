@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from dandy.infrastructure.recorder.events import Event, EventType
-from dandy.infrastructure.recorder.flight import save_flight_recording
+from dandy.infrastructure.recorder.flight import arm_flight_recording, save_flight_recording
 from dandy.infrastructure.recorder.recorder import FLIGHT_RECORDER_EVENT_LIMIT, Recorder
 
 
@@ -31,6 +31,12 @@ class TestFlightRecorderBuffer(TestCase):
 
         self.assertEqual(len(Recorder.flight_events), FLIGHT_RECORDER_EVENT_LIMIT)
         self.assertEqual(Recorder.flight_events[0].id, 'event-10')
+
+    def test_arming_capture_opens_the_event_builder_gates(self) -> None:
+        arm_flight_recording()
+        self.addCleanup(setattr, Recorder, 'capture_flight_events', False)
+
+        self.assertTrue(Recorder.should_capture())
 
 
 class TestSaveFlightRecording(TestCase):

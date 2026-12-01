@@ -7,6 +7,7 @@ from blessed import Terminal
 
 from dandy.interfaces.cli.commands import commands_matching_prefix
 from dandy.interfaces.cli.tui.tui import tui
+from tests.interfaces.cli.intelligence.clocks import stepping_clock
 from tests.interfaces.cli.intelligence.screen import MiniScreen, ScreenStdout
 
 
@@ -47,6 +48,37 @@ class TestTuiEscapeExit(TestCase):
             result = tui.get_user_input()
 
         self.assertEqual(result, 'a')
+
+    @mock.patch('sys.stdout.write')
+    def test_presses_outside_the_window_do_not_exit(self, mock_write) -> None:
+        # The clock advances two seconds per escape press, so the two escapes
+        # are unrelated single presses, not the exit gesture.
+        with (
+            mock.patch.object(
+                tui.term,
+                'inkey',
+                side_effect=[ESCAPE_KEY, ESCAPE_KEY, FakeKey('a', None), ENTER_KEY],
+            ),
+            mock.patch(
+                'dandy.interfaces.cli.tui.escape_tracker.perf_counter',
+                side_effect=stepping_clock(step_seconds=2.0),
+            ),
+        ):
+            tui._escape_exit = False
+            result = tui.get_user_input()
+
+        self.assertIsNotNone(result)
+
+    @mock.patch('sys.stdout.write')
+    def test_a_combined_quick_double_escape_exits(self, mock_write) -> None:
+        # blessed delivers two very quick presses as one '\x1b\x1b' keystroke.
+        with mock.patch.object(
+            tui.term, 'inkey', side_effect=[FakeKey('\x1b\x1b', 'KEY_ALT_ESCAPE')]
+        ):
+            tui._escape_exit = False
+            result = tui.get_user_input()
+
+        self.assertIsNone(result)
 
 
 class TestTuiChoices(TestCase):
@@ -171,7 +203,7 @@ class TestTuiQuestionPrompt(TestCase):
         return [str(call.args[0]) for call in self.mock_print.call_args_list if call.args]
 
     @mock.patch('sys.stdout.write')
-    def test_question_prints_label_then_arrow_and_question_on_one_line(
+    def test_question_prints_label_then_question_then_blank_line(
         self, mock_write: mock.MagicMock
     ) -> None:
         with mock.patch.object(self.term, 'inkey', side_effect=[ESCAPE_KEY, ESCAPE_KEY]):
@@ -182,20 +214,20 @@ class TestTuiQuestionPrompt(TestCase):
         printed = self._printed_lines()
         term = self.term
 
-        self.assertEqual(len(printed), 7)
+        self.assertEqual(len(printed), 6)
         self.assertEqual(
-            printed[0], f'{term.normal}\n{term.bold_blue}Asking{term.normal}{term.normal}'
+            printed[0], f'{term.normal}\n{term.bold_blue}Asking Question{term.normal}{term.normal}'
         )
         self.assertEqual(
-            printed[1], f'{term.normal}{term.bold_blue}↳{term.normal} Which color?{term.normal}'
+            printed[1], f'{term.normal}{term.bold_blue}↳{term.normal} Which color?\n{term.normal}'
         )
-        self.assertEqual(printed[2], f'{term.normal}{term.bold_blue}↓{term.normal}{term.normal}')
-        self.assertIn('1)', printed[3])
-        self.assertIn('red', printed[3])
-        self.assertIn('2)', printed[4])
-        self.assertIn('blue', printed[4])
+        self.assertNotIn('↓', ''.join(printed))
+        self.assertIn('1)', printed[2])
+        self.assertIn('red', printed[2])
+        self.assertIn('2)', printed[3])
+        self.assertIn('blue', printed[3])
+        self.assertEqual(printed[4], term.blue('─' * term.width))
         self.assertEqual(printed[5], term.blue('─' * term.width))
-        self.assertEqual(printed[6], term.blue('─' * term.width))
         mock_write.assert_any_call(term.blue('❯ '))
 
     @mock.patch(
@@ -226,7 +258,7 @@ class TestTuiQuestionPrompt(TestCase):
         self.assertNotIn('\x1b]9;', written)
 
     @mock.patch('sys.stdout.write')
-    def test_question_label_and_arrows_are_bold_blue_and_choices_are_plain_blue(
+    def test_question_label_and_arrow_are_bold_blue_and_choices_are_plain_blue(
         self, mock_write: mock.MagicMock
     ) -> None:
         with mock.patch.object(self.term, 'inkey', side_effect=[ESCAPE_KEY, ESCAPE_KEY]):
@@ -237,7 +269,7 @@ class TestTuiQuestionPrompt(TestCase):
 
         self.assertIn(f'{term.bold_blue}Asking', full)
         self.assertIn(f'{term.bold_blue}↳{term.normal} Which color?', full)
-        self.assertIn(f'{term.bold_blue}↓', full)
+        self.assertNotIn('↓', full)
         self.assertIn(f'{term.blue}1)', full)
         self.assertIn(f'{term.blue}2)', full)
         self.assertNotIn(term.purple, full)
@@ -246,6 +278,32 @@ class TestTuiQuestionPrompt(TestCase):
         self.assertNotIn(term.bold_grey, full)
         self.assertNotIn(term.bold_orange, full)
         mock_write.assert_any_call(term.blue('❯ '))
+
+    @mock.patch('sys.stdout.write')
+    def test_single_question_label_has_no_count(self, mock_write: mock.MagicMock) -> None:
+        with mock.patch.object(self.term, 'inkey', side_effect=[ESCAPE_KEY, ESCAPE_KEY]):
+            tui.get_user_input(question='Which color?', choices=['red'], index=1, total=1)
+
+        full = '\n'.join(self._printed_lines())
+        term = self.term
+
+        self.assertIn(f'{term.bold_blue}Asking Question{term.normal}', full)
+        self.assertIn(f'{term.bold_blue}↳{term.normal} Which color?', full)
+        self.assertNotIn('of 1', full)
+
+    @mock.patch('sys.stdout.write')
+    def test_series_question_count_prints_next_to_the_label(
+        self, mock_write: mock.MagicMock
+    ) -> None:
+        with mock.patch.object(self.term, 'inkey', side_effect=[ESCAPE_KEY, ESCAPE_KEY]):
+            tui.get_user_input(question='Which color?', choices=['red', 'blue'], index=1, total=3)
+
+        full = '\n'.join(self._printed_lines())
+        term = self.term
+
+        self.assertIn(f'{term.bold_blue}Asking 1 of 3 Questions{term.normal}', full)
+        self.assertIn(f'{term.bold_blue}↳{term.normal} Which color?', full)
+        self.assertNotIn('(1 of 3)', full)
 
 
 class TestTuiCommandCompletion(TestCase):

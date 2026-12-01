@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 from dandy.application.agent.attachments import detect_attachment_paths, prepare_turn_attachments
 from dandy.application.agent.cli.intelligence.bots.session_naming_bot import SessionNamingBot
@@ -13,15 +14,16 @@ from dandy.application.agent.intel import (
 from dandy.application.agent.session import session
 from dandy.application.agent.session_store import SessionStore
 from dandy.application.skill.loader import load_cli_skills
-from dandy.infrastructure.recorder.flight import save_flight_recording
+from dandy.infrastructure.recorder.flight import arm_flight_recording, save_flight_recording
 from dandy.interfaces.cli.commands import command_choices, resolve
 from dandy.interfaces.cli.error_log import log_cli_error
+from dandy.interfaces.cli.tui.input_history import INPUT_HISTORY_FILE_NAME
 from dandy.interfaces.cli.tui.tui import tui
 from dandy.interfaces.cli.webview import open_webview
 from dandy.shared.cancellation import stop_signal
-from dandy.shared.constants import AGENTS_MD_FILE_NAME
+from dandy.shared.constants import AGENTS_MD_FILE_NAME, DANDY_LOCAL_DIRECTORY_NAME
 from dandy.shared.exceptions import RunStoppedError
-from dandy.shared.interaction import question_gate
+from dandy.shared.interaction import context_inbox, question_gate
 from dandy.shared.settings import settings
 
 # Tool name to (path argument, action) for the tools whose calls show up in the
@@ -53,13 +55,19 @@ def session_name_for_request(naming_bot: SessionNamingBot, request_text: str) ->
 
 class DandyCli:
     def __init__(self) -> None:
+        arm_flight_recording()
+
         skills, skill_issues = load_cli_skills(session.project_base_path)
         self.agent = CliAgent(ask_user=self._ask_user, skills=skills)
         self.session_naming_bot = SessionNamingBot()
         self.verbose_callback = DandyCli._emit_verbose if DandyCli._is_debug_enabled() else None
         self.session_store = SessionStore.for_project(session.project_base_path)
+        tui.live_zone.history.attach_storage(
+            Path(session.project_base_path, DANDY_LOCAL_DIRECTORY_NAME, INPUT_HISTORY_FILE_NAME)
+        )
         self.active_name: str | None = None
         self.last_turn_succeeded: bool = True
+        self.request_queue: list[str] = []
 
         for issue in skill_issues:
             tui.printer.error(error='Skill skipped', description=issue)
@@ -71,8 +79,7 @@ class DandyCli:
 
     @staticmethod
     def _emit_verbose(message: str) -> None:
-        sys.stdout.write(f'\r   ↳ {message}\n')
-        sys.stdout.flush()
+        tui.printer.scroll_line(f'   ↳ {message}')
 
     @staticmethod
     def _ask_user(question: str, choices: list[str], question_total: int | None) -> str:
@@ -83,10 +90,35 @@ class DandyCli:
     def _prompt_question(
         question: str, choices: list[str], index: int, question_total: int | None
     ) -> str | None:
-        """The UI side of an agent question: one prompt on the main thread."""
+        """The UI side of an agent question: one prompt on the main thread.
+
+        Only the plain (no live zone) render loop needs this: with a live zone the
+        loop prints the question itself and reads the answer from the zone's row.
+        """
         return tui.get_user_input(
             question=question, choices=choices, index=index, total=question_total
         )
+
+    def _queue_request(self, text: str) -> None:
+        """Route a submission typed while a turn runs.
+
+        Every submission keeps its place in the request queue so the order
+        typed is the order run. Plain text is also posted to the context
+        inbox, which the running tool loop appends to the conversation at its
+        next round boundary; a queue entry the turn already consumed is
+        skipped when the queue drains, and one it never reached runs as a
+        request of its own.
+        """
+        self.request_queue.append(text)
+
+        if text.startswith('/'):
+            tui.live_zone.badge_queued()
+
+            return
+
+        context_inbox.post(text)
+        preview = ' '.join(text.split())[:80]
+        tui.printer.scroll_line(f'⚡ Added to the running turn: {preview}')
 
     def process_user_input(self, user_input: str) -> bool:
         """Process one user input, returning False to stop the loop.
@@ -160,11 +192,15 @@ class DandyCli:
     def _process_paste(self) -> bool:
         tui.printer.output('Paste multi-line text, then press Ctrl-D to send it.')
 
+        tui.live_zone.suspend_for_stdin()
+
         try:
             text = ''.join(list(sys.stdin)).strip()
         except KeyboardInterrupt:
             tui.printer.output('Paste cancelled.')
             return True
+        finally:
+            tui.live_zone.resume_after_stdin()
 
         if not text:
             tui.printer.output('Nothing was pasted; the input was discarded.')
@@ -430,6 +466,7 @@ class DandyCli:
                 stop_signal=stop_signal,
                 question_gate=question_gate,
                 question_handler=self._prompt_question,
+                on_submit=self._queue_request,
             )
         except RunStoppedError:
             tui.printer.output('Run stopped.')
@@ -485,6 +522,7 @@ class DandyCli:
                     progress_callback=update, verbose_callback=self.verbose_callback
                 ),
                 stop_signal=stop_signal,
+                on_submit=self._queue_request,
             )
         except RunStoppedError:
             tui.printer.output('Run stopped.')
@@ -526,21 +564,56 @@ class DandyCli:
             self.agent.clear()
             self.active_name = new_name or None
 
+        zone = tui.live_zone
+
         tui.printer.welcome()
+        zone.enter()
 
         try:
             while True:
-                user_input = tui.get_user_input()
+                user_input = zone.read_line() if zone.is_active else tui.get_user_input()
 
                 if user_input is None:
                     break
 
                 if not self.process_user_input(user_input):
                     break
+
+                if not self._drain_request_queue():
+                    break
         except KeyboardInterrupt:
             pass
         finally:
             stop_signal.set()
+            zone.exit()
 
         tui.printer.bold_green_divider()
         tui.printer.output('Bye')
+
+    def _drain_request_queue(self) -> bool:
+        """Run every request typed while the last turn was running, in order.
+
+        Inbox messages the turn never consumed (it ended before the next
+        round boundary) fall back to running as requests of their own, so
+        nothing typed mid-turn is lost; entries the turn already injected are
+        skipped. Each text goes through the same input path as a typed message
+        (so a `/command` is a command and a request is a full turn with session
+        save and file sections), and a submission that typed further requests
+        while it ran is drained by the next pass.
+        """
+        leftovers = context_inbox.drain()
+
+        while self.request_queue:
+            text = self.request_queue.pop(0)
+
+            if text.startswith('/'):
+                tui.live_zone.consume_queued()
+            elif text in leftovers:
+                leftovers.remove(text)
+            else:
+                continue
+
+            if not self.process_user_input(text):
+                return False
+
+        return True

@@ -16,6 +16,16 @@ RETRIED_REQUEST_ERRORS = (
     requests.exceptions.ChunkedEncodingError,
 )
 
+# Statuses worth sending the same request again for: no response at all (the
+# placeholder zero), the rate-limit/conflict family, and anything the endpoint itself
+# did. Every other 4xx is the endpoint rejecting this request as written.
+RETRYABLE_STATUS_CODES = frozenset({0, 408, 409, 425, 429}) | set(range(500, 600))
+
+
+def is_final_status(status_code: int) -> bool:
+    """Whether a status can never be fixed by repeating the identical request."""
+    return status_code not in RETRYABLE_STATUS_CODES
+
 
 def retry_backoff_seconds(attempt: int) -> float:
     """Seconds to pause before the attempt after this one, doubling from the base.
@@ -39,7 +49,8 @@ class HttpConnector(BaseConnector):
             status_code=0, reason='Unknown Reasons or Connection Timeouts', text='', json_data={}
         )
         last_error: requests.exceptions.RequestException | None = None
-        attempt_count = settings.HTTP_CONNECTION_RETRY_COUNT + 1
+        retry_count = settings.HTTP_CONNECTION_RETRY_COUNT
+        attempt_count = retry_count + 1
 
         for attempt in range(attempt_count):
             if stop_signal.is_set():
@@ -53,6 +64,9 @@ class HttpConnector(BaseConnector):
 
             except RETRIED_REQUEST_ERRORS as error:
                 last_error = error
+
+            if is_final_status(response_intel.status_code):
+                break
 
             is_last_attempt = attempt == attempt_count - 1
 
@@ -69,10 +83,18 @@ class HttpConnector(BaseConnector):
         if last_error is not None and response_intel.status_code == 0:
             reason = f'{type(last_error).__name__}: {last_error}'
 
-        message = (
-            f'HttpConnector request failed with status code {response_intel.status_code} '
-            f'and the following message "{reason}" '
-            f'and body text "{response_intel.text}" '
-            f'after {settings.HTTP_CONNECTION_RETRY_COUNT} attempts'
+        detail = (
+            f'status code {response_intel.status_code} '
+            f'with the following message "{reason}" '
+            f'and body text "{response_intel.text}"'
         )
+
+        if is_final_status(response_intel.status_code):
+            message = (
+                f'HttpConnector request rejected: {detail} '
+                '(the endpoint rejected the request itself, so repeating it cannot help)'
+            )
+        else:
+            message = f'HttpConnector request failed: {detail} after {retry_count} attempts'
+
         raise HttpConnectorError(message)

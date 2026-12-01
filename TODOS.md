@@ -27,7 +27,9 @@ Please make sure to check off the tasks as they are completed for tracking progr
 
 ## v3.0.0a9
 
-- [ ] Allow typing a message to inject context while the agent is running.
-- [ ] Large improvement to User Input.
-- [ ] Background Processes
+- [x] Allow typing a message to inject context while the agent is running.
+- [x] Large improvement to User Input like being able move around with arrows, ctrl+ to jump words, hitting up to go to the previous session inputs ETC.
 
+## v3.0.0a10
+
+- [ ] Background Processes

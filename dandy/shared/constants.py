@@ -27,11 +27,22 @@ DANDY_LOCAL_DIRECTORY_NAME = f'.{DANDY_HOME_CONFIG_DIRECTORY_NAME}'
 
 HTTP_RETRY_BACKOFF_MAX_SECONDS = 30  # The longest a retry pause is allowed to run.
 
+# LLM
+
+# How many extra attempts a completion that came back with neither text nor a tool
+# call gets before the request gives up. An empty reply is a provider hiccup rather
+# than a formatting mistake, so it is retried apart from the validation budget.
+EMPTY_COMPLETION_RETRY_COUNT = 2
+
 # CLI
 
 CLI_WORKING_DIRECTORY = 'cli'
 WEBVIEW_HTML_FILE_NAME = 'dandy.html'
 LOGS_DIRECTORY_NAME = 'logs'
+
+# Two escape presses inside this window stop a running turn, and exit the REPL at
+# the prompt; presses further apart are unrelated single escapes.
+DOUBLE_ESCAPE_WINDOW_SECONDS = 1.0
 
 # Agent
 

@@ -5,6 +5,8 @@ from blessed.keyboard import Keystroke
 
 from dandy.application.agent.intelligence.tools.question.question_tool import QuestionTool
 from dandy.interfaces.cli.commands import commands_matching_prefix
+from dandy.interfaces.cli.tui.active_zone import ActiveZone, live_input_zone_enabled
+from dandy.interfaces.cli.tui.escape_tracker import EscapeTracker
 from dandy.interfaces.cli.tui.notify import desktop_notify
 from dandy.interfaces.cli.tui.printer import Printer
 from dandy.interfaces.cli.tui.text import linkify_file_paths
@@ -37,6 +39,10 @@ class Tui:
     def __init__(self) -> None:
         self.term = tui_terminal
         self.printer = Printer(tui_terminal)
+        self.live_zone = ActiveZone(
+            tui_terminal, enabled=live_input_zone_enabled(), paste_display=paste_block_indicator
+        )
+        self.printer.attach_zone(self.live_zone)
 
         # The input line is a list of blocks: plain characters (typed) and
         # pasted chunks (bracketed pastes), which render as a compact
@@ -45,7 +51,7 @@ class Tui:
         self._paste_blocks: set[int] = set()
         self._input_prefix = self.term.bold_blue('🎩 ')
         self._processing_input = False
-        self._escape_count = 0
+        self._escape_tracker = EscapeTracker()
         self._escape_exit = False
         self._suggestion_visible = False
         self._suggestions_enabled = False
@@ -75,21 +81,21 @@ class Tui:
         total: int | None = None,
     ) -> str | None:
         if question:
-            question_title = question if total is None else f'{question} ({index} of {total})'
-            desktop_notify(question_title, self.term)
+            desktop_notify(question, self.term)
+
+            question_label = (
+                f'{QuestionTool.action_label} {index} of {total} Questions'
+                if total is not None and total > 1
+                else f'{QuestionTool.action_label} Question'
+            )
 
             # NB: the heavy-right-quot glyph is the intended question prompt mark.
             self._input_prefix = self.term.blue('❯ ')
-            self.printer.event(
-                text=f'\n{self.term.bold_blue}{QuestionTool.action_label}{self.term.normal}'
-            )
+            self.printer.event(text=f'\n{self.term.bold_blue}{question_label}{self.term.normal}')
 
             self.printer.event(
-                text=f'{self.term.bold_blue}↳{self.term.normal} '
-                f'{linkify_file_paths(question_title)}'
+                text=f'{self.term.bold_blue}↳{self.term.normal} {linkify_file_paths(question)}\n'
             )
-
-            self.printer.event(text=f'{self.term.bold_blue}↓{self.term.normal}')
 
             for choice_index, choice in enumerate(choices or [], start=1):
                 self.printer.event(
@@ -104,7 +110,7 @@ class Tui:
 
         self._buffer = []
         self._paste_blocks = set()
-        self._escape_count = 0
+        self._escape_tracker.reset()
         self._escape_exit = False
         self._suggestion_visible = False
         self._suggestions_enabled = question is None
@@ -214,8 +220,11 @@ class Tui:
 
             return
 
-        if name == 'KEY_ESCAPE' or text == '\x1b':
-            self._on_escape_key()
+        if name == 'KEY_ESCAPE' or (text and text.strip('\x1b') == ''):
+            # A quick double press arrives from blessed as one combined
+            # '\x1b\x1b' keystroke (name KEY_ALT_ESCAPE), so every escape byte of
+            # the keystroke is fed to the tracker rather than just a bare ESC.
+            self._on_escape_key(text)
 
             return
 
@@ -234,7 +243,7 @@ class Tui:
             # to when the terminal did not confirm bracketed-paste mode: the
             # ESC is already inside the sequence, and the '200~' / '201~'
             # tail may follow as ordinary keys.
-            self._escape_count = 0
+            self._escape_tracker.reset()
             self._pending_marker = text
 
             return
@@ -244,7 +253,7 @@ class Tui:
 
             return
 
-        self._escape_count = 0
+        self._escape_tracker.reset()
 
         if name == 'KEY_ENTER' or text in {'\n', '\r'}:
             self._process_enter_key()
@@ -258,26 +267,25 @@ class Tui:
         elif not getattr(key, 'is_sequence', False):
             self._process_key(text)
 
-    def _on_escape_key(self) -> None:
+    def _on_escape_key(self, text: str) -> None:
         # The escape may open a bracketed-paste marker (the terminal sends
         # ESC[200~ / ESC[201~). Hold it: if the marker tail completes it is a
         # paste boundary, and if it does not (the user just pressed escape)
-        # the double-escape count above still applies. A bare ESC never
+        # the double-escape press above still counts. A bare ESC never
         # completes either marker, so holding it can never swallow a
         # double-escape exit.
-        self._escape_count += 1
-        self._pending_marker = '\x1b'
-
-        if self._escape_count >= 2:
+        if self._escape_tracker.press(text):
             self._escape_exit = True
             self._processing_input = False
+
+        self._pending_marker = '\x1b'
 
     def _on_pending_marker_char(self, text: str) -> None:
         self._pending_marker += text
 
         if self._pending_marker == _PASTE_START_MARKER:
             self._pending_marker = ''
-            self._escape_count = 0
+            self._escape_tracker.reset()
             self._inside_bracketed_paste = True
 
             return
@@ -287,7 +295,7 @@ class Tui:
             # _on_paste_char; closing the paste just flips the flag so the
             # next typed character starts a fresh block again.
             self._pending_marker = ''
-            self._escape_count = 0
+            self._escape_tracker.reset()
             self._inside_bracketed_paste = False
 
             return
@@ -331,10 +339,10 @@ class Tui:
     def _flush_pending_marker(self) -> None:
         # The marker never completed: the escape (and any stray bytes that
         # followed it) were typed by hand. The ESC itself is swallowed, like a
-        # stray escape, but its double-escape count is kept so a slow
-        # double-escape still exits; any other bytes are replayed through the
-        # dispatcher (so a stray newline or backspace still acts on the
-        # input). A replayed key resets the count itself, as it normally would.
+        # stray escape, but its double-escape press is kept so a second press
+        # inside the window still exits; any other bytes are replayed through
+        # the dispatcher (so a stray newline or backspace still acts on the
+        # input). A replayed key breaks the pair itself, as it normally would.
         marker = self._pending_marker
         self._pending_marker = ''
 

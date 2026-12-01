@@ -7,12 +7,18 @@ from pydantic import ValidationError
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.connector.connector import BaseConnector
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
-from dandy.infrastructure.http.connector import HttpConnector
+from dandy.shared.constants import EMPTY_COMPLETION_RETRY_COUNT
+from dandy.infrastructure.http.connector import HttpConnector, retry_backoff_seconds
+from dandy.infrastructure.http.exceptions import HttpConnectorError
 from dandy.domain.intel.factory import IntelFactory
 from dandy.domain.intel.intel import DefaultIntel
+from dandy.domain.tool.arguments import canonical_tool_calls, is_tool_arguments_rejection
 from dandy.infrastructure.llm.fenced_json import extract_code_fence_json_body
 from dandy.domain.request.exceptions import LlmUsageError, LlmExternalError
-from dandy.domain.request.prompts import service_system_validation_error_prompt
+from dandy.domain.request.prompts import (
+    service_empty_completion_prompt,
+    service_system_validation_error_prompt,
+)
 from dandy.domain.prompt.prompt import Prompt
 from dandy.infrastructure.recorder.llm_events import (
     recorder_add_llm_failure_event,
@@ -34,6 +40,7 @@ if TYPE_CHECKING:
     from dandy.domain.intel.typing import IntelType
     from dandy.domain.message.message import MessageHistory
     from dandy.infrastructure.llm.config import LlmConfig
+    from dandy.infrastructure.http.intel import HttpResponseIntel
 
 
 class LlmConnector(BaseConnector):
@@ -54,10 +61,13 @@ class LlmConnector(BaseConnector):
         self.intel_class = intel_class
 
         self.prompt_retry_attempt = 0
+        self.empty_completion_attempt = 0
+        self.retry_history_mark = None
 
         self.request_body = self.llm_config.generate_request_body()
         self.response_str = None
         self.tool_calls = None
+        self.finish_reason = None
 
         self.system_prompt_str = str(system_prompt)
 
@@ -71,15 +81,70 @@ class LlmConnector(BaseConnector):
     def _http_request_to_response_str(self) -> None:
         http_connector = HttpConnector()
 
-        self.llm_config.http_request_intel.json_data = self.request_body.model_dump()
-        self.llm_config.http_request_intel.stream = self.request_body.stream
+        try:
+            response_intel = self._send_http_request(http_connector)
+        except HttpConnectorError as error:
+            if not self._heal_rejected_tool_calls(str(error)):
+                raise
 
-        response_message = http_connector.request_to_response(
-            request_intel=self.llm_config.http_request_intel
-        ).json_data['choices'][0]['message']
+            response_intel = self._send_http_request(http_connector)
+
+        choice = self._first_choice(response_intel.json_data)
+        response_message = choice['message']
 
         self.response_str = response_message.get('content') or ''
         self.tool_calls = response_message.get('tool_calls') or None
+        self.finish_reason = choice.get('finish_reason')
+
+    def _send_http_request(self, http_connector: HttpConnector) -> HttpResponseIntel:
+        self.llm_config.http_request_intel.json_data = self.request_body.model_dump()
+        self.llm_config.http_request_intel.stream = self.request_body.stream
+
+        return http_connector.request_to_response(request_intel=self.llm_config.http_request_intel)
+
+    def _heal_rejected_tool_calls(self, error_text: str) -> bool:
+        """Rewrite stored tool-call arguments when the endpoint rejected them.
+
+        Strict endpoints validate the history they are sent, so one assistant tool
+        call whose ``function.arguments`` is not JSON (a stream that stopped mid
+        argument, or a session saved before arguments were canonicalized) 400s every
+        later request. Repairing the stored messages in place is the only way the
+        conversation recovers, and it also heals the session on the next save.
+        Returns whether anything changed, so an unrelated failure still propagates.
+        """
+        if not is_tool_arguments_rejection(error_text):
+            return False
+
+        changed = self.request_body.messages.canonicalize_tool_call_arguments()
+
+        if not changed:
+            return False
+
+        recorder_add_llm_retry_event(
+            'The endpoint rejected a tool call in the history whose arguments were not '
+            f'valid JSON; rewrote {changed} of them and retried the request.',
+            self.recorder_event_id,
+        )
+
+        return True
+
+    @staticmethod
+    def _first_choice(json_data: dict | list | None) -> dict:
+        """The first completion choice, or a clear error naming what came back.
+
+        A gateway can answer 200 with a body that carries no choices (an error
+        payload, an overloaded reply), which would otherwise surface as a bare
+        ``KeyError`` with nothing to tell the user which request body shape broke.
+        """
+        choices = json_data.get('choices') if isinstance(json_data, dict) else None
+
+        if not choices or not isinstance(choices[0], dict):
+            message = (
+                f'The LLM response carried no completion choice. Received: {str(json_data)[:500]}'
+            )
+            raise LlmExternalError(message)
+
+        return choices[0]
 
     def _prepend_system_message(self) -> None:
         self.request_body.messages.add_message(
@@ -142,6 +207,9 @@ class LlmConnector(BaseConnector):
 
             if self.post_diligence_handler.requires_new_llm_request:
                 response_intel_object = self._request_to_intel()
+
+        self.empty_completion_attempt = 0
+        self.retry_history_mark = None
 
         return response_intel_object
 
@@ -220,9 +288,14 @@ class LlmConnector(BaseConnector):
         )
 
         if self.tool_calls:
-            self.request_body.messages.add_message(role='assistant', tool_calls=self.tool_calls)
+            self.request_body.messages.add_message(
+                role='assistant', tool_calls=canonical_tool_calls(self.tool_calls)
+            )
 
             return self._parse_tool_calls_to_intel()
+
+        if not self.response_str:
+            return self._retry_empty_completion()
 
         try:
             intel_object = IntelFactory.json_str_to_intel_object(
@@ -347,17 +420,100 @@ class LlmConnector(BaseConnector):
                 remaining_attempts=self.llm_config.prompt_retry_count - self.prompt_retry_attempt,
             )
 
+            self._mark_retry_history()
+
             self.request_body.messages.add_message(
                 role='user', text=Prompt(retry_user_prompt).to_str()
             )
 
             return self._request_to_intel()
 
+        self._roll_back_retry_history()
+
         message = (
             f'Failed to get the correct response from the LlmService after '
-            f'{self.llm_config.prompt_retry_count} attempts.'
+            f'{self.llm_config.prompt_retry_count} attempts. '
+            f'Last reply: {self._last_response_summary()}'
         )
         raise LlmExternalError(message)
+
+    def _retry_empty_completion(self) -> IntelType:
+        """Re-ask after a completion that carried neither text nor a tool call.
+
+        An empty reply is a provider-side hiccup -- a reasoning pass that spent the
+        whole completion budget, or a stream that ended early -- not a formatting
+        mistake. So it gets its own attempts with a short backoff and an honest
+        prompt, instead of the validation-error prompt that would blame the model
+        for JSON it never actually sent.
+        """
+        if stop_signal.is_set():
+            raise RunStoppedError(RUN_STOPPED_MESSAGE)
+
+        if self.empty_completion_attempt < EMPTY_COMPLETION_RETRY_COUNT:
+            self.empty_completion_attempt += 1
+
+            recorder_add_llm_retry_event(
+                f'Response was empty (finish reason: {self.finish_reason or "unknown"}), '
+                'retrying the request.',
+                self.recorder_event_id,
+                remaining_attempts=(EMPTY_COMPLETION_RETRY_COUNT - self.empty_completion_attempt),
+            )
+
+            if stop_signal.wait(retry_backoff_seconds(self.empty_completion_attempt - 1)):
+                raise RunStoppedError(RUN_STOPPED_MESSAGE)
+
+            self._mark_retry_history()
+
+            self.request_body.messages.add_message(
+                role='user',
+                text=Prompt(service_empty_completion_prompt(self.finish_reason)).to_str(),
+            )
+
+            return self._request_to_intel()
+
+        self._roll_back_retry_history()
+
+        message = (
+            f'The LLM returned {EMPTY_COMPLETION_RETRY_COUNT + 1} empty responses in a row '
+            f'(finish reason: {self.finish_reason or "unknown"}).'
+        )
+
+        if self.finish_reason == 'length':
+            message += (
+                ' The model used the whole completion budget before it could answer; '
+                "raise 'max_completion_tokens' in the LLM config or shorten the conversation."
+            )
+
+        raise LlmExternalError(message)
+
+    def _mark_retry_history(self) -> None:
+        """Remember where the retry scaffolding starts, so a failure can undo it."""
+        if self.retry_history_mark is None:
+            self.retry_history_mark = len(self.request_body.messages)
+
+    def _roll_back_retry_history(self) -> None:
+        """Drop the retry scaffolding a failed request left in the conversation.
+
+        The connector may write straight into the caller's persistent history, so a
+        failed request would otherwise leave unanswered 'your answer was invalid'
+        prompts behind -- messages the model then reads as part of the conversation
+        on every later turn.
+        """
+        if self.retry_history_mark is None:
+            return
+
+        del self.request_body.messages.messages[self.retry_history_mark :]
+
+        self.retry_history_mark = None
+
+    def _last_response_summary(self) -> str:
+        response_str = self.response_str or ''
+        preview = ' '.join(response_str.split())[:200]
+
+        return (
+            f'finish_reason={self.finish_reason or "unknown"}, '
+            f'{len(response_str)} characters: "{preview}"'
+        )
 
     def _set_intel(
         self, intel_class: type[IntelType] | None = None, intel_object: IntelType | None = None

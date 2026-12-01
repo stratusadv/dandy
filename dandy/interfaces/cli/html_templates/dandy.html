@@ -71,9 +71,14 @@
   section.group h2 {
     font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px;
     color: var(--dim); margin: 0 0 6px; display: flex; gap: 8px; align-items: baseline;
+    cursor: pointer; user-select: none;
   }
+  section.group h2:hover { color: var(--text); }
+  section.group h2::before { content: '\25B8'; font-size: 9px; }
+  section.group.open h2::before { content: '\25BE'; }
   section.group h2 .count { color: var(--border); }
-  ul.items { list-style: none; margin: 0; padding: 0; }
+  ul.items { list-style: none; margin: 0; padding: 0; display: none; }
+  section.group.open ul.items { display: block; }
   ul.items li {
     padding: 5px 8px; border-radius: 6px; cursor: pointer;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -194,7 +199,7 @@ const GROUPS = [
   { kind: 'other', label: 'Other files' },
 ];
 
-const state = { root: null, files: [], filter: '', selection: null };
+const state = { root: null, files: [], filter: '', selection: null, openGroups: new Set() };
 
 /* The absolute path of this page (.../project/.dandy/dandy.html), filled in by
    `dandy webview` as it writes the file — a browser folder handle carries no
@@ -298,6 +303,12 @@ const shortPath = (path) => path.split('/').slice(-1)[0];
 const IDB_NAME = 'dandy-webview';
 const PICKER_ID = 'dandy-folder';
 
+/* Folder handles are remembered PER PROJECT: a baked page keys its IndexedDB
+   entries by the absolute path of the .dandy folder it belongs to, so opening
+   one project's page can never reopen the folder another project's page last
+   used. The legacy 'root' key only serves an unbaked template. */
+const IDB_ROOT_KEY = DANDY_FOLDER_PATH || 'root';
+
 function idbOpen() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(IDB_NAME, 1);
@@ -311,7 +322,7 @@ async function idbRemember(handle) {
   const db = await idbOpen();
   return new Promise((resolve) => {
     const tx = db.transaction('handles', 'readwrite');
-    tx.objectStore('handles').put(handle, 'root');
+    tx.objectStore('handles').put(handle, IDB_ROOT_KEY);
     tx.oncomplete = resolve;
     tx.onerror = resolve;
   });
@@ -321,7 +332,7 @@ async function idbRecall() {
   const db = await idbOpen();
   return new Promise((resolve) => {
     const tx = db.transaction('handles', 'readonly');
-    const request = tx.objectStore('handles').get('root');
+    const request = tx.objectStore('handles').get(IDB_ROOT_KEY);
     request.onsuccess = () => resolve(request.result || null);
     request.onerror = () => resolve(null);
   });
@@ -332,9 +343,34 @@ function supportsDirectoryPicker() {
 }
 
 async function pickDirectory() {
-  const handle = await window.showDirectoryPicker({ id: PICKER_ID, mode: 'read' });
-  await idbRemember(handle);
-  return handle;
+  return await window.showDirectoryPicker({ id: PICKER_ID, mode: 'read' });
+}
+
+/* True when the folder belongs to THIS project: its dandy.html (at the folder
+   root, or one level down in a .dandy/ child for project-root drops) carries
+   this page's baked absolute path. Needs read access to be already granted. */
+async function bakedTextMatches(directory) {
+  if (!pathIsBaked || !directory) return false;
+  for (const [childName, fileName] of [[null, 'dandy.html'], ['.dandy', 'dandy.html']]) {
+    try {
+      let folder = directory;
+      if (childName) folder = await directory.getDirectoryHandle(childName);
+      const text = await (await (await folder.getFileHandle(fileName)).getFile()).text();
+      if (text.indexOf(DANDY_FOLDER_PATH) !== -1) return true;
+    } catch (error) {
+      /* this shape does not fit this folder: try the next one */
+    }
+  }
+  return false;
+}
+
+async function handleMatchesProject(handle) {
+  if (!pathIsBaked) return true;
+  return await bakedTextMatches(handle);
+}
+
+async function rememberIfThisProject(handle) {
+  if (await handleMatchesProject(handle)) await idbRemember(handle);
 }
 
 async function permissionState(handle) {
@@ -419,6 +455,7 @@ async function openFolder(handle) {
   state.root = handle;
   state.remembered = handle;
   state.rootPath = await matchingBakedPath(handle);
+  await rememberIfThisProject(handle);
   const files = [];
   await walk(handle, '', files);
   files.sort((a, b) => a.path.localeCompare(b.path));
@@ -484,8 +521,16 @@ function renderNav() {
     shown += files.length;
 
     const section = el('section', 'group');
+    const open = state.openGroups.has(group.kind) || Boolean(state.filter);
+    if (open) section.classList.add('open');
+
     const heading = el('h2', null, group.label);
     heading.appendChild(el('span', 'count', String(files.length)));
+    heading.addEventListener('click', () => {
+      if (state.openGroups.has(group.kind)) state.openGroups.delete(group.kind);
+      else state.openGroups.add(group.kind);
+      section.classList.toggle('open');
+    });
     section.appendChild(heading);
 
     const list = el('ul', 'items');
@@ -585,7 +630,6 @@ function accessCard(title, hint, buttonLabel, onButton) {
     notice.classList.remove('over');
     const handle = await directoryFromDataTransfer(event.dataTransfer);
     if (handle) {
-      await idbRemember(handle);
       await openFolder(handle);
     }
   });
@@ -1024,7 +1068,6 @@ function installDropAnywhere() {
     event.preventDefault();
     const handle = await directoryFromDataTransfer(event.dataTransfer);
     if (handle) {
-      await idbRemember(handle);
       await openFolder(handle);
     }
   });

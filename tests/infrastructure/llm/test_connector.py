@@ -7,6 +7,7 @@ from dandy.domain.message.message import MessageHistory
 from dandy.domain.request.request import LlmRequestBody
 from dandy.domain.tool.intel import ToolCallsIntel
 from dandy.domain.tool.tool import BaseTool
+from dandy.infrastructure.http.exceptions import HttpConnectorError
 from dandy.infrastructure.http.intel import HttpResponseIntel
 from dandy.infrastructure.llm.config import LlmConfig
 from dandy.infrastructure.llm.connector import LlmConnector
@@ -24,6 +25,14 @@ class EchoTool(BaseTool):
 
     def handle(self, text: str) -> str:
         return text
+
+
+TOOL_ARGUMENTS_REJECTION = (
+    'HttpConnector request rejected: status code 400 with the following message '
+    'Bad Request and body text litellm.BadRequestError: Assistant tool call '
+    'function.arguments must be valid JSON. '
+    '(the endpoint rejected the request itself, so repeating it cannot help)'
+)
 
 
 def content_response(content: str) -> HttpResponseIntel:
@@ -50,11 +59,24 @@ def tool_call_response(name: str, arguments: str, content: str | None = None) ->
     )
 
 
+def empty_response(finish_reason: str | None = None) -> HttpResponseIntel:
+    return HttpResponseIntel(
+        status_code=200,
+        json_data={'choices': [{'message': {'content': None}, 'finish_reason': finish_reason}]},
+    )
+
+
 def message_roles(request_intel: LlmRequestBody) -> list[str]:
     return [message['role'] for message in request_intel.json_data['messages']]
 
 
 class TestLlmConnector(TestCase):
+    def setUp(self) -> None:
+        # Empty-response retries pause; the suite never really sleeps.
+        backoff_patch = mock.patch.object(settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=0)
+        backoff_patch.start()
+        self.addCleanup(backoff_patch.stop)
+
     def make_connector(
         self, intel_class: type | None = None, system_prompt: str = 'System prompt.'
     ) -> LlmConnector:
@@ -250,6 +272,91 @@ class TestLlmConnector(TestCase):
         self.assertEqual(mock_post_request.call_count, 2)
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_empty_completion_retry_does_not_blame_the_json(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        # The connector reuses one request intel, so each round's messages are
+        # snapshotted as they go past.
+        sent: list[list[dict]] = []
+
+        def respond(request_intel):
+            first_attempt = not sent
+            sent.append(copy.deepcopy(request_intel.json_data['messages']))
+
+            if first_attempt:
+                return empty_response('length')
+
+            return content_response('{"text": "ok"}')
+
+        mock_post_request.side_effect = respond
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        result = connector.prompt_to_intel(prompt='Hi')
+
+        self.assertEqual(result.text, 'ok')
+
+        retry_prompt = sent[-1][-1]
+        prompt_text = retry_prompt['content'][0]['text']
+
+        self.assertEqual(retry_prompt['role'], 'user')
+        self.assertIn('arrived empty', prompt_text)
+        self.assertIn('length', prompt_text)
+        self.assertNotIn('not valid', prompt_text)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_repeated_empty_responses_report_the_finish_reason(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.side_effect = [
+            empty_response('length'),
+            empty_response('length'),
+            empty_response('length'),
+        ]
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        with self.assertRaises(LlmExternalError) as context:
+            connector.prompt_to_intel(prompt='Hi')
+
+        self.assertEqual(mock_post_request.call_count, 3)
+        self.assertIn('empty responses', str(context.exception))
+        self.assertIn('max_completion_tokens', str(context.exception))
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_failed_request_leaves_no_retry_scaffolding_in_the_history(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.return_value = content_response('still not valid')
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+        history = MessageHistory()
+
+        with self.assertRaises(LlmExternalError):
+            connector.prompt_to_intel(
+                prompt='Hi', message_history=history, replace_message_history=True
+            )
+
+        self.assertEqual([message.role for message in history], ['system', 'user'])
+        self.assertNotIn('not valid', str(history.messages))
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_response_without_a_completion_choice_raises_a_clear_error(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.return_value = HttpResponseIntel(
+            status_code=200, json_data={'error': {'message': 'overloaded'}}
+        )
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        with self.assertRaises(LlmExternalError) as context:
+            connector.prompt_to_intel(prompt='Hi')
+
+        self.assertIn('no completion choice', str(context.exception))
+        self.assertIn('overloaded', str(context.exception))
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_retry_exhaustion_raises_recoverable_error(
         self, mock_post_request: mock.MagicMock
     ) -> None:
@@ -398,6 +505,74 @@ class TestLlmConnector(TestCase):
         connector.reset()
 
         self.assertEqual(len(connector.request_body.messages), 0)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_a_stored_tool_call_never_keeps_malformed_arguments(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.return_value = tool_call_response('echo', '{"text": "hi')
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        result = connector.prompt_to_intel(prompt='Hi')
+
+        self.assertEqual(result[0].arguments, '{"text": "hi')
+
+        stored = [message for message in connector.request_body.messages if message.tool_calls]
+
+        self.assertEqual(stored[0].tool_calls[0]['function']['arguments'], '{}')
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_a_rejected_tool_call_history_is_repaired_and_retried(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        history = MessageHistory()
+        history.add_message(role='system', text='sys')
+        history.add_message(
+            role='assistant',
+            tool_calls=[
+                {
+                    'id': 'call_1',
+                    'type': 'function',
+                    'function': {'name': 'echo', 'arguments': '{"text": "hi'},
+                }
+            ],
+        )
+        history.add_message(role='user', text='And now?')
+
+        sent: list[list[dict]] = []
+
+        def respond(request_intel):
+            sent.append(copy.deepcopy(request_intel.json_data['messages']))
+
+            if len(sent) == 1:
+                raise HttpConnectorError(TOOL_ARGUMENTS_REJECTION)
+
+            return content_response('{"text": "ok"}')
+
+        mock_post_request.side_effect = respond
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        result = connector.prompt_to_intel(
+            prompt='Hi', message_history=history, replace_message_history=True
+        )
+
+        self.assertEqual(result.text, 'ok')
+        self.assertEqual(mock_post_request.call_count, 2)
+        self.assertEqual(sent[-1][1]['tool_calls'][0]['function']['arguments'], '{}')
+        self.assertEqual(history.messages[1].tool_calls[0]['function']['arguments'], '{}')
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_an_unrepairable_rejection_still_fails(self, mock_post_request: mock.MagicMock) -> None:
+        mock_post_request.side_effect = HttpConnectorError(TOOL_ARGUMENTS_REJECTION)
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        with self.assertRaises(HttpConnectorError):
+            connector.prompt_to_intel(prompt='Hi')
+
+        self.assertEqual(mock_post_request.call_count, 1)
 
 
 class TestLlmConnectorStreamFlag(TestCase):

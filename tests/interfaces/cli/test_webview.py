@@ -36,6 +36,20 @@ class TestWebviewTemplate(TestCase):
         self.assertIn('requestPermission', template)
         self.assertIn('Allow access to', template)
 
+    def test_template_remembers_the_folder_per_project(self) -> None:
+        template = _TEMPLATE_PATH.read_text(encoding='utf-8')
+
+        # The remembered folder handle is keyed by this page's own .dandy path,
+        # so loading a project's page can never reopen another project's folder.
+        self.assertIn("const IDB_ROOT_KEY = DANDY_FOLDER_PATH || 'root';", template)
+        self.assertIn("tx.objectStore('handles').put(handle, IDB_ROOT_KEY)", template)
+        self.assertIn("tx.objectStore('handles').get(IDB_ROOT_KEY)", template)
+        self.assertNotIn("put(handle, 'root')", template)
+        self.assertNotIn("get('root')", template)
+        # Only a folder verified to belong to this project is ever remembered.
+        self.assertIn('async function rememberIfThisProject(handle)', template)
+        self.assertIn('await rememberIfThisProject(handle)', template)
+
     def test_template_themes_system_first_and_remembers_the_choice(self) -> None:
         template = _TEMPLATE_PATH.read_text(encoding='utf-8')
 

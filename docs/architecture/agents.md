@@ -285,9 +285,10 @@ The save is in a `finally` block on purpose: a turn saves regardless of outcome
   commands have long and short flags too: `--new`/`-n`, `--resume`/`-r`,
   `--delete`/`-d`, `--init`/`-i`). `dandy --init` runs the AGENTS.md pass and exits 1 when the file was not
   written.
-- **Stopping:** pressing **escape twice** sets the shared `stop_signal`; the agent,
-  the tool loop, the LLM connector, and any running subprocess all poll it at safe
-  checkpoints and stop. At the prompt, escape twice exits the REPL.
+- **Stopping:** pressing **escape twice within one second** sets the shared
+  `stop_signal`; the agent, the tool loop, the LLM connector, and any running
+  subprocess all poll it at safe checkpoints and stop (a request already on the
+  wire runs to its next checkpoint). At the prompt, the same gesture exits the REPL.
 - **The TUI:** story beats from the `progress_callback` render the running narrative
   (compaction, each tool execution); the final answer renders through the
   dependency-free `MarkdownRenderer`. `DEBUG = True` in settings adds one verbose line

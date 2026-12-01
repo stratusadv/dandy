@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
+from dandy.shared.interaction import context_inbox
 from dandy.shared.service.service import BaseService
 from dandy.shared.utils import (
     pascal_to_title_case,
@@ -137,7 +138,17 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                     tool_call_callback=tool_call_callback,
                 )
 
+            self._inject_context(verbose_callback)
+
             iteration_count += 1
+
+    def _inject_context(self, verbose_callback: Callable[[str], None] | None) -> None:
+        """Append mid-turn inbox messages to the conversation at a round boundary."""
+        for text in context_inbox.drain():
+            self.obj.messages.add_message(role='user', text=text)
+
+            if verbose_callback is not None:
+                verbose_callback(f'  + injected context: {_tool_preview(text)}')
 
     @staticmethod
     def _validate_no_tool_name_collision(
@@ -194,8 +205,42 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         tool = tools_by_name.get(tool_call.name)
 
         if tool is None:
-            message = f'No BaseTool with the name "{tool_call.name}" was provided.'
-            raise LlmUsageError(message)
+            # A hallucinated tool name is a model mistake, not a wiring bug, so
+            # it is corrected the same way invalid arguments are: report it back
+            # as the tool result (listing the real tools) and let the next round
+            # recover, instead of raising and aborting the whole turn. The call
+            # still goes through the guard chain (keyed on the name alone, since
+            # its arguments never validated), so a model that keeps inventing
+            # the same tool gets steered and eventually fails the loop fast.
+            available = ', '.join(sorted(tools_by_name)) or '(none)'
+            unknown_result = (
+                f'Tool "{tool_call.name}" does not exist. The available tools are: '
+                f'{available}. Call one of them or give your final answer.'
+            )
+
+            if verbose_callback is not None:
+                verbose_callback(f'  - {tool_call.name} UNKNOWN tool (fed back to model)')
+
+            recorder_add_tool_result_event(
+                tool_name=tool_call.name, result=unknown_result, event_id=self.recorder_event_id
+            )
+
+            feedback_text = guard_chain.on_tool_call(
+                GuardEvent(
+                    tool_name=tool_call.name,
+                    arguments={},
+                    result_text=unknown_result,
+                    round_number=round_number,
+                    history_token_count=self.obj.messages.estimated_token_count,
+                    context_window=context_size,
+                ),
+                verbose_callback=verbose_callback,
+            )
+
+            self.obj.messages.add_message(
+                role='tool', tool_call_id=tool_call.id, text=feedback_text
+            )
+            return
 
         tool_function = tool_functions.get(tool_call.name)
 

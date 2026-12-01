@@ -359,6 +359,55 @@ class StoryProgress:
             f'{move_up}{self._clear_line_tails(content)}{self.term.clear_eol()}\n\r{clear_leftover}'
         )
 
+    def status_line(self) -> str:
+        """The one-line status for the pinned zone: the newest beat plus the thinking phrase.
+
+        The zone moves the animating region out of the scrollback, so the live
+        story is a single row: the newest beat folded onto one line in its usual
+        styling (the `↳` arrow in the label color, narration bold blue), then the
+        rotating thinking phrase — the same phrase the scrollback animation held
+        — so the row keeps visibly moving while the task runs. When the pair
+        does not fit the width, the *beat text* is truncated to make room: the
+        beat is the content the user is following, and dropping it (leaving only
+        the grey phrase) reads as the phrase overwriting the story line.
+        """
+        with self._lock:
+            beats = list(self._beats)
+
+        phrase = self._rotating_evaluating_phrase()
+        phrase_part = f'{self.term.bold_grey}✦ {phrase}{self.term.normal}'
+
+        if not beats:
+            return phrase_part
+
+        beat = beats[-1]
+        folded = ' '.join(beat.description.split())
+        arrow_cells = 2 if beat.label else 0
+
+        def styled(text: str) -> str:
+            if beat.label:
+                return f'{self._label_style(beat)}↳{self.term.normal} {text}'
+
+            if beat.kind == 'narration':
+                return f'{self.term.bold_blue}{text}{self.term.normal}'
+
+            if beat.kind == 'compaction':
+                return f'{self.term.bold_purple}{text}{self.term.normal}'
+
+            return text
+
+        line = f'{styled(folded)}   {phrase_part}' if folded else phrase_part
+
+        if self.term.length(line) <= self.term.width:
+            return line
+
+        budget = self.term.width - self.term.length(f'   {phrase_part}') - arrow_cells
+
+        if budget <= 0:
+            return phrase_part
+
+        return f'{styled(folded[:budget])}   {phrase_part}'
+
     def frame(self, beat: StoryBeat) -> str:
         phrase = self._rotating_evaluating_phrase()
         heading = ''

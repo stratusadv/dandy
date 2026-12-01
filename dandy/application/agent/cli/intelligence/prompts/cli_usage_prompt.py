@@ -22,8 +22,9 @@ def cli_usage_prompt() -> Prompt:
                     'when the turn failed or was stopped (so scripts can detect it).'
                 ),
                 (
-                    'Press escape twice to leave the REPL; mid-turn the same double-escape '
-                    'stops the running turn. `/quit` (`/q`, or `/exit`) also leaves.'
+                    'Press escape twice within one second to leave the REPL; mid-turn the '
+                    'same double-escape stops the running turn. `/quit` (`/q`, or `/exit`) '
+                    'also leaves.'
                 ),
                 (
                     'The agent can ask a question on screen with the `question` tool; type '

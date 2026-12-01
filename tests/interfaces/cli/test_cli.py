@@ -24,10 +24,12 @@ from dandy.infrastructure.recorder.recorder import Recorder
 from dandy.interfaces.cli.cli import DandyCli
 from dandy.interfaces.cli.error_log import error_log_path
 from dandy.interfaces.cli.tui.banner import session_banner_line
+from dandy.interfaces.cli.tui.input_history import INPUT_HISTORY_FILE_NAME, InputHistory
 from dandy.interfaces.cli.tui.tui import tui
 from dandy.domain.skill.skill import BaseSkill
 from dandy.domain.tool.beat import StoryBeat
 from dandy.shared.cancellation import stop_signal
+from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME
 from dandy.shared.exceptions import RunStoppedError
 from dandy.shared.files import write_to_file
 from dandy.shared.interaction import QuestionGate, question_gate
@@ -113,6 +115,20 @@ class TestDandyCli(TestCase):
         mock_get_user_input.assert_called_once_with()
         mock_green_divider.assert_called_once_with()
         mock_output.assert_called_once_with('Bye')
+
+    def test_input_history_persists_under_the_project_dandy_directory(self) -> None:
+        tui.live_zone.history.push('remember this')
+
+        history_path = Path(
+            self.temp_directory_path, DANDY_LOCAL_DIRECTORY_NAME, INPUT_HISTORY_FILE_NAME
+        )
+
+        self.assertTrue(history_path.exists())
+
+        restored = InputHistory()
+        restored.attach_storage(history_path)
+
+        self.assertEqual(restored.entries, ['remember this'])
 
     @mock.patch.object(tui, 'get_user_input', return_value=None)
     @mock.patch.object(tui.printer, 'output')
