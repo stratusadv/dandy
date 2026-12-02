@@ -51,13 +51,29 @@ def coding_guidelines_prompt(
     )
 
     tool_use_items = [
-        'All file and directory paths are relative to the project root.',
+        'File and directory paths may be relative to the project root or absolute.',
         (
             'Prefer dedicated tools (read_file, edit_file, write_file, delete_file, '
             'search_files, list_directory, git_status, git_diff) over run_command '
             'for reading, searching, and editing files.'
         ),
+        (
+            'Use run_tests for the project test/lint/docs checks instead of '
+            'hand-building pytest commands, search_files (with include, '
+            'context_lines, count, or invert) instead of shell grep, '
+            'search_and_replace (dry run first) instead of shell sed loops for '
+            'bulk renames, and git_log/git_show instead of shell git history '
+            'commands. For commands longer than the timeout, run_command with '
+            'background plus job_output beats nohup/sleep/tail.'
+        ),
         'Batch independent read-only tool calls in a single turn when possible.',
+        (
+            'Read web content with web_fetch, never with run_command and curl: it '
+            'returns the page as markdown with navigation, banners and footers '
+            'scrubbed out (format "text" drops the markup, select narrows the '
+            'elements). It runs no JavaScript, so reach for the browser tool only '
+            'when a page needs scripting or interaction.'
+        ),
         (
             'Read a file before editing it, and prefer edit_file for targeted changes '
             'over rewriting an entire file with write_file.'

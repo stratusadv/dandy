@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Any
 
-from dandy.application.agent.intelligence.tools.paths import resolve_project_path
+from dandy.application.agent.intelligence.tools.paths import resolve_path, to_display_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
@@ -11,7 +11,8 @@ class GitDiffTool(BaseTool):
     name = 'git_diff'
     description = (
         'Show uncommitted changes using "git diff". '
-        'The path is relative to the project root (empty means the whole repository). '
+        'Relative paths resolve against the project root (empty means the whole repository); '
+        'absolute paths are accepted. '
         'Returns diffs for tracked files that have been modified but not yet staged.'
     )
 
@@ -33,9 +34,6 @@ class GitDiffTool(BaseTool):
         git_args = ['git', 'diff']
 
         if path:
-            relative_path = resolve_project_path(path).relative_to(
-                session.project_base_path.resolve()
-            )
-            git_args.extend(['--', str(relative_path)])
+            git_args.extend(['--', to_display_path(resolve_path(path))])
 
         return self.run_subprocess(command=git_args)

@@ -9,6 +9,7 @@ from dandy.application.agent.intelligence.tools import (
     EditFileTool,
     ListDirectoryTool,
     ReadFileTool,
+    SearchAndReplaceTool,
     WriteFileTool,
 )
 from dandy.application.agent.session import session
@@ -26,7 +27,7 @@ class TestCodeEditingTools(TestCase):
         self.temp_directory_context.cleanup()
 
     def test_code_editing_tools_listing(self):
-        self.assertEqual(len(CODE_EDITING_TOOLS), 6)
+        self.assertEqual(len(CODE_EDITING_TOOLS), 7)
 
         tool_names = {tool().name for tool in CODE_EDITING_TOOLS}
 
@@ -39,6 +40,7 @@ class TestCodeEditingTools(TestCase):
                 'edit_file',
                 'delete_file',
                 'create_directory',
+                'search_and_replace',
             },
         )
 
@@ -103,6 +105,115 @@ class TestCodeEditingTools(TestCase):
 
         self.assertNotIn('truncated', result)
         self.assertIn('3 | three', result)
+
+    def test_read_file_batch_has_per_file_headers(self) -> None:
+        Path(self.temp_directory_path, 'a.txt').write_text('alpha\n')
+        Path(self.temp_directory_path, 'b.txt').write_text('beta\ngamma\n')
+
+        result = ReadFileTool().handle(file_paths='a.txt, b.txt')
+
+        self.assertIn('--- a.txt ---', result)
+        self.assertIn('--- b.txt ---', result)
+        self.assertIn('1 | alpha', result)
+        self.assertIn('2 | gamma', result)
+
+    def test_read_file_batch_reports_missing_path_per_file(self) -> None:
+        Path(self.temp_directory_path, 'a.txt').write_text('alpha\n')
+
+        result = ReadFileTool().handle(file_paths='a.txt, gone.txt')
+
+        self.assertIn('1 | alpha', result)
+        self.assertIn('gone.txt" does not exist', result)
+
+    def test_read_file_batch_of_one_behaves_like_single(self) -> None:
+        Path(self.temp_directory_path, 'a.txt').write_text('alpha\n')
+
+        self.assertEqual(
+            ReadFileTool().handle(file_paths='a.txt'), ReadFileTool().handle(file_path='a.txt')
+        )
+
+    def test_read_file_count_lines_mode(self) -> None:
+        Path(self.temp_directory_path, 'a.txt').write_text('one\ntwo\nthree\n')
+        Path(self.temp_directory_path, 'b.txt').write_text('solo\n')
+
+        result = ReadFileTool().handle(file_paths='a.txt,b.txt', count_lines=True)
+
+        self.assertIn('a.txt: 3 lines', result)
+        self.assertIn('b.txt: 1 lines', result)
+        self.assertNotIn('| one', result)
+
+    def test_read_file_requires_a_path(self) -> None:
+        result = ReadFileTool().handle()
+
+        self.assertIn('provide file_path or file_paths', result)
+
+    def test_search_and_replace_dry_run_changes_nothing(self) -> None:
+        target = Path(self.temp_directory_path, 'code.py')
+        target.write_text('OldName = 1\nuse OldName here\n')
+        other = Path(self.temp_directory_path, 'notes.md')
+        other.write_text('OldName mentioned once\n')
+
+        result = SearchAndReplaceTool().handle(query='OldName', replacement='NewName')
+
+        self.assertIn('Dry run', result)
+        self.assertIn('code.py: 2', result)
+        self.assertIn('notes.md: 1', result)
+        self.assertIn('total: 3 occurrence(s) in 2 file(s)', result)
+        self.assertIn('OldName', target.read_text())
+        self.assertIn('OldName', other.read_text())
+
+    def test_search_and_replace_apply_replaces_every_occurrence(self) -> None:
+        target = Path(self.temp_directory_path, 'code.py')
+        target.write_text('OldName = 1\nuse OldName here\n')
+
+        result = SearchAndReplaceTool().handle(
+            query='OldName', replacement='NewName', dry_run=False
+        )
+
+        self.assertIn('2 replaced', result)
+        self.assertEqual(target.read_text(), 'NewName = 1\nuse NewName here\n')
+
+    def test_search_and_replace_include_scopes_files(self) -> None:
+        Path(self.temp_directory_path, 'code.py').write_text('OldName\n')
+        Path(self.temp_directory_path, 'notes.md').write_text('OldName\n')
+
+        result = SearchAndReplaceTool().handle(
+            query='OldName', replacement='NewName', include='*.py', dry_run=False
+        )
+
+        self.assertIn('code.py', result)
+        self.assertNotIn('notes.md', result)
+        self.assertEqual(Path(self.temp_directory_path, 'code.py').read_text(), 'NewName\n')
+        self.assertEqual(Path(self.temp_directory_path, 'notes.md').read_text(), 'OldName\n')
+
+    def test_search_and_replace_skips_binary_files(self) -> None:
+        Path(self.temp_directory_path, 'blob.bin').write_bytes(b'OldName\x00\x01')
+        Path(self.temp_directory_path, 'text.py').write_text('OldName\n')
+
+        result = SearchAndReplaceTool().handle(query='OldName', replacement='NewName')
+
+        self.assertNotIn('blob.bin', result)
+        self.assertIn('text.py: 1', result)
+
+    def test_search_and_replace_no_occurrences(self) -> None:
+        Path(self.temp_directory_path, 'a.py').write_text('nothing\n')
+
+        result = SearchAndReplaceTool().handle(query='Absent', replacement='Whatever')
+
+        self.assertIn('No occurrences', result)
+
+    def test_search_and_replace_empty_query_is_refused(self) -> None:
+        result = SearchAndReplaceTool().handle(query='', replacement='x')
+
+        self.assertIn('must not be empty', result)
+
+    def test_search_and_replace_preserves_trailing_newline(self) -> None:
+        target = Path(self.temp_directory_path, 'a.py')
+        target.write_text('OldName\n')
+
+        SearchAndReplaceTool().handle(query='OldName', replacement='N', dry_run=False)
+
+        self.assertEqual(target.read_text(), 'N\n')
 
     def test_edit_file_single_replacement(self):
         target_path = Path(self.temp_directory_path, 'example.txt')
@@ -217,11 +328,15 @@ class TestCodeEditingTools(TestCase):
         self.assertLess(len(result), 8200)
         self.assertIn('... (truncated)', result)
 
-    def test_path_traversal_is_blocked(self):
-        result = WriteFileTool().handle(file_path='../outside.txt', content='should not be written')
+    def test_absolute_path_outside_project_is_allowed(self):
+        outside_directory = TemporaryDirectory()
+        self.addCleanup(outside_directory.cleanup)
+        outside_file = Path(outside_directory.name, 'outside.txt')
 
-        self.assertIn('outside the project', result)
-        self.assertFalse(Path(self.temp_directory_path.parent, 'outside.txt').exists())
+        result = WriteFileTool().handle(file_path=str(outside_file), content='written outside')
+
+        self.assertTrue(result.startswith('Successfully wrote'))
+        self.assertEqual(outside_file.read_text(), 'written outside')
 
     def test_file_tools_provide_action_labels_and_outputs(self):
         labels = [

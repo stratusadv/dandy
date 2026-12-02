@@ -3,26 +3,29 @@ from pathlib import Path
 from dandy.application.agent.session import session
 
 
-def resolve_project_path(relative_path: str) -> Path:
+def resolve_path(path: str) -> Path:
+    """Resolve a tool path against the project root, allowing paths outside it.
+
+    Relative paths resolve against the session's project root; absolute paths and
+    ``~``-prefixed paths are honoured as given.
+    """
     root = session.project_base_path
 
-    candidate = Path(relative_path) if relative_path else root
+    candidate = Path(path).expanduser() if path else root
 
     resolved = candidate if candidate.is_absolute() else root / candidate
-    resolved = resolved.resolve()
-    root_resolved = root.resolve()
 
-    if not resolved.is_relative_to(root_resolved):
-        message = f'Path "{relative_path}" is outside the project at "{root_resolved}".'
-        raise ValueError(message)
-
-    return resolved
+    return resolved.resolve()
 
 
-def to_relative_path(path: Path) -> str:
+def to_display_path(path: Path) -> str:
+    """Render a resolved path relative to the project root, or absolute if outside it."""
     root = session.project_base_path.resolve()
 
     if path == root:
         return '.'
 
-    return str(path.relative_to(root))
+    if path.is_relative_to(root):
+        return str(path.relative_to(root))
+
+    return str(path)

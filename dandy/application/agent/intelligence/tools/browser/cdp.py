@@ -1,0 +1,217 @@
+import json
+import time
+from typing import Any, Callable
+from urllib.request import urlopen
+
+from dandy.shared.cancellation import stop_signal
+from dandy.shared.constants import BROWSER_COMMAND_TIMEOUT_SECONDS
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, DandyExternalError, RunStoppedError
+
+from dandy.application.agent.intelligence.tools.browser.websocket import (
+    WebSocketConnection,
+    WebSocketError,
+    WebSocketTimeoutError,
+)
+
+# How long the DevTools HTTP endpoints may take to answer.
+_DEVTOOLS_HTTP_TIMEOUT_SECONDS = 5
+
+
+class BrowserError(DandyExternalError):
+    """Raised when the browser process, its DevTools endpoints, or a command fails."""
+
+
+class BrowserConnectionError(BrowserError):
+    """Raised when the DevTools connection died; the session must restart."""
+
+
+class DevToolsClient:
+    """A minimal Chrome DevTools Protocol client over the stdlib WebSocket.
+
+    Commands are JSON messages with a monotonically increasing id; responses
+    are matched back by id and events (messages with a `method`) are kept only
+    when they are the event a `wait_for_event` call is looking for. A default
+    `session_id` routes commands to an attached page target. Every wait ends
+    the moment the user stop signal is set, and every read runs under a
+    deadline, so a wedged browser fails the turn instead of hanging it.
+    """
+
+    def __init__(
+        self,
+        connection: WebSocketConnection,
+        command_timeout_seconds: float | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        self._connection = connection
+        self._command_timeout_seconds = command_timeout_seconds
+        self._session_id = session_id
+        self._next_id = 0
+        self._responses: dict[int, dict[str, Any]] = {}
+        self._failures: dict[int, str] = {}
+
+    @classmethod
+    def for_target(
+        cls,
+        ws_url: str,
+        timeout_seconds: float | None = None,
+        command_timeout_seconds: float | None = None,
+    ) -> 'DevToolsClient':
+        connection = WebSocketConnection.connect(ws_url, timeout_seconds=timeout_seconds)
+
+        return cls(
+            connection,
+            command_timeout_seconds=(
+                command_timeout_seconds
+                if command_timeout_seconds is not None
+                else BROWSER_COMMAND_TIMEOUT_SECONDS
+            ),
+        )
+
+    @property
+    def session_id(self) -> str | None:
+        return self._session_id
+
+    def set_session_id(self, session_id: str | None) -> None:
+        self._session_id = session_id
+
+    @property
+    def is_closed(self) -> bool:
+        return self._connection.is_closed
+
+    def close(self) -> None:
+        self._connection.close()
+
+    def send_command(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+        session_id: str | None = 'default',
+    ) -> dict[str, Any]:
+        """Send one command and wait for its response.
+
+        `session_id` routes the command to an attached page target; the string
+        `'default'` (the sentinel default) means "use the client's attached
+        session", and an explicit None addresses the browser itself.
+        """
+        self._check_stop_signal()
+
+        command_id = self._next_id
+        self._next_id += 1
+
+        message: dict[str, Any] = {'id': command_id, 'method': method}
+
+        if params:
+            message['params'] = params
+
+        resolved_session_id = self._session_id if session_id == 'default' else session_id
+
+        if resolved_session_id:
+            message['sessionId'] = resolved_session_id
+
+        self._transmit(json.dumps(message))
+
+        deadline = time.monotonic() + self._resolve_timeout(timeout_seconds)
+
+        while True:
+            self._check_stop_signal()
+
+            if command_id in self._responses:
+                return self._responses.pop(command_id)
+
+            if command_id in self._failures:
+                failure = self._failures.pop(command_id)
+                failure_message = f'DevTools command "{method}" failed: {failure}'
+                raise BrowserError(failure_message)
+
+            self._pump_one(deadline, f'the response to "{method}"')
+
+    def wait_for_event(
+        self,
+        method: str,
+        predicate: Callable[[dict[str, Any]], bool] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Wait until an event named `method` arrives (optionally passing `predicate`)."""
+        deadline = time.monotonic() + self._resolve_timeout(timeout_seconds)
+
+        while True:
+            self._check_stop_signal()
+
+            message = self._pump_one(deadline, f'event "{method}"')
+
+            if (
+                message is not None
+                and message.get('method') == method
+                and (predicate is None or predicate(message))
+            ):
+                return message
+
+    def _resolve_timeout(self, timeout_seconds: float | None) -> float:
+        if timeout_seconds is not None:
+            return timeout_seconds
+
+        if self._command_timeout_seconds is not None:
+            return self._command_timeout_seconds
+
+        return _command_timeout_setting()
+
+    @staticmethod
+    def _check_stop_signal() -> None:
+        if stop_signal.is_set():
+            raise RunStoppedError(RUN_STOPPED_MESSAGE)
+
+    def _transmit(self, text: str) -> None:
+        try:
+            self._connection.send_text(text)
+
+        except WebSocketError as error:
+            message = f'DevTools connection lost: {error}'
+            raise BrowserConnectionError(message) from error
+
+    def _pump_one(self, deadline: float, waiting_for: str) -> dict[str, Any] | None:
+        try:
+            text = self._connection.receive_text(deadline=deadline)
+
+        except WebSocketTimeoutError as error:
+            message = f'Timed out waiting for {waiting_for}'
+            raise BrowserError(message) from error
+
+        except WebSocketError as error:
+            message = f'DevTools connection lost: {error}'
+            raise BrowserConnectionError(message) from error
+
+        try:
+            message = json.loads(text)
+
+        except ValueError:
+            return None
+
+        if not isinstance(message, dict):
+            return None
+
+        message_id = message.get('id')
+
+        if isinstance(message_id, int):
+            if 'error' in message:
+                error_details = message['error']
+                self._failures[message_id] = str(error_details.get('message', error_details))
+            else:
+                self._responses[message_id] = message.get('result', {})
+
+        return message
+
+
+def _command_timeout_setting() -> float:
+    return float(BROWSER_COMMAND_TIMEOUT_SECONDS)
+
+
+def http_get_json(url: str, timeout_seconds: float = _DEVTOOLS_HTTP_TIMEOUT_SECONDS) -> Any:
+    """GET a DevTools HTTP endpoint and parse its JSON body."""
+    try:
+        with urlopen(url, timeout=timeout_seconds) as response:  # noqa: S310
+            return json.loads(response.read().decode('utf-8'))
+
+    except Exception as error:
+        message = f'DevTools endpoint "{url}" failed: {error}'
+        raise BrowserConnectionError(message) from error

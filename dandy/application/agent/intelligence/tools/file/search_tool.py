@@ -1,15 +1,11 @@
 import re
-from pathlib import Path
 from typing import Any
 
-from dandy.application.agent.intelligence.tools.paths import resolve_project_path, to_relative_path
+from dandy.application.agent.intelligence.tools.file.scan import read_text_lines, walk_project_files
+from dandy.application.agent.intelligence.tools.paths import resolve_path, to_display_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.shared.utils import truncate_output
 from dandy.domain.tool.tool import BaseTool
-
-_EXCLUDED_DIRECTORIES = {'.git', '.dandy', 'node_modules', '.venv', '__pycache__'}
-
-_MAX_FILE_SIZE_BYTES = 1_000_000
 
 _MAX_LINE_CHARACTERS = 300
 
@@ -18,10 +14,18 @@ class SearchFilesTool(BaseTool):
     name = 'search_files'
     description = (
         'Search text inside files for a query and return matching lines with their '
-        'file paths and line numbers. The path is relative to the project root '
-        '(empty means the project root). By default the query is a plain, '
+        'file paths and line numbers. Relative paths resolve against the project root '
+        '(empty means the project root); absolute paths are accepted. '
+        'By default the query is a plain, '
         'case-insensitive text search; set use_regex to True to treat the query '
-        'as a regular expression (also case-insensitive). Hidden directories, '
+        'as a regular expression (also case-insensitive). Set include to a glob '
+        "(e.g. '*.py' or 'docs/*.md') to only search matching files. Set "
+        'context_lines to also return that many lines before and after each '
+        'match (adjacent windows merge and groups are separated by a line of '
+        '-- like grep). Set files_only to list just the matching file paths, '
+        'or count for a per-file match count (grep -c style) ending with a '
+        'total. Set invert to instead return the lines that do NOT match '
+        '(grep -v style; context_lines is ignored then). Hidden directories, '
         'dependency folders, and binary or very large files are skipped.'
     )
 
@@ -30,74 +34,146 @@ class SearchFilesTool(BaseTool):
     def action_output(self, **kwargs: Any) -> str:
         query = kwargs['query']
         path = kwargs.get('path') or ''
+        include = kwargs.get('include') or ''
+
+        detail = f'for "{query}"'
+
+        if include:
+            detail += f' in {include} files'
 
         if path:
-            return f'for "{query}" in {path}'
+            detail += f' in {path}'
 
-        return f'for "{query}"'
+        if kwargs.get('count'):
+            detail += ' (counts)'
+
+        if kwargs.get('files_only'):
+            detail += ' (files only)'
+
+        if kwargs.get('invert'):
+            detail += ' (inverted)'
+
+        return detail
 
     @tool_error('searching files')
-    def handle(self, query: str, path: str = '', use_regex: bool = False) -> str:
-        search_path = resolve_project_path(path)
+    def handle(
+        self,
+        query: str,
+        path: str = '',
+        use_regex: bool = False,
+        include: str = '',
+        context_lines: int = 0,
+        count: bool = False,
+        files_only: bool = False,
+        invert: bool = False,
+    ) -> str:
+        search_path = resolve_path(path)
 
         if not search_path.is_dir():
             return f'Error: "{path or "."}" is not a directory.'
 
-        matches = self._search_files(search_path, query, use_regex)
+        if count and files_only:
+            return 'Error: count and files_only cannot be combined.'
 
-        if not matches:
+        regex = self._compile_query(query, use_regex)
+
+        results: list[str] = []
+        total_matches = 0
+
+        for file_path in walk_project_files(search_path, include):
+            lines = read_text_lines(file_path)
+
+            if lines is None:
+                continue
+
+            relative_path = to_display_path(file_path)
+            matched_lines = [
+                number
+                for number, line in enumerate(lines, start=1)
+                if self._line_matches(line, query, regex, invert)
+            ]
+
+            if not matched_lines:
+                continue
+
+            total_matches += len(matched_lines)
+
+            if files_only:
+                results.append(relative_path)
+            elif count:
+                results.append(f'{relative_path}: {len(matched_lines)}')
+            elif context_lines > 0 and not invert:
+                results.extend(
+                    self._context_blocks(lines, matched_lines, context_lines, relative_path)
+                )
+            else:
+                results.extend(
+                    f'{relative_path}:{number}: {self._clip(lines[number - 1])}'
+                    for number in matched_lines
+                )
+
+        if not results:
             return f'No matches found for "{query}".'
 
-        return truncate_output('\n'.join(matches))
+        if count:
+            results.append(f'total: {total_matches}')
 
-    def _search_files(self, search_path: Path, query: str, use_regex: bool) -> list[str]:
-        regex = None
-
-        if use_regex:
-            try:
-                regex = re.compile(query, re.IGNORECASE)
-            except re.error as error:
-                error_message = f'invalid regex: {error}'
-                raise ValueError(error_message) from error
-
-        search_query = query.lower()
-
-        matches = []
-
-        for file_path in search_path.rglob('*'):
-            if file_path.is_dir() or self._should_skip(file_path):
-                continue
-
-            try:
-                lines = file_path.read_text(encoding='utf-8', errors='ignore').splitlines()
-            except OSError:
-                continue
-
-            for line_number, line in enumerate(lines, start=1):
-                if regex is not None:
-                    if not regex.search(line):
-                        continue
-                elif search_query not in line.lower():
-                    continue
-
-                relative_path = to_relative_path(file_path)
-
-                if len(line) > _MAX_LINE_CHARACTERS:
-                    line = line[:_MAX_LINE_CHARACTERS] + '...'
-
-                matches.append(f'{relative_path}:{line_number}: {line}')
-
-        return matches
+        return truncate_output('\n'.join(results))
 
     @staticmethod
-    def _should_skip(file_path: Path) -> bool:
-        if any(part in _EXCLUDED_DIRECTORIES for part in file_path.parts):
-            return True
+    def _compile_query(query: str, use_regex: bool) -> re.Pattern[str] | None:
+        if not use_regex:
+            return None
 
         try:
-            if file_path.stat().st_size > _MAX_FILE_SIZE_BYTES:
-                return True
-        except OSError:
-            return True
+            return re.compile(query, re.IGNORECASE)
+        except re.error as error:
+            error_message = f'invalid regex: {error}'
+            raise ValueError(error_message) from error
 
-        return False
+    @staticmethod
+    def _line_matches(line: str, query: str, regex: re.Pattern[str] | None, invert: bool) -> bool:
+        if regex is not None:
+            matched = regex.search(line) is not None
+        else:
+            matched = query.lower() in line.lower()
+
+        return not matched if invert else matched
+
+    @staticmethod
+    def _clip(line: str) -> str:
+        if len(line) > _MAX_LINE_CHARACTERS:
+            return line[:_MAX_LINE_CHARACTERS] + '...'
+
+        return line
+
+    def _context_blocks(
+        self, lines: list[str], matched_lines: list[int], context: int, relative_path: str
+    ) -> list[str]:
+        displayed = sorted(
+            {
+                number
+                for match in matched_lines
+                for number in range(max(1, match - context), min(len(lines), match + context) + 1)
+            }
+        )
+
+        blocks: list[list[str]] = []
+
+        for position, number in enumerate(displayed):
+            line_text = f'{relative_path}:{number}: {self._clip(lines[number - 1])}'
+
+            if blocks and number == displayed[position - 1] + 1:
+                blocks[-1].append(line_text)
+            else:
+                blocks.append([line_text])
+
+        joined: list[str] = []
+
+        for index, group in enumerate(blocks):
+            if index:
+                joined.append('--')
+
+            joined.extend(group)
+
+        return joined

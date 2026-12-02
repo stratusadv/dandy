@@ -1,4 +1,4 @@
-__VERSION__ = '3.0.0a9'
+__VERSION__ = '3.0.0a10'
 
 # Cache
 
@@ -51,3 +51,27 @@ SESSIONS_DIRECTORY_NAME = 'sessions'
 SKILLS_DIRECTORY_NAME = 'skills'
 AGENTS_MD_FILE_NAME = 'AGENTS.md'
 SKILL_FILE_NAME = 'SKILL.md'
+
+# Browser
+
+BROWSER_DIRECTORY_NAME = 'browser'
+BROWSER_SCREENSHOTS_DIRECTORY_NAME = 'screenshots'
+
+# An idle browser session older than this is reaped before the next action,
+# so an abandoned browser never lingers past the conversation that started it.
+BROWSER_IDLE_TIMEOUT_SECONDS = 300
+
+# How long to wait for a launched browser to announce its DevTools port.
+BROWSER_CONNECT_TIMEOUT_SECONDS = 20
+
+# How long a navigation waits for the page to finish loading.
+BROWSER_PAGE_LOAD_TIMEOUT_SECONDS = 30
+
+# How long a single DevTools command or WebSocket read may take.
+BROWSER_COMMAND_TIMEOUT_SECONDS = 15
+
+# Web
+
+# The largest fetched body the web tools will read; a bigger download is cut
+# here rather than parsed, so one huge page cannot exhaust memory or context.
+WEB_FETCH_MAX_BYTES = 2_000_000

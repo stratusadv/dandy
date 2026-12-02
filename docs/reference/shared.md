@@ -158,5 +158,6 @@ Two-level state hashing (`HashMixin`): a shallow level for cheap volume signals
             - pydantic_validation_error_to_str
             - python_obj_to_markdown
             - truncate_output
+            - truncate_output_keep_ends
 
 ::: dandy.shared.constants

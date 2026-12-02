@@ -1,6 +1,6 @@
 from typing import Any
 
-from dandy.application.agent.intelligence.tools.paths import resolve_project_path
+from dandy.application.agent.intelligence.tools.paths import resolve_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.shared.files import write_to_file
 from dandy.domain.tool.tool import BaseTool
@@ -10,7 +10,8 @@ class WriteFileTool(BaseTool):
     name = 'write_file'
     description = (
         'Write content to a file, creating the file and any missing parent directories, '
-        'or overwriting an existing file entirely. The path is relative to the project root.'
+        'or overwriting an existing file entirely. Relative paths resolve against the '
+        'project root; absolute paths are accepted.'
     )
 
     action_label = 'Writing'
@@ -21,7 +22,7 @@ class WriteFileTool(BaseTool):
 
     @tool_error('writing file')
     def handle(self, file_path: str, content: str) -> str:
-        resolved_file_path = resolve_project_path(file_path)
+        resolved_file_path = resolve_path(file_path)
 
         write_to_file(resolved_file_path, content)
 

@@ -8,6 +8,8 @@ from dandy.application.agent.intelligence.tools import AGENT_TOOLS
 from dandy.application.agent.intelligence.tools.clock.clock_tool import ClockTool
 from dandy.application.agent.intelligence.tools.command.command_tool import RunCommandTool
 from dandy.application.agent.intelligence.tools.git.git_diff_tool import GitDiffTool
+from dandy.application.agent.intelligence.tools.git.git_log_tool import GitLogTool
+from dandy.application.agent.intelligence.tools.git.git_show_tool import GitShowTool
 from dandy.application.agent.intelligence.tools.git.git_status_tool import GitStatusTool
 from dandy.application.agent.intelligence.tools.file.delete_file_tool import DeleteFileTool
 from dandy.application.agent.intelligence.tools.file.search_tool import SearchFilesTool
@@ -85,10 +87,89 @@ class TestSearchFilesTool(TestCase):
 
         self.assertIn('is not a directory', result)
 
-    def test_search_outside_project_is_blocked(self) -> None:
-        result = SearchFilesTool().handle(query='needle', path='../outside')
+    def test_search_outside_project_is_allowed(self) -> None:
+        outside_directory = TemporaryDirectory()
+        self.addCleanup(outside_directory.cleanup)
+        Path(outside_directory.name, 'outside.txt').write_text('needle outside\n')
 
-        self.assertIn('outside the project', result)
+        result = SearchFilesTool().handle(query='needle', path=outside_directory.name)
+
+        self.assertIn('needle outside', result)
+        self.assertIn('outside.txt:1:', result)
+
+    def test_search_include_glob_scopes_file_types(self) -> None:
+        Path(self.temp_directory_path, 'code.py').write_text('needle in python\n')
+        Path(self.temp_directory_path, 'notes.md').write_text('needle in markdown\n')
+
+        result = SearchFilesTool().handle(query='needle', include='*.py')
+
+        self.assertIn('code.py:1:', result)
+        self.assertNotIn('notes.md', result)
+
+    def test_search_files_only_lists_paths_once(self) -> None:
+        Path(self.temp_directory_path, 'multi.txt').write_text('needle\nneedle again\n')
+        Path(self.temp_directory_path, 'other.txt').write_text('a needle here\n')
+
+        result = SearchFilesTool().handle(query='needle', files_only=True)
+
+        self.assertEqual(sorted(result.splitlines()), ['multi.txt', 'other.txt'])
+
+    def test_search_count_mode_totals_matches(self) -> None:
+        Path(self.temp_directory_path, 'multi.txt').write_text('needle\nneedle again\nother\n')
+        Path(self.temp_directory_path, 'single.txt').write_text('a needle here\n')
+
+        result = SearchFilesTool().handle(query='needle', count=True)
+
+        self.assertIn('multi.txt: 2', result)
+        self.assertIn('single.txt: 1', result)
+        self.assertIn('total: 3', result)
+
+    def test_search_context_lines_show_surroundings(self) -> None:
+        Path(self.temp_directory_path, 'ctx.py').write_text(
+            'one\ntwo\nneedle\nthree\nfour\nsix\nseven\nneedle\nlast\n'
+        )
+
+        result = SearchFilesTool().handle(query='needle', context_lines=1)
+
+        lines = result.splitlines()
+        self.assertIn('ctx.py:2: two', lines)
+        self.assertIn('ctx.py:3: needle', lines)
+        self.assertIn('ctx.py:4: three', lines)
+        self.assertIn('--', lines)
+
+    def test_search_context_lines_merge_adjacent_windows(self) -> None:
+        Path(self.temp_directory_path, 'near.py').write_text('needle\nneedle\nfar\nneedle\n')
+
+        result = SearchFilesTool().handle(query='needle', context_lines=1)
+
+        # windows for lines 1,2 and 4 all overlap or touch -> one block, no separator
+        self.assertNotIn('--', result)
+
+    def test_search_invert_returns_non_matching_lines(self) -> None:
+        Path(self.temp_directory_path, 'inv.txt').write_text('keep\nDROP this\ndrop also\nkeep2\n')
+
+        result = SearchFilesTool().handle(query='drop', invert=True)
+
+        self.assertIn('inv.txt:1: keep', result)
+        self.assertIn('inv.txt:4: keep2', result)
+        self.assertNotIn('DROP', result)
+        self.assertNotIn('drop also', result)
+
+    def test_search_count_and_files_only_together_is_refused(self) -> None:
+        Path(self.temp_directory_path, 'a.txt').write_text('needle\n')
+
+        result = SearchFilesTool().handle(query='needle', count=True, files_only=True)
+
+        self.assertIn('cannot be combined', result)
+
+    def test_search_skips_binary_files(self) -> None:
+        Path(self.temp_directory_path, 'blob.bin').write_bytes(b'needle\x00\x01\x02')
+        Path(self.temp_directory_path, 'text.txt').write_text('needle\n')
+
+        result = SearchFilesTool().handle(query='needle')
+
+        self.assertIn('text.txt', result)
+        self.assertNotIn('blob.bin', result)
 
 
 class TestRunCommandTool(TestCase):
@@ -112,7 +193,7 @@ class TestRunCommandTool(TestCase):
         mock_run_subprocess.assert_called_once_with(
             command='ls -la',
             cwd=session.project_base_path,
-            timeout_seconds=30,
+            timeout_seconds=120,
             use_shell=True,
             stop_signal=stop_signal,
         )
@@ -173,11 +254,107 @@ class TestGitTools(TestCase):
             stop_signal=None,
         )
 
-    def test_git_diff_outside_project_is_blocked(self) -> None:
-        result = GitDiffTool().handle(path='../outside')
+    @mock.patch('dandy.domain.tool.tool.run_subprocess')
+    def test_git_diff_with_absolute_path_outside_project(
+        self, mock_run_subprocess: mock.MagicMock
+    ) -> None:
+        outside_directory = TemporaryDirectory()
+        self.addCleanup(outside_directory.cleanup)
+        outside_file = Path(outside_directory.name, 'file.py')
+        outside_file.write_text('x = 1\n')
 
-        self.assertIn('Error running git diff', result)
-        self.assertIn('outside the project', result)
+        mock_run_subprocess.return_value = ''
+
+        GitDiffTool().handle(path=str(outside_file))
+
+        expected_path = str(outside_file.resolve())
+
+        mock_run_subprocess.assert_called_once_with(
+            command=['git', 'diff', '--', expected_path],
+            cwd=session.project_base_path,
+            timeout_seconds=10,
+            use_shell=False,
+            stop_signal=None,
+        )
+
+    @mock.patch('dandy.domain.tool.tool.run_subprocess')
+    def test_git_log_default_history(self, mock_run_subprocess: mock.MagicMock) -> None:
+        mock_run_subprocess.return_value = 'abc1234 some commit'
+
+        result = GitLogTool().handle()
+
+        self.assertEqual(result, 'abc1234 some commit')
+        mock_run_subprocess.assert_called_once_with(
+            command=['git', 'log', '--oneline', '--max-count=25'],
+            cwd=session.project_base_path,
+            timeout_seconds=10,
+            use_shell=False,
+            stop_signal=None,
+        )
+
+    @mock.patch('dandy.domain.tool.tool.run_subprocess')
+    def test_git_log_with_filters(self, mock_run_subprocess: mock.MagicMock) -> None:
+        mock_run_subprocess.return_value = ''
+
+        GitLogTool().handle(limit=5, since='2026-11-01', path='dandy/shared')
+
+        mock_run_subprocess.assert_called_once_with(
+            command=[
+                'git',
+                'log',
+                '--oneline',
+                '--max-count=5',
+                '--since=2026-11-01',
+                '--',
+                'dandy/shared',
+            ],
+            cwd=session.project_base_path,
+            timeout_seconds=10,
+            use_shell=False,
+            stop_signal=None,
+        )
+
+    @mock.patch('dandy.domain.tool.tool.run_subprocess')
+    def test_git_log_limit_is_bounded(self, mock_run_subprocess: mock.MagicMock) -> None:
+        GitLogTool().handle(limit=100000)
+
+        command = mock_run_subprocess.call_args.kwargs['command']
+
+        self.assertIn('--max-count=500', command)
+
+    @mock.patch('dandy.domain.tool.tool.run_subprocess')
+    def test_git_show_commit(self, mock_run_subprocess: mock.MagicMock) -> None:
+        mock_run_subprocess.return_value = 'commit output'
+
+        result = GitShowTool().handle(revision='HEAD~2')
+
+        self.assertEqual(result, 'commit output')
+        mock_run_subprocess.assert_called_once_with(
+            command=['git', 'show', 'HEAD~2'],
+            cwd=session.project_base_path,
+            timeout_seconds=10,
+            use_shell=False,
+            stop_signal=None,
+        )
+
+    @mock.patch('dandy.domain.tool.tool.run_subprocess')
+    def test_git_show_file_at_revision(self, mock_run_subprocess: mock.MagicMock) -> None:
+        mock_run_subprocess.return_value = 'file contents'
+
+        GitShowTool().handle(revision='HEAD', file_path='dandy/shared/utils.py')
+
+        mock_run_subprocess.assert_called_once_with(
+            command=['git', 'show', 'HEAD:dandy/shared/utils.py'],
+            cwd=session.project_base_path,
+            timeout_seconds=10,
+            use_shell=False,
+            stop_signal=None,
+        )
+
+    def test_git_show_refuses_option_like_revision(self) -> None:
+        result = GitShowTool().handle(revision='--help')
+
+        self.assertIn('must be a commit-ish', result)
 
 
 class TestClockTool(TestCase):

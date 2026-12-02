@@ -7,7 +7,14 @@ from dandy.application.agent.cli.agents_md import read_agents_md
 from dandy.application.agent.cli.intelligence.bots.coding_bot import CodingBot
 from dandy.application.agent.cli.intelligence.bots.init_bot import InitBot
 from dandy.application.agent.cli.intelligence.prompts.init_prompts import init_prompt
-from dandy.application.agent.intelligence.tools import AGENT_TOOLS, AUDIO_TOOLS, VISION_TOOLS
+from dandy.application.agent.intelligence.tools import (
+    AGENT_TOOLS,
+    AUDIO_TOOLS,
+    BROWSER_TOOLS,
+    VISION_TOOLS,
+    WEB_TOOLS,
+)
+from dandy.application.agent.intelligence.tools.browser import browser_session
 from dandy.application.agent.intelligence.tools.question import QuestionHandler, QuestionTool
 from dandy.application.agent.session import session
 from dandy.domain.intel.intel import DefaultIntel
@@ -37,20 +44,7 @@ class CliAgent(Agent):
         vision_enabled = has_cli_llm_config('VISION')
         audio_enabled = has_cli_llm_config('AUDIO')
 
-        tools: list[ToolType] = [*AGENT_TOOLS]
-
-        if vision_enabled:
-            tools.extend(VISION_TOOLS)
-
-        if audio_enabled:
-            tools.extend(AUDIO_TOOLS)
-
-        if interactive:
-            tools.append(QuestionTool(ask_user=ask_user))
-        vision_enabled = has_cli_llm_config('VISION')
-        audio_enabled = has_cli_llm_config('AUDIO')
-
-        tools: list[ToolType] = [*AGENT_TOOLS]
+        tools: list[ToolType] = [*AGENT_TOOLS, *BROWSER_TOOLS, *WEB_TOOLS]
 
         if vision_enabled:
             tools.extend(VISION_TOOLS)
@@ -178,4 +172,5 @@ class CliAgent(Agent):
         return result_intel.text
 
     def clear(self) -> None:
+        browser_session.close()
         super().clear()

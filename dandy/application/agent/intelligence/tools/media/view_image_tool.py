@@ -1,22 +1,12 @@
-from pathlib import Path
 from typing import Any
 
+from dandy.application.agent.intelligence.tools.paths import resolve_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
-from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool, ToolResult
 from dandy.shared.files import encode_file_to_base64
 from dandy.shared.media import get_image_mime_type_from_base64_string
 
 _MAX_IMAGE_FILE_BYTES = 20 * 1024 * 1024
-
-
-def _resolve_media_path(file_path: str) -> Path:
-    candidate = Path(file_path).expanduser()
-
-    if not candidate.is_absolute():
-        candidate = session.project_base_path / candidate
-
-    return candidate.resolve()
 
 
 class ViewImageTool(BaseTool):
@@ -34,7 +24,7 @@ class ViewImageTool(BaseTool):
 
     @tool_error('viewing image')
     def handle(self, file_path: str) -> str | ToolResult:
-        resolved_path = _resolve_media_path(file_path)
+        resolved_path = resolve_path(file_path)
 
         if not resolved_path.is_file():
             return f'Error: image file "{file_path}" does not exist.'

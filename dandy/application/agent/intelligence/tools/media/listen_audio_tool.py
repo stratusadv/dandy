@@ -1,6 +1,6 @@
 from typing import Any
 
-from dandy.application.agent.intelligence.tools.media.view_image_tool import _resolve_media_path
+from dandy.application.agent.intelligence.tools.paths import resolve_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.domain.tool.tool import BaseTool, ToolResult
 from dandy.shared.files import encode_file_to_base64
@@ -23,7 +23,7 @@ class ListenAudioTool(BaseTool):
 
     @tool_error('listening to audio')
     def handle(self, file_path: str) -> str | ToolResult:
-        resolved_path = _resolve_media_path(file_path)
+        resolved_path = resolve_path(file_path)
 
         if not resolved_path.is_file():
             return f'Error: audio file "{file_path}" does not exist.'

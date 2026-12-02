@@ -5,5 +5,12 @@ def _paths_section() -> Prompt:
     return (
         Prompt()
         .sub_heading('Paths')
-        .list(['All file and directory paths are relative to the project root.'])
+        .list(
+            [
+                (
+                    'File and directory paths may be relative to the project root '
+                    'or absolute (including ~ paths).'
+                )
+            ]
+        )
     )

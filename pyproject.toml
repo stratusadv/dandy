@@ -22,10 +22,10 @@ requires-python = ">=3.11"
 dynamic = ["version"]
 
 dependencies = [
-    "blessed==1.52.0",
-    "requests==2.34.2",
-    "pydantic==2.14.2",
-    "python-dotenv==1.2.4",
+    "blessed",
+    "requests",
+    "pydantic",
+    "python-dotenv",
 ]
 
 [project.optional-dependencies]

@@ -7,6 +7,14 @@ ALLOW_RECORDING_TO_FILE: bool = False
 
 BASE_PATH: Path | str = Path.cwd()
 
+# Show the agent's browser window instead of running headless.
+BROWSER_HEADED: bool = False
+
+# Absolute path to a Chrome/Chromium/Edge/Brave executable; when unset the
+# CLI searches PATH and the per-OS install locations (the DANDY_BROWSER_PATH
+# environment variable wins over this setting).
+BROWSER_PATH: str | None = None
+
 CACHE_MEMORY_LIMIT: int = 1000
 CACHE_SQLITE_DATABASE_PATH: Path | str = Path(BASE_PATH, DANDY_LOCAL_DIRECTORY_NAME)
 CACHE_SQLITE_LIMIT: int = 10000
@@ -65,3 +73,8 @@ CLI_CONFIG = {
     'THINKING': 'DEFAULT',
     'VISION': None,
 }
+
+# Shell commands the run_tests tool runs per preset ('test', 'lint', 'docs'),
+# taking precedence over auto-discovery (justfile recipe, pytest, npm test).
+# Example: TEST_COMMANDS = {'test': 'just test', 'lint': 'just lint'}
+TEST_COMMANDS: dict[str, str] = {}

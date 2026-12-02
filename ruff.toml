@@ -163,6 +163,13 @@ per-file-ignores = {
     # The keystroke table is one branch per key name: the return and branch
     # counts are the shape of a dispatch table, not a complex algorithm.
     "dandy/interfaces/cli/tui/input_keys.py" = ["PLR0911", "PLR0912"],
+    # The browser tool's action handler is one branch per action: the return
+    # and branch counts are the shape of a dispatch table, not a complex
+    # algorithm.
+    "dandy/application/agent/intelligence/tools/browser/browser_tool.py" = [
+        "PLR0911",
+        "PLR0912",
+    ],
     # The render loop is one branch per event it watches (beats, keys, the stop
     # gesture, a parked question, the worker finishing) — a poll table, not a
     # complex algorithm.

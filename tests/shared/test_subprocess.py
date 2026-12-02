@@ -1,3 +1,4 @@
+import re
 import sys
 import threading
 import time
@@ -51,9 +52,24 @@ class TestRunSubprocess(TestCase):
         output = self.run_python('print("a" * 9000)')
 
         self.assertTrue(output.startswith('Exit code: 0\n'))
-        self.assertTrue(output.endswith('\n... (truncated)'))
         body = output[len('Exit code: 0\n') :]
-        self.assertLessEqual(len(body), 8000 + len('\n... (truncated)'))
+        omitted = re.search(r'\.\.\. \((\d+) characters omitted\) \.\.\.', body)
+        self.assertIsNotNone(omitted)
+        self.assertLessEqual(
+            len(body), 8000 + len(f'\n... ({omitted.group(1)} characters omitted) ...\n')
+        )
+
+    def test_long_output_keeps_the_final_lines(self) -> None:
+        code = (
+            'for i in range(2000):'
+            '\n    print(f"line {i} " + "x" * 30)'
+            '\nprint("THE FAILURE SUMMARY")'
+        )
+        output = self.run_python(code)
+
+        self.assertIn('line 0', output)
+        self.assertIn('characters omitted', output)
+        self.assertTrue(output.endswith('THE FAILURE SUMMARY\n'))
 
     def test_stop_signal_kills_a_long_running_command(self) -> None:
         signal = StopSignal()

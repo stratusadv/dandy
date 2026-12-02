@@ -75,3 +75,41 @@ def truncate_output(
         kept = kept[:newline_position]
 
     return kept + marker
+
+
+def truncate_output_keep_ends(
+    text: str, limit: int = OUTPUT_CHARACTER_LIMIT, head_fraction: float = 0.4
+) -> str:
+    """Cap `text` at `limit` characters, keeping the first and the last lines.
+
+    Command output (test runners, linters, builds) puts its failure summary at
+    the end, so head-only truncation hides exactly what the model needs to
+    read and forces every caller to pipe through 'tail'. This variant keeps a
+    head slice (about `head_fraction` of the limit) and a tail slice, both
+    trimmed to complete lines where possible, with a marker between them
+    naming how many characters were omitted. Text that already fits is
+    returned unchanged.
+    """
+    if len(text) <= limit:
+        return text
+
+    head_budget = int(limit * head_fraction)
+    tail_budget = limit - head_budget
+
+    head = text[:head_budget]
+
+    head_newline = head.rfind('\n')
+
+    if head_newline > 0:
+        head = head[:head_newline]
+
+    tail = text[-tail_budget:]
+
+    tail_newline = tail.find('\n')
+
+    if 0 <= tail_newline < len(tail) - 1:
+        tail = tail[tail_newline + 1 :]
+
+    omitted = len(text) - len(head) - len(tail)
+
+    return f'{head}\n... ({omitted} characters omitted) ...\n{tail}'

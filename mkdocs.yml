@@ -58,6 +58,7 @@ nav:
       - Futures: user_guide/futures.md
       - Agent: user_guide/agent.md
       - The CLI Agent: user_guide/cli_agent.md
+      - The Browser Tool: user_guide/browser_tool.md
       - Error Handling: user_guide/error_handling.md
       - Example Project: user_guide/example_project.md
   - API Reference:

@@ -1,6 +1,6 @@
 from typing import Any
 
-from dandy.application.agent.intelligence.tools.paths import resolve_project_path
+from dandy.application.agent.intelligence.tools.paths import resolve_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.shared.files import read_from_file, write_to_file
 from dandy.domain.tool.tool import BaseTool
@@ -10,7 +10,7 @@ class EditFileTool(BaseTool):
     name = 'edit_file'
     description = (
         'Apply a targeted text replacement inside an existing file. '
-        'The path is relative to the project root. '
+        'Relative paths resolve against the project root; absolute paths are accepted. '
         'Provide the exact old_string (including whitespace) that exists in the file. '
         'Set replace_all to True to replace every occurrence instead of just one.'
     )
@@ -28,7 +28,7 @@ class EditFileTool(BaseTool):
     def handle(
         self, file_path: str, old_string: str, new_string: str, replace_all: bool = False
     ) -> str:
-        resolved_file_path = resolve_project_path(file_path)
+        resolved_file_path = resolve_path(file_path)
 
         if not resolved_file_path.is_file():
             return f'Error: file "{file_path}" does not exist.'

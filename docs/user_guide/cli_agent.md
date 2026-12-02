@@ -77,12 +77,29 @@ conversation's history; `dandy --init` exits with code 1 when no file was writte
 `AGENT_TOOLS` is the core's [tool calling](tool_calling.md) machinery pointed at a
 project-aware toolset (`dandy/application/agent/intelligence/tools/`):
 
-- **File tools** — `read_file`, `write_file`, `edit_file`, `delete_file`,
-  `create_directory`, `list_directory`, plus `search_files` (grep-style, skipping
+- **File tools** — `read_file` (also batched via `file_paths`, or line counts
+  via `count_lines`), `write_file`, `edit_file`, `delete_file`,
+  `create_directory`, `search_and_replace` (repo-wide replacement, dry-run by
+  default), plus `search_files` (grep-style with `include` glob,
+  `context_lines`, `count`, `files_only`, and `invert` modes, skipping
   `.git`/`.dandy`/`node_modules`/`.venv`/`__pycache__`, capped output).
-- **Commands** — `run_command` (no user confirmation), `git_status`, `git_diff`.
+- **Commands** — `run_command` (no user confirmation; long output keeps its
+  first and last lines, and `background: true` hands back a job id that
+  `job_output`/`kill_job` poll or stop), `git_status`, `git_diff`, `git_log`,
+  `git_show`.
+- **Tests** — `run_tests` runs the project's test/lint/docs checks,
+  auto-discovering the command (`TEST_COMMANDS` setting → justfile recipe →
+  pytest detection → npm test) and surfacing the failing test ids up front.
 - **Clock** — `get_time` (the local date and time, or the date and time in a
   named IANA timezone such as `UTC` or `America/New_York`).
+- **Web** — `web_fetch`, on the CLI agent only: it pulls a page over plain HTTP
+  and returns the *content* with the chrome scrubbed out (navigation, headers,
+  footers, sidebars, forms, scripts and styles are dropped), as markdown with
+  headings, lists, quotes, code blocks and inline links preserved. `output_format:
+  "text"` gives the same content with no markup, `select` (`"article, .post-body,
+  #docs"`) reads only the matching elements, and JSON/XML/plain-text bodies arrive
+  verbatim. It runs no JavaScript, so a scripted or interactive page is the
+  [browser tool](browser_tool.md)'s job.
 - **Questions** — `question`, on the CLI agent only (the init pass does
   not ask): the model pauses the turn, shows you a question with
   optional numbered choices, and waits for your answer (a choice number or

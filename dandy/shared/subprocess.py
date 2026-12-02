@@ -3,7 +3,7 @@ import time
 from pathlib import Path
 
 from dandy.shared.cancellation import StopSignal
-from dandy.shared.utils import truncate_output
+from dandy.shared.utils import truncate_output_keep_ends
 
 _POLL_INTERVAL_SECONDS = 0.1
 
@@ -17,11 +17,13 @@ def run_subprocess(
 ) -> str:
     """Run a command and return its output, never raising.
 
-    Output is capped to `OUTPUT_CHARACTER_LIMIT` characters and
-    combined stdout/stderr are prefixed with an exit-code line. When a
-    `stop_signal` is given, the command is polled instead of blocked on: if
-    the signal is set while it runs, the process is killed and a short error
-    line is returned so the caller can notice the stop promptly.
+    Output is capped to `OUTPUT_CHARACTER_LIMIT` characters keeping the first
+    and last lines (failure summaries land at the end of long output) with an
+    omission marker between them, and combined stdout/stderr are prefixed with
+    an exit-code line. When a `stop_signal` is given, the command is polled
+    instead of blocked on: if the signal is set while it runs, the process is
+    killed and a short error line is returned so the caller can notice the
+    stop promptly.
     """
 
     try:
@@ -65,6 +67,6 @@ def run_subprocess(
     else:
         combined = output
 
-    combined = truncate_output(combined)
+    combined = truncate_output_keep_ends(combined)
 
     return f'Exit code: {process.returncode}\n{combined}'

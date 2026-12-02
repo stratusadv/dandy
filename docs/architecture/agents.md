@@ -191,28 +191,48 @@ the file is part of the system message for every turn. `InitBot` deliberately do
 pointed at a project-aware toolset:
 
 ```python
-AGENT_TOOLS = [*CODE_EDITING_TOOLS, *SEARCH_TOOLS, *COMMAND_TOOLS, *GIT_TOOLS, *CLOCK_TOOLS]
+AGENT_TOOLS = [
+    *CODE_EDITING_TOOLS,
+    *SEARCH_TOOLS,
+    *COMMAND_TOOLS,
+    *GIT_TOOLS,
+    *TESTING_TOOLS,
+    *CLOCK_TOOLS,
+]
 ```
 
 | Group | Tools |
 |---|---|
-| `CODE_EDITING_TOOLS` | `list_directory`, `read_file`, `write_file`, `edit_file`, `delete_file`, `create_directory` |
-| `SEARCH_TOOLS` | `search_files` (grep-style; skips `.git`/`.dandy`/`node_modules`/`.venv`/`__pycache__`, 1 MB file and 300-char line caps, 8000-char result cap) |
-| `COMMAND_TOOLS` | `run_command` (shell, 30 s default timeout, no user confirmation) |
-| `GIT_TOOLS` | `git_status` (`git status --short`), `git_diff` |
+| `CODE_EDITING_TOOLS` | `list_directory`, `read_file` (single path, a batched `file_paths` list with per-file sections, or `count_lines`), `write_file`, `edit_file`, `delete_file`, `create_directory`, `search_and_replace` (repo-wide replacement; dry-run by default, `include` glob scoping) |
+| `SEARCH_TOOLS` | `search_files` (grep-style with grep ergonomics: `include` glob, `context_lines`, `count`, `files_only`, `invert`; skips `.git`/`.dandy`/`node_modules`/`.venv`/`__pycache__`, 1 MB file and 300-char line caps, 8000-char result cap) |
+| `COMMAND_TOOLS` | `run_command` (shell, 120 s default timeout, no user confirmation; output keeps its first and last lines around an omission marker so failure summaries survive; `background: true` returns a job id), `job_output` / `kill_job` (poll or stop a background job) |
+| `GIT_TOOLS` | `git_status` (`git status --short`), `git_diff`, `git_log` (`--oneline` history with `limit`/`path`/`since`), `git_show` (a commit, or `revision:path` file contents — read-only) |
+| `TESTING_TOOLS` | `run_tests` (runs the project's `test`/`lint`/`docs` checks: the `TEST_COMMANDS` setting, a justfile recipe, pytest detection, then an npm test script; `target` appends a path or test id; failing-test ids are listed up front) |
 | `CLOCK_TOOLS` | `get_time` (local date and time, or a named IANA timezone such as `UTC`) |
+
+Groups beyond `AGENT_TOOLS` stay opt-in so a library agent (and the `InitBot`
+pass) gets exactly the set above: `CliAgent` adds `BROWSER_TOOLS` and
+`WEB_TOOLS` (`web_fetch` — plain-HTTP page reads with the chrome scrubbed out,
+markdown or text, optional `select` element filter) to its own tool list, and
+`VISION_TOOLS`/`AUDIO_TOOLS` only when a `VISION`/`AUDIO` CLI config resolves.
+The HTML extraction `web_fetch` uses lives in
+`intelligence/tools/web/extract.py`, and the browser tool's no-browser fallback
+is a thin caller of it, so the repo has one HTML reader.
 
 Three rules make the toolset safe to run unattended:
 
-- **Sandboxed paths.** Every path resolves against the session's `project_base_path`
-  via `resolve_project_path` (`intelligence/tools/paths.py`) and refuses paths that escape it;
-  results are reported as project-relative paths.
+- **Project-relative paths.** Every path resolves against the session's `project_base_path`
+  via `resolve_path` (`intelligence/tools/paths.py`); absolute (and `~`) paths are honoured
+  as given, and results are reported project-relative when they are inside the project,
+  absolute otherwise (`to_display_path`).
 - **No raises.** Every `handle()` is wrapped in the `tool_error` decorator
   (`intelligence/tools/tool_errors.py`), so an unexpected error comes back to the model as an
   `Error ...: ...` string it can react to instead of killing the loop.
 - **Shared subprocess primitive.** `run_command` and the git tools call
   `self.run_subprocess(...)` (the shared kernel's subprocess helper): exit-code line,
-  8000-character output cap, and `stop_signal` polling so a double-escape interrupts a
+  an 8000-character output cap that keeps the first and last lines around an
+  omission marker (failure summaries live at the end of long output), and
+  `stop_signal` polling so a double-escape interrupts a
   running command.
 
 Every tool also sets an `action_label` (and some an `action_ascii_char`) plus an
