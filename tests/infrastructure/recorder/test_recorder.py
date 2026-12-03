@@ -1,20 +1,24 @@
-from pathlib import Path
 import json
 import tempfile
-from unittest import TestCase
+from pathlib import Path
+from unittest import TestCase, mock
 
-from dandy.shared.constants import RECORDING_POSTFIX_NAME
 from dandy.application.bot.bot import Bot
 from dandy.domain.intel.intel import BaseIntel
+from dandy.domain.message.message import MessageHistory
+from dandy.domain.request.request import LlmRequestBody
 from dandy.infrastructure.recorder.decorators import (
     recorder_to_html_file,
     recorder_to_json_file,
     recorder_to_markdown_file,
 )
 from dandy.infrastructure.recorder.diligence_events import recorder_add_llm_diligence_event
-from dandy.infrastructure.recorder.events import Event, EventType, EventStore, EventAttribute
+from dandy.infrastructure.recorder.events import Event, EventAttribute, EventStore, EventType
 from dandy.infrastructure.recorder.exceptions import RecorderUsageError
+from dandy.infrastructure.recorder.flight import arm_flight_recording, save_flight_recording
+from dandy.infrastructure.recorder.llm_events import recorder_add_llm_request_event
 from dandy.infrastructure.recorder.recorder import Recorder
+from dandy.shared.constants import RECORDING_POSTFIX_NAME
 from tests.consts import live_llm_test
 
 RENDERER_AND_EXTENSIONS = (('html', '.html'), ('json', '.json'), ('markdown', '.md'))
@@ -145,8 +149,7 @@ class TestRecorderHermetic(TestCase):
         self.recording_name = 'hermetic_recording'
 
     def tearDown(self) -> None:
-        if self.recording_name in Recorder.recordings:
-            Recorder.delete_recording(self.recording_name)
+        Recorder.delete_recording(self.recording_name, missing_ok=True)
 
     def make_event(
         self, event_id: str, event_type: EventType = EventType.SUCCESS, token_usage: int = 0
@@ -318,3 +321,107 @@ class TestRecorderHermetic(TestCase):
             self.assertTrue(file_path.is_file())
             self.assertNotEqual(file_path.read_text(encoding='utf-8'), '')
             self.assertNotIn(derived_name, Recorder.recordings)
+
+    def test_recording_clear_empties_event_store_and_counters(self) -> None:
+        Recorder.start_recording(self.recording_name)
+        Recorder.add_event(self.make_event('evt-1', token_usage=10))
+        Recorder.stop_recording(self.recording_name)
+
+        recording = Recorder.get_recording(self.recording_name)
+        self.assertEqual(recording.event_store.event_count, 1)
+        self.assertEqual(recording.token_usage, 10)
+
+        recording.clear()
+
+        self.assertEqual(recording.event_store.event_count, 0)
+        self.assertEqual(recording.token_usage, 0)
+        self.assertEqual(recording.event_count, 0)
+        self.assertEqual(recording.run_time_seconds, 0.0)
+
+    def test_recorder_file_decorator_cleans_up_when_to_file_raises(self) -> None:
+        @recorder_to_html_file(recording_name='failing_to_file_test')
+        def decorated_function() -> str:
+            return 'ok'
+
+        with (
+            mock.patch.object(Recorder, 'to_file', side_effect=OSError('disk full')),
+            self.assertRaises(OSError),
+        ):
+            decorated_function()
+
+        self.assertNotIn('failing_to_file_test', Recorder.recordings)
+
+    def test_html_renderer_does_not_corrupt_placeholders_inside_json(self) -> None:
+        Recorder.start_recording(self.recording_name)
+        event = self.make_event('evt-placeholder')
+        event.add_attribute('note', 'literal __dandy_version__ token')
+        Recorder.add_event(event)
+        Recorder.stop_recording(self.recording_name)
+
+        html = Recorder.to_html_str(self.recording_name)
+        self.assertIn('literal __dandy_version__ token', html)
+
+    def test_llm_request_event_clips_large_messages_without_full_dump_or_duplicate_attrs(
+        self,
+    ) -> None:
+        history = MessageHistory()
+        history.add_message(role='system', text='sys')
+        history.add_message(role='user', text='x' * 10000)
+        request_body = LlmRequestBody(model='probe', messages=history)
+        request_body.response_format = None
+
+        Recorder.start_recording(self.recording_name)
+        recorder_add_llm_request_event(request_body, 'evt-large')
+        Recorder.stop_recording(self.recording_name)
+
+        recording = Recorder.get_recording(self.recording_name)
+        attributes = recording.event_store.events[0].attributes
+        user_attrs = [a for a in attributes if a.key == 'user']
+        model_attrs = [a for a in attributes if a.key == 'model']
+        self.assertEqual(len(user_attrs), 1)
+        self.assertEqual(len(model_attrs), 1)
+        self.assertIn('chars omitted', user_attrs[0].value)
+        self.assertLess(len(user_attrs[0].value), 5000)
+
+    def test_overlapping_recordings_keep_independent_event_timings(self) -> None:
+        first_name = f'{self.recording_name}_a'
+        second_name = f'{self.recording_name}_b'
+        self.addCleanup(Recorder.delete_recording, first_name, True)
+        self.addCleanup(Recorder.delete_recording, second_name, True)
+
+        Recorder.start_recording(first_name)
+        first_event = self.make_event('evt-shared')
+        first_event.start_time = 10.0
+        Recorder.add_event(first_event)
+
+        Recorder.start_recording(second_name)
+        second_event = self.make_event('evt-shared')
+        second_event.start_time = 15.0
+        Recorder.add_event(second_event)
+
+        Recorder.stop_recording(first_name)
+        Recorder.stop_recording(second_name)
+
+        rec_a = Recorder.get_recording(first_name)
+        rec_b = Recorder.get_recording(second_name)
+        self.assertAlmostEqual(rec_a.event_store.events[1].run_time_seconds, 5.0)
+        self.assertAlmostEqual(rec_b.event_store.events[0].run_time_seconds, 0.0)
+
+    def test_save_flight_recording_snapshots_events_safely(self) -> None:
+        original_capture = Recorder.capture_flight_events
+        self.addCleanup(setattr, Recorder, 'capture_flight_events', original_capture)
+
+        with Recorder._lock:
+            Recorder.flight_events.clear()
+
+        arm_flight_recording()
+        Recorder.add_event(self.make_event('evt-flight'))
+        snapshot = Recorder.snapshot_flight_events()
+        self.assertEqual(len(snapshot), 1)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            saved_path = save_flight_recording(Path(temp_dir), 'demo', 'turn-1')
+            self.assertIsNotNone(saved_path)
+            assert saved_path is not None
+            self.assertTrue(saved_path.is_file())
+            self.assertIn('HermeticBot', saved_path.read_text(encoding='utf-8'))

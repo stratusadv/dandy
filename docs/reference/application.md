@@ -73,6 +73,8 @@ passive skill is unactivated. Access via `bot.llm.skills`.
             - active_tools
             - all_tool_names
             - activate
+            - activated_names
+            - restore_activated
             - reset
 
 ::: dandy.application.skill.mixin.SkillServiceMixin

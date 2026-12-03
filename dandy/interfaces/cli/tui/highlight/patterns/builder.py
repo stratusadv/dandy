@@ -1,9 +1,9 @@
 import re
 
-NUMBER_PATTERN = r'\b(?:0[xXbBoO][\da-fA-F_]+|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?)\b'
-DOUBLE_STRING = r'"(?:\\.|[^"\\\n])*"'
-SINGLE_STRING = r"'(?:\\.|[^'\\\n])*'"
-C_COMMENT = r'//[^\n]*|/\*[\s\S]*?\*/'
+NUMBER_PATTERN = r'\b(?:0[xXbBoO][\da-fA-F_]++|\d[\d_]*+(?:\.[\d_]++)?(?:[eE][+-]?\d++)?)\b'
+DOUBLE_STRING = r'"(?:\\.|[^"\\\n]++)*+"'
+SINGLE_STRING = r"'(?:\\.|[^'\\\n]++)*+'"
+C_COMMENT = r'//[^\n]*+|/\*(?:[^*]++|\*(?!/))*+\*/'
 
 
 def word_group(words: tuple[str, ...]) -> str:

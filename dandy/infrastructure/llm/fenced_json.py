@@ -1,6 +1,19 @@
 import json
 import re
 
+_FENCE_PATTERN = re.compile(r'(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)(?P=fence)', re.DOTALL)
+
+
+def extract_single_code_fence_body(response_text: str) -> str | None:
+    """Return the trimmed body when ``response_text`` has exactly one fenced code block."""
+    match_iter = _FENCE_PATTERN.finditer(response_text)
+    first_match = next(match_iter, None)
+
+    if first_match is None or next(match_iter, None) is not None:
+        return None
+
+    return first_match.group('body').strip()
+
 
 def extract_code_fence_json_body(response_text: str) -> str | None:
     """Return the body of a single fenced code block when it holds a JSON object.
@@ -10,13 +23,10 @@ def extract_code_fence_json_body(response_text: str) -> str | None:
     block and that block's body parses as JSON, return the body so callers can
     validate it against the target intel; otherwise return ``None``.
     """
-    fence_pattern = re.compile(r'(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)(?P=fence)', re.DOTALL)
-    fence_blocks = list(fence_pattern.finditer(response_text))
+    body = extract_single_code_fence_body(response_text)
 
-    if len(fence_blocks) != 1:
+    if body is None:
         return None
-
-    body = fence_blocks[0].group('body').strip()
 
     try:
         json.loads(body)

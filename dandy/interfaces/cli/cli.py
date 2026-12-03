@@ -58,6 +58,7 @@ class DandyCli:
         arm_flight_recording()
 
         skills, skill_issues = load_cli_skills(session.project_base_path)
+        tui.printer.set_loaded_skills(session.project_base_path, skills)
         self.agent = CliAgent(ask_user=self._ask_user, skills=skills)
         self.session_naming_bot = SessionNamingBot()
         self.verbose_callback = DandyCli._emit_verbose if DandyCli._is_debug_enabled() else None
@@ -92,15 +93,33 @@ class DandyCli:
         """The UI side of an agent question: one prompt on the main thread."""
         return tui.get_user_input(question=question, choices=choices)
 
-    def process_user_input(self, user_input: str) -> bool:
+    def close(self) -> None:
+        """Release runtime resources owned by this CLI instance."""
+        try:
+            self._stop_webview_server()
+        finally:
+            try:
+                self.agent.close()
+            finally:
+                tui.printer.clear_loaded_skills()
+
+    def process_user_input(self, user_input: str, *, one_shot: bool = False) -> bool:
         """Process one user input, returning False to stop the loop.
 
         The outcome of an agent turn is recorded on ``last_turn_succeeded``;
         one-shot mode uses it to set the process exit code without changing
         the REPL behavior of continuing after a failed turn.
+
+        In one-shot mode a leading ``/`` only makes a command when its first
+        word resolves through the command registry, so a request that merely
+        starts with a path (``dandy "/src/app.py has a bug"``) reaches the
+        agent instead of printing "Unknown command" and exiting 0. The REPL
+        keeps reporting unknown commands so a typo gets the command list.
         """
         if user_input.startswith('/'):
-            return self.process_command(user_input)
+            command_word = user_input.split(' ', 1)[0][1:].lower()
+            if not one_shot or command_word == 'exit' or resolve(command_word) is not None:
+                return self.process_command(user_input)
 
         self.last_turn_succeeded = self.process_agent_input(user_input)
         return True
@@ -207,7 +226,7 @@ class DandyCli:
         tui.printer.output('Paste multi-line text, then press Ctrl-D to send it.')
 
         try:
-            text = ''.join(list(sys.stdin)).strip()
+            text = sys.stdin.read().strip()
         except KeyboardInterrupt:
             tui.printer.output('Paste cancelled.')
             return True
@@ -395,14 +414,14 @@ class DandyCli:
             if not self.load_named_session(name):
                 return False
 
-        self.process_user_input(request)
+        self.process_user_input(request, one_shot=True)
 
         return self.last_turn_succeeded
 
     def run_new_one_shot(self, name: str | None, request: str) -> bool:
         """Start a fresh (optionally pre-named) conversation and run one turn."""
         self._process_new(name or '')
-        self.process_user_input(request)
+        self.process_user_input(request, one_shot=True)
 
         return self.last_turn_succeeded
 
@@ -446,14 +465,16 @@ class DandyCli:
 
         for attachment in attachments:
             if attachment.kind == 'project_file':
-                tui.printer.output(
-                    f'Saved "{attachment.source_path.name}" to {attachment.delivery_path}'
+                tui.printer.notice(
+                    f'Attached "{attachment.source_path.name}" as {attachment.delivery_path}'
                 )
             else:
-                tui.printer.output(f'Attached "{attachment.source_path.name}" ({attachment.kind})')
+                tui.printer.notice(f'Attached "{attachment.source_path.name}" ({attachment.kind})')
 
         for issue in attachment_issues:
-            tui.printer.error(error='Attachment failed', description=issue)
+            tui.printer.event(
+                f'{tui.printer.term.yellow}Not attached: {issue}{tui.printer.term.normal}'
+            )
 
         try:
             result_intel = tui.printer.run_timed_task(
@@ -581,6 +602,6 @@ class DandyCli:
             tui.printer.blue_divider()
         finally:
             stop_signal.set()
-            self._stop_webview_server()
+            self.close()
 
         tui.printer.output('... Bye')

@@ -4,8 +4,10 @@ from unittest import TestCase, mock
 
 from dandy.application.agent.intelligence.tools.browser import browser_tool as browser_tool_module
 from dandy.application.agent.intelligence.tools.browser.browser_tool import BrowserTool
+from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.application.agent.session import session
 from dandy.domain.tool.tool import ToolResult
+from dandy.shared.exceptions import RunStoppedError
 
 _BROWSER_TOOL = 'dandy.application.agent.intelligence.tools.browser.browser_tool'
 
@@ -51,6 +53,9 @@ class FakePage:
             ],
             'text': 'body text',
         }
+
+    def wait_for_load(self, timeout_seconds=None, *, initial_wait_seconds=0.05):
+        self.calls.append(('wait_for_load',))
 
     def snapshot(self):
         self.calls.append(('snapshot',))
@@ -144,6 +149,46 @@ class TestLiveDispatch(ToolTestCase):
         self.assertIn('body text', result)
         self.assertEqual(self.session.touch_count, 1)
 
+    def test_normalize_url_rejects_non_http_schemes(self) -> None:
+        for bad_url in (
+            'file:///etc/passwd',
+            'chrome://settings',
+            'javascript:alert(1)',
+            'data:text/html,<h1>hi</h1>',
+            'ftp://example.com/file',
+            '',
+        ):
+            with self.subTest(url=bad_url), self.assertRaises(ValueError):
+                BrowserTool._normalize_url(bad_url)
+
+    def test_open_reports_error_for_disallowed_url_scheme(self) -> None:
+        result = self.tool.handle(action='open', url='file:///etc/passwd')
+
+        self.assertIn('Error browsing', result)
+        self.assertIn('only http and https', result)
+
+    def test_tool_error_re_raises_run_stopped_error(self) -> None:
+        @tool_error('working')
+        def stopped_handler() -> str:
+            raise RunStoppedError('stopped by user')
+
+        with self.assertRaises(RunStoppedError):
+            stopped_handler()
+
+    def test_browser_tool_propagates_run_stopped_error(self) -> None:
+        page = FakePage('client')
+
+        def stop_navigate(_url, timeout_seconds=None):
+            raise RunStoppedError('stopped')
+
+        page.navigate = stop_navigate
+
+        with (
+            mock.patch(f'{_BROWSER_TOOL}.PageActions', return_value=page),
+            self.assertRaises(RunStoppedError),
+        ):
+            self.tool.handle(action='open', url='https://example.com')
+
     def test_snapshot_renders_the_current_page(self) -> None:
         result = self.tool.handle(action='snapshot')
 
@@ -210,12 +255,18 @@ class TestLiveDispatch(ToolTestCase):
         page = FakePage.last_instance
         self.assertIn(('screenshot', True), page.calls)
 
-    def test_back_and_forward_use_history(self) -> None:
+    def test_back_and_forward_use_history_and_wait_for_load(self) -> None:
         self.tool.handle(action='back')
-        self.tool.handle(action='forward')
+        back_calls = list(FakePage.last_instance.calls)
+        self.assertEqual(
+            back_calls, [('evaluate', 'history.back()'), ('wait_for_load',), ('snapshot',)]
+        )
 
-        page = FakePage.last_instance
-        self.assertTrue(any(call[0] == 'evaluate' for call in page.calls))
+        self.tool.handle(action='forward')
+        forward_calls = list(FakePage.last_instance.calls)
+        self.assertEqual(
+            forward_calls, [('evaluate', 'history.forward()'), ('wait_for_load',), ('snapshot',)]
+        )
 
     def test_close_closes_the_session_without_starting_it(self) -> None:
         result = self.tool.handle(action='close')

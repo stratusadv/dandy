@@ -1,11 +1,10 @@
 import inspect
-from typing import Any
+from typing import Any, Callable
 from unittest import TestCase
 
 from dandy.domain.message.message import Message, MessageHistory
 from dandy.domain.tool.exceptions import ToolUsageError
 from dandy.domain.tool.tool import BaseTool, to_tool_instances
-
 from tests.application.tool.intelligence.tools import (
     NoParametersTool,
     RequiredWeatherTool,
@@ -103,6 +102,45 @@ class TestBaseTool(TestCase):
         parameters_intel_class_b = tool.get_parameters_intel_class()
 
         self.assertIs(parameters_intel_class_a, parameters_intel_class_b)
+
+    def test_class_handle_derived_intel_shared_and_function_dict_returns_isolated_copy(self):
+        tool_a = WeatherTool()
+        tool_b = WeatherTool()
+
+        self.assertIs(tool_a.get_parameters_intel_class(), tool_b.get_parameters_intel_class())
+        params_a = tool_a.to_function_dict()['function']['parameters']
+        params_b = tool_b.to_function_dict()['function']['parameters']
+        self.assertEqual(params_a, params_b)
+        self.assertIsNot(params_a, params_b)
+
+        params_a['properties']['injected'] = {'type': 'string'}
+        self.assertNotIn(
+            'injected', tool_b.to_function_dict()['function']['parameters']['properties']
+        )
+
+    def test_dynamic_property_handle_does_not_share_class_cache(self):
+        class DynamicHandleTool(BaseTool):
+            def __init__(self, name: str, fn: Callable) -> None:
+                self.name = name
+                self._fn = fn
+                super().__init__()
+
+            @property
+            def handle(self) -> Callable:
+                return self._fn
+
+        def fn_a(alpha: str) -> str:
+            return alpha
+
+        def fn_b(beta: int) -> str:
+            return str(beta)
+
+        tool_a = DynamicHandleTool('tool_a', fn_a)
+        tool_b = DynamicHandleTool('tool_b', fn_b)
+
+        self.assertIn('alpha', tool_a.to_function_dict()['function']['parameters']['properties'])
+        self.assertIn('beta', tool_b.to_function_dict()['function']['parameters']['properties'])
+        self.assertNotIn('alpha', tool_b.to_function_dict()['function']['parameters']['properties'])
 
     def test_action_label_defaults_to_empty_and_output_to_none(self):
         tool = WeatherTool()

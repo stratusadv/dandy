@@ -8,31 +8,28 @@ from dandy.application.diligence.vowel_removal.constants import VOWELS
 if TYPE_CHECKING:
     from dandy.infrastructure.llm.connector import LlmConnector
 
+_VOWEL_TRANSLATION_TABLE = str.maketrans('', '', ''.join(VOWELS))
+
 
 class VowelRemovalDiligence(BaseDiligence):
+    _SYSTEM_INSTRUCTION: str = 'Assume Vowels'
+
     @classmethod
     def apply(cls, llm_connector: LlmConnector) -> None:
-        for i in range(len(llm_connector.request_body.messages)):
-            if isinstance(llm_connector.request_body.messages[i], list):
-                for k in range(len(llm_connector.request_body.messages[i])):
-                    for j in range(len(llm_connector.request_body.messages[i][k].content)):
-                        stripped_text = cls.remove_vowels(
-                            llm_connector.request_body.messages[i][k].content[j].text
-                        )
-                        llm_connector.request_body.messages[i][k].content[j].text = stripped_text
-            else:
-                for j in range(len(llm_connector.request_body.messages[i].content)):
-                    stripped_text = cls.remove_vowels(
-                        llm_connector.request_body.messages[i].content[j].text
-                    )
-                    llm_connector.request_body.messages[i].content[j].text = stripped_text
+        for message_or_group in llm_connector.request_body.messages:
+            messages = (
+                message_or_group if isinstance(message_or_group, list) else (message_or_group,)
+            )
+            for message in messages:
+                for content_item in message.content:
+                    if (
+                        content_item.text is not None
+                        and content_item.text != cls._SYSTEM_INSTRUCTION
+                    ):
+                        content_item.text = cls.remove_vowels(content_item.text)
 
-        cls._prepend_system_instruction(llm_connector, 'Assume Vowels')
+        cls._prepend_system_instruction(llm_connector, cls._SYSTEM_INSTRUCTION)
 
     @staticmethod
     def remove_vowels(text: str) -> str:
-        remove_str = ''.join(VOWELS)
-
-        translation_table = str.maketrans('', '', remove_str)
-
-        return text.lower().translate(translation_table)
+        return text.lower().translate(_VOWEL_TRANSLATION_TABLE)

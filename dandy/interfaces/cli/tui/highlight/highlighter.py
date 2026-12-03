@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import threading
 from typing import TYPE_CHECKING, Callable
+from weakref import WeakKeyDictionary
 
 from dandy.interfaces.cli.tui.highlight.patterns import LANGUAGE_PATTERNS
 
@@ -8,6 +11,37 @@ if TYPE_CHECKING:
     import re
 
     from blessed import Terminal
+
+_TERM_STYLES_CACHE: WeakKeyDictionary[Terminal, dict[str, Callable[[str], str]]] = (
+    WeakKeyDictionary()
+)
+_TERM_STYLES_LOCK = threading.Lock()
+
+
+def _styles_for_terminal(term: Terminal) -> dict[str, Callable[[str], str]]:
+    with _TERM_STYLES_LOCK:
+        try:
+            cached = _TERM_STYLES_CACHE.get(term)
+        except TypeError:
+            cached = None
+    if cached is not None:
+        return cached
+
+    styles: dict[str, Callable[[str], str]] = {
+        'comment': term.grey,
+        'string': term.green,
+        'keyword': term.purple,
+        'constant': term.cyan,
+        'decorator': term.blue,
+        'key': term.cyan,
+        'number': term.yellow,
+        'tag': term.purple,
+    }
+
+    with _TERM_STYLES_LOCK, contextlib.suppress(TypeError):
+        _TERM_STYLES_CACHE[term] = styles
+
+    return styles
 
 
 def _apply_style(style: Callable[[str], str], text: str) -> str:
@@ -56,16 +90,7 @@ def highlight_code(code_lines: list[str], language: str, term: Terminal) -> list
     if pattern is None:
         return [term.yellow(line) if line else '' for line in code_lines]
 
-    styles: dict[str, Callable[[str], str]] = {
-        'comment': term.grey,
-        'string': term.green,
-        'keyword': term.purple,
-        'constant': term.cyan,
-        'decorator': term.blue,
-        'key': term.cyan,
-        'number': term.yellow,
-        'tag': term.purple,
-    }
+    styles = _styles_for_terminal(term)
 
     def _replace(match: re.Match[str]) -> str:
         group = match.lastgroup

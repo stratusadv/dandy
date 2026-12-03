@@ -205,6 +205,7 @@ class LlmService(
         self._llm_connector.reset()
         self.reset_messages()
         self.skills.reset()
+        self.diligence.reset()
 
     def reset_messages(self) -> None:
         self._llm_connector.request_body.reset_messages()

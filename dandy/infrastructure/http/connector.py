@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import requests
 
-from dandy.shared.cancellation import stop_signal
-from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
-from dandy.shared.constants import HTTP_RETRY_BACKOFF_MAX_SECONDS
-from dandy.shared.settings import settings
-from dandy.shared.connector.connector import BaseConnector
 from dandy.infrastructure.http.exceptions import HttpConnectorError
 from dandy.infrastructure.http.intel import HttpRequestIntel, HttpResponseIntel
+from dandy.shared.cancellation import stop_signal
+from dandy.shared.connector.connector import BaseConnector
+from dandy.shared.constants import HTTP_RETRY_BACKOFF_MAX_SECONDS
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
+from dandy.shared.settings import settings
+
+_ERROR_BODY_CHARACTER_LIMIT = 4000
 
 RETRIED_REQUEST_ERRORS = (
     requests.exceptions.Timeout,
@@ -83,10 +85,14 @@ class HttpConnector(BaseConnector):
         if last_error is not None and response_intel.status_code == 0:
             reason = f'{type(last_error).__name__}: {last_error}'
 
+        body_text = response_intel.text or ''
+        if len(body_text) > _ERROR_BODY_CHARACTER_LIMIT:
+            body_text = f'{body_text[:_ERROR_BODY_CHARACTER_LIMIT]}... (truncated)'
+
         detail = (
             f'status code {response_intel.status_code} '
             f'with the following message "{reason}" '
-            f'and body text "{response_intel.text}"'
+            f'and body text "{body_text}"'
         )
 
         if is_final_status(response_intel.status_code):
@@ -95,6 +101,6 @@ class HttpConnector(BaseConnector):
                 '(the endpoint rejected the request itself, so repeating it cannot help)'
             )
         else:
-            message = f'HttpConnector request failed: {detail} after {retry_count} attempts'
+            message = f'HttpConnector request failed: {detail} after {attempt_count} attempts'
 
         raise HttpConnectorError(message)

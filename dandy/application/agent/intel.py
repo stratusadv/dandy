@@ -50,6 +50,7 @@ class AgentSession(BaseIntel):
     last_error: TurnErrorIntel | None = None
     turn_log: list[TurnOutcomeIntel] = Field(default_factory=list)
     interrupted_round: list[Message] = Field(default_factory=list)
+    activated_skills: list[str] = Field(default_factory=list)
 
 
 class SessionRecord(BaseIntel):

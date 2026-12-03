@@ -22,7 +22,10 @@ requires-python = ">=3.11"
 dynamic = ["version"]
 
 dependencies = [
-    "blessed",
+    # 1.25.0 is the floor because the TUI's bracketed-paste handling uses
+    # blessed.dec_modes.DecModeResponse and Terminal._dec_mode_cache, which
+    # do not exist in earlier releases.
+    "blessed>=1.25.0",
     "requests",
     "pydantic",
     "python-dotenv",
@@ -36,11 +39,13 @@ documentation = [
 ]
 development = [
     "build",
+    "coverage",
     "Faker",
     "hypothesis",
     "import-linter",
     "pytest",
     "pytest-cov",
+    "pytest-xdist",
     "ruff",
     "setuptools",
     "twine",
@@ -55,7 +60,7 @@ dandy = "dandy.interfaces.cli.main:main"
 Homepage = "https://dandysoftware.com"
 Documentation = "https://dandysoftware.com"
 Repository = "https://github.com/stratusadv/dandy"
-Changelog = "https://dandysoftware.com/changelog/changelog/"
+Changelog = "https://dandysoftware.com/changelog/v3/"
 
 [build-system]
 requires = [
@@ -191,7 +196,7 @@ version = { attr = "dandy.shared.constants.__VERSION__" }
 
 [tool.codespell]
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file
-skip = '.git*,.backplan,*.svg,*.css,.cache,.npm'
+skip = '.git*,.backplan,*.svg,*.css,.cache,.npm,.venv*,site,.crush,.dandy,.idea,.ruff_cache,.pytest_cache,.hypothesis,.import_linter_cache,dist,build,*.egg-info,./evals/runs'
 check-hidden = true
 # ignore-regex = ''
 ignore-words-list = 'doesnt'

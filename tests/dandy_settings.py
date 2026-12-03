@@ -1,9 +1,22 @@
+import atexit
 import os
+import shutil
 from pathlib import Path
 
 ALLOW_RECORDING_TO_FILE = True
 
 BASE_PATH = Path.resolve(Path(__file__)).parent
+
+# Each test process (every pytest-xdist worker is one) gets its own SQLite
+# cache directory, so a worker's clear()/destroy_all() can never delete the
+# database file another worker is mid-test using. Still inside the project's
+# .dandy directory, so the cache-path test keeps proving that behavior.
+CACHE_SQLITE_DATABASE_PATH = Path(BASE_PATH, '.dandy', 'cache', f'pid-{os.getpid()}')
+
+# The per-process cache directory is transient; sweep it (with the database
+# inside) when the test process exits, only ever touching this process's own
+# directory so a still-running xdist worker never loses its database.
+atexit.register(shutil.rmtree, CACHE_SQLITE_DATABASE_PATH, True)
 
 DEBUG = bool(int(os.getenv('DEBUG', '0') or 0))
 

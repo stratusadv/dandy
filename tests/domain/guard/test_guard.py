@@ -1,10 +1,11 @@
 from unittest import TestCase
+from unittest.mock import patch
 
-from dandy.domain.request.exceptions import LlmExternalError
 from dandy.domain.guard.context_guard import ContextPressureGuard
 from dandy.domain.guard.guard import Guard, GuardChain, GuardEvent, GuardOutcome
 from dandy.domain.intel.typing import IntelType
 from dandy.domain.prompt.prompt import Prompt
+from dandy.domain.request.exceptions import LlmExternalError
 
 
 def _event(
@@ -226,3 +227,15 @@ class TestGuardTurnEvents(TestCase):
         guard.reset()
 
         self.assertEqual(guard.record_correction('signature'), 1)
+
+    def test_guard_record_correction_bounds_table_size(self) -> None:
+        guard = _NotingGuard()
+
+        with patch('dandy.domain.guard.guard.MAX_TRACKED_SIGNATURES', 3):
+            for index in range(5):
+                guard.record_correction(f'sig-{index}')
+
+        self.assertEqual(len(guard._corrections_issued), 3)
+        self.assertNotIn('sig-0', guard._corrections_issued)
+        self.assertNotIn('sig-1', guard._corrections_issued)
+        self.assertIn('sig-4', guard._corrections_issued)

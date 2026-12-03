@@ -1,14 +1,14 @@
 from typing import Any
 from urllib.parse import urlparse
 
-from dandy.shared.settings import settings
-from dandy.shared.settings.load import get_settings_module_name
-from dandy.shared.exceptions import DandyError
-from dandy.shared.hashing import HashMixin
-from dandy.infrastructure.http.intel import HttpResponseIntel, HttpRequestIntel
-from dandy.infrastructure.http.url import Url
 from dandy.domain.request.options import LlmOptions
 from dandy.domain.request.request import LlmRequestBody
+from dandy.infrastructure.http.intel import HttpRequestIntel, HttpResponseIntel
+from dandy.infrastructure.http.url import Url
+from dandy.shared.exceptions import DandyError
+from dandy.shared.hashing import HashMixin
+from dandy.shared.settings import settings
+from dandy.shared.settings.load import get_settings_module_name
 
 _DEFAULT_TRANSFER_KEYS = ['HOST', 'PORT', 'API_KEY']
 
@@ -160,6 +160,7 @@ class LlmConfig(HashMixin):
         self.http_request_intel.generate_headers()
 
     def reset(self) -> None:
+        self.http_request_intel.json_data = None
         self._set_options_from_config()
 
     def _set_options_from_config(self) -> None:

@@ -22,32 +22,46 @@ if TYPE_CHECKING:
     from dandy.domain.prompt.prompt import Prompt
 
 
-def list_to_str(
-    items: list, ordered: bool = False, indent: int = 0, ordered_number_prefix: str = ''
-) -> str:
-    output_str = ''
+def _append_list_to_parts(
+    parts: list[str],
+    items: list | tuple | set,
+    ordered: bool,
+    indent: int,
+    ordered_number_prefix: str,
+) -> None:
     ordered_correction = 1
+    indent_str = '    ' * indent
 
     for i, item in enumerate(items):
-        output_str += '    ' * indent
+        parts.append(indent_str)
 
         if isinstance(item, (list, tuple, set)):
             ordered_correction -= 1
-            output_str += list_to_str(
+            _append_list_to_parts(
+                parts=parts,
                 items=item,
                 ordered=ordered,
                 indent=indent + 1,
                 ordered_number_prefix=f'{ordered_number_prefix}{i + ordered_correction}.',
             )
+        elif ordered:
+            parts.append(f'{ordered_number_prefix}{i + ordered_correction}. {item}\n')
         else:
-            if ordered:
-                output_str += f'{ordered_number_prefix}{i + ordered_correction}. '
-            else:
-                output_str += '- '
+            parts.append(f'- {item}\n')
 
-            output_str += f'{item}\n'
 
-    return output_str
+def list_to_str(
+    items: list, ordered: bool = False, indent: int = 0, ordered_number_prefix: str = ''
+) -> str:
+    parts: list[str] = []
+    _append_list_to_parts(
+        parts=parts,
+        items=items,
+        ordered=ordered,
+        indent=indent,
+        ordered_number_prefix=ordered_number_prefix,
+    )
+    return ''.join(parts)
 
 
 @dataclass(kw_only=True)

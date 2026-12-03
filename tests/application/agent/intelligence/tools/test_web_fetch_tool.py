@@ -1,3 +1,7 @@
+import gzip
+import io
+import socket
+import time
 from unittest import TestCase, mock
 
 import requests
@@ -7,6 +11,7 @@ from dandy.application.agent.intelligence.tools.web.extract import extract_page_
 from dandy.application.agent.intelligence.tools.web.fetch import fetch_url, normalize_url
 from dandy.application.agent.intelligence.tools.web.web_fetch_tool import WebFetchTool
 from dandy.shared.constants import WEB_FETCH_MAX_BYTES
+from dandy.shared.exceptions import RunStoppedError
 
 _FETCH = 'dandy.application.agent.intelligence.tools.web.fetch.requests.get'
 
@@ -55,10 +60,11 @@ def make_response(
     content_type: str = 'text/html',
     url: str = 'https://example.com/docs',
     status: int = 200,
+    headers: dict[str, str] | None = None,
 ) -> mock.Mock:
     response = mock.Mock()
     response.text = text
-    response.headers = {'content-type': content_type}
+    response.headers = {'content-type': content_type, **(headers or {})}
     response.url = url
     response.status_code = status
     return response
@@ -181,6 +187,20 @@ class TestExtractPageContent(TestCase):
 
         self.assertIn('Text after an unclosed form and a void input', text)
 
+    def test_self_closing_non_void_tags_do_not_silence_following_content(self) -> None:
+        html = (
+            '<html><head><title/>'
+            '<script src="/app.js"/>'
+            '</head><body>'
+            '<svg viewBox="0 0 10 10"/>'
+            '<div class="sidebar"/>'
+            '<p>Visible after self-closing skipped tags.</p>'
+            '</body></html>'
+        )
+        page = extract_page_content(html, 'https://example.com')
+
+        self.assertIn('Visible after self-closing skipped tags.', page.markdown)
+
     def test_text_inside_a_scrubbed_subtree_is_gone_entirely(self) -> None:
         html = '<body><nav><ul><li>Home</li><li>Docs</li></ul></nav><p>Content</p></body>'
         text = extract_page_content(html, 'https://example.com').markdown
@@ -220,11 +240,147 @@ class TestFetchUrl(TestCase):
         with mock.patch(_FETCH, return_value=make_response('<p>x</p>')) as get:
             content = fetch_url('example.com')
 
-        self.assertTrue(get.call_args.kwargs['allow_redirects'])
+        self.assertFalse(get.call_args.kwargs['allow_redirects'])
         self.assertIn('User-Agent', get.call_args.kwargs['headers'])
         self.assertEqual(get.call_args.args[0], 'https://example.com')
         self.assertEqual(content.url, 'https://example.com/docs')
         self.assertTrue(content.is_html)
+
+    def test_manual_redirect_following_and_hop_ssrf_validation(self) -> None:
+        redirect = make_response(
+            '',
+            url='https://example.com/start',
+            status=302,
+            headers={'location': 'https://example.com/final'},
+        )
+        final = make_response('<p>arrived</p>', url='https://example.com/final', status=200)
+
+        with mock.patch(_FETCH, side_effect=[redirect, final]) as get:
+            content = fetch_url('https://example.com/start')
+
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual(content.url, 'https://example.com/final')
+        self.assertIn('arrived', content.body)
+
+        ssrf_redirect = make_response(
+            '',
+            url='https://example.com/start',
+            status=302,
+            headers={'location': 'http://169.254.169.254/latest/meta-data/'},
+        )
+        with mock.patch(_FETCH, return_value=ssrf_redirect) as get, self.assertRaises(ValueError):
+            fetch_url('https://example.com/start')
+        self.assertEqual(get.call_count, 1)
+
+    def test_ssrf_blocks_private_loopback_link_local_and_dns_resolution(self) -> None:
+        for blocked_url in (
+            'http://127.0.0.1/admin',
+            'http://localhost:8000/',
+            'http://169.254.169.254/latest/meta-data/',
+            'http://10.0.0.1/',
+            'http://192.168.1.1/',
+            'http://[::1]/',
+            'http://[::ffff:127.0.0.1]/',
+            'http://0.0.0.0/',
+        ):
+            with self.subTest(url=blocked_url), self.assertRaises(ValueError):
+                fetch_url(blocked_url)
+
+        fake_addrinfo = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('169.254.169.254', 80))]
+        with (
+            mock.patch(
+                'dandy.application.agent.intelligence.tools.web.fetch.socket.getaddrinfo',
+                return_value=fake_addrinfo,
+            ),
+            self.assertRaises(ValueError),
+        ):
+            fetch_url('http://rebind.example.com/')
+
+        # Explicit opt-in allows private hosts when callers need localhost.
+        with mock.patch(_FETCH, return_value=make_response('<p>ok</p>', url='http://127.0.0.1/')):
+            content = fetch_url('http://127.0.0.1/', allow_private_hosts=True)
+        self.assertEqual(content.status_code, 200)
+
+    def test_gzip_decompression_bomb_is_bounded_to_max_bytes(self) -> None:
+        uncompressed = b'A' * (WEB_FETCH_MAX_BYTES * 3)
+        compressed = gzip.compress(uncompressed)
+
+        class _GzipRaw(io.BytesIO):
+            def stream(self, amt=65536, decode_content=False):
+                self.seek(0)
+                while True:
+                    chunk = self.read(amt)
+                    if not chunk:
+                        break
+                    yield chunk
+
+        response = requests.Response()
+        response.status_code = 200
+        response.url = 'https://example.com/bomb.txt'
+        response.headers['content-type'] = 'text/plain'
+        response.headers['content-encoding'] = 'gzip'
+        response.raw = _GzipRaw(compressed)
+
+        with mock.patch(_FETCH, return_value=response):
+            fetched = fetch_url('https://example.com/bomb.txt')
+
+        self.assertEqual(len(fetched.body), WEB_FETCH_MAX_BYTES)
+
+    def test_streaming_checks_stop_signal_and_wall_clock_timeout(self) -> None:
+        class _ChunkRaw(io.BytesIO):
+            def stream(self, amt=65536, decode_content=True):
+                for _ in range(5):
+                    yield b'hello '
+
+        response = requests.Response()
+        response.status_code = 200
+        response.url = 'https://example.com/stream'
+        response.headers['content-type'] = 'text/plain'
+        response.raw = _ChunkRaw()
+
+        with (
+            mock.patch(_FETCH, return_value=response),
+            mock.patch(
+                'dandy.application.agent.intelligence.tools.web.fetch.stop_signal'
+            ) as mock_stop,
+            self.assertRaises(RunStoppedError),
+        ):
+            mock_stop.is_set.side_effect = [False, True]
+            fetch_url('https://example.com/stream')
+
+        slow_response = requests.Response()
+        slow_response.status_code = 200
+        slow_response.url = 'https://example.com/slow'
+        slow_response.headers['content-type'] = 'text/plain'
+
+        class _SlowRaw(io.BytesIO):
+            def stream(self, amt=65536, decode_content=True):
+                time.sleep(0.05)
+                yield b'late'
+
+        slow_response.raw = _SlowRaw()
+        with mock.patch(_FETCH, return_value=slow_response), self.assertRaises(requests.Timeout):
+            fetch_url('https://example.com/slow', timeout_seconds=0.01)
+
+    def test_structured_syntax_json_and_xml_types_are_readable(self) -> None:
+        for content_type in (
+            'application/ld+json',
+            'application/problem+json',
+            'application/rss+xml',
+            'application/atom+xml',
+        ):
+            with self.subTest(content_type=content_type):
+                with mock.patch(
+                    _FETCH, return_value=make_response('{"ok": true}', content_type=content_type)
+                ):
+                    fetched = fetch_url('https://example.com/feed')
+                self.assertEqual(fetched.content_type, content_type)
+
+        with mock.patch(
+            _FETCH, return_value=make_response('binary', content_type='application/x-text/binary')
+        ):
+            with self.assertRaises(requests.RequestException):
+                fetch_url('https://example.com/fake-text')
 
     def test_binary_content_types_are_refused(self) -> None:
         with mock.patch(

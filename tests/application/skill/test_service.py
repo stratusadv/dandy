@@ -181,6 +181,36 @@ class TestSkillServiceActiveTools(TestCase):
 
         self.assertEqual(save_tool.handle(note='buy milk'), 'Saved: buy milk')
 
+    def test_method_tool_caches_handle_and_returns_isolated_active_tools_list(self) -> None:
+        service = make_skill_service()
+        service.register([NotesSkill, WeatherSkill])
+        initial_version = service.active_tools_version
+
+        first_tools = service.active_tools()
+        second_tools = service.active_tools()
+        self.assertEqual(first_tools, second_tools)
+        self.assertIsNot(first_tools, second_tools)
+        self.assertEqual(service.active_tools_version, initial_version)
+
+        # Mutating the returned list must not corrupt the cached tuple.
+        first_tools.clear()
+        self.assertEqual(len(service.active_tools()), len(second_tools))
+
+        save_tool = next(tool for tool in second_tools if tool.name == 'notes_save')
+        self.assertIs(save_tool.handle, save_tool.handle)
+
+        service.activate('weather')
+        self.assertGreater(service.active_tools_version, initial_version)
+        activated_version = service.active_tools_version
+        after_activate = service.active_tools()
+        self.assertNotEqual(after_activate, second_tools)
+        self.assertEqual(after_activate, service.active_tools())
+
+        service.reset()
+        self.assertGreater(service.active_tools_version, activated_version)
+        after_reset = service.active_tools()
+        self.assertNotEqual(after_reset, after_activate)
+
 
 class TestSkillServiceActivate(TestCase):
     def test_activate_returns_prompt_and_exposes_tools(self) -> None:

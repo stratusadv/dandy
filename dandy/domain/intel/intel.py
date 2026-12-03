@@ -1,20 +1,27 @@
 from __future__ import annotations
 
+import copy
+import threading
 from abc import ABC
 from types import UnionType
 from typing import TYPE_CHECKING, Any, Generic, Iterator, Self, TypeVar, Union, get_origin
+from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, PrivateAttr
 from pydantic.main import IncEx, create_model
 from pydantic_core import from_json
 
+from dandy.domain.intel.annotation import FieldAnnotation
+from dandy.domain.intel.exceptions import IntelUsageError
 from dandy.shared.files import read_from_file, write_to_file
 from dandy.shared.hashing import HashMixin
-from dandy.domain.intel.exceptions import IntelUsageError
-from dandy.domain.intel.annotation import FieldAnnotation
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+_INTEL_CACHE_LOCK = threading.RLock()
+_FULL_JSON_SCHEMA_CACHE: WeakKeyDictionary[type[BaseIntel], dict] = WeakKeyDictionary()
+_LIST_FIELD_NAME_CACHE: WeakKeyDictionary[type[BaseListIntel], str] = WeakKeyDictionary()
 
 
 class BaseIntel(HashMixin, BaseModel, ABC):
@@ -49,7 +56,7 @@ class BaseIntel(HashMixin, BaseModel, ABC):
         intel_object: Self | None = None,
     ) -> type[BaseIntel]:
         if include is None and exclude is None:
-            return create_model(cls.__name__, __base__=cls)
+            return cls
 
         if include and exclude:
             message = 'include and exclude cannot be used together'
@@ -70,13 +77,8 @@ class BaseIntel(HashMixin, BaseModel, ABC):
             include_value = include_dict.get(field_name)
             exclude_value = exclude_dict.get(field_name)
 
-            field_annotation = FieldAnnotation(field_info.annotation, field_name)
-
-            field_default_value = cls._get_field_default_value_from_field_info(field_info)
-
-            field_annotation_type = False
-
             if isinstance(include_value, dict) or isinstance(exclude_value, dict):
+                field_annotation = FieldAnnotation(field_info.annotation, field_name)
                 field_annotation_origin = field_annotation.origin
 
                 if field_annotation_origin is UnionType:
@@ -103,9 +105,12 @@ class BaseIntel(HashMixin, BaseModel, ABC):
                     )
 
             elif (include_value and exclude is None) or (exclude_value is None and include is None):
-                field_annotation_type = field_annotation.base
+                field_annotation_type = FieldAnnotation(field_info.annotation, field_name).base
+            else:
+                continue
 
             if field_annotation_type:
+                field_default_value = cls._get_field_default_value_from_field_info(field_info)
                 processed_fields[field_name] = (field_annotation_type, field_default_value)
 
         return create_model(cls.__name__, **processed_fields, __base__=BaseIntel)
@@ -114,11 +119,22 @@ class BaseIntel(HashMixin, BaseModel, ABC):
     def model_json_inc_ex_schema(
         cls, include: IncEx | None = None, exclude: IncEx | None = None
     ) -> dict:
+        if include is None and exclude is None:
+            with _INTEL_CACHE_LOCK:
+                cached_schema = _FULL_JSON_SCHEMA_CACHE.get(cls)
+                if cached_schema is None:
+                    cached_schema = cls.model_json_schema()
+                    _FULL_JSON_SCHEMA_CACHE[cls] = cached_schema
+            return copy.deepcopy(cached_schema)
+
         return cls.model_inc_ex_class_copy(include=include, exclude=exclude).model_json_schema()
 
     def model_object_json_inc_ex_schema(
         self, include: IncEx | None = None, exclude: IncEx | None = None
     ) -> dict:
+        if include is None and exclude is None:
+            return type(self).model_json_inc_ex_schema()
+
         return self.model_inc_ex_class_copy(
             include=include, exclude=exclude, intel_object=self
         ).model_json_schema()
@@ -127,7 +143,15 @@ class BaseIntel(HashMixin, BaseModel, ABC):
         return self.model_validate(obj=self.model_copy(update=update).model_dump(warnings=False))
 
     def model_validate_json_and_copy(self, json_data: str) -> Self:
-        return self.model_validate_and_copy(update=from_json(json_data))
+        parsed = from_json(json_data)
+        if not isinstance(parsed, dict):
+            message = (
+                f'Expected a JSON object for {self.__class__.__name__}, '
+                f'got {type(parsed).__name__}.'
+            )
+            raise ValueError(message)  # noqa: TRY004 - callers catch ValueError for bad JSON
+
+        return self.model_validate_and_copy(update=parsed)
 
     def save_to_file(self, file_path: Path | str) -> None:
         write_to_file(file_path=file_path, content=self.model_dump_json(indent=2))
@@ -140,7 +164,7 @@ class BaseIntel(HashMixin, BaseModel, ABC):
             include_field_names = set(include_dict.keys())
 
             if not include_field_names.issubset(field_names):
-                missing_fields = field_names.difference(include_field_names)
+                missing_fields = include_field_names.difference(field_names)
                 message = (
                     f'include failed on {cls.__name__} because it does not '
                     f'have the following fields: {missing_fields}.'
@@ -151,7 +175,7 @@ class BaseIntel(HashMixin, BaseModel, ABC):
             exclude_field_names = set(exclude_dict.keys())
 
             if not exclude_field_names.issubset(field_names):
-                missing_fields = field_names.difference(exclude_field_names)
+                missing_fields = exclude_field_names.difference(field_names)
                 message = (
                     f'exclude failed on {cls.__name__} because it does not '
                     f'have the following fields: {missing_fields}.'
@@ -204,20 +228,29 @@ class BaseListIntel(BaseIntel, ABC, Generic[T]):
     _list_name: str = PrivateAttr(default=None)
 
     def model_post_init(self, __context: Any, /) -> None:
-        list_fields = [
-            name
-            for name, field in self.__class__.model_fields.items()
-            if get_origin(field.annotation) is list
-        ]
+        cls = self.__class__
+        with _INTEL_CACHE_LOCK:
+            list_name = _LIST_FIELD_NAME_CACHE.get(cls)
 
-        if len(list_fields) != 1:
-            message = (
-                'BaseListIntel sub classes can only have exactly one list '
-                'field attribute and it must be declared with typing'
-            )
-            raise ValueError(message)
+        if list_name is None:
+            list_fields = [
+                name
+                for name, field in cls.model_fields.items()
+                if get_origin(field.annotation) is list
+            ]
 
-        self._list_name = list_fields[0]
+            if len(list_fields) != 1:
+                message = (
+                    'BaseListIntel sub classes can only have exactly one list '
+                    'field attribute and it must be declared with typing'
+                )
+                raise ValueError(message)
+
+            list_name = list_fields[0]
+            with _INTEL_CACHE_LOCK:
+                _LIST_FIELD_NAME_CACHE[cls] = list_name
+
+        self._list_name = list_name
 
     def __getitem__(self, index: int) -> list[T] | T:
         return getattr(self, self._list_name)[index]

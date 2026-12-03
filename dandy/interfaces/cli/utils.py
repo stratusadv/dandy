@@ -2,7 +2,6 @@ import importlib
 import sys
 from pathlib import Path
 
-
 from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME
 
 
@@ -74,8 +73,16 @@ def ensure_dandy_gitignore(project_base_path: Path) -> None:
     gitignore_path = Path(project_base_path, '.gitignore')
     existing_text = gitignore_path.read_text() if gitignore_path.is_file() else ''
     existing_lines = {line.strip() for line in existing_text.splitlines()}
+    ignored_patterns = {
+        pattern,
+        f'/{DANDY_LOCAL_DIRECTORY_NAME}/',
+        f'{DANDY_LOCAL_DIRECTORY_NAME}/*',
+        f'/{DANDY_LOCAL_DIRECTORY_NAME}/*',
+        DANDY_LOCAL_DIRECTORY_NAME,
+        f'/{DANDY_LOCAL_DIRECTORY_NAME}',
+    }
 
-    if pattern in existing_lines or f'/{DANDY_LOCAL_DIRECTORY_NAME}/' in existing_lines:
+    if existing_lines & ignored_patterns:
         return
 
     with open(gitignore_path, 'a') as gitignore_file:

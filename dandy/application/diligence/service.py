@@ -1,19 +1,18 @@
-from dandy.shared.service.service import BaseService
 from dandy.application.diligence.handler import DiligenceHandler
 from dandy.application.diligence.second_pass.diligence import SecondPassRemovalDiligence
 from dandy.application.diligence.stop_word_removal.diligence import StopWordRemovalDiligence
 from dandy.application.diligence.vowel_removal.diligence import VowelRemovalDiligence
+from dandy.shared.service.service import BaseService
 
 
 class DiligenceService(BaseService['dandy.application.diligence.mixin.DiligenceServiceMixin']):
     def __post_init__(self) -> None:
-        self.post_handler: DiligenceHandler = None
-        self.pre_handler: DiligenceHandler = None
-        self._reset_handlers()
-
-    def _reset_handlers(self) -> None:
         self.post_handler: DiligenceHandler = DiligenceHandler()
         self.pre_handler: DiligenceHandler = DiligenceHandler()
+
+    def _reset_handlers(self) -> None:
+        self.post_handler.reset()
+        self.pre_handler.reset()
 
     @property
     def second_pass(self) -> SecondPassRemovalDiligence:
@@ -21,7 +20,7 @@ class DiligenceService(BaseService['dandy.application.diligence.mixin.DiligenceS
 
     @property
     def stop_word_removal(self) -> StopWordRemovalDiligence:
-        return self.post_handler.get_diligence(StopWordRemovalDiligence)
+        return self.pre_handler.get_diligence(StopWordRemovalDiligence)
 
     @property
     def vowel_removal(self) -> VowelRemovalDiligence:

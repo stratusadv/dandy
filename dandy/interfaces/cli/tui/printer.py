@@ -1,6 +1,8 @@
 import contextlib
 import sys
 import threading
+from collections.abc import Sequence
+from pathlib import Path
 from time import perf_counter, sleep
 from typing import Callable, TypeVar
 
@@ -8,6 +10,7 @@ from blessed import Terminal
 
 from dandy.application.agent.session import session
 from dandy.application.agent.session_store import SessionStore
+from dandy.domain.skill.skill import BaseSkill
 from dandy.domain.tool.beat import StoryBeat
 from dandy.interfaces.cli.tui.ascii import DANDY_ASCII
 from dandy.interfaces.cli.tui.banner import (
@@ -28,6 +31,10 @@ from dandy.shared.interaction import QuestionGate
 
 T = TypeVar('T')
 
+_OUTPUT_LINE_DELAY_SECONDS = 0.02
+_OUTPUT_MAX_TOTAL_DELAY_SECONDS = 0.5
+_WORKER_JOIN_TIMEOUT_SECONDS = 1.0
+
 
 class Printer:
     """Everything the CLI prints, plus the render loop that drives a running task."""
@@ -35,6 +42,15 @@ class Printer:
     def __init__(self, terminal: Terminal) -> None:
         self.term = terminal
         self.markdown_renderer = MarkdownRenderer(terminal)
+        self._cached_skills: tuple[Path, tuple[BaseSkill, ...]] | None = None
+
+    def set_loaded_skills(self, project_base_path: Path, skills: Sequence[BaseSkill]) -> None:
+        """Cache startup skills so `welcome()` avoids re-scanning disk."""
+        self._cached_skills = (project_base_path, tuple(skills))
+
+    def clear_loaded_skills(self) -> None:
+        """Drop any cached startup skills so future banners scan fresh."""
+        self._cached_skills = None
 
     def bold_blue_divider(self) -> None:
         print(self.term.bold_blue('─' * self.term.width), flush=True)
@@ -69,8 +85,16 @@ class Printer:
             self.term.bold_blue('Sessions     : ')
             + session_banner_line(SessionStore.for_project(session.project_base_path))
         )
+        cached_skills = self._cached_skills
+        self._cached_skills = None
+        loaded_skills = (
+            cached_skills[1]
+            if cached_skills is not None and cached_skills[0] == session.project_base_path
+            else None
+        )
         print(
-            self.term.bold_blue('Skills       : ') + skills_banner_line(session.project_base_path)
+            self.term.bold_blue('Skills       : ')
+            + skills_banner_line(session.project_base_path, skills=loaded_skills)
         )
 
     def run_timed_task(
@@ -133,46 +157,67 @@ class Printer:
         settled_count = 0
         escape_tracker = EscapeTracker()
 
-        while True:
-            with self.term.cbreak():
-                while thread.is_alive() and not self._has_pending_question(question_gate):
-                    beats = progress.beats
+        try:
+            while True:
+                with self.term.cbreak():
+                    while thread.is_alive() and not self._has_pending_question(question_gate):
+                        unsettled = progress.beats_since(settled_count)
 
-                    if len(beats) > settled_count + 1:
-                        for beat in beats[settled_count:-1]:
-                            sys.stdout.write(progress.settled_frame(beat))
-                        settled_count = len(beats) - 1
+                        if len(unsettled) > 1:
+                            for beat in unsettled[:-1]:
+                                sys.stdout.write(progress.settled_frame(beat))
+                            settled_count += len(unsettled) - 1
 
-                    if settled_count == 0 or len(beats) > settled_count or progress.is_animating:
-                        sys.stdout.write(progress.tick_frame())
-                        sys.stdout.flush()
+                        if settled_count == 0 or unsettled or progress.is_animating:
+                            frame = progress.tick_frame(skip_unchanged=True)
+                            if frame:
+                                sys.stdout.write(frame)
+                                sys.stdout.flush()
 
-                    if stop_signal is not None:
-                        self._poll_for_stop(stop_signal, escape_tracker)
+                        if stop_signal is not None and self._poll_for_stop(
+                            stop_signal, escape_tracker
+                        ):
+                            progress.drop_live_frame()
 
-                    sleep(0.12)
+                        sleep(0.12)
 
-            if not thread.is_alive():
-                break
+                if not thread.is_alive():
+                    break
 
-            pending_question = question_gate.pending
+                if question_gate is None:
+                    continue
 
-            if pending_question is None or question_handler is None:
-                break
+                pending_question = question_gate.pending
 
-            for beat in progress.beats[settled_count:]:
-                sys.stdout.write(progress.settled_frame(beat))
+                if pending_question is None:
+                    continue
 
-            sys.stdout.write(progress.pause_at_fresh_line())
-            sys.stdout.flush()
-            settled_count = len(progress.beats)
-            answer = question_handler(pending_question.question, pending_question.choices)
-            question_gate.deliver(answer)
-            progress.resume_animation()
+                if question_handler is None:
+                    question_gate.deliver(None)
+                    continue
+
+                unsettled = progress.beats_since(settled_count)
+                for beat in unsettled:
+                    sys.stdout.write(progress.settled_frame(beat))
+
+                sys.stdout.write(progress.pause_at_fresh_line())
+                sys.stdout.flush()
+                settled_count += len(unsettled)
+                answer = question_handler(pending_question.question, pending_question.choices)
+                question_gate.deliver(answer)
+                progress.resume_animation()
+        except BaseException:
+            if stop_signal is not None:
+                stop_signal.set()
+            if question_gate is not None and question_gate.pending is not None:
+                question_gate.deliver(None)
+            raise
+        finally:
+            thread.join(timeout=_WORKER_JOIN_TIMEOUT_SECONDS)
 
         self._flush_leaked_input()
 
-        for beat in progress.beats[settled_count:]:
+        for beat in progress.beats_since(settled_count):
             sys.stdout.write(progress.settled_frame(beat))
 
         tail = progress.settle_animation() + progress.carry_prefix()
@@ -208,7 +253,7 @@ class Printer:
         with contextlib.suppress(OSError):
             self.term.flushinp()
 
-    def _poll_for_stop(self, stop_signal: StopSignal, escape_tracker: EscapeTracker) -> None:
+    def _poll_for_stop(self, stop_signal: StopSignal, escape_tracker: EscapeTracker) -> bool:
         """Poll one keystroke for the double-escape stop gesture.
 
         Reads one key with a zero timeout (so the render loop never blocks on
@@ -216,29 +261,48 @@ class Printer:
         sequences, and blessed would otherwise hold a bare escape for 350ms).
         Two escape presses inside the double-escape window set `stop_signal` and
         print the notice once; presses further apart are unrelated single
-        escapes, and any other key breaks the pair. Once the gesture has
+        escapes, and any other key between them breaks the pair. Once the gesture has
         completed, further escapes neither count nor re-print the notice. Safe
         on non-TTY stdin: a keystroke that cannot be read is ignored.
         """
         try:
             key = self.term.inkey(timeout=0, esc_delay=0.0)
         except OSError:
-            return
+            return False
 
         if escape_tracker.press(str(key)):
             stop_signal.set()
             print(f'{self.term.yellow}Stopping...{self.term.normal}', flush=True)
+            return True
+
+        return False
 
     def event(self, text: str, end: str = '\n') -> None:
         print(f'{self.term.normal}{text}{self.term.normal}', end=end, flush=True)
+
+    def notice(self, text: str) -> None:
+        """Print a grey informational line (a side effect, not a result, not a fault).
+
+        Notices keep the user's own message unaltered in the scrollback and stay
+        visually quiet, so a line like "attached this file" never reads as a
+        result (`output`) or an error (`error`).
+        """
+        self.event(text=f'{self.term.bold_grey}{text}{self.term.normal}')
 
     def output(self, output: str, expand_table_column: int | None = None) -> None:
         rendered_output = self.markdown_renderer.render(
             output, expand_table_column=expand_table_column
         )
+        lines = rendered_output.splitlines()
+        delay = (
+            min(_OUTPUT_LINE_DELAY_SECONDS, _OUTPUT_MAX_TOTAL_DELAY_SECONDS / len(lines))
+            if lines and self.term.is_a_tty
+            else 0.0
+        )
 
-        for line in rendered_output.splitlines():
-            sleep(0.02)
+        for line in lines:
+            if delay > 0.0:
+                sleep(delay)
             print(line)
 
     def file_change_sections(

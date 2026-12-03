@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from pathlib import Path
 
 from dandy.application.agent.session_store import SessionStore
@@ -106,14 +107,12 @@ def settings_source_path() -> str:
 
 def session_banner_line(store: SessionStore) -> str:
     """The welcome banner line summarizing the project's saved sessions."""
-    latest_name = store.latest()
+    sessions = store.list_sessions()
 
-    if latest_name is None:
+    if not sessions:
         return 'none yet - the first turn is saved automatically'
 
-    session_count = len(store.list_sessions())
-
-    return f'{session_count} saved, latest: {latest_name} - resume with /r'
+    return f'{len(sessions)} saved, latest: {sessions[0].name} - resume with /r'
 
 
 SKILL_BANNER_GROUP_LIMIT = 20
@@ -126,15 +125,18 @@ def _skill_group_names(skills: list[BaseSkill]) -> str:
     return ', '.join(listed) + ('...' if extra else '')
 
 
-def skills_banner_line(project_base_path: Path) -> str:
+def skills_banner_line(project_base_path: Path, skills: Sequence[BaseSkill] | None = None) -> str:
     """The welcome banner line summarizing the skills loaded for the agent."""
-    skills, _issues = load_cli_skills(project_base_path)
+    if skills is None:
+        loaded_skills, _issues = load_cli_skills(project_base_path)
+    else:
+        loaded_skills = list(skills)
 
-    if not skills:
+    if not loaded_skills:
         return 'none found - drop SKILL.md folders in .dandy/skills/'
 
-    active_skills = [skill for skill in skills if skill.active]
-    passive_skills = [skill for skill in skills if not skill.active]
+    active_skills = [skill for skill in loaded_skills if skill.active]
+    passive_skills = [skill for skill in loaded_skills if not skill.active]
 
     groups: list[str] = []
 
@@ -144,4 +146,4 @@ def skills_banner_line(project_base_path: Path) -> str:
     if passive_skills:
         groups.append(f'passive: {_skill_group_names(passive_skills)}')
 
-    return f'{len(skills)} loaded ({", ".join(groups)})'
+    return f'{len(loaded_skills)} loaded ({", ".join(groups)})'

@@ -3,8 +3,8 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME, LOGS_DIRECTORY_NAME
 from dandy.infrastructure.recorder.recorder import Recorder
+from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME, LOGS_DIRECTORY_NAME
 
 
 def arm_flight_recording() -> None:
@@ -30,7 +30,7 @@ def save_flight_recording(
     returns ``None`` and never raises into the caller.
     """
     try:
-        events = list(Recorder.flight_events)
+        events = Recorder.snapshot_flight_events()
 
         if not events:
             return None

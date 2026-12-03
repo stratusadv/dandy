@@ -3,8 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 
+from dandy.domain.guard.guard import MAX_TRACKED_SIGNATURES, Guard, GuardEvent, GuardOutcome
 from dandy.shared.hashing import canonicalize
-from dandy.domain.guard.guard import Guard, GuardEvent, GuardOutcome
 
 # From the warning threshold on, the tool result fed back to the model carries
 # a steering note; at the stop threshold the loop fails fast, so a degenerate
@@ -75,7 +75,8 @@ class RepeatGuard(Guard):
         steering note from the warning threshold on, and fails the loop at
         the stop threshold.
         """
-        full_count = self._count_full(event)
+        signature = self._full_signature(event)
+        full_count = self._count_signature(signature)
 
         if full_count >= self.stop_threshold:
             message = (
@@ -87,7 +88,7 @@ class RepeatGuard(Guard):
             return GuardOutcome(failure_message=message)
 
         if full_count >= self.warning_threshold:
-            self.record_correction(self._full_signature(event))
+            self.record_correction(signature)
             return GuardOutcome(
                 note=_SIGNATURE_STEERING_NOTE.format(count=full_count),
                 verbose_line=f'  - {event.tool_name} repeated {full_count}x: steering note added',
@@ -95,11 +96,16 @@ class RepeatGuard(Guard):
 
         return GuardOutcome()
 
-    def _count_full(self, event: GuardEvent) -> int:
-        signature = self._full_signature(event)
+    def _count_signature(self, signature: str) -> int:
+        if signature not in self._full_counts and len(self._full_counts) >= MAX_TRACKED_SIGNATURES:
+            del self._full_counts[next(iter(self._full_counts))]
+
         count = self._full_counts.get(signature, 0) + 1
         self._full_counts[signature] = count
         return count
+
+    def _count_full(self, event: GuardEvent) -> int:
+        return self._count_signature(self._full_signature(event))
 
     @staticmethod
     def _full_signature(event: GuardEvent) -> str:

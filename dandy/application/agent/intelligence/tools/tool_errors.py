@@ -4,6 +4,7 @@ from typing import ParamSpec
 
 from dandy.domain.intel.intel import BaseIntel
 from dandy.domain.tool.tool import ToolResult
+from dandy.shared.exceptions import RunStoppedError
 
 _ToolResult = str | BaseIntel | ToolResult
 
@@ -18,6 +19,8 @@ def tool_error(operation: str) -> Callable[[Callable[_P, _ToolResult]], Callable
         def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _ToolResult:
             try:
                 return handle_method(*args, **kwargs)
+            except RunStoppedError:
+                raise
             except Exception as error:
                 return f'Error {operation}: {error}'
 

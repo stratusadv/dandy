@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
-from typing import Sequence
+from typing import AbstractSet, Sequence
 from urllib.parse import urlparse
 
+from dandy.shared.exceptions import FileExternalError, FileUsageError
 from dandy.shared.settings import settings
-from dandy.shared.exceptions import FileUsageError, FileExternalError
 
 
 def append_to_file(file_path: Path | str, content: str) -> None:
@@ -31,30 +31,120 @@ def encode_file_to_base64(file_path: str | Path) -> str:
         return base64.b64encode(f.read()).decode('utf-8')
 
 
+def encode_file_header_to_base64(file_path: str | Path, num_bytes: int = 18) -> str:
+    """Base64-encode only the leading bytes of a file for MIME magic-header sniffing."""
+    if not Path(file_path).is_file():
+        message = f'File "{file_path}" does not exist'
+        raise FileUsageError(message)
+
+    with open(file_path, 'rb') as f:
+        return base64.b64encode(f.read(num_bytes)).decode('utf-8')
+
+
+def expand_user_path(file_path: str | Path) -> Path:
+    """Expand a leading `~` without ever raising.
+
+    `Path.expanduser` raises `RuntimeError` when the home directory cannot be
+    resolved (a process with no `HOME`), and it probes the password database for
+    every `~` it sees even when it is not a home reference. Text typed by a user
+    or returned by a provider is not worth failing a turn over, so an
+    unresolvable home leaves the path unexpanded.
+    """
+    path = Path(file_path)
+
+    if not path.parts[0].startswith('~'):
+        return path
+
+    try:
+        return path.expanduser()
+    except (RuntimeError, KeyError, OSError):
+        return path
+
+
 def file_exists(file_path: Path | str) -> bool:
     return Path(file_path).exists()
 
 
 def get_file_path_or_exception(file_path: str | Path) -> Path:
-    if Path(file_path).is_file():
-        return Path(file_path)
+    path = Path(file_path)
+    if path.is_file():
+        return path
 
-    if Path(settings.BASE_PATH, file_path).is_file():
-        return Path(settings.BASE_PATH, file_path)
+    base_relative = Path(settings.BASE_PATH, file_path)
+    if base_relative.is_file():
+        return base_relative
 
     message = f'File "{file_path}" does not exist'
     raise FileUsageError(message)
 
 
 def get_directory_path_or_exception(dir_path: str | Path) -> Path:
-    if Path(dir_path).is_dir():
-        return Path(dir_path)
+    path = Path(dir_path)
+    if path.is_dir():
+        return path
 
-    if Path(settings.BASE_PATH, dir_path).is_dir():
-        return Path(settings.BASE_PATH, dir_path)
+    base_relative = Path(settings.BASE_PATH, dir_path)
+    if base_relative.is_dir():
+        return base_relative
 
     message = f'Directory "{dir_path}" does not exist'
     raise FileUsageError(message)
+
+
+def _walk_directory_listing(
+    dir_path: Path,
+    items: list[str],
+    max_depth: int | None,
+    extension_set: frozenset[str] | None,
+    exclude_dirs: AbstractSet[str] | None,
+    visited_inodes: set[tuple[int, int]],
+    current_depth: int,
+    max_items: int | None,
+) -> None:
+    if max_items is not None and len(items) >= max_items:
+        return
+
+    try:
+        stat_result = dir_path.stat()
+    except OSError:
+        return
+
+    if stat_result.st_ino != 0:
+        inode_key = (stat_result.st_dev, stat_result.st_ino)
+        if inode_key in visited_inodes:
+            return
+        visited_inodes.add(inode_key)
+
+    try:
+        for path in dir_path.iterdir():
+            if max_items is not None and len(items) >= max_items:
+                return
+
+            is_dir = path.is_dir()
+
+            if is_dir and exclude_dirs is not None and path.name in exclude_dirs:
+                continue
+
+            if extension_set is not None:
+                if path.suffix in extension_set:
+                    items.append(str(path))
+            else:
+                items.append(str(path))
+
+            if is_dir and (max_depth is None or current_depth < max_depth):
+                _walk_directory_listing(
+                    path,
+                    items,
+                    max_depth,
+                    extension_set,
+                    exclude_dirs,
+                    visited_inodes,
+                    current_depth + 1,
+                    max_items,
+                )
+
+    except PermissionError:
+        pass
 
 
 def get_directory_listing(
@@ -62,28 +152,23 @@ def get_directory_listing(
     max_depth: int | None = None,
     file_extensions: Sequence[str] | None = None,
     _current_depth: int = 0,
+    exclude_dirs: AbstractSet[str] | None = None,
+    max_items: int | None = None,
 ) -> list[str]:
-    if _current_depth == 0 and file_extensions is not None:
-        file_extensions = clean_file_extensions(file_extensions)
-
-    items = []
-
-    try:
-        for path in dir_path.iterdir():
-            if file_extensions is not None:
-                if path.suffix in file_extensions:
-                    items.append(str(path))
-            else:
-                items.append(str(path))
-
-            if path.is_dir() and (max_depth is None or _current_depth < max_depth):
-                items.extend(
-                    get_directory_listing(path, max_depth, file_extensions, _current_depth + 1)
-                )
-
-    except PermissionError:
-        pass
-
+    extension_set = (
+        frozenset(clean_file_extensions(file_extensions)) if file_extensions is not None else None
+    )
+    items: list[str] = []
+    _walk_directory_listing(
+        Path(dir_path),
+        items,
+        max_depth,
+        extension_set,
+        exclude_dirs,
+        set(),
+        _current_depth,
+        max_items,
+    )
     return items
 
 
@@ -94,32 +179,35 @@ def get_file_extension_from_url_string(url: str) -> str:
 
 
 def make_directory(directory_path: Path | str) -> None:
-    Path(directory_path).mkdir(parents=True, exist_ok=True)
+    path = Path(directory_path)
+    path.mkdir(parents=True, exist_ok=True)
 
-    if not Path(directory_path).is_dir():
+    if not path.is_dir():
         message = f'Failed to create directory "{directory_path}"'
         raise FileExternalError(message)
 
 
 def read_from_file(file_path: Path | str, encoding: str = 'utf-8') -> str:
-    get_file_path_or_exception(file_path=file_path)
+    resolved_path = get_file_path_or_exception(file_path=file_path)
 
-    with open(file_path, 'r', encoding=encoding) as f:
+    with open(resolved_path, encoding=encoding) as f:
         return f.read()
 
 
 def remove_directory(directory_path: Path | str) -> None:
-    Path(directory_path).rmdir()
+    path = Path(directory_path)
+    path.rmdir()
 
-    if Path(directory_path).is_dir():
+    if path.is_dir():
         message = f'Failed to remove directory "{directory_path}"'
         raise FileExternalError(message)
 
 
 def remove_file(file_path: Path | str) -> None:
-    Path(file_path).unlink(missing_ok=True)
+    path = Path(file_path)
+    path.unlink(missing_ok=True)
 
-    if Path(file_path).exists():
+    if path.exists():
         message = f'Failed to remove file "{file_path}"'
         raise FileExternalError(message)
 

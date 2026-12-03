@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from collections import deque
 from pathlib import PurePath
 from typing import Any, Callable
 
@@ -12,6 +14,12 @@ from pydantic_core import PydanticSerializationError
 # small payloads keep a true fingerprint while large ones (base64 media, file
 # contents) fold down to their length plus their edges.
 SHALLOW_STRING_KEEP = 32
+
+# Above this raw length, shallow canonicalization avoids splitting the entire
+# multi-MB payload into one giant list of words in memory.
+_SHALLOW_FAST_THRESHOLD = SHALLOW_STRING_KEEP * 32
+_FOLD_CHUNK_SIZE = 65_536
+_WHITESPACE_RE = re.compile(r'\s')
 
 # Digest length in hex characters for both hash levels.
 HASH_LENGTH = 32
@@ -32,6 +40,76 @@ def dump_model(model_dump: Callable[..., Any]) -> Any:
         return model_dump()
 
 
+def _shallow_fold_large_string(value: str) -> str:
+    if _WHITESPACE_RE.search(value) is None:
+        return f'{len(value)}:{value[:SHALLOW_STRING_KEEP]}...{value[-SHALLOW_STRING_KEEP:]}'
+
+    # Stream in fixed chunks so peak memory stays O(1) while matching
+    # `' '.join(value.split())` character-for-character.
+    max_unfolded = SHALLOW_STRING_KEEP * 2
+    total_non_ws = 0
+    word_count = 0
+    prev_was_non_ws = False
+    head_parts: list[str] = []
+    head_len = 0
+    tail_parts: deque[str] = deque()
+    tail_len = 0
+
+    for start in range(0, len(value), _FOLD_CHUNK_SIZE):
+        chunk = value[start : start + _FOLD_CHUNK_SIZE]
+        words = chunk.split()
+        if not words:
+            prev_was_non_ws = False
+            continue
+
+        merged_first = prev_was_non_ws and not chunk[0].isspace()
+        for idx, word in enumerate(words):
+            total_non_ws += len(word)
+            if idx == 0 and merged_first:
+                piece = word
+            else:
+                word_count += 1
+                piece = f' {word}' if word_count > 1 else word
+
+            if head_len < max_unfolded:
+                need = max_unfolded - head_len
+                head_parts.append(piece[:need])
+                head_len += min(len(piece), need)
+
+            tail_parts.append(piece)
+            tail_len += len(piece)
+            while tail_len > SHALLOW_STRING_KEEP and len(tail_parts) > 1:
+                if tail_len - len(tail_parts[0]) >= SHALLOW_STRING_KEEP:
+                    tail_len -= len(tail_parts.popleft())
+                else:
+                    break
+
+        prev_was_non_ws = not chunk[-1].isspace()
+
+    if word_count == 0:
+        return ''
+
+    folded_len = total_non_ws + word_count - 1
+    head_text = ''.join(head_parts)
+    if folded_len <= max_unfolded:
+        return head_text
+
+    tail_text = ''.join(tail_parts)[-SHALLOW_STRING_KEEP:]
+    return f'{folded_len}:{head_text[:SHALLOW_STRING_KEEP]}...{tail_text}'
+
+
+def _shallow_fold_string(value: str) -> str:
+    if len(value) > _SHALLOW_FAST_THRESHOLD:
+        return _shallow_fold_large_string(value)
+
+    folded = ' '.join(value.split())
+
+    if len(folded) > SHALLOW_STRING_KEEP * 2:
+        return f'{len(folded)}:{folded[:SHALLOW_STRING_KEEP]}...{folded[-SHALLOW_STRING_KEEP:]}'
+
+    return folded
+
+
 def canonicalize(value: Any, shallow: bool = False) -> Any:
     """Reduce a value to a deterministic JSON-serializable form.
 
@@ -43,12 +121,7 @@ def canonicalize(value: Any, shallow: bool = False) -> Any:
     fingerprint, keeping the digest cheap over large payloads.
     """
     if isinstance(value, str):
-        folded = ' '.join(value.split())
-
-        if shallow and len(folded) > SHALLOW_STRING_KEEP * 2:
-            return f'{len(folded)}:{folded[:SHALLOW_STRING_KEEP]}...{folded[-SHALLOW_STRING_KEEP:]}'
-
-        value = folded
+        value = _shallow_fold_string(value) if shallow else ' '.join(value.split())
 
     elif isinstance(value, dict):
         value = {str(key): canonicalize(item, shallow) for key, item in value.items()}

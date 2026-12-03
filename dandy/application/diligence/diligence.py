@@ -31,6 +31,11 @@ class BaseDiligence(ABC):
         first_message = messages[0] if len(messages) else None
 
         if isinstance(first_message, Message) and first_message.role == 'system':
+            if any(
+                content.type == 'text' and content.text == instruction
+                for content in first_message.content
+            ):
+                return
             first_message.add_content_from_text(instruction)
         else:
             messages.add_message(role='system', text=instruction, prepend=True)

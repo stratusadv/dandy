@@ -17,7 +17,7 @@ from dandy.domain.tool.intel import ToolCallIntel, ToolCallsIntel
 from dandy.domain.tool.tool import ToolType, to_tool_instances
 from dandy.infrastructure.http.connector import HttpConnector, retry_backoff_seconds
 from dandy.infrastructure.http.exceptions import HttpConnectorError
-from dandy.infrastructure.llm.fenced_json import extract_code_fence_json_body
+from dandy.infrastructure.llm.fenced_json import extract_single_code_fence_body
 from dandy.infrastructure.recorder.llm_events import (
     recorder_add_llm_failure_event,
     recorder_add_llm_request_event,
@@ -97,10 +97,11 @@ class LlmConnector(BaseConnector):
         self.finish_reason = choice.get('finish_reason')
 
     def _send_http_request(self, http_connector: HttpConnector) -> HttpResponseIntel:
-        self.llm_config.http_request_intel.json_data = self.request_body.model_dump()
-        self.llm_config.http_request_intel.stream = self.request_body.stream
+        request_intel = self.llm_config.http_request_intel.model_copy(
+            update={'json_data': self.request_body.model_dump(), 'stream': self.request_body.stream}
+        )
 
-        return http_connector.request_to_response(request_intel=self.llm_config.http_request_intel)
+        return http_connector.request_to_response(request_intel=request_intel)
 
     def _heal_rejected_tool_calls(self, error_text: str) -> bool:
         """Rewrite stored tool-call arguments when the endpoint rejected them.
@@ -178,9 +179,13 @@ class LlmConnector(BaseConnector):
 
         self._set_intel(intel_class=intel_class, intel_object=intel_object)
 
-        self.request_body.json_schema = IntelFactory.intel_to_json_inc_ex_schema(
-            intel=self.intel, include=include_fields, exclude=exclude_fields
-        )
+        if tools is None:
+            if self.request_body.response_format is None:
+                self.request_body.reset_response_format()
+
+            self.request_body.json_schema = IntelFactory.intel_to_json_inc_ex_schema(
+                intel=self.intel, include=include_fields, exclude=exclude_fields
+            )
 
         self._update_request_body_options(
             tools=tools,
@@ -326,22 +331,24 @@ class LlmConnector(BaseConnector):
             message = 'Failed to validate response from prompt into intel object.'
             raise LlmExternalError(message)
 
-        except ValidationError as error:
+        except ValueError as error:
             fenced_intel_object = self._validate_fenced_json_response()
 
             if fenced_intel_object is not None:
                 return fenced_intel_object
 
             if self._should_fallback_to_default_text(error):
+                default_intel = DefaultIntel(text=self.response_str)
+
                 recorder_add_llm_success_event(
                     description='Response was plain text; stored it in DefaultIntel.',
                     event_id=self.recorder_event_id,
-                    intel=DefaultIntel(text=self.response_str),
+                    intel=default_intel,
                 )
 
                 self.request_body.messages.add_message(role='assistant', text=self.response_str)
 
-                return DefaultIntel(text=self.response_str)
+                return default_intel
 
             recorder_add_llm_failure_event(error, self.recorder_event_id)
 
@@ -353,14 +360,17 @@ class LlmConnector(BaseConnector):
                 retry_user_prompt=service_system_validation_error_prompt(error),
             )
 
-    def _should_fallback_to_default_text(self, error: ValidationError) -> bool:
+    def _should_fallback_to_default_text(self, error: ValueError) -> bool:
         if not self.response_str:
             return False
 
         if not isinstance(self.intel, DefaultIntel) and self.intel is not DefaultIntel:
             return False
 
-        return {entry['type'] for entry in error.errors()} == {'json_invalid'}
+        if isinstance(error, ValidationError):
+            return {entry['type'] for entry in error.errors()} == {'json_invalid'}
+
+        return True
 
     def _validate_fenced_json_response(self) -> IntelType | None:
         """Validate a JSON answer the model wrapped in a markdown code fence.
@@ -374,7 +384,7 @@ class LlmConnector(BaseConnector):
         body does not validate, so the caller falls through to the existing
         fallback/retry handling.
         """
-        fenced_json = extract_code_fence_json_body(self.response_str or '')
+        fenced_json = extract_single_code_fence_body(self.response_str or '')
 
         if fenced_json is None:
             return None
@@ -383,7 +393,7 @@ class LlmConnector(BaseConnector):
             intel_object = IntelFactory.json_str_to_intel_object(
                 json_str=fenced_json, intel=self.intel
             )
-        except ValidationError:
+        except ValueError:
             return None
 
         if intel_object is None:

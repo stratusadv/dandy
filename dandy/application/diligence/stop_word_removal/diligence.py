@@ -9,34 +9,32 @@ from dandy.application.diligence.stop_word_removal.constants import STOP_WORDS
 if TYPE_CHECKING:
     from dandy.infrastructure.llm.connector import LlmConnector
 
+_STOP_WORDS_PATTERN = re.compile(r'\b(' + '|'.join(re.escape(word) for word in STOP_WORDS) + r')\b')
+_WHITESPACE_PATTERN = re.compile(r'\s+')
+
 
 class StopWordRemovalDiligence(BaseDiligence):
     requires_new_llm_request: bool = False
+    _SYSTEM_INSTRUCTION: str = 'Assume Stop Words'
 
     @classmethod
     def apply(cls, llm_connector: LlmConnector) -> None:
-        for i in range(len(llm_connector.request_body.messages)):
-            if isinstance(llm_connector.request_body.messages[i], list):
-                for k in range(len(llm_connector.request_body.messages[i])):
-                    for j in range(len(llm_connector.request_body.messages[i][k].content)):
-                        stripped_text = cls.remove_stop_words(
-                            llm_connector.request_body.messages[i][k].content[j].text
-                        )
-                        llm_connector.request_body.messages[i][k].content[j].text = stripped_text
-            else:
-                for j in range(len(llm_connector.request_body.messages[i].content)):
-                    stripped_text = cls.remove_stop_words(
-                        llm_connector.request_body.messages[i].content[j].text
-                    )
-                    llm_connector.request_body.messages[i].content[j].text = stripped_text
+        for message_or_group in llm_connector.request_body.messages:
+            messages = (
+                message_or_group if isinstance(message_or_group, list) else (message_or_group,)
+            )
+            for message in messages:
+                for content_item in message.content:
+                    if (
+                        content_item.text is not None
+                        and content_item.text != cls._SYSTEM_INSTRUCTION
+                    ):
+                        content_item.text = cls.remove_stop_words(content_item.text)
 
-        cls._prepend_system_instruction(llm_connector, 'Assume Stop Words')
+        cls._prepend_system_instruction(llm_connector, cls._SYSTEM_INSTRUCTION)
 
     @staticmethod
     def remove_stop_words(text: str) -> str:
-        stop_words = [re.escape(word) for word in STOP_WORDS]
-        pattern = r'\b(' + '|'.join(stop_words) + r')\b'
+        cleaned_text = _STOP_WORDS_PATTERN.sub('', text.lower())
 
-        cleaned_text = re.sub(pattern, '', text.lower())
-
-        return re.sub(r'\s+', ' ', cleaned_text).strip()
+        return _WHITESPACE_PATTERN.sub(' ', cleaned_text).strip()

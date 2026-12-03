@@ -64,6 +64,17 @@ class TestCollectEnvironment(EnvironmentTestCase):
         self.assertIn('branch test-branch', environment['Git'])
         self.assertIn('changed', environment['Git'])
 
+    def test_collect_environment_detects_git_repo_from_subdirectory(self) -> None:
+        nested = self.project_path / 'packages' / 'service'
+        nested.mkdir(parents=True)
+        (nested / 'app.py').write_text('print("hi")')
+        _init_git_repo(self.project_path)
+
+        session.project_base_path = nested
+        environment = collect_environment()
+
+        self.assertEqual(environment['Git'], 'branch test-branch, clean')
+
     def test_collect_environment_detects_build_tooling(self) -> None:
         (self.project_path / 'justfile').touch()
 

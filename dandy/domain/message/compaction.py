@@ -18,6 +18,53 @@ COMPACTION_TRIGGER_RATIO = 0.80
 COMPACTION_RECENT_TAIL_TOKENS = 16384
 
 
+def _collect_droppable_candidates(
+    messages: list[Message], opening_end_index: int, per_message_token_counts: list[int]
+) -> tuple[list[tuple[int, int, int]], list[int]]:
+    message_count = len(messages)
+    tool_rounds: list[tuple[int, int, int]] = []
+    plain_indices: list[int] = []
+    index = opening_end_index
+
+    while index < message_count:
+        message = messages[index]
+
+        if message.role == 'assistant' and message.tool_calls:
+            end_index = index + 1
+            while end_index < message_count and messages[end_index].role == 'tool':
+                end_index += 1
+
+            round_tokens = sum(per_message_token_counts[index:end_index])
+            tool_rounds.append((index, end_index, round_tokens))
+            index = end_index
+            continue
+
+        if message.role == 'user' or (message.role == 'assistant' and not message.tool_calls):
+            plain_indices.append(index)
+
+        index += 1
+
+    return tool_rounds, plain_indices
+
+
+def _drop_plain_messages(
+    plain_indices: list[int],
+    per_message_token_counts: list[int],
+    dropped: list[bool],
+    effective_last_index: int,
+    total_token_count: int,
+    max_context_tokens: int,
+) -> bool:
+    any_dropped = False
+    for plain_index in plain_indices:
+        if total_token_count <= max_context_tokens or plain_index >= effective_last_index:
+            break
+        dropped[plain_index] = True
+        any_dropped = True
+        total_token_count -= per_message_token_counts[plain_index]
+    return any_dropped
+
+
 def compact_message_history(history: MessageHistory, max_context_tokens: int) -> None:
     """Trim ``history`` until its estimated token count fits the budget.
 
@@ -35,19 +82,60 @@ def compact_message_history(history: MessageHistory, max_context_tokens: int) ->
     Does not raise when the history cannot be brought under budget, it simply
     drops everything droppable.
     """
-    per_message_token_counts = [message.estimated_token_count for message in history.messages]
+    messages = history.messages
+    message_count = len(messages)
+
+    per_message_token_counts = [message.estimated_token_count for message in messages]
     total_token_count = TOKEN_COUNT_REQUEST_OVERHEAD + sum(per_message_token_counts)
 
-    while total_token_count > max_context_tokens:
-        start_index, end_index = _oldest_droppable_range(history)
+    if total_token_count <= max_context_tokens or message_count < 2:
+        return
 
-        if start_index is None or end_index is None:
-            return
+    opening_end_index = _opening_exchange_end_index(history)
+    effective_last_index = message_count - 1
 
-        total_token_count -= sum(per_message_token_counts[start_index:end_index])
+    if opening_end_index >= effective_last_index:
+        return
 
-        del per_message_token_counts[start_index:end_index]
-        del history.messages[start_index:end_index]
+    tool_rounds, plain_indices = _collect_droppable_candidates(
+        messages, opening_end_index, per_message_token_counts
+    )
+
+    dropped = [False] * message_count
+    any_dropped = False
+
+    for start_index, end_index, round_tokens in tool_rounds:
+        if total_token_count <= max_context_tokens:
+            break
+
+        if start_index >= effective_last_index:
+            continue
+
+        for drop_index in range(start_index, end_index):
+            dropped[drop_index] = True
+
+        any_dropped = True
+        total_token_count -= round_tokens
+
+        if end_index - 1 >= effective_last_index:
+            while effective_last_index >= 0 and dropped[effective_last_index]:
+                effective_last_index -= 1
+
+    if total_token_count > max_context_tokens:
+        any_dropped = (
+            _drop_plain_messages(
+                plain_indices,
+                per_message_token_counts,
+                dropped,
+                effective_last_index,
+                total_token_count,
+                max_context_tokens,
+            )
+            or any_dropped
+        )
+
+    if any_dropped:
+        history.messages = [message for idx, message in enumerate(messages) if not dropped[idx]]
 
 
 def drop_incomplete_tool_round(history: MessageHistory) -> list[Message]:
@@ -130,43 +218,6 @@ def _opening_exchange_end_index(history: MessageHistory) -> int:
         return end_index
 
     return 0
-
-
-def _oldest_droppable_range(history: MessageHistory) -> tuple[int | None, int | None]:
-    messages = history.messages
-
-    if len(messages) < 2:
-        return None, None
-
-    last_index = len(messages) - 1
-    opening_end_index = _opening_exchange_end_index(history)
-
-    if opening_end_index >= last_index:
-        return None, None
-
-    for index in range(opening_end_index, last_index):
-        message = messages[index]
-
-        if message.role != 'assistant' or not message.tool_calls:
-            continue
-
-        end_index = index + 1
-
-        while end_index < len(messages) and messages[end_index].role == 'tool':
-            end_index += 1
-
-        return index, end_index
-
-    for index in range(opening_end_index, last_index):
-        message = messages[index]
-
-        if message.role == 'user':
-            return index, index + 1
-
-        if message.role == 'assistant' and not message.tool_calls:
-            return index, index + 1
-
-    return None, None
 
 
 def summarizable_middle_range(

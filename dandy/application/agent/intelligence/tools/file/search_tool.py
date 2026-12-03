@@ -4,8 +4,9 @@ from typing import Any
 from dandy.application.agent.intelligence.tools.file.scan import read_text_lines, walk_project_files
 from dandy.application.agent.intelligence.tools.paths import resolve_path, to_display_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
-from dandy.shared.utils import truncate_output
+from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
+from dandy.shared.utils import OUTPUT_CHARACTER_LIMIT, truncate_output
 
 _MAX_LINE_CHARACTERS = 300
 
@@ -76,9 +77,12 @@ class SearchFilesTool(BaseTool):
             return 'Error: count and files_only cannot be combined.'
 
         regex = self._compile_query(query, use_regex)
+        query_lower = '' if regex is not None else query.lower()
+        project_root = session.project_base_path.resolve()
 
         results: list[str] = []
         total_matches = 0
+        output_chars = 0
 
         for file_path in walk_project_files(search_path, include):
             lines = read_text_lines(file_path)
@@ -86,31 +90,41 @@ class SearchFilesTool(BaseTool):
             if lines is None:
                 continue
 
-            relative_path = to_display_path(file_path)
             matched_lines = [
                 number
                 for number, line in enumerate(lines, start=1)
-                if self._line_matches(line, query, regex, invert)
+                if self._line_matches(line, query_lower, regex, invert)
             ]
 
             if not matched_lines:
                 continue
 
             total_matches += len(matched_lines)
+            relative_path = to_display_path(file_path, root=project_root)
 
             if files_only:
                 results.append(relative_path)
+                output_chars += len(relative_path) + 1
             elif count:
-                results.append(f'{relative_path}: {len(matched_lines)}')
+                entry = f'{relative_path}: {len(matched_lines)}'
+                results.append(entry)
+                output_chars += len(entry) + 1
             elif context_lines > 0 and not invert:
-                results.extend(
-                    self._context_blocks(lines, matched_lines, context_lines, relative_path)
+                block_lines = self._context_blocks(
+                    lines, matched_lines, context_lines, relative_path
                 )
+                results.extend(block_lines)
+                output_chars += sum(len(entry) + 1 for entry in block_lines)
             else:
-                results.extend(
+                file_lines = [
                     f'{relative_path}:{number}: {self._clip(lines[number - 1])}'
                     for number in matched_lines
-                )
+                ]
+                results.extend(file_lines)
+                output_chars += sum(len(entry) + 1 for entry in file_lines)
+
+            if not count and output_chars > OUTPUT_CHARACTER_LIMIT + 1:
+                break
 
         if not results:
             return f'No matches found for "{query}".'
@@ -132,11 +146,13 @@ class SearchFilesTool(BaseTool):
             raise ValueError(error_message) from error
 
     @staticmethod
-    def _line_matches(line: str, query: str, regex: re.Pattern[str] | None, invert: bool) -> bool:
+    def _line_matches(
+        line: str, query_lower: str, regex: re.Pattern[str] | None, invert: bool
+    ) -> bool:
         if regex is not None:
             matched = regex.search(line) is not None
         else:
-            matched = query.lower() in line.lower()
+            matched = query_lower in line.lower()
 
         return not matched if invert else matched
 
@@ -150,30 +166,26 @@ class SearchFilesTool(BaseTool):
     def _context_blocks(
         self, lines: list[str], matched_lines: list[int], context: int, relative_path: str
     ) -> list[str]:
-        displayed = sorted(
-            {
-                number
-                for match in matched_lines
-                for number in range(max(1, match - context), min(len(lines), match + context) + 1)
-            }
-        )
+        num_lines = len(lines)
+        ranges: list[list[int]] = []
 
-        blocks: list[list[str]] = []
-
-        for position, number in enumerate(displayed):
-            line_text = f'{relative_path}:{number}: {self._clip(lines[number - 1])}'
-
-            if blocks and number == displayed[position - 1] + 1:
-                blocks[-1].append(line_text)
+        for match in matched_lines:
+            start = max(1, match - context)
+            end = min(num_lines, match + context)
+            if ranges and start <= ranges[-1][1] + 1:
+                ranges[-1][1] = max(ranges[-1][1], end)
             else:
-                blocks.append([line_text])
+                ranges.append([start, end])
 
         joined: list[str] = []
 
-        for index, group in enumerate(blocks):
+        for index, (start, end) in enumerate(ranges):
             if index:
                 joined.append('--')
 
-            joined.extend(group)
+            joined.extend(
+                f'{relative_path}:{number}: {self._clip(lines[number - 1])}'
+                for number in range(start, end + 1)
+            )
 
         return joined

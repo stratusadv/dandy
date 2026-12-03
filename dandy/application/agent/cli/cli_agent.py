@@ -20,6 +20,7 @@ from dandy.application.agent.session import session
 from dandy.domain.intel.intel import DefaultIntel
 from dandy.domain.message.message import Message, MessageContent
 from dandy.domain.prompt.prompt import Prompt
+from dandy.shared.jobs import job_registry
 from dandy.shared.settings.load import has_cli_llm_config
 
 if TYPE_CHECKING:
@@ -171,6 +172,13 @@ class CliAgent(Agent):
 
         return result_intel.text
 
+    def close(self) -> None:
+        """Release external resources (browser session and background jobs)."""
+        try:
+            browser_session.close()
+        finally:
+            job_registry.kill_all()
+
     def clear(self) -> None:
-        browser_session.close()
+        self.close()
         super().clear()

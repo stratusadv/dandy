@@ -11,6 +11,7 @@ class RunCommandTool(BaseTool):
     name = 'run_command'
     description = (
         'Run a shell command inside the project directory and return its output. '
+        'Commands already start in the project root, so do not prepend `cd` to it. '
         'The command runs without asking for confirmation. '
         'Use this to install dependencies, run tests, run linters, or build the project. '
         'The command can use shell features such as pipes and environment variables. '

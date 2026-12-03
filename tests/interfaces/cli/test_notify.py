@@ -1,5 +1,7 @@
+import contextlib
 import io
 import os
+import subprocess
 import types
 from pathlib import Path
 from unittest import TestCase, mock
@@ -16,6 +18,7 @@ from dandy.interfaces.cli.tui.notify import (
     notification_text,
     notifications_enabled,
 )
+from dandy.shared import notifications as shared_notifications
 
 OSC9_ONLY = '\x1b]9;Which color?\x07'
 
@@ -113,6 +116,12 @@ class TestTerminalSupportProbe(TestCase):
 
         self.term = Terminal(stream=io.StringIO())
 
+        self.tty_patch = mock.patch.object(
+            Terminal, 'is_a_tty', new_callable=mock.PropertyMock, return_value=True
+        )
+        self.tty_patch.start()
+        self.addCleanup(self.tty_patch.stop)
+
         self.stdout_patch = mock.patch('sys.stdout.write')
         self.mock_write = self.stdout_patch.start()
         self.addCleanup(self.stdout_patch.stop)
@@ -127,6 +136,27 @@ class TestTerminalSupportProbe(TestCase):
 
     def _written(self) -> list[str]:
         return [str(call.args[0]) for call in self.mock_write.call_args_list if call.args]
+
+    def test_non_tty_returns_false_without_writing_or_polling(self) -> None:
+        with (
+            mock.patch.object(
+                Terminal, 'is_a_tty', new_callable=mock.PropertyMock, return_value=False
+            ),
+            mock.patch.object(self.term, 'inkey') as mock_inkey,
+        ):
+            self.assertFalse(_terminal_supports_notifications(self.term))
+
+        self.mock_write.assert_not_called()
+        mock_inkey.assert_not_called()
+
+    def test_instant_empty_polls_are_bounded_without_busy_spinning(self) -> None:
+        with (
+            mock.patch.object(self.term, 'inkey', return_value=Keystroke('')) as mock_inkey,
+            mock.patch('dandy.interfaces.cli.tui.notify.time.perf_counter', return_value=0.0),
+        ):
+            self.assertFalse(_terminal_supports_notifications(self.term))
+
+        self.assertLessEqual(mock_inkey.call_count, 20)
 
     def test_terminal_answering_yes_supports_notifications(self) -> None:
         reply = Keystroke('\x1b[?633;1C')
@@ -207,7 +237,11 @@ class TestDesktopNotify(TestCase):
         ):
             desktop_notify('Which color?', Terminal(stream=io.StringIO()))
 
-        written = ''.join(str(call.args[0]) for call in mock_write.call_args_list if call.args)
+        written = (
+            ''.join(str(call.args[0]) for call in self.mock_write.call_args_list if call.args)
+            if hasattr(self, 'mock_write')
+            else ''.join(str(call.args[0]) for call in mock_write.call_args_list if call.args)
+        )
         self.assertNotIn('\x1b]9;', written)
         self.mock_os_notify.assert_called_once_with('proj — Which color?')
 
@@ -263,3 +297,25 @@ class TestDesktopNotify(TestCase):
             desktop_notify('Which color?', Terminal(stream=io.StringIO()))
 
         self.mock_os_notify.assert_called_once_with('proj — Which color?')
+
+    def test_reap_process_handles_timeout_expired_and_only_removes_exited(self) -> None:
+        fake_proc = mock.MagicMock()
+        fake_proc.wait.side_effect = subprocess.TimeoutExpired(cmd='notify-send', timeout=5.0)
+        fake_proc.poll.return_value = None
+
+        with shared_notifications._reap_lock:
+            shared_notifications._pending_processes.append(fake_proc)
+
+        try:
+            shared_notifications._reap_process(fake_proc)
+            with shared_notifications._reap_lock:
+                self.assertIn(fake_proc, shared_notifications._pending_processes)
+
+            fake_proc.wait.side_effect = None
+            fake_proc.poll.return_value = 0
+            shared_notifications._reap_process(fake_proc)
+            with shared_notifications._reap_lock:
+                self.assertNotIn(fake_proc, shared_notifications._pending_processes)
+        finally:
+            with shared_notifications._reap_lock, contextlib.suppress(ValueError):
+                shared_notifications._pending_processes.remove(fake_proc)

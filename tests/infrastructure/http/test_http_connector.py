@@ -122,7 +122,7 @@ class TestHttpConnector(TestCase):
             HttpConnector.request_to_response(self.make_request_intel())
 
         self.assertEqual(mock_to_response.call_count, 5)
-        self.assertIn('after 4 attempts', str(context.exception))
+        self.assertIn('after 5 attempts', str(context.exception))
         self.assertIn('status code 0', str(context.exception))
         self.assertIn('Timeout', str(context.exception))
 
@@ -142,7 +142,7 @@ class TestHttpConnector(TestCase):
         self.assertIn('status code 0', message)
         self.assertIn('ConnectionError', message)
         self.assertIn('Connection reset by peer', message)
-        self.assertIn('after 4 attempts', message)
+        self.assertIn('after 5 attempts', message)
 
     @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')
     def test_late_connection_error_keeps_the_last_response_in_the_error(
@@ -179,7 +179,7 @@ class TestHttpConnector(TestCase):
         self.assertIn('status code 500', message)
         self.assertIn('"Server Error"', message)
         self.assertIn('"Bad Day"', message)
-        self.assertIn('after 4 attempts', message)
+        self.assertIn('after 5 attempts', message)
 
     @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')
     def test_stops_when_stop_signal_is_set_before_first_attempt(

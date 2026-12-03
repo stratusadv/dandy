@@ -53,9 +53,9 @@ class StoryProgress:
     def __init__(self, term: Terminal) -> None:
         self.term = term
         self._beats: list[StoryBeat] = []
+        self._beat_indices: dict[int, list[int]] = {}
         self._lock = threading.Lock()
-        self._heading_beat: StoryBeat | None = None
-        self._heading_emitted: set[int] = set()
+        self._active_heading_label: str | None = None
         self._evaluating_phrase: str | None = None
         self._evaluating_phrase_since: float = 0.0
         self._live_frame: bool = False
@@ -64,6 +64,7 @@ class StoryProgress:
         self._live_desc_index: int = 1
         self._carry_lines: int = 0
         self._pending_animation: bool = False
+        self._last_live_key: tuple[int, int, str, int] | None = None
         # The beat count the placeholder region was armed for at
         # resume_animation time: the placeholder keeps animating until a beat
         # beyond this count arrives. None while the placeholder is not in a
@@ -72,6 +73,7 @@ class StoryProgress:
 
     def update(self, beat: StoryBeat) -> None:
         with self._lock:
+            self._beat_indices.setdefault(id(beat), []).append(len(self._beats))
             self._beats.append(beat)
 
     @property
@@ -79,22 +81,26 @@ class StoryProgress:
         with self._lock:
             return list(self._beats)
 
-    def _needs_heading(self, beat: StoryBeat) -> bool:
+    def beats_since(self, start: int) -> list[StoryBeat]:
+        with self._lock:
+            return self._beats[start:]
+
+    def invalidate_live_frame_cache(self) -> None:
+        self._last_live_key = None
+
+    def _needs_heading(self, beat: StoryBeat, *, index: int | None = None) -> bool:
         if not beat.label:
             return False
 
-        beats = self.beats
+        with self._lock:
+            if index is None:
+                indices = self._beat_indices.get(id(beat))
+                index = indices[0] if indices else None
+            if index is None or index == 0:
+                return True
 
-        for index, current in enumerate(beats):
-            if current is beat:
-                if index == 0:
-                    return True
-
-                earlier = beats[index - 1]
-
-                return not earlier.label or earlier.label != beat.label
-
-        return True
+            earlier = self._beats[index - 1]
+            return not earlier.label or earlier.label != beat.label
 
     def _label_style(self, beat: StoryBeat) -> str:
         if beat.is_dangerous:
@@ -124,11 +130,17 @@ class StoryProgress:
         return description
 
     def _emit_heading(self, beat: StoryBeat) -> str:
-        if not self._needs_heading(beat) or id(beat) in self._heading_emitted:
+        if beat is _PLACEHOLDER_BEAT:
             return ''
 
-        self._heading_beat = beat
-        self._heading_emitted.add(id(beat))
+        if not beat.label:
+            self._active_heading_label = None
+            return ''
+
+        if self._active_heading_label == beat.label:
+            return ''
+
+        self._active_heading_label = beat.label
 
         # A bare LF keeps the cursor's column, so the description line below
         # the heading gets an explicit CR back to column zero.
@@ -154,6 +166,7 @@ class StoryProgress:
         self._live_lines = 0
         self._live_desc_index = 1
         self._carry_lines = 0
+        self._last_live_key = None
 
     @property
     def is_animating(self) -> bool:
@@ -173,8 +186,9 @@ class StoryProgress:
         with self._lock:
             self._animation_base_beat_count = len(self._beats)
         self._pending_animation = True
+        self._last_live_key = None
 
-    def tick_frame(self) -> str:
+    def tick_frame(self, *, skip_unchanged: bool = False) -> str:
         """One animation step: the frame the render loop should write now.
 
         While no story beat has arrived yet, the placeholder beat animates the
@@ -184,7 +198,8 @@ class StoryProgress:
         region with correct layout, even when the beat carries a heading.
         """
         with self._lock:
-            has_beats = bool(self._beats)
+            beat_count = len(self._beats)
+            latest_beat = self._beats[-1] if beat_count else None
 
         if self._pending_animation:
             # The region restarts after an answered question: the placeholder
@@ -192,32 +207,58 @@ class StoryProgress:
             # beat settles it through the normal path.
             self._pending_animation = False
 
-            return self.frame(_PLACEHOLDER_BEAT)
+            return self._render_frame(
+                _PLACEHOLDER_BEAT,
+                phrase=self._rotating_evaluating_phrase(),
+                width=self.term.width,
+                beat_count=beat_count,
+            )
 
-        if has_beats:
+        if latest_beat is not None:
             base_count = self._animation_base_beat_count
 
             if (
                 self._live_frame
                 and self._live_beat is _PLACEHOLDER_BEAT
                 and base_count is not None
-                and len(self._beats) <= base_count
+                and beat_count <= base_count
             ):
                 # A resumed placeholder: no new beat has arrived yet, so the
                 # phrase keeps animating instead of redrawing an old beat.
-                return self.frame(_PLACEHOLDER_BEAT)
+                return self._maybe_frame(
+                    _PLACEHOLDER_BEAT, beat_count=beat_count, skip_unchanged=skip_unchanged
+                )
 
             settle = self._settle_placeholder_if_live()
 
             if settle:
                 self._animation_base_beat_count = None
 
-            beat = self.beats[-1]
+            beat = latest_beat
         else:
             settle = ''
             beat = _PLACEHOLDER_BEAT
 
-        return f'{settle}{self.frame(beat)}'
+        if settle:
+            frame = self._render_frame(
+                beat,
+                phrase=self._rotating_evaluating_phrase(),
+                width=self.term.width,
+                beat_count=beat_count,
+            )
+            return f'{settle}{frame}'
+
+        return self._maybe_frame(beat, beat_count=beat_count, skip_unchanged=skip_unchanged)
+
+    def _maybe_frame(self, beat: StoryBeat, *, beat_count: int, skip_unchanged: bool) -> str:
+        phrase = self._rotating_evaluating_phrase()
+        width = self.term.width
+        live_key = (id(beat), beat_count, phrase, width)
+
+        if skip_unchanged and self._live_frame and self._last_live_key == live_key:
+            return ''
+
+        return self._render_frame(beat, phrase=phrase, width=width, beat_count=beat_count)
 
     def _settle_placeholder_if_live(self) -> str:
         if not self._live_frame or self._live_beat is not _PLACEHOLDER_BEAT:
@@ -243,6 +284,7 @@ class StoryProgress:
         self._live_beat = None
         self._live_lines = 0
         self._live_desc_index = 1
+        self._last_live_key = None
 
         clear_phrase = f'\r{self.term.clear_eol()}'
         if live_lines > 1:
@@ -273,6 +315,7 @@ class StoryProgress:
             self._live_beat = None
             self._live_lines = 0
             self._live_desc_index = 1
+            self._last_live_key = None
 
             return ''
 
@@ -292,9 +335,7 @@ class StoryProgress:
             return self._placeholder_pause_settle()
 
         with self._lock:
-            beats = list(self._beats)
-
-        last_beat = beats[-1] if beats else _PLACEHOLDER_BEAT
+            last_beat = self._beats[-1] if self._beats else _PLACEHOLDER_BEAT
 
         return self.settled_frame(last_beat) + self._fresh_line_prefix()
 
@@ -334,6 +375,7 @@ class StoryProgress:
         content = f'{heading}{line}'
 
         if not self._live_frame:
+            self._last_live_key = None
             return f'{self._fresh_line_prefix()}{content}{self.term.clear_eol()}\n\r'
 
         live_lines = self._live_lines
@@ -341,6 +383,7 @@ class StoryProgress:
         self._live_frame = False
         self._live_lines = 0
         self._live_desc_index = 1
+        self._last_live_key = None
 
         if description.startswith('\n'):
             # A narration region starts with a blank line; settle from the
@@ -360,18 +403,23 @@ class StoryProgress:
         )
 
     def frame(self, beat: StoryBeat) -> str:
-        phrase = self._rotating_evaluating_phrase()
-        heading = ''
+        with self._lock:
+            beat_count = len(self._beats)
+        return self._render_frame(
+            beat,
+            phrase=self._rotating_evaluating_phrase(),
+            width=self.term.width,
+            beat_count=beat_count,
+        )
 
-        if self._heading_beat is not beat:
-            heading = self._emit_heading(beat)
-            self._heading_beat = beat
+    def _render_frame(self, beat: StoryBeat, *, phrase: str, width: int, beat_count: int) -> str:
+        heading = self._emit_heading(beat)
 
         prefix = (
             f'{self._label_style(beat)}↳{self.term.normal} ' if beat.label else self.term.normal
         )
         plain_description = ' '.join(beat.description.split())
-        max_beat_length = max(1, self.term.width - len(prefix) - 1)
+        max_beat_length = max(1, width - self.term.length(prefix) - 1)
 
         if len(plain_description) > max_beat_length:
             description_part = plain_description[: max_beat_length - 1]
@@ -410,5 +458,6 @@ class StoryProgress:
 
         self._live_frame = True
         self._live_beat = beat
+        self._last_live_key = (id(beat), beat_count, phrase, width)
 
         return frame_str

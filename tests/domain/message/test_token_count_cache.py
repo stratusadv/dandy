@@ -1,6 +1,9 @@
 from unittest import TestCase
 from unittest.mock import patch
 
+from pydantic import BaseModel
+
+from dandy.domain.message.compaction import compact_message_history
 from dandy.domain.message.message import Message, MessageContent, MessageHistory
 
 
@@ -67,6 +70,25 @@ class TestMessageTokenCountCache(TestCase):
 
         self.assertNotIn('_token_count_cache', message.model_dump())
 
+    def test_tool_message_model_dump_skips_pydantic_content_dump(self) -> None:
+        message = Message(role='tool', tool_call_id='call_1')
+        message.add_content_from_text('tool result body')
+
+        seen_excludes = []
+        original_dump = BaseModel.model_dump
+
+        def _spy_dump(self_model, *args, **kwargs):
+            if self_model is message:
+                seen_excludes.append(kwargs.get('exclude'))
+            return original_dump(self_model, *args, **kwargs)
+
+        with patch.object(BaseModel, 'model_dump', _spy_dump):
+            dumped = message.model_dump()
+
+        self.assertEqual(dumped['content'], 'tool result body')
+        self.assertEqual(len(seen_excludes), 1)
+        self.assertIn('content', seen_excludes[0])
+
     def test_history_total_tracks_appends_and_deletes(self) -> None:
         history = MessageHistory()
         history.add_message(role='system', text='sys')
@@ -78,3 +100,31 @@ class TestMessageTokenCountCache(TestCase):
 
         del history.messages[-1]
         self.assertEqual(history.estimated_token_count, before_count)
+
+    def test_compact_message_history_handles_many_rounds_in_linear_time(self) -> None:
+        history = MessageHistory()
+        history.add_message(role='system', text='sys')
+        history.add_message(role='user', text='initial goal')
+
+        for index in range(300):
+            call_id = f'call_{index}'
+            history.add_message(
+                role='assistant',
+                tool_calls=[
+                    {
+                        'id': call_id,
+                        'type': 'function',
+                        'function': {'name': 'read_file', 'arguments': f'{{"n": {index}}}'},
+                    }
+                ],
+            )
+            history.add_message(role='tool', tool_call_id=call_id, text=f'payload {index} ' * 20)
+
+        history.add_message(role='assistant', text='final answer')
+
+        compact_message_history(history, max_context_tokens=3000)
+
+        self.assertLessEqual(history.estimated_token_count, 3000)
+        self.assertEqual(history.messages[0].role, 'system')
+        self.assertEqual(history.messages[1].text_content, 'initial goal')
+        self.assertEqual(history.messages[-1].text_content, 'final answer')

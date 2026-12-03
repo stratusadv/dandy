@@ -7,10 +7,10 @@ ALIASES = ('html', 'xml', 'svg')
 PATTERN = re.compile(
     '|'.join(
         [
-            r'(?P<comment><!--[\s\S]*?-->)',
+            r'(?P<comment><!--(?:[^-]++|-(?!->))*+-->)',
             rf'(?P<string>{DOUBLE_STRING}|{SINGLE_STRING})',
-            r'(?P<tag></?[A-Za-z][\w:-]*|/?>)',
-            r'(?P<key>[A-Za-z_:][\w:.-]*(?=\s*=))',
+            r'(?P<tag></?[A-Za-z][\w:-]*+|/?>)',
+            r'(?P<key>(?<![\w:.-])[A-Za-z_:][\w:.-]*+(?=\s*+=))',
         ]
     )
 )

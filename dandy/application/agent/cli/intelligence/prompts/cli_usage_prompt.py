@@ -181,9 +181,12 @@ def cli_usage_prompt() -> Prompt:
         .list(
             [
                 (
-                    'Any file path mentioned in a message is attached to the turn: images '
-                    'and audio go natively into the user message, other files are copied '
-                    'to `.dandy/attachments/` for you to read.'
+                    'A path mentioned in a message is attached to the turn when it is '
+                    'written as a path (contains a slash, or starts with `/`, `./`, `../` '
+                    'or `~/`) and the file exists: images and audio go natively into the '
+                    'user message, other files are copied to `.dandy/attachments/` for you '
+                    'to read. A bare filename is left as prose, so write `./notes.txt` or '
+                    '`src/a.py` when you mean the file.'
                 ),
                 (
                     'The project AGENTS.md is folded into your system prompt; `/init` (or '

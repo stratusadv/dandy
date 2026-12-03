@@ -6,6 +6,7 @@ from dandy.shared.exceptions import FileExternalError, FileUsageError
 from dandy.shared.files import read_from_file, write_to_file
 
 INPUT_HISTORY_ENTRY_LIMIT = 500
+INPUT_HISTORY_MAX_ENTRY_CHARS = 50_000
 INPUT_HISTORY_FILE_NAME = 'input_history.json'
 
 
@@ -40,6 +41,9 @@ class InputHistory:
         if not stripped:
             return
 
+        if len(stripped) > INPUT_HISTORY_MAX_ENTRY_CHARS:
+            stripped = stripped[:INPUT_HISTORY_MAX_ENTRY_CHARS]
+
         if self._entries and self._entries[-1] == stripped:
             self.reset()
 
@@ -48,7 +52,7 @@ class InputHistory:
         self._entries.append(stripped)
 
         if len(self._entries) > INPUT_HISTORY_ENTRY_LIMIT:
-            self._entries = self._entries[-INPUT_HISTORY_ENTRY_LIMIT:]
+            del self._entries[:-INPUT_HISTORY_ENTRY_LIMIT]
 
         self.reset()
         self._save()
@@ -103,7 +107,11 @@ class InputHistory:
         if not isinstance(loaded, list):
             return []
 
-        entries = [entry for entry in loaded if isinstance(entry, str) and entry.strip()]
+        entries = [
+            entry[:INPUT_HISTORY_MAX_ENTRY_CHARS]
+            for entry in loaded
+            if isinstance(entry, str) and entry.strip()
+        ]
 
         return entries[-INPUT_HISTORY_ENTRY_LIMIT:]
 

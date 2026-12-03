@@ -1,7 +1,11 @@
 from unittest import TestCase
 from unittest.mock import patch
 
-from dandy.application.agent.compaction import summarize_and_compact_history
+from dandy.application.agent.compaction import (
+    _MAX_COMPACTION_INPUT_CHARACTERS,
+    _messages_to_text,
+    summarize_and_compact_history,
+)
 from dandy.application.agent.intel import CompactionSummaryIntel
 from dandy.domain.message.compaction import replace_middle_with_summary, summarizable_middle_range
 from dandy.domain.message.message import Message, MessageHistory
@@ -88,6 +92,32 @@ class TestReplaceMiddleWithSummary(TestCase):
 
 
 class TestSummarizeAndCompactHistory(TestCase):
+    def test_messages_to_text_caps_total_compaction_input_size_and_keeps_newest(self) -> None:
+        history = MessageHistory()
+        for index in range(200):
+            history.add_message(role='user', text=f'msg-{index:03d} ' + ('a' * 1200))
+
+        text = _messages_to_text(history.messages)
+
+        self.assertLessEqual(len(text), _MAX_COMPACTION_INPUT_CHARACTERS + 200)
+        self.assertTrue(text.startswith('... (earlier messages truncated for compaction budget)'))
+        self.assertIn('msg-199', text)
+        self.assertNotIn('msg-000', text)
+
+    def test_post_summary_fallback_trims_when_still_over_budget(self) -> None:
+        history = _long_history()
+        summary_intel = CompactionSummaryIntel(goal='Refactor the module.', next_step='Run tests.')
+
+        with patch(
+            'dandy.application.agent.intelligence.bots.compaction_bot.CompactionBot.process',
+            return_value=summary_intel,
+        ):
+            summarized = summarize_and_compact_history(history, max_context_tokens=5000)
+
+        self.assertTrue(summarized)
+        self.assertLessEqual(history.estimated_token_count, 5000)
+        _assert_wire_valid(self, history)
+
     def test_summary_replaces_middle_and_reduces_tokens(self) -> None:
         history = _long_history()
         before_count = history.estimated_token_count

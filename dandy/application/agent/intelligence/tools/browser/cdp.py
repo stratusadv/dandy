@@ -3,18 +3,20 @@ import time
 from typing import Any, Callable
 from urllib.request import urlopen
 
-from dandy.shared.cancellation import stop_signal
-from dandy.shared.constants import BROWSER_COMMAND_TIMEOUT_SECONDS
-from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, DandyExternalError, RunStoppedError
-
 from dandy.application.agent.intelligence.tools.browser.websocket import (
     WebSocketConnection,
     WebSocketError,
     WebSocketTimeoutError,
 )
+from dandy.shared.cancellation import stop_signal
+from dandy.shared.constants import BROWSER_COMMAND_TIMEOUT_SECONDS
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, DandyExternalError, RunStoppedError
 
 # How long the DevTools HTTP endpoints may take to answer.
 _DEVTOOLS_HTTP_TIMEOUT_SECONDS = 5
+
+# Slice socket waits so a user stop interrupts a quiet wait promptly.
+_STOP_POLL_INTERVAL_SECONDS = 0.25
 
 
 class BrowserError(DandyExternalError):
@@ -46,6 +48,7 @@ class DevToolsClient:
         self._command_timeout_seconds = command_timeout_seconds
         self._session_id = session_id
         self._next_id = 0
+        self._pending_ids: set[int] = set()
         self._responses: dict[int, dict[str, Any]] = {}
         self._failures: dict[int, str] = {}
 
@@ -79,6 +82,9 @@ class DevToolsClient:
         return self._connection.is_closed
 
     def close(self) -> None:
+        self._pending_ids.clear()
+        self._responses.clear()
+        self._failures.clear()
         self._connection.close()
 
     def send_command(
@@ -109,22 +115,28 @@ class DevToolsClient:
         if resolved_session_id:
             message['sessionId'] = resolved_session_id
 
-        self._transmit(json.dumps(message))
+        self._pending_ids.add(command_id)
+        try:
+            self._transmit(json.dumps(message))
 
-        deadline = time.monotonic() + self._resolve_timeout(timeout_seconds)
+            deadline = time.monotonic() + self._resolve_timeout(timeout_seconds)
 
-        while True:
-            self._check_stop_signal()
+            while True:
+                self._check_stop_signal()
 
-            if command_id in self._responses:
-                return self._responses.pop(command_id)
+                if command_id in self._responses:
+                    return self._responses.pop(command_id)
 
-            if command_id in self._failures:
-                failure = self._failures.pop(command_id)
-                failure_message = f'DevTools command "{method}" failed: {failure}'
-                raise BrowserError(failure_message)
+                if command_id in self._failures:
+                    failure = self._failures.pop(command_id)
+                    failure_message = f'DevTools command "{method}" failed: {failure}'
+                    raise BrowserError(failure_message)
 
-            self._pump_one(deadline, f'the response to "{method}"')
+                self._pump_one(deadline, f'the response to "{method}"')
+        finally:
+            self._pending_ids.discard(command_id)
+            self._responses.pop(command_id, None)
+            self._failures.pop(command_id, None)
 
     def wait_for_event(
         self,
@@ -170,16 +182,29 @@ class DevToolsClient:
             raise BrowserConnectionError(message) from error
 
     def _pump_one(self, deadline: float, waiting_for: str) -> dict[str, Any] | None:
-        try:
-            text = self._connection.receive_text(deadline=deadline)
+        while True:
+            self._check_stop_signal()
 
-        except WebSocketTimeoutError as error:
-            message = f'Timed out waiting for {waiting_for}'
-            raise BrowserError(message) from error
+            now = time.monotonic()
+            if now >= deadline:
+                message = f'Timed out waiting for {waiting_for}'
+                raise BrowserError(message)
 
-        except WebSocketError as error:
-            message = f'DevTools connection lost: {error}'
-            raise BrowserConnectionError(message) from error
+            slice_deadline = min(deadline, now + _STOP_POLL_INTERVAL_SECONDS)
+
+            try:
+                text = self._connection.receive_text(deadline=slice_deadline)
+                break
+
+            except WebSocketTimeoutError as error:
+                self._check_stop_signal()
+                if time.monotonic() >= deadline:
+                    message = f'Timed out waiting for {waiting_for}'
+                    raise BrowserError(message) from error
+
+            except WebSocketError as error:
+                message = f'DevTools connection lost: {error}'
+                raise BrowserConnectionError(message) from error
 
         try:
             message = json.loads(text)
@@ -192,7 +217,7 @@ class DevToolsClient:
 
         message_id = message.get('id')
 
-        if isinstance(message_id, int):
+        if isinstance(message_id, int) and message_id in self._pending_ids:
             if 'error' in message:
                 error_details = message['error']
                 self._failures[message_id] = str(error_details.get('message', error_details))

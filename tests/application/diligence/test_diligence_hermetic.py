@@ -85,6 +85,18 @@ class TestDiligenceApply(TestCase):
         self.assertEqual([message.role for message in messages], ['system', 'user'])
         self.assertEqual(messages[0].text_content, 'Assume Stop Words')
 
+    def test_stop_word_removal_does_not_duplicate_system_instruction(self) -> None:
+        connector = make_connector()
+        diligence = StopWordRemovalDiligence()
+        for _ in range(4):
+            diligence.apply(connector)
+
+        system_message = connector.request_body.messages[0]
+        system_text = system_message.text_content
+        self.assertEqual(len(system_message.content), 2)
+        self.assertEqual(system_text.count('Assume Stop Words'), 1)
+        self.assertNotIn('assume stop words', system_text)
+
     def test_vowel_removal_strips_messages_and_merges_into_system(self) -> None:
         connector = make_connector()
         connector.request_body.messages[1].content[0].text = 'Hello World'
@@ -94,6 +106,18 @@ class TestDiligenceApply(TestCase):
         messages = connector.request_body.messages
         self.assertEqual(messages[1].text_content, 'hll wrld')
         self.assertTrue(messages[0].text_content.endswith('Assume Vowels'))
+
+    def test_vowel_removal_does_not_duplicate_system_instruction(self) -> None:
+        connector = make_connector()
+        diligence = VowelRemovalDiligence()
+        for _ in range(4):
+            diligence.apply(connector)
+
+        system_message = connector.request_body.messages[0]
+        system_text = system_message.text_content
+        self.assertEqual(len(system_message.content), 2)
+        self.assertEqual(system_text.count('Assume Vowels'), 1)
+        self.assertNotIn('ssm vwls', system_text)
 
     def test_second_pass_adds_review_prompt_and_requires_new_request(self) -> None:
         connector = make_connector()
@@ -151,11 +175,27 @@ class TestDiligenceService(TestCase):
     def test_bot_diligence_reset_deactivates(self) -> None:
         bot = Bot()
         bot.llm.diligence.stop_word_removal.activate()
-        self.assertTrue(bot.llm.diligence.post_handler.is_activated)
+        self.assertTrue(bot.llm.diligence.pre_handler.is_activated)
 
         bot.llm.diligence.reset()
 
-        self.assertFalse(bot.llm.diligence.post_handler.is_activated)
+        self.assertFalse(bot.llm.diligence.pre_handler.is_activated)
+
+    def test_bot_diligence_reset_keeps_connector_handler_reference_in_sync(self) -> None:
+        bot = Bot()
+        pre_handler = bot.llm.diligence.pre_handler
+        post_handler = bot.llm.diligence.post_handler
+        bot.llm.diligence.vowel_removal.activate()
+        bot.llm.diligence.stop_word_removal.activate()
+
+        bot.llm.diligence.reset()
+
+        self.assertIs(bot.llm.diligence.pre_handler, pre_handler)
+        self.assertIs(bot.llm.diligence.post_handler, post_handler)
+        self.assertIs(bot.llm._llm_connector.pre_diligence_handler, pre_handler)
+        self.assertIs(bot.llm._llm_connector.post_diligence_handler, post_handler)
+        self.assertFalse(bot.llm._llm_connector.pre_diligence_handler.is_activated)
+        self.assertFalse(bot.llm._llm_connector.post_diligence_handler.is_activated)
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_stop_word_removal_applies_to_persistent_history(
@@ -173,13 +213,15 @@ class TestDiligenceService(TestCase):
         self.assertEqual(result.text, 'moon')
         self.assertEqual(mock_post_request.call_count, 1)
 
-        # Post-diligence runs after the outgoing request, so it shapes the
-        # persistent history (visible on the next request), not this one.
+        # Pre-diligence runs before the outgoing request, so this request
+        # already carries the stripped text, and the same stripped messages
+        # persist into the history for the next request.
         first_request_messages = (
             mock_post_request.call_args_list[0].kwargs['request_intel'].json_data['messages']
         )
-        self.assertEqual(
-            message_texts(first_request_messages, 'user'), ['The big moon orbits the earth.\n']
+        self.assertEqual(message_texts(first_request_messages, 'user'), ['big moon orbits earth.'])
+        self.assertTrue(
+            ''.join(message_texts(first_request_messages, 'system')).endswith('Assume Stop Words')
         )
 
         persisted_messages = bot.llm.messages

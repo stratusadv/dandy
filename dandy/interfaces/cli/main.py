@@ -3,12 +3,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import dotenv
-from blessed import Terminal
 
 from dandy.interfaces.cli.error_log import log_cli_error
 from dandy.interfaces.cli.one_shot import OneShotPlan, parse_one_shot
-from dandy.interfaces.cli.usage import print_banner, print_usage
 from dandy.interfaces.cli.tui.tui import tui
+from dandy.interfaces.cli.usage import print_banner, print_usage
 from dandy.shared.constants import __VERSION__
 
 if TYPE_CHECKING:
@@ -57,7 +56,7 @@ def _dispatch_one_shot(cli: 'DandyCli', plan: OneShotPlan) -> int:
     print_banner()
 
     if plan.command is None:
-        cli.process_user_input(user_input=plan.request)
+        cli.process_user_input(user_input=plan.request, one_shot=True)
         return 0 if cli.last_turn_succeeded else 1
 
     name = plan.name
@@ -95,8 +94,7 @@ def main() -> int:
         return 0
 
     if len(sys.argv) > 1 and sys.argv[1] in {'-v', '--version'}:
-        arg_term = Terminal()
-        print(arg_term.bold_blue(f'\nDandy {__VERSION__}'))
+        print(tui.term.bold_blue(f'\nDandy {__VERSION__}'))
         return 0
 
     plan = parse_one_shot(sys.argv[1:]) if len(sys.argv) > 1 else OneShotPlan(repl=True)
@@ -118,14 +116,17 @@ def main() -> int:
 
         from dandy.interfaces.cli.cli import DandyCli  # noqa: PLC0415
 
-        exit_code = _dispatch(DandyCli(), plan)
+        cli = DandyCli()
+        try:
+            exit_code = _dispatch(cli, plan)
+        finally:
+            cli.close()
     except KeyboardInterrupt:
         return 130
     except Exception as error:
         log_cli_error(CWD_PATH, 'cli', error)
-        crash_term = Terminal()
         print()
-        print(crash_term.red(f'Dandy failed: {error}'))
+        print(tui.term.red(f'Dandy failed: {error}'))
         return 1
 
     tui.printer.bold_grey_divider()

@@ -1,7 +1,7 @@
 from pydantic import ValidationError
 
-from dandy.shared.utils import pydantic_validation_error_to_str
 from dandy.domain.prompt.prompt import Prompt
+from dandy.shared.utils import pydantic_validation_error_to_str
 
 
 def service_system_prompt(
@@ -68,7 +68,12 @@ def service_empty_completion_prompt(finish_reason: str | None) -> Prompt:
     )
 
 
-def service_system_validation_error_prompt(error: ValidationError) -> Prompt:
+def service_system_validation_error_prompt(error: ValueError) -> Prompt:
+    error_text = (
+        pydantic_validation_error_to_str(error)
+        if isinstance(error, ValidationError)
+        else str(error)
+    )
     return (
         Prompt()
         .text(
@@ -76,7 +81,7 @@ def service_system_validation_error_prompt(error: ValidationError) -> Prompt:
             'the JSON schema that was provided.'
         )
         .text('Here is the validation error provided by Pydantic when it tried to parse the JSON:')
-        .text(f'{pydantic_validation_error_to_str(error)}', triple_backtick=True)
+        .text(f'{error_text}', triple_backtick=True)
         .text(
             'Please review your response and provide valid JSON in your next response, '
             'based on the previous request.'

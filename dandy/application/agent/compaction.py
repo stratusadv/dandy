@@ -1,12 +1,14 @@
-from dandy.shared.exceptions import RunStoppedError
 from dandy.domain.message.compaction import (
     compact_message_history,
     replace_middle_with_summary,
     summarizable_middle_range,
 )
 from dandy.domain.message.message import Message, MessageHistory
+from dandy.shared.exceptions import RunStoppedError
 
 _MIDDLE_MESSAGE_CHARACTER_LIMIT = 1200
+_MAX_COMPACTION_INPUT_CHARACTERS = 120_000
+_TRUNCATION_NOTICE = '... (earlier messages truncated for compaction budget)'
 
 
 def summarize_and_compact_history(history: MessageHistory, max_context_tokens: int) -> bool:
@@ -43,24 +45,53 @@ def summarize_and_compact_history(history: MessageHistory, max_context_tokens: i
 
     replace_middle_with_summary(history, head_end_index, tail_start_index, summary_message)
 
+    if history.estimated_token_count > max_context_tokens:
+        compact_message_history(history, max_context_tokens)
+
     return True
 
 
+def _format_message_lines(message: Message) -> list[str]:
+    if message.tool_calls:
+        tool_lines: list[str] = []
+        for tool_call in message.tool_calls:
+            function = tool_call.get('function') or {}
+            arguments = _clip(str(function.get('arguments', '')))
+            tool_lines.append(f'assistant called {function.get("name", "?")} ({arguments})')
+        return tool_lines
+
+    if message.role == 'tool':
+        return [f'tool result: {_clip(message.text_content)}']
+
+    if message.text_content:
+        return [f'{message.role}: {_clip(message.text_content)}']
+
+    return []
+
+
 def _messages_to_text(messages: list[Message]) -> str:
-    lines = []
+    # Walk newest-to-oldest so any compaction-budget truncation drops the oldest
+    # middle messages rather than the most recent work right before the verbatim tail.
+    kept_reversed: list[str] = []
+    total_chars = 0
+    truncated = False
 
-    for message in messages:
-        if message.tool_calls:
-            for tool_call in message.tool_calls:
-                function = tool_call.get('function') or {}
-                arguments = _clip(str(function.get('arguments', '')))
-                lines.append(f'assistant called {function.get("name", "?")} ({arguments})')
-        elif message.role == 'tool':
-            lines.append(f'tool result: {_clip(message.text_content)}')
-        elif message.text_content:
-            lines.append(f'{message.role}: {_clip(message.text_content)}')
+    for message in reversed(messages):
+        for line in reversed(_format_message_lines(message)):
+            if total_chars + len(line) > _MAX_COMPACTION_INPUT_CHARACTERS:
+                truncated = True
+                break
+            kept_reversed.append(line)
+            total_chars += len(line) + 1
 
-    return '\n'.join(lines)
+        if truncated:
+            break
+
+    kept_reversed.reverse()
+    if truncated:
+        kept_reversed.insert(0, _TRUNCATION_NOTICE)
+
+    return '\n'.join(kept_reversed)
 
 
 def _clip(text: str) -> str:

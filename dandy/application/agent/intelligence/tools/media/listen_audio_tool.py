@@ -3,7 +3,7 @@ from typing import Any
 from dandy.application.agent.intelligence.tools.paths import resolve_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.domain.tool.tool import BaseTool, ToolResult
-from dandy.shared.files import encode_file_to_base64
+from dandy.shared.files import encode_file_header_to_base64
 from dandy.shared.media import get_audio_mime_type_from_base64_string
 
 _MAX_AUDIO_FILE_BYTES = 25 * 1024 * 1024
@@ -37,7 +37,9 @@ class ListenAudioTool(BaseTool):
             size_mb = size_bytes / (1024 * 1024)
             return f'Error: audio file "{file_path}" is too large ({size_mb:.1f} MB; max 25 MB).'
 
-        mime_type = get_audio_mime_type_from_base64_string(encode_file_to_base64(resolved_path))
+        mime_type = get_audio_mime_type_from_base64_string(
+            encode_file_header_to_base64(resolved_path)
+        )
         size_kb = size_bytes / 1024
 
         return ToolResult(

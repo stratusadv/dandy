@@ -68,6 +68,7 @@ class KeyRouter:
         self._complete = complete
         self._on_change = on_change
         self._inside_paste = False
+        self._paste_chunks: list[str] = []
         self.pending_marker = ''
 
     @property
@@ -79,6 +80,42 @@ class KeyRouter:
         self.escape_tracker.reset()
         self.pending_marker = ''
         self._inside_paste = False
+        self._paste_chunks.clear()
+
+    @staticmethod
+    def _is_marker_prefix(value: str) -> bool:
+        return bool(value) and any(
+            marker.startswith(value) for marker in (PASTE_START_MARKER, PASTE_END_MARKER)
+        )
+
+    def _feed_inside_paste(self, text: str) -> str:
+        """Handle bytes arriving during a fallback bracketed paste.
+
+        Never routes ESC bytes to `escape_tracker`, so pasting text that
+        contains multiple ESC characters (for example ANSI-colored logs) can
+        never trigger the double-escape REPL exit gesture.
+        """
+        if self.pending_marker:
+            candidate = self.pending_marker + text
+
+            if self._is_marker_prefix(candidate):
+                return self._on_pending_marker_char(text)
+
+            self._on_paste_char(self.pending_marker)
+            self.pending_marker = ''
+
+        if self._is_marker_prefix(text):
+            return self._on_pending_marker_char(text)
+
+        if text.endswith('\x1b'):
+            if len(text) > 1:
+                self._on_paste_char(text[:-1])
+            self.pending_marker = '\x1b'
+            return KEYSTROKE_IDLE
+
+        self._on_paste_char(text)
+
+        return KEYSTROKE_IDLE
 
     def feed(self, key: Keystroke | str) -> str:
         """Route one keystroke; returns idle, submit, or exit."""
@@ -96,6 +133,9 @@ class KeyRouter:
 
             return KEYSTROKE_IDLE
 
+        if self._inside_paste:
+            return self._feed_inside_paste(text)
+
         if name == 'KEY_ESCAPE' or (text and text.strip('\x1b') == ''):
             # A quick double press arrives from blessed as one combined
             # '\x1b\x1b' keystroke (name KEY_ALT_ESCAPE), so every escape byte of
@@ -105,9 +145,7 @@ class KeyRouter:
         if self.pending_marker:
             candidate = self.pending_marker + text
 
-            if any(
-                marker.startswith(candidate) for marker in (PASTE_START_MARKER, PASTE_END_MARKER)
-            ):
+            if self._is_marker_prefix(candidate):
                 # A held escape or CSI may still be the start of a
                 # bracketed-paste marker (the terminal did not confirm bracketed
                 # paste mode, so blessed fragments the marker: a bare ESC or a
@@ -135,11 +173,6 @@ class KeyRouter:
             # tail may follow as ordinary keys.
             self.escape_tracker.reset()
             self.pending_marker = text
-
-            return KEYSTROKE_IDLE
-
-        if self._inside_paste:
-            self._on_paste_char(text)
 
             return KEYSTROKE_IDLE
 
@@ -300,31 +333,37 @@ class KeyRouter:
         if self.pending_marker == PASTE_START_MARKER:
             self.pending_marker = ''
             self.escape_tracker.reset()
+            if self._inside_paste and self._paste_chunks:
+                self.buffer.insert_paste(''.join(self._paste_chunks))
+                self._paste_chunks.clear()
+                self._changed()
+            else:
+                self._paste_chunks.clear()
             self._inside_paste = True
 
             return KEYSTROKE_IDLE
 
         if self.pending_marker == PASTE_END_MARKER:
-            # The paste content already landed in its own block; closing the
-            # paste just flips the flag so the next typed character starts a
-            # fresh block again.
+            # Flush the batched paste chunks into one paste block and trigger
+            # a single redraw instead of redrawing on every pasted character.
             self.pending_marker = ''
             self.escape_tracker.reset()
             self._inside_paste = False
 
+            if self._paste_chunks:
+                self.buffer.insert_paste(''.join(self._paste_chunks))
+                self._paste_chunks.clear()
+                self._changed()
+
             return KEYSTROKE_IDLE
 
-        if not any(
-            marker.startswith(self.pending_marker)
-            for marker in (PASTE_START_MARKER, PASTE_END_MARKER)
-        ):
+        if not self._is_marker_prefix(self.pending_marker):
             return self.flush_pending_marker()
 
         return KEYSTROKE_IDLE
 
     def _on_paste_char(self, text: str) -> None:
-        self.buffer.insert_paste(text)
-        self._changed()
+        self._paste_chunks.append(text)
 
     def flush_pending_marker(self) -> str:
         """Return the held bytes to the input when no marker ever completed.
@@ -338,6 +377,12 @@ class KeyRouter:
         """
         marker = self.pending_marker
         self.pending_marker = ''
+
+        if self._inside_paste:
+            if marker:
+                self._on_paste_char(marker)
+            return KEYSTROKE_IDLE
+
         outcome = KEYSTROKE_IDLE
 
         for character in marker:

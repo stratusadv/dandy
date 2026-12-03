@@ -4,7 +4,7 @@ import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from dandy.application.agent.session import session
 from dandy.interfaces.cli.cli import DandyCli
@@ -25,11 +25,16 @@ from dandy.interfaces.cli.webview import (
 )
 
 
-def _http_get(base_url: str, path: str = '/') -> tuple[int, str, bytes]:
+def _http_get(
+    base_url: str, path: str = '/', headers: dict[str, str] | None = None, *, authorize: bool = True
+) -> tuple[int, str, bytes]:
     parsed = urlparse(base_url)
+    request_headers = dict(headers or {})
+    if authorize:
+        request_headers.setdefault('X-Dandy-Token', parse_qs(parsed.query)['token'][0])
     connection = http.client.HTTPConnection(parsed.hostname or WEBVIEW_HOST, parsed.port, timeout=5)
     try:
-        connection.request('GET', path)
+        connection.request('GET', path, headers=request_headers)
         response = connection.getresponse()
         return response.status, response.getheader('Content-Type', ''), response.read()
     finally:
@@ -204,7 +209,8 @@ class TestWebviewServer(TestCase):
             self.assertIsNotNone(server.url)
             assert server.url is not None
             self.assertTrue(server.url.startswith(f'http://{WEBVIEW_HOST}:'))
-            bound_port = int(server.url.rsplit(':', 1)[1])
+            bound_port = urlparse(server.url).port
+            assert bound_port is not None
             self.assertGreaterEqual(bound_port, WEBVIEW_PORT_MIN)
             self.assertLessEqual(bound_port, WEBVIEW_PORT_MAX)
 
@@ -255,6 +261,55 @@ class TestWebviewServer(TestCase):
             assert server.url is not None
             for bad_path in ('/api/file?path=../secret.txt', '/api/file?path=missing.txt', '/nope'):
                 status, _content_type, _body = _http_get(server.url, bad_path)
+                self.assertEqual(status, 404)
+
+    def test_rejects_requests_without_the_token_or_with_foreign_host_or_origin(self) -> None:
+        with WebviewServer(self.project_path, port=0) as server:
+            assert server.url is not None
+            parsed = urlparse(server.url)
+            token = parse_qs(parsed.query)['token'][0]
+
+            status, _content_type, _body = _http_get(server.url, '/api/index', authorize=False)
+            self.assertEqual(status, 403)
+
+            status, _content_type, _body = _http_get(
+                server.url, '/api/index', {'X-Dandy-Token': 'wrong'}, authorize=False
+            )
+            self.assertEqual(status, 403)
+
+            status, _content_type, _body = _http_get(
+                server.url, '/api/index', {'Origin': 'http://evil.example'}
+            )
+            self.assertEqual(status, 403)
+
+            status, _content_type, _body = _http_get(
+                server.url, '/api/index', {'Sec-Fetch-Site': 'cross-site'}
+            )
+            self.assertEqual(status, 403)
+
+            status, _content_type, _body = _http_get(
+                server.url, '/api/index', {'Host': 'evil.example'}
+            )
+            self.assertEqual(status, 403)
+
+            status, _content_type, _body = _http_get(
+                server.url, f'/api/index?token={token}', authorize=False
+            )
+            self.assertEqual(status, 200)
+
+    def test_never_indexes_or_serves_secret_files(self) -> None:
+        (self.dandy_dir / 'dandy.json').write_text('{"api_key": "secret"}', encoding='utf-8')
+        (self.dandy_dir / 'prod.env').write_text('KEY=secret', encoding='utf-8')
+
+        with WebviewServer(self.project_path, port=0) as server:
+            assert server.url is not None
+            _status, _content_type, body = _http_get(server.url, '/api/index')
+            paths = {item['path'] for item in json.loads(body.decode('utf-8'))['files']}
+            self.assertNotIn('dandy.json', paths)
+            self.assertNotIn('prod.env', paths)
+
+            for secret in ('dandy.json', 'prod.env'):
+                status, _content_type, _body = _http_get(server.url, f'/api/file?path={secret}')
                 self.assertEqual(status, 404)
 
     def test_serves_empty_index_when_dandy_folder_does_not_exist_yet(self) -> None:

@@ -12,7 +12,7 @@ from dandy.application.agent.attachments import (
     attachments_token_count,
 )
 from dandy.application.agent.compaction import summarize_and_compact_history
-from dandy.application.agent.exceptions import AgentUsageError, AgentExternalError
+from dandy.application.agent.exceptions import AgentExternalError, AgentUsageError
 from dandy.application.agent.intel import (
     TURN_LOG_ENTRY_LIMIT,
     TURN_OUTCOME_ERROR,
@@ -24,9 +24,6 @@ from dandy.application.agent.intel import (
     TurnOutcomeIntel,
 )
 from dandy.application.agent.prompts import continuation_prompt
-from dandy.shared.cancellation import stop_signal
-from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
-from dandy.shared.utils import truncate_output
 from dandy.domain.guard.guard import GuardChain
 from dandy.domain.message.compaction import (
     COMPACTION_TARGET_RATIO,
@@ -40,6 +37,9 @@ from dandy.domain.request.exceptions import LlmExternalError
 from dandy.domain.skill.skill import to_skill_instances
 from dandy.domain.tokens.estimate import get_estimated_token_count_for_string
 from dandy.domain.tool.beat import StoryBeat
+from dandy.shared.cancellation import stop_signal
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
+from dandy.shared.utils import truncate_output
 
 if TYPE_CHECKING:
     from dandy.application.bot.bot import Bot
@@ -49,12 +49,11 @@ if TYPE_CHECKING:
     from dandy.domain.skill.skill import SkillType
     from dandy.domain.tool.tool import ToolType
 
-# A turn is capped at this many tool rounds by default: a model that keeps
-# requesting tools without ever giving a final answer must not burn the API
-# budget indefinitely. Two hundred rounds covers a thorough
-# reproduce-then-fix-then-verify workflow while still bounding a model stuck
-# in a degenerate tool-call loop. Pass max_tool_rounds=None to a specific
-# Agent to disable the cap.
+# A turn runs unlimited tool rounds by default: the guard chain (the RepeatGuard
+# and the ContextPressureGuard) is what bounds a model stuck in a degenerate
+# tool-call loop or growing past the provider's window, so no fixed round count
+# is needed to protect the API budget. Pass a finite max_tool_rounds to a
+# specific Agent to cap its turns anyway.
 AGENT_MAX_TOOL_ROUNDS_DEFAULT = None
 
 
@@ -146,13 +145,18 @@ class Agent:
             message = self._prepare_message(message, progress_callback, verbose_callback)
             phase = 'guard_start'
             self._watch_turn_start(message, verbose_callback)
+            attachments = attachments or []
+            incoming_tokens = self._incoming_token_count(message) + attachments_token_count(
+                attachments
+            )
             phase = 'compaction'
-            self._compact_history_for_next_message(message, progress_callback)
+            self._compact_history_for_next_message(
+                message, progress_callback, incoming_token_count=incoming_tokens
+            )
             phase = 'context_fit'
-            self._ensure_history_fits(message, attachments)
+            self._ensure_history_fits(message, attachments, incoming_token_count=incoming_tokens)
 
             prompt = message
-            attachments = attachments or []
 
             if attachments:
                 self._append_attachment_message(message, attachments)
@@ -175,15 +179,31 @@ class Agent:
             phase = 'guard_end'
             self._watch_turn_end(result, verbose_callback)
         except (RunStoppedError, KeyboardInterrupt) as error:
+            self._quarantine_interrupted_round()
             self._record_turn_outcome(TURN_OUTCOME_STOPPED, error, phase)
             raise
         except Exception as error:
+            self._quarantine_interrupted_round()
             self._record_turn_outcome(TURN_OUTCOME_ERROR, error, phase)
             raise
         else:
             self._record_turn_outcome(TURN_OUTCOME_SUCCESS)
 
         return result
+
+    def _quarantine_interrupted_round(self) -> None:
+        """Drop an incomplete trailing tool round when a turn ends badly.
+
+        A stop or error mid tool round leaves a tool-call declaration whose
+        results never arrived; replaying that round would 400 on strict
+        endpoints, so it is removed from the live history the moment the turn
+        fails (not only at ``save_session``) and preserved in
+        ``interrupted_round`` as evidence for the next turn's summary note.
+        """
+        dropped_messages = drop_incomplete_tool_round(self.history)
+
+        if dropped_messages:
+            self.interrupted_round = [*self.interrupted_round, *dropped_messages]
 
     @staticmethod
     def _raise_if_stopped() -> None:
@@ -306,7 +326,11 @@ class Agent:
         return continuation
 
     def _ensure_history_fits(
-        self, message: Prompt | str | None, attachments: list[TurnAttachment] | None = None
+        self,
+        message: Prompt | str | None,
+        attachments: list[TurnAttachment] | None = None,
+        *,
+        incoming_token_count: int | None = None,
     ) -> None:
         """Fail clearly when compaction could not bring the conversation under the window.
 
@@ -315,17 +339,19 @@ class Agent:
         valid request can be built, so callers see this instead of an opaque
         provider 400.
         """
-        total_token_count = (
-            self.history.estimated_token_count
-            + self._incoming_token_count(message)
-            + attachments_token_count(attachments or [])
+        incoming_tokens = (
+            incoming_token_count
+            if incoming_token_count is not None
+            else self._incoming_token_count(message) + attachments_token_count(attachments or [])
         )
+        history_tokens = self.history.estimated_token_count
+        total_token_count = history_tokens + incoming_tokens
 
         if total_token_count <= self.max_context_tokens:
             return
 
         error_message = (
-            f'The conversation ({self.history.estimated_token_count} tokens) plus your '
+            f'The conversation ({history_tokens} tokens) plus your '
             f'message still exceeds the {self.max_context_tokens} token context window '
             'after dropping everything droppable. Clear the conversation and retry, '
             'with a shorter message if possible.'
@@ -425,6 +451,7 @@ class Agent:
             last_error=self.last_turn_error,
             turn_log=list(self.turn_log),
             interrupted_round=list(self.interrupted_round),
+            activated_skills=self.bot.llm.skills.activated_names,
         )
 
     def load_session(self, session: AgentSession) -> None:
@@ -436,7 +463,12 @@ class Agent:
         self.turn_log = list(session.turn_log)
         self.interrupted_round = list(session.interrupted_round)
         self._turn_count = max((entry.turn_number for entry in self.turn_log), default=0)
+
+        # The reset below clears skill activations, but the restored history
+        # already tells the model its activated passive skill tools are live,
+        # so the registry bookkeeping is rebuilt from the saved snapshot.
         self.bot.reset()
+        self.bot.llm.skills.restore_activated(session.activated_skills)
 
     def save_session_json(self) -> str:
         """The conversation snapshot as a JSON string for external storage."""
@@ -494,10 +526,16 @@ class Agent:
         self,
         message: Prompt | str | None,
         progress_callback: Callable[[StoryBeat], None] | None = None,
+        *,
+        incoming_token_count: int | None = None,
     ) -> None:
-        incoming_token_count = self._incoming_token_count(message)
-        target_token_count = max(1, self._compaction_target_token_count() - incoming_token_count)
-        trigger_token_count = self._compaction_trigger_token_count() - incoming_token_count
+        incoming_tokens = (
+            incoming_token_count
+            if incoming_token_count is not None
+            else self._incoming_token_count(message)
+        )
+        target_token_count = max(1, self._compaction_target_token_count() - incoming_tokens)
+        trigger_token_count = self._compaction_trigger_token_count() - incoming_tokens
         current_token_count = self.history.estimated_token_count
 
         if current_token_count <= trigger_token_count:

@@ -233,7 +233,9 @@ class _ContentParser(HTMLParser):
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
 
-        if self._skip_below is None:
+        if tag not in _VOID_TAGS:
+            self.handle_endtag(tag)
+        elif self._skip_below is None:
             self._leave(tag)
 
     def handle_endtag(self, tag: str) -> None:

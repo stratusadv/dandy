@@ -62,7 +62,7 @@ class TestCacheHashing(TestCase):
     def test_data_class_hashing(self):
         converted_puppet = convert_to_hashable_str(self.puppet)
 
-        self.assertEqual(converted_puppet, "{'name': 'Batman', 'is_fuzzy': 'True'}")
+        self.assertEqual(converted_puppet, "{'is_fuzzy': 'True', 'name': 'Batman'}")
 
     def test_pydantic_model_hashing(self):
         converted_treasure = convert_to_hashable_str(self.treasure)

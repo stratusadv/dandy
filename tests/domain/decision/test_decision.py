@@ -4,10 +4,11 @@ from faker import Faker
 
 from dandy import Recorder
 from dandy.application.bot.bot import Bot
+from dandy.application.decision.decision import Decision
+from dandy.domain.decision.exceptions import DecisionExternalError, DecisionUsageError
 from dandy.infrastructure.http.intel import HttpResponseIntel
-from dandy.domain.decision.exceptions import DecisionUsageError, DecisionExternalError
-from tests.domain.decision.intelligence.decisions import FunDecisionBot
 from tests.consts import live_llm_test
+from tests.domain.decision.intelligence.decisions import FunDecisionBot
 from tests.nines.decorators import nines_testing
 
 
@@ -19,6 +20,29 @@ class TestDecision(TestCase):
                 keys_description='Numbers to a String',
                 keys_values={123: 'this decision mapping value is invalid as it needs string keys'},
             )
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_single_choice_builds_enum_once_and_caches_keyed_mapping(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.return_value = HttpResponseIntel(
+            status_code=200, json_data={'choices': [{'message': {'content': '{"key": "1"}'}}]}
+        )
+
+        bot = Bot()
+        decision = Decision(recorder_event_id='test-decision', llm_service_mixin=bot)
+
+        with mock.patch.object(Decision, 'as_enum', wraps=decision.as_enum) as spy_as_enum:
+            result = decision.process(
+                prompt='Pick alpha',
+                keys_description='Letters',
+                keys_values={'alpha': 'A', 'beta': 'B'},
+                max_return_values=1,
+            )
+
+        self.assertEqual(list(result), ['A'])
+        self.assertEqual(spy_as_enum.call_count, 1)
+        self.assertIs(decision._keyed_mapping, decision._keyed_mapping)
 
     @live_llm_test
     def test_decision(self):

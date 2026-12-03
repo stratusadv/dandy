@@ -8,17 +8,37 @@ from pathlib import Path
 from dandy.application.agent.session import session
 from dandy.domain.prompt.prompt import Prompt
 
-_HIDDEN_TOP_LEVEL_NAMES = {'.git', '.dandy', '.venv', 'node_modules', '__pycache__', '.hypothesis'}
+_HIDDEN_TOP_LEVEL_NAMES = frozenset(
+    {'.git', '.dandy', '.venv', 'node_modules', '__pycache__', '.hypothesis'}
+)
 _GIT_COMMAND_TIMEOUT_SECONDS = 5
 _MAX_TOP_LEVEL_ENTRIES = 50
 
 
+def _find_git_root(project_base_path: Path) -> Path | None:
+    try:
+        resolved = project_base_path.resolve()
+    except OSError:
+        return None
+
+    if not resolved.is_dir():
+        return None
+
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / '.git').exists():
+            return candidate
+
+    return None
+
+
 def _git_project_info(project_base_path: Path) -> tuple[str, str] | None:
     """(branch, short dirty status) for the project repo, or None when unavailable."""
-    if not (project_base_path / '.git').exists() or shutil.which('git') is None:
+    if _find_git_root(project_base_path) is None:
         return None
 
     git = shutil.which('git')
+    if git is None:
+        return None
 
     def run_git(*arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -39,7 +59,7 @@ def _git_project_info(project_base_path: Path) -> tuple[str, str] | None:
     if branch_result.returncode != 0 or not branch_result.stdout.strip():
         return None
 
-    changed_count = len([line for line in status_result.stdout.splitlines() if line.strip()])
+    changed_count = sum(1 for line in status_result.stdout.splitlines() if line.strip())
     status = 'clean' if changed_count == 0 else f'{changed_count} changed'
 
     return branch_result.stdout.strip(), status
@@ -47,16 +67,23 @@ def _git_project_info(project_base_path: Path) -> tuple[str, str] | None:
 
 def _top_level_listing(project_base_path: Path) -> str:
     try:
-        entries = sorted(project_base_path.iterdir(), key=lambda entry: entry.name.lower())
+        visible_entries = sorted(
+            (
+                entry
+                for entry in project_base_path.iterdir()
+                if entry.name not in _HIDDEN_TOP_LEVEL_NAMES
+            ),
+            key=lambda entry: entry.name.lower(),
+        )
     except OSError:
         return 'unavailable'
 
-    names = [entry.name + '/' if entry.is_dir() else entry.name for entry in entries]
-    names = [name for name in names if name.split('/')[0] not in _HIDDEN_TOP_LEVEL_NAMES]
+    limited_entries = visible_entries[:_MAX_TOP_LEVEL_ENTRIES]
+    names = [entry.name + '/' if entry.is_dir() else entry.name for entry in limited_entries]
 
-    if len(names) > _MAX_TOP_LEVEL_ENTRIES:
-        hidden_count = len(names) - _MAX_TOP_LEVEL_ENTRIES
-        names = [*names[:_MAX_TOP_LEVEL_ENTRIES], f'... ({hidden_count} more)']
+    if len(visible_entries) > _MAX_TOP_LEVEL_ENTRIES:
+        hidden_count = len(visible_entries) - _MAX_TOP_LEVEL_ENTRIES
+        names.append(f'... ({hidden_count} more)')
 
     return ', '.join(names) if names else '(empty)'
 

@@ -1,7 +1,11 @@
+import copy
+import inspect
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+from weakref import WeakKeyDictionary
 
 from dandy.domain.intel.factory import IntelFactory
 from dandy.domain.intel.intel import BaseIntel
@@ -9,6 +13,12 @@ from dandy.domain.tool.exceptions import ToolUsageError
 from dandy.shared.cancellation import StopSignal
 from dandy.shared.hashing import HashMixin
 from dandy.shared.subprocess import run_subprocess
+
+_TOOL_CACHE_LOCK = threading.RLock()
+_CLASS_PARAMETERS_INTEL_CACHE: WeakKeyDictionary[type['BaseTool'], type[BaseIntel]] = (
+    WeakKeyDictionary()
+)
+_PARAMETERS_SCHEMA_CACHE: WeakKeyDictionary[type[BaseIntel], dict] = WeakKeyDictionary()
 
 
 @dataclass(frozen=True)
@@ -88,13 +98,29 @@ class BaseTool(HashMixin, ABC):
         state.update(vars(self))
         return state
 
+    def _has_class_level_handle(self) -> bool:
+        return (
+            inspect.isfunction(getattr(type(self), 'handle', None))
+            and 'handle' not in self.__dict__
+        )
+
     def get_parameters_intel_class(self) -> type[BaseIntel]:
         intel_class = self._handle_signature_intel_class
 
-        if intel_class is None:
-            intel_class = IntelFactory.callable_signature_to_intel_class(self.handle)
-            self._handle_signature_intel_class = intel_class
+        if intel_class is not None:
+            return intel_class
 
+        cls = type(self)
+        if self._has_class_level_handle():
+            with _TOOL_CACHE_LOCK:
+                intel_class = _CLASS_PARAMETERS_INTEL_CACHE.get(cls)
+                if intel_class is None:
+                    intel_class = IntelFactory.callable_signature_to_intel_class(self.handle)
+                    _CLASS_PARAMETERS_INTEL_CACHE[cls] = intel_class
+        else:
+            intel_class = IntelFactory.callable_signature_to_intel_class(self.handle)
+
+        self._handle_signature_intel_class = intel_class
         return intel_class
 
     @abstractmethod
@@ -127,13 +153,18 @@ class BaseTool(HashMixin, ABC):
             raise ToolUsageError(message)
 
         parameters_intel_class = self.get_parameters_intel_class()
+        with _TOOL_CACHE_LOCK:
+            parameters_schema = _PARAMETERS_SCHEMA_CACHE.get(parameters_intel_class)
+            if parameters_schema is None:
+                parameters_schema = IntelFactory.intel_to_json_inc_ex_schema(parameters_intel_class)
+                _PARAMETERS_SCHEMA_CACHE[parameters_intel_class] = parameters_schema
 
         return {
             'type': 'function',
             'function': {
                 'name': self.name,
                 'description': self.description,
-                'parameters': IntelFactory.intel_to_json_inc_ex_schema(parameters_intel_class),
+                'parameters': copy.deepcopy(parameters_schema),
             },
         }
 

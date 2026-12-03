@@ -18,6 +18,10 @@ class Recording(BaseModel):
     def clear(self) -> None:
         self.start_datetime = datetime.now(UTC)
         self.stop_datetime = datetime.now(UTC)
+        self.token_usage = 0
+        self.run_time_seconds = 0.0
+        self.event_count = 0
+        self.event_store.events.clear()
 
     def start(self) -> None:
         self.start_datetime = datetime.now(UTC)

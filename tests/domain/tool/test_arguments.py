@@ -42,10 +42,12 @@ class TestCanonicalToolCalls(TestCase):
             'function': {'name': 'read', 'arguments': arguments},
         }
 
-    def test_valid_arguments_are_carried_over(self) -> None:
-        canonical = canonical_tool_calls([self.make_call('{"path": "a"}')])
+    def test_valid_arguments_are_carried_over_without_copying(self) -> None:
+        tool_call = self.make_call('{"path": "a"}')
+        canonical = canonical_tool_calls([tool_call])
 
         self.assertEqual(canonical[0]['function']['arguments'], '{"path": "a"}')
+        self.assertIs(canonical[0], tool_call)
 
     def test_malformed_arguments_are_replaced(self) -> None:
         canonical = canonical_tool_calls([self.make_call('{"path": "a')])

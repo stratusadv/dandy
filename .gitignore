@@ -1,8 +1,7 @@
 __pycache__/
-.coverage/
+.coverage
 .dandy/*
 */.dandy/*
-!.dandy/skills/
 .idea/
 .import_linter_cache/
 .junie/
@@ -32,11 +31,10 @@ inspectionProfiles/
 
 dev_tool.exe
 dev_tool*.exe
-.coverage
 
 example_project_book.md
 
 example_book.md
 
 evals/runs/**
-.dandy/
+!.dandy/skills/

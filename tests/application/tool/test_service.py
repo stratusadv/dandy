@@ -4,18 +4,18 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest import TestCase, mock
 
-from dandy.application.agent.session import session
 from dandy.application.agent.intelligence.tools import EditFileTool
-from dandy.infrastructure.http.intel import HttpResponseIntel
+from dandy.application.agent.session import session
 from dandy.domain.guard.guard import Guard, GuardEvent, GuardOutcome
 from dandy.domain.guard.repeat_guard import RepeatGuard
 from dandy.domain.request.exceptions import LlmExternalError
 from dandy.domain.tool.beat import StoryBeat
 from dandy.domain.tool.intel import ToolCallsIntel
 from dandy.domain.tool.tool import BaseTool
+from dandy.infrastructure.http.intel import HttpResponseIntel
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RunStoppedError
-
+from dandy.shared.utils import OUTPUT_CHARACTER_LIMIT
 from tests.application.tool.intelligence.intel import FinalAnswerIntel
 from tests.application.tool.intelligence.tools import ToolBot, WeatherTool
 
@@ -452,7 +452,16 @@ class TestToolService(TestCase):
 
         bot = ToolBot()
 
-        bot.llm.config.context_size = 7000
+        # The window is derived from the result cap so the geometry holds at any
+        # OUTPUT_CHARACTER_LIMIT: one capped result alone must stay under the 80%
+        # compaction trigger (otherwise every round would compact), while a
+        # pre-grown conversation plus one capped result must cross it. Padding is
+        # sized to land just past the trigger but inside the 16384-token kept tail,
+        # so there is nothing to summarize and the drop-only compactor runs.
+        bot.llm.config.context_size = int(OUTPUT_CHARACTER_LIMIT * 1.5)
+        padding = int(OUTPUT_CHARACTER_LIMIT * 1.4)
+        bot.llm.messages.add_message(role='user', text='p' * padding)
+        bot.llm.messages.add_message(role='assistant', text='a' * padding)
 
         bot.llm.tools.prompt_to_intel(
             prompt='What is the weather?',
@@ -512,8 +521,8 @@ class TestToolService(TestCase):
         tool_messages = [message for message in bot.llm.messages.messages if message.role == 'tool']
 
         self.assertEqual(len(tool_messages), 1)
-        self.assertLess(len(tool_messages[0].text_content), 8200)
-        self.assertTrue(tool_messages[0].text_content.startswith('x' * 8000))
+        self.assertLess(len(tool_messages[0].text_content), OUTPUT_CHARACTER_LIMIT + 200)
+        self.assertTrue(tool_messages[0].text_content.startswith('x' * OUTPUT_CHARACTER_LIMIT))
         self.assertTrue(tool_messages[0].text_content.endswith('\n... (truncated)'))
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
@@ -1309,3 +1318,63 @@ class TestGuardInjection(TestCase):
         self.assertNotIn('Note:', final_request_tool_contents[1])
         self.assertIn('Note:', final_request_tool_contents[2])
         self.assertIn('3 times in this conversation', final_request_tool_contents[2])
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_repeated_invalid_arguments_trip_the_repeat_guard(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.side_effect = [
+            tool_call_response('get_weather', '{"not_a_real_field": 1}', tool_call_id=f'call_{i}')
+            for i in range(1, 5)
+        ] + [content_response('{"text": "Giving up on the weather."}')]
+
+        bot = ToolBot()
+        repeat_guard = RepeatGuard(warning_threshold=3, stop_threshold=10)
+
+        result = bot.llm.tools.prompt_to_intel(
+            prompt='What is the weather in Oslo?',
+            intel_class=FinalAnswerIntel,
+            tools=[UnexpectedWeatherTool],
+            max_tool_iterations=50,
+            guards=[repeat_guard],
+        )
+
+        self.assertIsInstance(result, FinalAnswerIntel)
+
+        final_request_tool_contents = [
+            message['content']
+            for message in get_request_messages(mock_post_request, mock_post_request.call_count - 1)
+            if message['role'] == 'tool'
+        ]
+
+        self.assertEqual(len(final_request_tool_contents), 4)
+        self.assertNotIn('Note:', final_request_tool_contents[1])
+        self.assertIn('Note:', final_request_tool_contents[2])
+        self.assertIn('3 times in this conversation', final_request_tool_contents[2])
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_invalid_arguments_are_recorded_as_tool_results(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.side_effect = [
+            tool_call_response('get_weather', '{"not_a_real_field": "Paris"}'),
+            content_response('{"text": "I could not get the weather."}'),
+        ]
+
+        bot = ToolBot()
+
+        with mock.patch(
+            'dandy.application.tool.service.recorder_add_tool_result_event'
+        ) as mock_result_event:
+            bot.llm.tools.prompt_to_intel(
+                prompt='What is the weather in Paris?',
+                intel_class=FinalAnswerIntel,
+                tools=[UnexpectedWeatherTool],
+            )
+
+        recorded_results = [call.kwargs['result'] for call in mock_result_event.call_args_list]
+
+        self.assertTrue(
+            any('could not be validated' in result for result in recorded_results),
+            f'invalid-argument feedback was not recorded: {recorded_results}',
+        )

@@ -1,11 +1,20 @@
 import re
 import textwrap
-from pathlib import Path
 
 from dandy.application.agent.session import session
+from dandy.shared.files import expand_user_path
 
 _PATH_WORD_RE = re.compile(r'[A-Za-z0-9._~/-]+')
-_FILE_EXTENSION_RE = re.compile(r'\.[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$')
+_NON_SPACE_RE = re.compile(r'\S+')
+
+
+def _has_file_extension(word: str) -> bool:
+    dot = word.rfind('.')
+    if dot < 0 or dot == len(word) - 1:
+        return False
+
+    ext = word[dot + 1 :]
+    return ext.isascii() and ext.isalnum() and any(ch.isalpha() for ch in ext)
 
 
 def _is_path_token(word: str) -> bool:
@@ -15,7 +24,7 @@ def _is_path_token(word: str) -> bool:
     if word in ('.', '..') or word.startswith('-'):
         return False
 
-    return '/' in word or bool(_FILE_EXTENSION_RE.search(word))
+    return '/' in word or _has_file_extension(word)
 
 
 def linkify_file_paths(description: str) -> str:
@@ -35,41 +44,45 @@ def linkify_file_paths(description: str) -> str:
         if not _is_path_token(word):
             return word
 
-        path = Path(word).expanduser()
+        path = expand_user_path(word)
 
         if not path.is_absolute():
             path = session.project_base_path / path
 
         return f'\x1b]8;;{path.as_uri()}\x1b\\{word}\x1b]8;;\x1b\\'
 
-    return re.sub(r'\S+', linkify, description)
+    return _NON_SPACE_RE.sub(linkify, description)
 
 
 def wrap_text_with_indentation(text: str, width: int = 70) -> str:
     paragraphs = text.split('\n\n')
     wrapped_paragraphs = []
+    wrappers: dict[str, textwrap.TextWrapper] = {}
 
     for para in paragraphs:
         lines = para.split('\n')
         wrapped_lines = []
 
         for line in lines:
-            if not line.strip():
+            stripped = line.strip()
+            if not stripped:
                 wrapped_lines.append('')
                 continue
 
             indent = len(line) - len(line.lstrip())
             leading_space = line[:indent]
+            wrapper = wrappers.get(leading_space)
+            if wrapper is None:
+                wrapper = textwrap.TextWrapper(
+                    width=width,
+                    initial_indent=leading_space,
+                    subsequent_indent=leading_space,
+                    break_long_words=False,
+                    break_on_hyphens=False,
+                )
+                wrappers[leading_space] = wrapper
 
-            wrapper = textwrap.TextWrapper(
-                width=width,
-                initial_indent=leading_space,
-                subsequent_indent=leading_space,
-                break_long_words=False,
-                break_on_hyphens=False,
-            )
-            wrapped_content = wrapper.fill(line.strip())
-            wrapped_lines.append(wrapped_content)
+            wrapped_lines.append(wrapper.fill(stripped))
 
         wrapped_paragraphs.append('\n'.join(wrapped_lines))
 

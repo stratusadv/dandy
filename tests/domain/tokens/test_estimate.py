@@ -1,13 +1,9 @@
 import json
 from unittest import TestCase
+from unittest.mock import patch
 
 from dandy.domain.message.message import Message, MessageContent, MessageHistory
 from dandy.domain.tokens.estimate import (
-    TOKEN_COUNT_IMAGE_HIGH_DEFAULT,
-    TOKEN_COUNT_IMAGE_LOW,
-    TOKEN_COUNT_REQUEST_OVERHEAD,
-    TOKEN_COUNT_ROLE_OVERHEAD,
-    TOKEN_COUNT_TOOL_CALL_OVERHEAD,
     _TOKEN_COUNT_ALPHA_CHAR_COST,
     _TOKEN_COUNT_DIGIT_CHAR_COST,
     _TOKEN_COUNT_FIXED_BASE,
@@ -15,7 +11,13 @@ from dandy.domain.tokens.estimate import (
     _TOKEN_COUNT_SPACE_CHAR_COST,
     _TOKEN_COUNT_SYMBOL_CHAR_COST,
     TOKEN_COUNT_CALIBRATION_SCALE,
+    TOKEN_COUNT_IMAGE_HIGH_DEFAULT,
+    TOKEN_COUNT_IMAGE_LOW,
+    TOKEN_COUNT_REQUEST_OVERHEAD,
+    TOKEN_COUNT_ROLE_OVERHEAD,
+    TOKEN_COUNT_TOOL_CALL_OVERHEAD,
     get_estimated_token_count_for_audio,
+    get_estimated_token_count_for_audio_length,
     get_estimated_token_count_for_image,
     get_estimated_token_count_for_string,
     get_estimated_token_count_for_tool_calls,
@@ -151,9 +153,23 @@ class TestContentTypeTokenEstimation(TestCase):
             get_estimated_token_count_for_image('high'), get_estimated_token_count_for_image('low')
         )
 
-    def test_audio_base64_is_estimated(self) -> None:
+    def test_audio_base64_is_estimated_in_constant_time(self) -> None:
         self.assertEqual(get_estimated_token_count_for_audio(''), 0)
-        self.assertGreater(get_estimated_token_count_for_audio('QUJDRA==QUJDRA==QUJDRA=='), 0)
+        self.assertEqual(get_estimated_token_count_for_audio_length(0), 0)
+
+        payload = 'QUJDRA==QUJDRA==QUJDRA=='
+        with patch(
+            'dandy.domain.tokens.estimate.Counter',
+            side_effect=AssertionError('audio estimator must not scan characters'),
+        ):
+            count = get_estimated_token_count_for_audio(payload)
+
+        self.assertGreater(count, 0)
+        self.assertEqual(count, get_estimated_token_count_for_audio_length(len(payload)))
+        self.assertGreater(
+            get_estimated_token_count_for_audio_length(10_000_000),
+            get_estimated_token_count_for_audio_length(1_000_000),
+        )
 
     def test_tool_calls_scale_with_call_count(self) -> None:
         single_call = [

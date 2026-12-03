@@ -113,6 +113,36 @@ class TestAgentPassiveSkills(TestCase):
         self.assertIn('activate_skill', post_clear_tools)
         self.assertNotIn('weather_current', post_clear_tools)
 
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_load_session_restores_passive_skill_activation(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        _recorded, fake = make_fake_request_to_response(
+            [
+                tool_call_response('activate_skill', '{"name": "weather"}'),
+                content_response('{"text": "It is sunny.", "done": false}'),
+            ]
+        )
+        mock_post_request.side_effect = fake
+
+        agent = Agent(ToolBot(), skills=[WeatherSkill])
+        agent.turn('What is the weather in Austin?')
+
+        saved = agent.save_session()
+
+        self.assertEqual(saved.activated_skills, ['weather'])
+
+        mock_post_request.side_effect = None
+
+        fresh_agent = Agent(ToolBot(), skills=[WeatherSkill])
+        fresh_agent.load_session(saved)
+
+        self.assertEqual(fresh_agent.bot.llm.skills.activated_names, ['weather'])
+        self.assertNotIn('activate_skill', fresh_agent.bot.llm.skills.all_tool_names())
+
+        fresh_tools = fresh_agent.bot.llm.skills.active_tools()
+        self.assertIn('weather_current', [tool.name for tool in fresh_tools])
+
 
 class TestAgentActiveSkills(TestCase):
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')

@@ -65,6 +65,10 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         # letting the provider reject the request. An explicit guards list
         # replaces the defaults; an empty list disables guarding.
         guard_chain = GuardChain(guards) if guards is not None else GuardChain(default_guards())
+        cached_skill_tools_version: int | None = None
+        has_skill_tools = False
+        round_tools: list[BaseTool] = []
+        tools_by_name: dict[str, BaseTool] = {}
 
         while True:
             if stop_signal.is_set():
@@ -79,15 +83,19 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
             if round_outcome.compact:
                 self._compact_history(progress_callback=progress_callback)
 
-            skill_tools = skill_service.active_tools()
-            round_tools = user_tools + skill_tools
-            tools_by_name = {tool.name: tool for tool in round_tools}
+            current_version = getattr(skill_service, 'active_tools_version', None)
+            if current_version is None or current_version != cached_skill_tools_version:
+                skill_tools = skill_service.active_tools()
+                cached_skill_tools_version = current_version
+                has_skill_tools = bool(skill_tools)
+                round_tools = [*user_tools, *skill_tools]
+                tools_by_name = {tool.name: tool for tool in round_tools}
 
             intel = self.obj.prompt_to_intel(
                 prompt=prompt if iteration_count == 0 else None,
                 intel_class=intel_class,
                 intel_object=intel_object,
-                tools=round_tools if (tools is not None or skill_tools) else None,
+                tools=round_tools if (tools is not None or has_skill_tools) else None,
                 **kwargs,
             )
 
@@ -99,16 +107,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 return intel
 
             if max_tool_iterations is not None and iteration_count >= max_tool_iterations:
-                if verbose_callback is not None:
-                    verbose_callback(
-                        f'GAVE UP: reached {max_tool_iterations} tool iterations '
-                        f'without a final response'
-                    )
-                message = (
-                    f'LLM Tool Service gave up after {max_tool_iterations} tool '
-                    f'iterations without a final response.'
-                )
-                raise LlmExternalError(message)
+                self._raise_iteration_limit(max_tool_iterations, verbose_callback)
 
             round_number = iteration_count + 1
 
@@ -196,6 +195,20 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
 
         summarize_and_compact_history(self.obj.messages, target_token_count)
 
+    @staticmethod
+    def _raise_iteration_limit(
+        max_tool_iterations: int, verbose_callback: Callable[[str], None] | None
+    ) -> None:
+        if verbose_callback is not None:
+            verbose_callback(
+                f'GAVE UP: reached {max_tool_iterations} tool iterations without a final response'
+            )
+        message = (
+            f'LLM Tool Service gave up after {max_tool_iterations} tool '
+            f'iterations without a final response.'
+        )
+        raise LlmExternalError(message)
+
     def _process_tool_call(
         self,
         tool_call: ToolCallIntel,
@@ -263,13 +276,34 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                     f'  - {tool_call.name} args INVALID: '
                     f'{pydantic_validation_error_to_str(error)} (fed back to model)'
                 )
-            self.obj.messages.add_message(
-                role='tool',
-                tool_call_id=tool_call.id,
-                text=(
-                    f'Tool "{tool_call.name}" received arguments that could not '
-                    f'be validated: {pydantic_validation_error_to_str(error)}'
+
+            invalid_result = (
+                f'Tool "{tool_call.name}" received arguments that could not '
+                f'be validated: {pydantic_validation_error_to_str(error)}'
+            )
+
+            recorder_add_tool_result_event(
+                tool_name=tool_call.name, result=invalid_result, event_id=self.recorder_event_id
+            )
+
+            # The call still goes through the guard chain (keyed on the name
+            # alone, since its arguments never validated), so a model that
+            # keeps re-issuing the same malformed call gets steered and
+            # eventually fails the loop instead of looping forever.
+            feedback_text = guard_chain.on_tool_call(
+                GuardEvent(
+                    tool_name=tool_call.name,
+                    arguments={},
+                    result_text=invalid_result,
+                    round_number=round_number,
+                    history_token_count=self.obj.messages.estimated_token_count,
+                    context_window=context_size,
                 ),
+                verbose_callback=verbose_callback,
+            )
+
+            self.obj.messages.add_message(
+                role='tool', tool_call_id=tool_call.id, text=feedback_text
             )
             return (), ()
 

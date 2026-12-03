@@ -7,8 +7,8 @@ from dandy.interfaces.cli.tui.highlight.patterns.builder import (
 ALIASES = ('lua',)
 
 PATTERN = build_code_pattern(
-    comment=r'--\[\[[\s\S]*?\]\]|--[^\n]*',
-    string=rf'\[\[[\s\S]*?\]\]|{DOUBLE_STRING}|{SINGLE_STRING}',
+    comment=r'--\[\[(?:[^\]]++|\](?!\]))*+\]\]|--[^\n]*+',
+    string=rf'\[\[(?:[^\]]++|\](?!\]))*+\]\]|{DOUBLE_STRING}|{SINGLE_STRING}',
     keywords=(
         'and',
         'break',

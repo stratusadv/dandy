@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from dandy.application.agent.exceptions import AgentUsageError, AgentExternalError
+from dandy.application.agent.exceptions import AgentExternalError, AgentUsageError
 from dandy.application.agent.intel import AgentSession, SessionRecord
 from dandy.shared.constants import (
     AGENT_WORKING_DIRECTORY,
@@ -15,11 +18,21 @@ from dandy.shared.constants import (
 )
 from dandy.shared.files import read_from_file, remove_file, write_to_file
 
+if TYPE_CHECKING:
+    import os
+
 _SESSION_NAME_SLUG_CHARACTER_LIMIT = 100
 _SESSION_DATE_FORMAT = '%Y-%m-%d-%H-%M'
 _SESSION_DATE_PREFIX_PATTERN = re.compile(
     r'^(?:\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-|\d{4}-\d{2}-\d{2}-(?!\d{2}-\d{2}$))(?=.+)'
 )
+_CREATED_AT_HEAD_READ_BYTES = 1024
+_CREATED_AT_JSON_PATTERN = re.compile(r'"created_at"\s*:\s*"([^"]+)"')
+_StatSignature = tuple[int, int, int, int]
+
+
+def _stat_signature(stat: os.stat_result) -> _StatSignature:
+    return (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
 
 
 class SessionStore:
@@ -27,6 +40,7 @@ class SessionStore:
 
     def __init__(self, sessions_path: Path) -> None:
         self.sessions_path = sessions_path
+        self._record_cache: dict[Path, tuple[_StatSignature, SessionRecord]] = {}
 
     @classmethod
     def for_project(cls, project_base_path: Path) -> SessionStore:
@@ -51,7 +65,11 @@ class SessionStore:
             session=session,
         )
 
-        temporary_path = record_path.with_name(f'{record_path.name}.tmp')
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=record_path.parent, prefix=f'.{record_path.name}.', suffix='.tmp', delete=False
+        ) as handle:
+            temporary_path = Path(handle.name)
 
         try:
             write_to_file(temporary_path, record.model_dump_json(indent=2))
@@ -59,20 +77,29 @@ class SessionStore:
         finally:
             temporary_path.unlink(missing_ok=True)
 
+        try:
+            stat = record_path.stat()
+            self._record_cache[record_path] = (_stat_signature(stat), record.model_copy(deep=True))
+        except OSError:
+            self._record_cache.pop(record_path, None)
+
         return record
 
     def load(self, name: str) -> AgentSession:
         """Load the session stored under this exact name."""
+        self._validate_name(name)
         return self._load_record(name).session
 
     def delete(self, name: str) -> None:
         """Delete the session stored under this exact name."""
+        self._validate_name(name)
         record_path = self._record_path(name)
 
         if not record_path.is_file():
             self._raise_unknown_session(name)
 
         remove_file(record_path)
+        self._record_cache.pop(record_path, None)
 
     def latest(self) -> str | None:
         """The name of the most recently updated session, or None when empty."""
@@ -81,7 +108,7 @@ class SessionStore:
         if not records:
             return None
 
-        return max(records, key=lambda record: record.updated_at).name
+        return records[0].name
 
     def resolve_selection(self, selection: str) -> str | None:
         """Resolve a user-typed resume selection to a session name.
@@ -138,15 +165,31 @@ class SessionStore:
     def list_sessions(self) -> list[SessionRecord]:
         """Every readable session record, newest first."""
         if not self.sessions_path.is_dir():
+            self._record_cache.clear()
             return []
 
-        records = []
+        records: list[SessionRecord] = []
+        seen_paths: set[Path] = set()
 
         for record_path in self.sessions_path.glob('*.json'):
+            seen_paths.add(record_path)
             try:
-                records.append(SessionRecord.model_validate_json(read_from_file(record_path)))
-            except (OSError, ValidationError):
+                signature = _stat_signature(record_path.stat())
+                cached = self._record_cache.get(record_path)
+                if cached is not None and cached[0] == signature:
+                    records.append(cached[1].model_copy(deep=True))
+                    continue
+
+                record = SessionRecord.model_validate_json(read_from_file(record_path))
+                self._record_cache[record_path] = (signature, record.model_copy(deep=True))
+                records.append(record)
+            except (OSError, UnicodeDecodeError, ValidationError):
+                self._record_cache.pop(record_path, None)
                 continue
+
+        stale_paths = set(self._record_cache) - seen_paths
+        for stale_path in stale_paths:
+            self._record_cache.pop(stale_path, None)
 
         return sorted(records, key=lambda record: record.updated_at, reverse=True)
 
@@ -167,25 +210,52 @@ class SessionStore:
         return Path(self.sessions_path, f'{name}.json')
 
     def _load_record(self, name: str) -> SessionRecord:
+        self._validate_name(name)
         record_path = self._record_path(name)
 
         if not record_path.is_file():
             self._raise_unknown_session(name)
 
         try:
-            return SessionRecord.model_validate_json(read_from_file(record_path))
-        except (OSError, ValidationError):
+            signature = _stat_signature(record_path.stat())
+            cached = self._record_cache.get(record_path)
+            if cached is not None and cached[0] == signature:
+                return cached[1].model_copy(deep=True)
+
+            record = SessionRecord.model_validate_json(read_from_file(record_path))
+            self._record_cache[record_path] = (signature, record.model_copy(deep=True))
+        except (OSError, UnicodeDecodeError, ValidationError):
+            self._record_cache.pop(record_path, None)
             message = f'Session "{name}" could not be read from {record_path}.'
             raise AgentExternalError(message) from None
+        else:
+            return record
 
     def _existing_created_at(self, record_path: Path, fallback: datetime) -> datetime:
-        if not record_path.is_file():
+        try:
+            signature = _stat_signature(record_path.stat())
+        except OSError:
             return fallback
 
+        cached = self._record_cache.get(record_path)
+        if cached is not None and cached[0] == signature:
+            return cached[1].created_at
+
         try:
-            return SessionRecord.model_validate_json(read_from_file(record_path)).created_at
-        except (OSError, ValidationError):
+            with record_path.open('r', encoding='utf-8') as handle:
+                head = handle.read(_CREATED_AT_HEAD_READ_BYTES)
+
+            match = _CREATED_AT_JSON_PATTERN.search(head)
+            if match is not None:
+                return datetime.fromisoformat(match.group(1))
+
+            data = json.loads(read_from_file(record_path))
+            if isinstance(data, dict) and isinstance(data.get('created_at'), str):
+                return datetime.fromisoformat(data['created_at'])
+        except (OSError, ValueError, TypeError):
             return fallback
+
+        return fallback
 
     def _raise_unknown_session(self, name: str) -> None:
         available_names = [record.name for record in self.list_sessions()]

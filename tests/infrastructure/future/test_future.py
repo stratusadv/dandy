@@ -1,12 +1,13 @@
+import threading
+from itertools import combinations
 from time import perf_counter, sleep
 from unittest import TestCase
-from itertools import combinations
 
 from dandy.application.bot.bot import Bot
-from dandy.infrastructure.future.future import AsyncFuture
-from dandy.infrastructure.future.exceptions import FutureExternalError
 from dandy.domain.intel.intel import BaseIntel
-from tests.application.bot.intelligence.bots import ParrotBot, OtherBot
+from dandy.infrastructure.future.exceptions import FutureExternalError
+from dandy.infrastructure.future.future import AsyncFuture
+from tests.application.bot.intelligence.bots import OtherBot, ParrotBot
 from tests.consts import live_llm_test
 
 
@@ -19,7 +20,7 @@ class PirateStoryBot(Bot):
         return self.llm.prompt_to_intel(prompt=message, intel_class=StoryIntel)
 
 
-TEST_FUTURE_SLEEP_TIME = 0.3
+TEST_FUTURE_SLEEP_TIME = 0.2
 TEST_FUTURE_PROCESS_TIME = TEST_FUTURE_SLEEP_TIME + (TEST_FUTURE_SLEEP_TIME * 0.1)
 
 
@@ -36,18 +37,95 @@ class TestFuture(TestCase):
         squared_future = AsyncFuture(square_number, 5)
         another_squared_future = AsyncFuture(square_number, 10)
 
-        sleep(TEST_FUTURE_SLEEP_TIME)
-
+        # Reading `.result` blocks until each future finishes; the two overlap
+        # on the pool, so the wall time proves they ran concurrently.
         self.assertEqual(squared_future.result, 25)
         self.assertEqual(another_squared_future.result, 100)
 
         self.assertTrue(perf_counter() - self.start_time <= TEST_FUTURE_PROCESS_TIME)
 
     def test_future_timeout(self):
-        with self.assertRaises(FutureExternalError):
-            squared_future = AsyncFuture(square_number, 5)
-            squared_future.set_timeout(0.1)
-            _ = squared_future.result
+        gate = threading.Event()
+
+        try:
+            with self.assertRaises(FutureExternalError):
+                slow_future = AsyncFuture(lambda g: (g.wait(5.0), 0)[1], gate)
+                slow_future.set_timeout(0.05)
+                _ = slow_future.result
+        finally:
+            gate.set()
+
+    def test_get_result_uses_configured_timeout_without_overwriting_it(self) -> None:
+        gate = threading.Event()
+        future = AsyncFuture(lambda: (gate.wait(5.0), 'done')[1])
+        future.set_timeout(0.05)
+
+        try:
+            with self.assertRaises(FutureExternalError):
+                future.get_result()
+            self.assertEqual(future._result_timeout, 0.05)
+        finally:
+            gate.set()
+
+    def test_get_result_releases_lock_while_waiting(self) -> None:
+        gate = threading.Event()
+        future = AsyncFuture(lambda: (gate.wait(5.0), 'ok')[1])
+
+        waiter_result: list[str] = []
+
+        def long_waiter() -> None:
+            waiter_result.append(future.get_result(timeout_seconds=5.0))
+
+        thread = threading.Thread(target=long_waiter, daemon=True)
+        thread.start()
+        sleep(0.05)
+
+        # Lock must not be held by `long_waiter` while it blocks on future.result().
+        acquired = future._lock.acquire(blocking=False)
+        try:
+            self.assertTrue(acquired)
+        finally:
+            if acquired:
+                future._lock.release()
+            gate.set()
+            thread.join(timeout=2.0)
+
+        self.assertEqual(waiter_result, ['ok'])
+
+    def test_future_releases_underlying_future_after_fetch(self) -> None:
+        squared_future = AsyncFuture(lambda x: x * x, 6)
+
+        self.assertEqual(squared_future.result, 36)
+        self.assertIsNone(squared_future._future)
+        self.assertTrue(squared_future.done())
+        self.assertFalse(squared_future.cancelled())
+        self.assertFalse(squared_future.cancel())
+        self.assertEqual(squared_future.result, 36)
+
+    def test_future_concurrent_status_checks_with_get_result_are_safe(self) -> None:
+        errors: list[BaseException] = []
+
+        for _ in range(25):
+            gate = threading.Event()
+            future = AsyncFuture(lambda g: (g.wait(1.0), 42)[1], gate)
+            stop_polling = threading.Event()
+
+            def poller(f: AsyncFuture = future, stop: threading.Event = stop_polling) -> None:
+                try:
+                    while not stop.is_set():
+                        _ = f.done()
+                        _ = f.cancelled()
+                except BaseException as exc:
+                    errors.append(exc)
+
+            worker = threading.Thread(target=poller, daemon=True)
+            worker.start()
+            gate.set()
+            self.assertEqual(future.result, 42)
+            stop_polling.set()
+            worker.join(timeout=2.0)
+
+        self.assertEqual(errors, [])
 
     @live_llm_test
     def test_bot_future(self):

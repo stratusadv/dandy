@@ -5,18 +5,27 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from dandy.application.agent.intelligence.tools.browser.cdp import (
+    BrowserConnectionError,
+    BrowserError,
+    DevToolsClient,
+)
+from dandy.shared.cancellation import stop_signal
 from dandy.shared.constants import BROWSER_PAGE_LOAD_TIMEOUT_SECONDS
-
-from dandy.application.agent.intelligence.tools.browser.cdp import BrowserError, DevToolsClient
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 
 # How many interactive elements a snapshot lists before it stops.
 _ELEMENT_LIMIT = 200
+
+# Cap visible body text transferred across DevTools during a snapshot.
+_MAX_SNAPSHOT_TEXT_CHARACTERS = 50_000
 
 # Pixels a bare scroll moves when the model does not name an amount.
 _SCROLL_DEFAULT_PIXELS = 600
 
 # A short settle after `load` so single-page apps have painted something.
 _NAVIGATION_SETTLE_SECONDS = 0.5
+_READY_STATE_POLL_SECONDS = 0.05
 
 # The JS every action evaluates first; it defines the helpers the action
 # bodies use. Each navigation gives the page a fresh context, so the guard
@@ -115,16 +124,18 @@ _SNAPSHOT_BODY = """
 const dandy = window.__dandy;
 dandy.registry = [];
 const elements = [];
-Array.from(document.querySelectorAll(dandy.interactiveSelector))
-  .filter((el) => dandy.isVisible(el) && dandy.roleOf(el) !== 'hidden')
-  .slice(0, __ELEMENT_LIMIT__)
-  .forEach((el, index) => {
-    dandy.registry[index] = el;
-    const info = dandy.describe(el);
-    elements.push({ handle: 'e' + index, role: info.role, name: info.name,
-                    href: info.href || null, value: info.value || null });
-  });
-const bodyText = document.body ? document.body.innerText : '';
+const limit = __ELEMENT_LIMIT__;
+for (const el of document.querySelectorAll(dandy.interactiveSelector)) {
+  if (elements.length >= limit) break;
+  if (!dandy.isVisible(el) || dandy.roleOf(el) === 'hidden') continue;
+  const index = elements.length;
+  dandy.registry[index] = el;
+  const info = dandy.describe(el);
+  elements.push({ handle: 'e' + index, role: info.role, name: info.name,
+                  href: info.href || null, value: info.value || null });
+}
+const rawText = document.body ? document.body.innerText : '';
+const bodyText = rawText.length > __TEXT_LIMIT__ ? rawText.slice(0, __TEXT_LIMIT__) : rawText;
 return { url: location.href, title: document.title, elements: elements, text: bodyText };
 """
 
@@ -236,8 +247,13 @@ class PageActions:
     def __init__(self, client: DevToolsClient) -> None:
         self._client = client
 
-    def evaluate(self, body: str, timeout_seconds: float | None = None) -> Any:
-        expression = f'{_JS_LIBRARY}\n(() => {{\n{body}\n}})()'
+    def evaluate(
+        self, body: str, timeout_seconds: float | None = None, include_library: bool = True
+    ) -> Any:
+        if include_library:
+            expression = f'{_JS_LIBRARY}\n(() => {{\n{body}\n}})()'
+        else:
+            expression = f'(() => {{\n{body}\n}})()'
 
         result = self._client.send_command(
             'Runtime.evaluate',
@@ -255,31 +271,63 @@ class PageActions:
         return (result.get('result') or {}).get('value')
 
     def page_info(self) -> dict[str, Any]:
-        return self.evaluate(_PAGE_INFO_BODY) or {}
+        return self.evaluate(_PAGE_INFO_BODY, include_library=False) or {}
 
-    def ready_state(self) -> str:
-        return str(self.evaluate(_READY_STATE_BODY) or '')
+    def ready_state(self, timeout_seconds: float | None = None) -> str:
+        return str(
+            self.evaluate(_READY_STATE_BODY, timeout_seconds=timeout_seconds, include_library=False)
+            or ''
+        )
 
-    def navigate(self, url: str, timeout_seconds: float | None = None) -> dict[str, Any]:
-        self._client.send_command('Page.navigate', {'url': url})
-
+    def wait_for_load(
+        self,
+        timeout_seconds: float | None = None,
+        *,
+        initial_wait_seconds: float = _READY_STATE_POLL_SECONDS,
+    ) -> None:
+        """Wait for a navigation to begin, reach readyState 'complete', and settle."""
         load_timeout = timeout_seconds if timeout_seconds is not None else _page_load_timeout()
         deadline = time.monotonic() + load_timeout
 
-        while time.monotonic() < deadline:
+        if initial_wait_seconds > 0:
+            if stop_signal.is_set():
+                raise RunStoppedError(RUN_STOPPED_MESSAGE)
+            time.sleep(min(initial_wait_seconds, max(0.0, load_timeout)))
+
+        while True:
+            if stop_signal.is_set():
+                raise RunStoppedError(RUN_STOPPED_MESSAGE)
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
+
             try:
-                if self.ready_state() == 'complete':
+                if self.ready_state(timeout_seconds=remaining) == 'complete':
                     break
+                time.sleep(min(_READY_STATE_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+
+            except (BrowserConnectionError, RunStoppedError):
+                raise
 
             except BrowserError:
-                time.sleep(0.1)
+                time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+
+        if stop_signal.is_set():
+            raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
         time.sleep(_NAVIGATION_SETTLE_SECONDS)
 
+    def navigate(self, url: str, timeout_seconds: float | None = None) -> dict[str, Any]:
+        self._client.send_command('Page.navigate', {'url': url})
+        self.wait_for_load(timeout_seconds=timeout_seconds)
         return self.snapshot()
 
     def snapshot(self) -> dict[str, Any]:
-        return self.evaluate(_SNAPSHOT_BODY.replace('__ELEMENT_LIMIT__', str(_ELEMENT_LIMIT))) or {}
+        body = _SNAPSHOT_BODY.replace('__ELEMENT_LIMIT__', str(_ELEMENT_LIMIT)).replace(
+            '__TEXT_LIMIT__', str(_MAX_SNAPSHOT_TEXT_CHARACTERS)
+        )
+        return self.evaluate(body) or {}
 
     def click(self, target: str) -> dict[str, Any]:
         return self.evaluate(_CLICK_BODY.replace('__TARGET__', json.dumps(target))) or {}
@@ -339,7 +387,7 @@ class PageActions:
         return {'pressed': key}
 
     def evaluate_script(self, code: str) -> Any:
-        return self.evaluate(_EVALUATE_BODY.replace('__CODE__', code))
+        return self.evaluate(_EVALUATE_BODY.replace('__CODE__', code), include_library=False)
 
     def screenshot(self, full_page: bool, screenshots_directory: Path) -> Path:
         result = self._client.send_command(

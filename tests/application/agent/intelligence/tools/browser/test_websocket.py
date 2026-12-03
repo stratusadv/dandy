@@ -8,7 +8,40 @@ from dandy.application.agent.intelligence.tools.browser.websocket import (
 )
 from tests.application.agent.intelligence.tools.browser.intelligence.websocket_server import (
     FakeWebSocketServer,
+    _fin_frame,
 )
+
+
+class _FailingSendSocket:
+    def __init__(self) -> None:
+        self.closed = False
+        self.timeouts: list[float | None] = []
+
+    def settimeout(self, timeout: float | None) -> None:
+        self.timeouts.append(timeout)
+
+    def sendall(self, _data: bytes) -> None:
+        msg = 'broken pipe'
+        raise OSError(msg)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _InvalidUtf8Socket:
+    def __init__(self, frame: bytes) -> None:
+        self._data = frame
+        self.closed = False
+
+    def settimeout(self, _timeout: float | None) -> None:
+        pass
+
+    def recv(self, size: int) -> bytes:
+        chunk, self._data = self._data[:size], self._data[size:]
+        return chunk
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class TestWebSocketTransport(TestCase):
@@ -107,6 +140,43 @@ class TestWebSocketTransport(TestCase):
         connection.send_text('fragment please')
 
         self.assertEqual(connection.receive_text(), 'part one part two part three')
+
+    def test_timeout_between_fragments_resumes_cleanly(self) -> None:
+        def handler(connection) -> None:
+            connection.read_request()
+            connection.send_raw(_fin_frame(False, 0x1, b'first-half '))
+            time.sleep(0.25)
+            connection.send_raw(_fin_frame(True, 0x0, b'second-half'))
+
+        server = self.start_server(handler)
+        connection = self.connect(server)
+        connection.send_text('split across timeout')
+
+        with self.assertRaises(WebSocketTimeoutError):
+            connection.receive_text(deadline=time.monotonic() + 0.08)
+
+        self.assertFalse(connection.is_closed)
+        self.assertEqual(
+            connection.receive_text(deadline=time.monotonic() + 2.0), 'first-half second-half'
+        )
+
+    def test_send_failure_clears_timeout_and_closes_socket(self) -> None:
+        fake_sock = _FailingSendSocket()
+        connection = WebSocketConnection(fake_sock)
+
+        with self.assertRaises(WebSocketError):
+            connection.send_text('hello')
+
+        self.assertEqual(fake_sock.timeouts, [None])
+        self.assertTrue(fake_sock.closed)
+        self.assertTrue(connection.is_closed)
+
+    def test_invalid_utf8_payload_raises_web_socket_error(self) -> None:
+        bad_frame = bytes([0x81, 2]) + b'\xff\xfe'
+        connection = WebSocketConnection(_InvalidUtf8Socket(bad_frame))
+
+        with self.assertRaises(WebSocketError):
+            connection.receive_text()
 
     def test_each_finished_frame_is_its_own_message(self) -> None:
         def handler(connection) -> None:

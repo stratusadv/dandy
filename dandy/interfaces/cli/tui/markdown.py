@@ -21,18 +21,21 @@ class MarkdownRenderer:
 
     _FENCE_PATTERN = re.compile(r'^(?P<fence>`{3,}|~{3,})\s*(?P<lang>[\w+#.-]*)\s*$')
     _HEADING_PATTERN = re.compile(r'^(?P<hashes>#{1,6})\s+(?P<text>.*)$')
-    _HR_PATTERN = re.compile(r'^\s*(?P<marker>[-*_])\s*(?:(?P=marker)\s*){2,}$')
+    _HR_PATTERN = re.compile(r'^\s*+(?P<marker>[-*_])\s*+(?:(?P=marker)\s*+){2,}$')
     _LIST_ITEM_PATTERN = re.compile(r'^\s*(?P<marker>[-*+]|\d+\.)\s+(?P<text>.*)$')
-    _TABLE_DELIMITER_PATTERN = re.compile(r'^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$')
+    _TABLE_DELIMITER_PATTERN = re.compile(
+        r'^\s*+\|?\s*+:?-{3,}:?\s*+(?:\|\s*+:?-{3,}:?\s*+)*+\|?\s*+$'
+    )
+    _NUMERIC_PATTERN = re.compile(r'^\s*[-+]?\d[\d,.]*\s*$')
     _INLINE_ESCAPE_PATTERN = re.compile(r'\\([\\`*_{}\[\]()#+\-.!>|])')
     _INLINE_PATTERN = re.compile(
-        r'(?P<code>`[^`\n]+`)'
-        r'|(?P<bold>\*\*(?:(?!\*\*).)+\*\*)'
-        r'|(?P<strike>~~(?:(?!~~).)+~~)'
-        r'|(?P<image>!\[[^\]\n]*\]\([^)\n]+\))'
-        r'|(?P<link>\[[^\]\n]*\]\([^)\n]+\))'
-        r'|(?P<italic>(?<!\w)[*_](?![*_\s])(?:(?![*_]).)+[*_])(?!\w)'
-        r'|(?P<html></?[a-zA-Z][^>]*>)'
+        r'(?P<code>`[^`\n]++`)'
+        r'|(?P<bold>\*\*(?:[^*\n]++|\*(?!\*))++\*\*)'
+        r'|(?P<strike>~~(?:[^~\n]++|~(?!~))++~~)'
+        r'|(?P<image>!\[[^\]\n]*+\]\([^)\n]++\))'
+        r'|(?P<link>\[[^\]\n]*+\]\([^)\n]++\))'
+        r'|(?P<italic>(?<!\w)[*_](?![*_\s])[^*_\n]++[*_])(?!\w)'
+        r'|(?P<html></?[a-zA-Z][^>]*+>)'
     )
     _HTML_TAGS: dict[str, str] = {
         '<br>': ' ',
@@ -46,22 +49,31 @@ class MarkdownRenderer:
     def __init__(self, term: Terminal, width: int | None = None) -> None:
         self.term = term
         self._width = width
+        self._active_width: int | None = None
 
     @property
     def width(self) -> int:
+        if self._active_width is not None:
+            return self._active_width
+
         return self._width if self._width is not None else self.term.width
 
-    @staticmethod
-    def _looks_numeric(text: str) -> bool:
-        return re.match(r'^\s*[-+]?\d[\d,.]*\s*$', text) is not None
+    @classmethod
+    def _looks_numeric(cls, text: str) -> bool:
+        return cls._NUMERIC_PATTERN.match(text) is not None
 
     def render(self, markdown: str, expand_table_column: int | None = None) -> str:
         if not markdown:
             return ''
 
-        rendered = self._render_blocks(
-            markdown.split('\n'), expand_table_column=expand_table_column
-        )
+        self._active_width = self._width if self._width is not None else self.term.width
+        try:
+            rendered = self._render_blocks(
+                markdown.split('\n'), expand_table_column=expand_table_column
+            )
+        finally:
+            self._active_width = None
+
         return '\n\n'.join(part for part in rendered if part)
 
     def _render_blocks(self, lines: list[str], expand_table_column: int | None = None) -> list[str]:
@@ -291,7 +303,7 @@ class MarkdownRenderer:
 
     def _render_blockquote(self, quote_lines: list[str]) -> str:
         styled = self._apply_inline(' '.join(quote_lines))
-        wrapped = self.term.wrap(styled, width=self.width - 2)
+        wrapped = self.term.wrap(styled, width=max(1, self.width - 2))
 
         if not wrapped:
             return ''
@@ -301,7 +313,7 @@ class MarkdownRenderer:
 
     def _render_paragraph(self, text: str) -> str:
         styled = self._apply_inline(text)
-        return '\n'.join(self.term.wrap(styled, width=self.width))
+        return '\n'.join(self.term.wrap(styled, width=max(1, self.width)))
 
     def _render_list(self, items: list[tuple[int, str, str]]) -> str:
         rendered: list[str] = []
@@ -313,14 +325,15 @@ class MarkdownRenderer:
             indent_width = min(indent, self.width // 2)
             prefix = ' ' * indent_width
             styled = self._apply_inline(text)
-            available = max(1, self.width - indent_width - self.term.length(bullet_styled) - 1)
+            bullet_len = self.term.length(bullet_styled)
+            available = max(1, self.width - indent_width - bullet_len - 1)
             wrapped = self.term.wrap(styled, width=available)
 
             if not wrapped:
                 wrapped = ['']
 
             rendered.append(f'{prefix}{bullet_styled}{wrapped[0]}')
-            continuation = ' ' * (indent_width + self.term.length(bullet_styled))
+            continuation = ' ' * (indent_width + bullet_len)
             rendered.extend(f'{continuation}{line}' for line in wrapped[1:])
 
         return '\n'.join(rendered)
@@ -330,21 +343,47 @@ class MarkdownRenderer:
         natural_widths: list[int], available: int, expand_column: int | None = None
     ) -> list[int]:
         widths = list(natural_widths)
+        total = sum(widths)
+        excess = total - available
 
-        while sum(widths) > available:
-            widest = max(range(len(widths)), key=widths.__getitem__)
+        if excess > 0 and widths:
+            order = sorted(range(len(widths)), key=lambda idx: (-widths[idx], idx))
+            top_count = 0
+            target_height = 1
+            remainder = 0
 
-            if widths[widest] <= 1:
-                break
+            for idx_pos, col_idx in enumerate(order):
+                current = widths[col_idx]
+                if current <= 1:
+                    break
 
-            widths[widest] -= 1
+                count = idx_pos + 1
+                next_height = max(1, widths[order[count]]) if count < len(order) else 1
+                step_reduction = count * (current - next_height)
 
-        if (
-            expand_column is not None
-            and 0 <= expand_column < len(widths)
-            and sum(widths) < available
-        ):
-            widths[expand_column] += available - sum(widths)
+                if excess >= step_reduction:
+                    excess -= step_reduction
+                    top_count = count
+                    target_height = next_height
+                    remainder = 0
+                    if excess == 0:
+                        break
+                else:
+                    full_drop, remainder = divmod(excess, count)
+                    top_count = count
+                    target_height = current - full_drop
+                    excess = 0
+                    break
+
+            if top_count > 0:
+                affected = sorted(order[:top_count])
+                for pos, col_idx in enumerate(affected):
+                    widths[col_idx] = target_height - (1 if pos < remainder else 0)
+
+            total = sum(widths)
+
+        if expand_column is not None and 0 <= expand_column < len(widths) and total < available:
+            widths[expand_column] += available - total
 
         return widths
 
@@ -356,11 +395,14 @@ class MarkdownRenderer:
         padded_rows = [row + [''] * (column_count - len(row)) for row in all_rows]
         styled_rows = [[self._apply_inline(cell) for cell in row] for row in padded_rows]
         natural_widths = [
-            max(self.term.length(row[column]) for row in styled_rows)
+            max(1, *(self.term.length(row[column]) for row in styled_rows))
             for column in range(column_count)
         ]
         available = max(column_count, self.width - (column_count * 3 + 1))
-        column_widths = self._fit_column_widths(natural_widths, available, expand_column)
+        column_widths = [
+            max(1, column_width)
+            for column_width in self._fit_column_widths(natural_widths, available, expand_column)
+        ]
         wrapped_rows = [
             [self.term.wrap(cell, width=column_widths[column]) for column, cell in enumerate(row)]
             for row in styled_rows
@@ -404,7 +446,7 @@ class MarkdownRenderer:
         header: bool,
     ) -> list[str]:
         term = self.term
-        line_count = max((len(cell_lines) for cell_lines in wrapped_cells), default=1)
+        line_count = max(1, *(len(cell_lines) for cell_lines in wrapped_cells))
         rendered: list[str] = []
 
         for line_index in range(line_count):
@@ -435,9 +477,8 @@ class MarkdownRenderer:
         return self._INLINE_PATTERN.sub(self._style_inline, linkified)
 
     def _style_inline(self, match: re.Match[str]) -> str:
-        name, value = next(
-            (name, value) for name, value in match.groupdict().items() if value is not None
-        )
+        name = match.lastgroup
+        value = match.group(0)
 
         if name == 'code':
             styled = self.term.yellow(linkify_file_paths(value[1:-1]))

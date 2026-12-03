@@ -7,9 +7,9 @@ from dandy.interfaces.cli.tui.highlight.patterns.builder import (
 ALIASES = ('hcl', 'tf', 'terraform')
 
 PATTERN = build_code_pattern(
-    comment=rf'#[^\n]*|{C_COMMENT}',
+    comment=rf'#[^\n]*+|{C_COMMENT}',
     string=DOUBLE_STRING,
-    key=r'[A-Za-z_][\w-]*(?=[ \t]*=)',
+    key=r'(?<![\w-])[A-Za-z_][\w-]*+(?=[ \t]*+=)',
     keywords=(
         'backend',
         'content',

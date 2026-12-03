@@ -3,7 +3,7 @@ from typing import Any
 from dandy.application.agent.intelligence.tools.paths import resolve_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.domain.tool.tool import BaseTool, ToolResult
-from dandy.shared.files import encode_file_to_base64
+from dandy.shared.files import encode_file_header_to_base64
 from dandy.shared.media import get_image_mime_type_from_base64_string
 
 _MAX_IMAGE_FILE_BYTES = 20 * 1024 * 1024
@@ -38,7 +38,9 @@ class ViewImageTool(BaseTool):
             size_mb = size_bytes / (1024 * 1024)
             return f'Error: image file "{file_path}" is too large ({size_mb:.1f} MB; max 20 MB).'
 
-        mime_type = get_image_mime_type_from_base64_string(encode_file_to_base64(resolved_path))
+        mime_type = get_image_mime_type_from_base64_string(
+            encode_file_header_to_base64(resolved_path)
+        )
 
         if not mime_type.startswith('image/'):
             return f'Error: "{file_path}" is not a supported image (detected {mime_type}).'

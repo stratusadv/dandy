@@ -1,5 +1,4 @@
 from pathlib import Path
-
 from unittest import TestCase
 
 from dandy.domain.intel.intel import BaseIntel
@@ -7,6 +6,12 @@ from dandy.domain.prompt.prompt import Prompt
 
 
 class TestPrompt(TestCase):
+    def test_prompt_defaults_are_none(self):
+        prompt = Prompt()
+
+        self.assertIsNone(prompt.input)
+        self.assertIsNone(prompt.tag)
+
     def test_prompt(self):
         new_prompt = Prompt().text('Hello World')
 

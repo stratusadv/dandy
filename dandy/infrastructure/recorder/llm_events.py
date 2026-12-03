@@ -1,15 +1,19 @@
 import json
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
-from dandy.shared.utils import pascal_to_title_case, pydantic_validation_error_to_str
 from dandy.domain.intel.intel import BaseIntel
 from dandy.domain.request.request import LlmRequestBody
 from dandy.domain.tokens.estimate import get_estimated_token_count_for_string
 from dandy.infrastructure.recorder.events import Event, EventAttribute, EventType
 from dandy.infrastructure.recorder.recorder import Recorder
+from dandy.shared.utils import pascal_to_title_case, pydantic_validation_error_to_str
 
 _EVENT_OBJECT_NAME = 'LLM Service'
+_SKIP_REQUEST_ATTRIBUTES: set[str] = {'stream', 'response_format', 'messages'}
+# Avoid retaining megabytes of redundant full history inside every flight event.
+_RECORDED_MESSAGE_CHARACTER_LIMIT = 4000
+_RECORDED_TOOLS_CHARACTER_LIMIT = 2000
 
 
 def recorder_add_llm_failure_event(error: Exception, event_id: str) -> None:
@@ -60,16 +64,34 @@ def recorder_add_llm_retry_event(
     )
 
 
+def _clip_recorded_text(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return f'{text[:limit]}... ({len(text) - limit} chars omitted)'
+
+
 def recorder_add_llm_request_event(request_body: LlmRequestBody, event_id: str) -> None:
     if not Recorder.should_capture():
         return
 
-    skip_attributes = ('stream', 'response_format', 'messages')
     event_attributes = []
 
-    for key, value in request_body.model_dump().items():
-        if key not in skip_attributes:
-            event_attributes.append(EventAttribute(key=key, value=str(value)))
+    metadata_dict = BaseModel.model_dump(
+        request_body, exclude=_SKIP_REQUEST_ATTRIBUTES, exclude_none=True
+    )
+
+    for key, value in metadata_dict.items():
+        if key == 'tools' and isinstance(value, list):
+            tool_names = [
+                (tool.get('function') or {}).get('name', '')
+                for tool in value
+                if isinstance(tool, dict)
+            ]
+            rendered = _clip_recorded_text(', '.join(tool_names), _RECORDED_TOOLS_CHARACTER_LIMIT)
+        else:
+            rendered = str(value)
+
+        event_attributes.append(EventAttribute(key=key, value=rendered))
 
     llm_request_event = Event(
         id=event_id,
@@ -92,7 +114,11 @@ def recorder_add_llm_request_event(request_body: LlmRequestBody, event_id: str) 
     for message in request_body.messages:
         for message_content in message.content:
             llm_request_event.add_attribute(
-                key=message.role, value=str(message_content.text), is_card=True
+                key=message.role,
+                value=_clip_recorded_text(
+                    str(message_content.text), _RECORDED_MESSAGE_CHARACTER_LIMIT
+                ),
+                is_card=True,
             )
 
     Recorder.add_event(llm_request_event)

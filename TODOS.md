@@ -35,7 +35,7 @@ Please make sure to check off the tasks as they are completed for tracking progr
 ## v3.0.0a10
 
 - [x] No Restrictions on Modifying files in CLI
-- [ ] Performance Fixes
+- [x] Performance Fixes
 - [x] Web Fetch Tool
 - [x] Browser Tool
 - [x] Tool Expansion

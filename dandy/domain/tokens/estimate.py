@@ -19,6 +19,15 @@ _TOKEN_COUNT_SYMBOL_CHAR_COST = 0.67
 _TOKEN_COUNT_SPACE_CHAR_COST = 0.02
 _TOKEN_COUNT_OTHER_CHAR_COST = 0.5
 
+# Expected per-character token cost for a uniform base64 alphabet:
+# 52 letters, 10 digits, and 2 symbols (+ and /). Used to estimate multi-MB
+# audio base64 payloads in O(1) without scanning every character.
+_TOKEN_COUNT_BASE64_CHAR_COST = (
+    (52 * _TOKEN_COUNT_ALPHA_CHAR_COST)
+    + (10 * _TOKEN_COUNT_DIGIT_CHAR_COST)
+    + (2 * _TOKEN_COUNT_SYMBOL_CHAR_COST)
+) / 64
+
 # Calibration against real provider prompt-token counts (stratus.turbo, via the
 # eval usage proxy, 251 requests across two agentic coding sessions): the
 # character-class model above under-counts the wire token count by about 5.5%.
@@ -97,8 +106,16 @@ def get_estimated_token_count_for_image(detail: str) -> int:
     return TOKEN_COUNT_IMAGE_HIGH_DEFAULT
 
 
+def get_estimated_token_count_for_audio_length(base64_length: int) -> int:
+    if base64_length <= 0:
+        return 0
+
+    token_count = _TOKEN_COUNT_FIXED_BASE + (base64_length * _TOKEN_COUNT_BASE64_CHAR_COST)
+    return int(token_count * TOKEN_COUNT_CALIBRATION_SCALE)
+
+
 def get_estimated_token_count_for_audio(base64_string: str) -> int:
-    return get_estimated_token_count_for_string(base64_string)
+    return get_estimated_token_count_for_audio_length(len(base64_string))
 
 
 def get_estimated_token_count_for_tool_calls(tool_calls: list[dict]) -> int:

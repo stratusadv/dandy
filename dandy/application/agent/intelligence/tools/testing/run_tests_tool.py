@@ -19,8 +19,8 @@ class RunTestsTool(BaseTool):
     name = 'run_tests'
     description = (
         "Run the project's test suite (or its lint or docs checks via the "
-        'preset argument) and return the result with the failure summary '
-        'kept. The command is auto-discovered: the TEST_COMMANDS setting, a '
+        'preset argument). The command is auto-discovered: the '
+        'TEST_COMMANDS setting, a '
         'justfile recipe with the preset name, pytest (detected from '
         'pyproject/pytest config/tests directory), then an npm test script. '
         'Pass command to override the discovery outright, or target to run a '

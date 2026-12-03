@@ -1,10 +1,12 @@
 import fnmatch
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
 EXCLUDED_DIRECTORIES = {'.git', '.dandy', 'node_modules', '.venv', '__pycache__'}
 
 MAX_FILE_SIZE_BYTES = 1_000_000
+_BINARY_SNIFF_BYTES = 8192
 
 
 def is_excluded(file_path: Path) -> bool:
@@ -33,14 +35,38 @@ def matches_glob(file_path: Path, root: Path, include: str) -> bool:
 
 
 def walk_project_files(root: Path, include: str = '') -> Iterator[Path]:
-    for file_path in sorted(root.rglob('*')):
-        if file_path.is_dir() or is_excluded(file_path):
-            continue
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(name for name in dirnames if name not in EXCLUDED_DIRECTORIES)
+        filenames.sort()
 
-        if not matches_glob(file_path, root, include):
-            continue
+        current_dir = Path(dirpath)
+        for filename in filenames:
+            file_path = current_dir / filename
+            if not matches_glob(file_path, root, include):
+                continue
 
-        yield file_path
+            try:
+                if file_path.stat().st_size > MAX_FILE_SIZE_BYTES:
+                    continue
+            except OSError:
+                continue
+
+            yield file_path
+
+
+def _read_non_binary_bytes(file_path: Path) -> bytes | None:
+    try:
+        with open(file_path, 'rb') as file_handle:
+            head = file_handle.read(_BINARY_SNIFF_BYTES)
+            if b'\x00' in head:
+                return None
+
+            if len(head) < _BINARY_SNIFF_BYTES:
+                return head
+
+            return head + file_handle.read()
+    except OSError:
+        return None
 
 
 def read_text(file_path: Path) -> str | None:
@@ -50,12 +76,8 @@ def read_text(file_path: Path) -> str | None:
     except for the replacements (a line round trip would drop the trailing
     newline).
     """
-    try:
-        raw = file_path.read_bytes()
-    except OSError:
-        return None
-
-    if b'\x00' in raw[:8192]:
+    raw = _read_non_binary_bytes(file_path)
+    if raw is None:
         return None
 
     try:
@@ -70,12 +92,8 @@ def read_text_lines(file_path: Path) -> list[str] | None:
     Undecodable bytes are ignored so text search still reports partial
     content; the replace path uses `read_text` instead, which is strict.
     """
-    try:
-        raw = file_path.read_bytes()
-    except OSError:
-        return None
-
-    if b'\x00' in raw[:8192]:
+    raw = _read_non_binary_bytes(file_path)
+    if raw is None:
         return None
 
     return raw.decode('utf-8', errors='ignore').splitlines()

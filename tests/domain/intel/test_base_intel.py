@@ -1,12 +1,15 @@
 from pathlib import Path
 from unittest import TestCase
+from unittest.mock import patch
 
-from dandy.shared.settings import settings
+from pydantic import Field
+
+from dandy.domain.intel.exceptions import IntelUsageError
+from dandy.domain.intel.intel import BaseIntel
 from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME
 from dandy.shared.files import remove_file
-from dandy.domain.intel.intel import BaseIntel
-from dandy.domain.intel.exceptions import IntelUsageError
-from tests.domain.intel.intelligence.intel import ThingIntel, BagIntel, PersonIntel
+from dandy.shared.settings import settings
+from tests.domain.intel.intelligence.intel import BagIntel, PersonIntel, ThingIntel
 
 
 class TestBaseIntel(TestCase):
@@ -18,8 +21,11 @@ class TestBaseIntel(TestCase):
         self.assertIsInstance(intel, TestingIntel)
 
     def test_base_intel_include_invalid_field(self):
-        with self.assertRaises(IntelUsageError):
+        with self.assertRaises(IntelUsageError) as context:
             _ = PersonIntel.model_inc_ex_class_copy(include={'height'})
+
+        self.assertIn('height', str(context.exception))
+        self.assertNotIn('first_name', str(context.exception))
 
     def test_base_intel_include_with_required_field(self):
         with self.assertRaises(IntelUsageError):
@@ -66,11 +72,11 @@ class TestBaseIntel(TestCase):
         self.assertNotIn('description', json_schema['$defs']['ThingIntel']['properties'])
 
     def test_base_intel_exclude_invalid_field(self):
-        try:
+        with self.assertRaises(IntelUsageError) as context:
             _ = PersonIntel.model_inc_ex_class_copy(exclude={'height'})
 
-        except IntelUsageError:
-            self.assertTrue(True)
+        self.assertIn('height', str(context.exception))
+        self.assertNotIn('first_name', str(context.exception))
 
     def test_base_intel_exclude_json_schema(self):
         PersonCopy = PersonIntel.model_inc_ex_class_copy(exclude={'middle_name'})
@@ -124,6 +130,13 @@ class TestBaseIntel(TestCase):
         else:
             self.assertFalse(True)
 
+    def test_base_intel_model_validate_json_and_copy_rejects_non_object_json(self):
+        old_bag = BagIntel(color='blue', stylish=True)
+
+        for payload in ('[1, 2, 3]', '"plain string"', '42', 'null'):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                old_bag.model_validate_json_and_copy(payload)
+
     def test_base_intel_object_exclude_required_filled_field(self):
         try:
             bag = BagIntel(color='blue', stylish=True)
@@ -165,3 +178,40 @@ class TestBaseIntel(TestCase):
             self.assertEqual(new_bag.model_dump_json(), bag.model_dump_json())
         finally:
             remove_file(bag_file_path)
+
+    def test_model_inc_ex_class_copy_returns_same_class_when_no_filters(self):
+        self.assertIs(PersonIntel.model_inc_ex_class_copy(), PersonIntel)
+
+    def test_model_json_inc_ex_schema_caches_and_isolates_returned_dict(self):
+        class CachedSchemaIntel(BaseIntel):
+            name: str
+
+        first_schema = CachedSchemaIntel.model_json_inc_ex_schema()
+        first_schema['properties']['mutated'] = {'type': 'string'}
+
+        with patch.object(
+            CachedSchemaIntel,
+            'model_json_schema',
+            side_effect=AssertionError('schema should be served from cache'),
+        ):
+            second_schema = CachedSchemaIntel.model_json_inc_ex_schema()
+
+        self.assertNotIn('mutated', second_schema['properties'])
+        self.assertIn('name', second_schema['properties'])
+
+    def test_model_inc_ex_class_copy_skips_excluded_field_annotation_and_default(self):
+        factory_calls = 0
+
+        def _make_list() -> list[str]:
+            nonlocal factory_calls
+            factory_calls += 1
+            return []
+
+        class SkipExcludedIntel(BaseIntel):
+            keep: str
+            drop: list[str] = Field(default_factory=_make_list)
+
+        copied = SkipExcludedIntel.model_inc_ex_class_copy(exclude={'drop'})
+
+        self.assertNotIn('drop', copied.model_fields)
+        self.assertEqual(factory_calls, 0)

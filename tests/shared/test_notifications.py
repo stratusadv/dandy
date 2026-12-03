@@ -21,10 +21,23 @@ class TestOsDesktopNotify(TestCase):
             os_desktop_notify('Request completed')
 
         mock_popen.assert_called_once_with(
-            ['notify-send', '--urgency=low', 'Dandy', 'Request completed'],
+            ['notify-send', '--urgency=low', '--', 'Dandy', 'Request completed'],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+        )
+
+    def test_linux_notify_send_separates_dash_prefixed_message_with_end_of_options(self) -> None:
+        with (
+            mock.patch('dandy.shared.notifications.sys') as mock_sys,
+            mock.patch('subprocess.Popen') as mock_popen,
+        ):
+            mock_sys.platform = 'linux'
+            os_desktop_notify('--urgency=critical')
+
+        command = mock_popen.call_args.args[0]
+        self.assertEqual(
+            command, ['notify-send', '--urgency=low', '--', 'Dandy', '--urgency=critical']
         )
 
     def test_macos_spawns_osascript_with_an_escaped_message(self) -> None:

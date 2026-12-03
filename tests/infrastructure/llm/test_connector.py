@@ -2,8 +2,8 @@ import copy
 from unittest import TestCase, mock
 
 from dandy.domain.intel.intel import BaseIntel, DefaultIntel
-from dandy.domain.request.exceptions import LlmUsageError, LlmExternalError
 from dandy.domain.message.message import MessageHistory
+from dandy.domain.request.exceptions import LlmExternalError, LlmUsageError
 from dandy.domain.request.request import LlmRequestBody
 from dandy.domain.tool.intel import ToolCallsIntel
 from dandy.domain.tool.tool import BaseTool
@@ -422,6 +422,33 @@ class TestLlmConnector(TestCase):
         request_intel = mock_post_request.call_args.kwargs['request_intel']
         self.assertIn('response_format', request_intel.json_data)
         self.assertNotIn('tools', request_intel.json_data)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_prompt_to_intel_restores_response_format_after_tool_call_without_reset(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.side_effect = [
+            content_response('{"text": "Tool turn"}'),
+            content_response('{"text": "Structured turn"}'),
+        ]
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        connector.prompt_to_intel(prompt='First', tools=[EchoTool], tool_choice='auto')
+        first_request = mock_post_request.call_args_list[0].kwargs['request_intel']
+        self.assertNotIn('response_format', first_request.json_data)
+
+        result = connector.prompt_to_intel(prompt='Second', tools=None)
+        second_request = mock_post_request.call_args_list[1].kwargs['request_intel']
+
+        self.assertEqual(result.text, 'Structured turn')
+        self.assertIn('response_format', second_request.json_data)
+        self.assertEqual(second_request.json_data['response_format']['type'], 'json_schema')
+        self.assertIn(
+            'text',
+            second_request.json_data['response_format']['json_schema']['schema']['properties'],
+        )
+        self.assertNotIn('tools', second_request.json_data)
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_prompt_to_intel_returns_tool_calls_intel(

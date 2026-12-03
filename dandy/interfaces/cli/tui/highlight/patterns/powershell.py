@@ -44,11 +44,11 @@ _KEYWORDS = (
 PATTERN = re.compile(
     '|'.join(
         [
-            r'(?P<comment><#[\s\S]*?#>|#[^\n]*)',
+            r'(?P<comment><#(?:[^#]++|#(?!>))*+#>|#[^\n]*+)',
             rf'(?P<string>{DOUBLE_STRING}|{SINGLE_STRING})',
             r'(?P<constant>\$(?:true|false|null)\b)',
-            r'(?P<decorator>\$[A-Za-z_]\w*(?::[A-Za-z_]\w*)?)',
-            r'(?P<key>(?<!\w)-[A-Za-z][\w-]*)',
+            r'(?P<decorator>\$[A-Za-z_]\w*+(?::[A-Za-z_]\w*+)?)',
+            r'(?P<key>(?<!\w)-[A-Za-z][\w-]*+)',
             f'(?P<keyword>{word_group(_KEYWORDS)})',
             f'(?P<number>{NUMBER_PATTERN})',
         ]

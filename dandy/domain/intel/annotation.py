@@ -3,15 +3,18 @@ from typing import Any, ParamSpec, get_args, get_origin
 
 from dandy.domain.intel.exceptions import IntelUsageError
 
+_ITERABLE_ORIGINS = (list, tuple, set)
+
 
 class FieldAnnotation:
     def __init__(self, annotation: type | None, field_name: str) -> None:
         self.annotation = annotation
-
-        if self.first_inner_origin_is_iterable:
-            self.annotation = self.first_inner
-
         self.field_name = field_name
+
+        first_inner = self.first_inner
+
+        if get_origin(first_inner) in _ITERABLE_ORIGINS:
+            self.annotation = first_inner
 
     @property
     def args(self) -> tuple:
@@ -41,7 +44,7 @@ class FieldAnnotation:
 
     @property
     def first_inner_origin_is_iterable(self) -> bool:
-        return get_origin(self.first_inner) in (list, list, tuple, tuple, set, set)
+        return get_origin(self.first_inner) in _ITERABLE_ORIGINS
 
     @property
     def origin(self) -> ParamSpec:

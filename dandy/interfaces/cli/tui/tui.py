@@ -252,7 +252,7 @@ class Tui:
         self._buffer.term = self.term
         width = self._terminal_width()
         prefix_cells = self._prefix_cells()
-        at_end = self._buffer.cursor == len(self._buffer.blocks)
+        at_end = self._buffer.cursor == self._buffer.block_count
         plain_suggestion = ''
         styled_suggestion = ''
 
@@ -262,7 +262,7 @@ class Tui:
             )
 
         line = self._input_prefix + self._buffer.display() + styled_suggestion
-        rendered_lines = self._visual_line_count(line)
+        rendered_lines = self._visual_line_count(line, width=width)
         reposition = ''
 
         if not move_to_end and not at_end:
@@ -297,13 +297,14 @@ class Tui:
 
         return move_down + clear + climb
 
-    def _visual_line_count(self, line: str) -> int:
-        width = self.term.width
+    def _visual_line_count(self, line: str, width: int | None = None) -> int:
+        resolved_width = self.term.width if width is None else width
+        segments = line.split('\n')
 
-        if width <= 0:
-            return 1
+        if resolved_width <= 0:
+            return len(segments)
 
-        return max(1, -(-self.term.length(line) // width))
+        return sum(max(1, -(-self.term.length(segment) // resolved_width)) for segment in segments)
 
 
 tui = Tui()

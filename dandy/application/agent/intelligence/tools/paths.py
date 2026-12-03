@@ -18,14 +18,14 @@ def resolve_path(path: str) -> Path:
     return resolved.resolve()
 
 
-def to_display_path(path: Path) -> str:
+def to_display_path(path: Path, root: Path | None = None) -> str:
     """Render a resolved path relative to the project root, or absolute if outside it."""
-    root = session.project_base_path.resolve()
+    resolved_root = root if root is not None else session.project_base_path.resolve()
 
-    if path == root:
+    if path == resolved_root:
         return '.'
 
-    if path.is_relative_to(root):
-        return str(path.relative_to(root))
+    if path.is_relative_to(resolved_root):
+        return str(path.relative_to(resolved_root))
 
     return str(path)

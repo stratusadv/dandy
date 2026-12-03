@@ -2,7 +2,10 @@ name: Publish PyPi Package
 
 on:
   release:
-    types: [ created ]
+    types: [ published ]
+
+permissions:
+  contents: read
 
 jobs:
   deploy:
@@ -28,4 +31,5 @@ jobs:
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
         run: |
           python -m build
+          twine check dist/*
           twine upload dist/* --verbose

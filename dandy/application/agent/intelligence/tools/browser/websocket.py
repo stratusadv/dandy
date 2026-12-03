@@ -14,6 +14,8 @@ _WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 _HTTP_HANDSHAKE_END = b'\r\n\r\n'
 _MAX_HANDSHAKE_BYTES = 65536
+_MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+_MASK_CHUNK_BYTES = 65536
 
 _OPCODE_CONTINUATION = 0x0
 _OPCODE_TEXT = 0x1
@@ -24,6 +26,38 @@ _OPCODE_PONG = 0xA
 
 _MAX_IMMEDIATE_PAYLOAD_LENGTH = 125
 _NORMAL_CLOSE_CODE = b'\x03\xe8'
+
+
+def _mask_payload(payload: bytes, mask_key: bytes) -> bytes:
+    """XOR `payload` with a 4-byte RFC 6455 mask key using chunked big-int bitwise ops."""
+    length = len(payload)
+    if not length:
+        return b''
+
+    if length <= _MASK_CHUNK_BYTES:
+        repeated = (mask_key * ((length + 3) // 4))[:length]
+        return (int.from_bytes(payload, 'big') ^ int.from_bytes(repeated, 'big')).to_bytes(
+            length, 'big'
+        )
+
+    full_chunk_mask = int.from_bytes(mask_key * (_MASK_CHUNK_BYTES // 4), 'big')
+    out = bytearray(length)
+    view = memoryview(payload)
+
+    for offset in range(0, length, _MASK_CHUNK_BYTES):
+        chunk = view[offset : offset + _MASK_CHUNK_BYTES]
+        chunk_len = len(chunk)
+        if chunk_len == _MASK_CHUNK_BYTES:
+            mask_int = full_chunk_mask
+        else:
+            repeated = (mask_key * ((chunk_len + 3) // 4))[:chunk_len]
+            mask_int = int.from_bytes(repeated, 'big')
+
+        out[offset : offset + chunk_len] = (int.from_bytes(chunk, 'big') ^ mask_int).to_bytes(
+            chunk_len, 'big'
+        )
+
+    return bytes(out)
 
 
 class WebSocketError(DandyExternalError):
@@ -43,9 +77,13 @@ class WebSocketConnection:
     and the close handshake. TLS (wss) and extensions are out of scope.
     """
 
-    def __init__(self, sock: socket.socket) -> None:
+    def __init__(self, sock: socket.socket, initial_buffer: bytes = b'') -> None:
         self._socket = sock
         self._closed = False
+        self._buffer = bytearray(initial_buffer)
+        self._fragment_parts: list[bytes] = []
+        self._fragment_bytes = 0
+        self._fragment_open = False
 
     @classmethod
     def connect(cls, url: str, timeout_seconds: float | None = None) -> 'WebSocketConnection':
@@ -84,22 +122,32 @@ class WebSocketConnection:
             )
             sock.sendall(f'GET {path} HTTP/1.1\r\n{header_lines}\r\n\r\n'.encode('ascii'))
 
-            handshake_head = cls._read_handshake_head(sock)
+            handshake_head, trailing = cls._read_handshake_head(sock)
             cls._validate_handshake(key, handshake_head)
 
         except WebSocketError:
             sock.close()
             raise
 
-        return cls(sock)
+        except OSError as error:
+            sock.close()
+            message = f'WebSocket handshake failed: {error}'
+            raise WebSocketError(message) from error
+
+        return cls(sock, initial_buffer=trailing)
 
     @staticmethod
-    def _read_handshake_head(sock: socket.socket) -> bytes:
-        chunks: list[bytes] = []
-        total_bytes = 0
+    def _read_handshake_head(sock: socket.socket) -> tuple[bytes, bytes]:
+        buffer = bytearray()
 
-        while _HTTP_HANDSHAKE_END not in b''.join(chunks):
-            if total_bytes >= _MAX_HANDSHAKE_BYTES:
+        while True:
+            end_index = buffer.find(_HTTP_HANDSHAKE_END)
+            if end_index != -1:
+                head = bytes(buffer[:end_index])
+                trailing = bytes(buffer[end_index + len(_HTTP_HANDSHAKE_END) :])
+                return head, trailing
+
+            if len(buffer) >= _MAX_HANDSHAKE_BYTES:
                 message = 'WebSocket handshake response was unreasonably large'
                 raise WebSocketError(message)
 
@@ -114,10 +162,7 @@ class WebSocketConnection:
                 message = 'WebSocket handshake closed without a response'
                 raise WebSocketError(message)
 
-            chunks.append(chunk)
-            total_bytes += len(chunk)
-
-        return b''.join(chunks).split(_HTTP_HANDSHAKE_END, maxsplit=1)[0]
+            buffer.extend(chunk)
 
     @staticmethod
     def _validate_handshake(key: str, handshake_head: bytes) -> None:
@@ -156,13 +201,11 @@ class WebSocketConnection:
         """Read one complete text message, optionally giving up at a monotonic deadline.
 
         The socket timeout only ever expires between chunks, so a partial
-        frame is never abandoned and every read resumes exactly where it
-        stopped. A deadline breach raises `WebSocketTimeoutError`; a closed or
-        broken connection raises `WebSocketError`.
+        frame or fragmented message is never abandoned and every read resumes
+        exactly where it stopped. A deadline breach raises
+        `WebSocketTimeoutError`; a closed or broken connection raises
+        `WebSocketError`.
         """
-        payload_parts: list[bytes] = []
-        stream_open = False
-
         try:
             self._socket.settimeout(None)
 
@@ -174,6 +217,7 @@ class WebSocketConnection:
             fin, opcode, payload = self._read_frame(deadline)
 
             if opcode == _OPCODE_CLOSE:
+                self._reset_fragments()
                 self._close_with(_OPCODE_CLOSE, payload[:2] if len(payload) >= 2 else b'')
                 message = 'WebSocket connection closed by peer'
                 raise WebSocketError(message)
@@ -186,24 +230,43 @@ class WebSocketConnection:
                 continue
 
             if opcode in (_OPCODE_TEXT, _OPCODE_BINARY):
-                stream_open = True
-                payload_parts = [payload]
+                self._fragment_open = True
+                self._fragment_parts = [payload]
+                self._fragment_bytes = len(payload)
 
-            elif opcode == _OPCODE_CONTINUATION and stream_open:
-                payload_parts.append(payload)
+            elif opcode == _OPCODE_CONTINUATION and self._fragment_open:
+                self._fragment_bytes += len(payload)
+                if self._fragment_bytes > _MAX_MESSAGE_BYTES:
+                    self._reset_fragments()
+                    self._close_silently()
+                    message = 'WebSocket message exceeded maximum allowed size'
+                    raise WebSocketError(message)
+                self._fragment_parts.append(payload)
 
             else:
+                self._reset_fragments()
                 message = f'Unexpected WebSocket opcode {opcode}'
                 raise WebSocketError(message)
 
             if fin:
-                return b''.join(payload_parts).decode('utf-8')
+                raw_message = b''.join(self._fragment_parts)
+                self._reset_fragments()
+                try:
+                    return raw_message.decode('utf-8')
+                except UnicodeDecodeError as error:
+                    message = f'WebSocket received invalid UTF-8 payload: {error}'
+                    raise WebSocketError(message) from error
 
     def close(self) -> None:
         if self._closed:
             return
 
         self._close_with(_OPCODE_CLOSE, _NORMAL_CLOSE_CODE)
+
+    def _reset_fragments(self) -> None:
+        self._fragment_parts = []
+        self._fragment_bytes = 0
+        self._fragment_open = False
 
     def _close_with(self, opcode: int, payload: bytes) -> None:
         self._closed = True
@@ -215,7 +278,8 @@ class WebSocketConnection:
             pass
 
         finally:
-            self._socket.close()
+            with contextlib.suppress(OSError):
+                self._socket.close()
 
     def _close_silently(self) -> None:
         """Mark closed and drop the socket without the close handshake."""
@@ -237,47 +301,70 @@ class WebSocketConnection:
 
         mask_key = os.urandom(4)
         header = bytes([header[0], header[1] | 0x80]) + header[2:] + mask_key
-        masked_payload = bytes(byte ^ mask_key[index % 4] for index, byte in enumerate(payload))
+        masked_payload = _mask_payload(payload, mask_key)
 
         try:
+            self._socket.settimeout(None)
             self._socket.sendall(header + masked_payload)
 
         except OSError as error:
-            self._closed = True
+            self._close_silently()
             message = f'WebSocket send failed: {error}'
             raise WebSocketError(message) from error
 
     def _read_frame(self, deadline: float | None = None) -> tuple[bool, int, bytes]:
-        first_two_bytes = self._read_exactly(2, deadline)
+        # Keep all bytes in self._buffer until the entire frame has arrived so
+        # a WebSocketTimeoutError mid-frame never desynchronizes the stream.
+        self._ensure_buffered(2, deadline)
 
-        fin = bool(first_two_bytes[0] & 0x80)
-        opcode = first_two_bytes[0] & 0x0F
-        is_masked = bool(first_two_bytes[1] & 0x80)
-        length = first_two_bytes[1] & 0x7F
+        fin = bool(self._buffer[0] & 0x80)
+        opcode = self._buffer[0] & 0x0F
+        is_masked = bool(self._buffer[1] & 0x80)
+        length = self._buffer[1] & 0x7F
+        offset = 2
 
         if length == 126:
-            length = int.from_bytes(self._read_exactly(2, deadline), 'big')
+            self._ensure_buffered(4, deadline)
+            length = int.from_bytes(self._buffer[2:4], 'big')
+            offset = 4
         elif length == 127:
-            length = int.from_bytes(self._read_exactly(8, deadline), 'big')
+            self._ensure_buffered(10, deadline)
+            length = int.from_bytes(self._buffer[2:10], 'big')
+            offset = 10
 
-        mask_key = self._read_exactly(4, deadline) if is_masked else b''
-        payload = self._read_exactly(length, deadline) if length else b''
+        if length > _MAX_MESSAGE_BYTES:
+            self._close_silently()
+            message = f'WebSocket frame length {length} exceeded maximum allowed size'
+            raise WebSocketError(message)
+
+        header_end = offset + (4 if is_masked else 0)
+        frame_end = header_end + length
+        self._ensure_buffered(frame_end, deadline)
+
+        mask_key = bytes(self._buffer[offset:header_end]) if is_masked else b''
+        payload = bytes(self._buffer[header_end:frame_end]) if length else b''
+        del self._buffer[:frame_end]
 
         if mask_key:
-            payload = bytes(byte ^ mask_key[index % 4] for index, byte in enumerate(payload))
+            payload = _mask_payload(payload, mask_key)
 
         return fin, opcode, payload
 
-    def _read_exactly(self, byte_count: int, deadline: float | None = None) -> bytes:
-        chunks: list[bytes] = []
-        remaining = byte_count
+    def _ensure_buffered(self, byte_count: int, deadline: float | None = None) -> None:
+        while len(self._buffer) < byte_count:
+            if deadline is not None:
+                remaining_time = deadline - time.monotonic()
+                if remaining_time <= 0.0:
+                    message = 'WebSocket read timed out'
+                    raise WebSocketTimeoutError(message)
+            else:
+                remaining_time = None
 
-        while remaining:
             try:
-                if deadline is not None:
-                    self._socket.settimeout(max(deadline - time.monotonic(), 0.0))
+                if remaining_time is not None:
+                    self._socket.settimeout(remaining_time)
 
-                chunk = self._socket.recv(min(remaining, 65536))
+                chunk = self._socket.recv(min(byte_count - len(self._buffer), 65536))
 
             except TimeoutError as error:
                 message = 'WebSocket read timed out'
@@ -293,7 +380,4 @@ class WebSocketConnection:
                 message = 'WebSocket connection closed by peer'
                 raise WebSocketError(message)
 
-            chunks.append(chunk)
-            remaining -= len(chunk)
-
-        return b''.join(chunks)
+            self._buffer.extend(chunk)

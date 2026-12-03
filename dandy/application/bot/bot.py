@@ -1,14 +1,13 @@
-from abc import ABC
-from typing import Any, Self
+from typing import Any
 
-from dandy.infrastructure.recorder.bot_events import record_process_wrapper
+from dandy.application.llm.mixin import LlmServiceMixin
+from dandy.domain.intel.mixin import IntelServiceMixin
+from dandy.domain.prompt.prompt import Prompt
+from dandy.infrastructure.file.mixin import FileServiceMixin
 from dandy.infrastructure.future.future import AsyncFuture
 from dandy.infrastructure.future.process import process_to_future
-from dandy.infrastructure.file.mixin import FileServiceMixin
 from dandy.infrastructure.http.mixin import HttpServiceMixin
-from dandy.domain.intel.mixin import IntelServiceMixin
-from dandy.application.llm.mixin import LlmServiceMixin
-from dandy.domain.prompt.prompt import Prompt
+from dandy.infrastructure.recorder.bot_events import record_process_method
 
 
 class Bot(FileServiceMixin, LlmServiceMixin, HttpServiceMixin, IntelServiceMixin):
@@ -28,25 +27,18 @@ class Bot(FileServiceMixin, LlmServiceMixin, HttpServiceMixin, IntelServiceMixin
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
 
-        if ABC not in cls.__bases__:
-            # Typing does not work properly if you override __getattribute__ in the
-            # base class; this is a workaround for the python lsp.
-            def __getattribute__(self: Self, name: str) -> Any:  # noqa: N807
-                attr = super().__getattribute__(name)
-
-                if name == 'process' and callable(attr) and not hasattr(attr, '_wrapped'):
-                    wrapped = record_process_wrapper(self, attr)
-                    wrapped._wrapped = True  # type: ignore[attr-defined]
-
-                    return wrapped
-
-                return attr
-
-            cls.__getattribute__ = __getattribute__
+        process_method = getattr(cls, 'process', None)
+        if (
+            callable(process_method)
+            and not getattr(process_method, '_wrapped', False)
+            and not getattr(process_method, '__isabstractmethod__', False)
+        ):
+            cls.process = record_process_method(process_method)
 
     def __post_init__(self) -> None:
         pass
 
+    @record_process_method
     def process(self, *args, **kwargs) -> Any:
         if len(args) >= 1 and isinstance(args[0], Prompt | str):
             kwargs['prompt'] = args[0]

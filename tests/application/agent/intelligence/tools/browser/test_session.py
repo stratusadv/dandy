@@ -207,6 +207,42 @@ class TestBrowserSessionLifecycle(SessionTestCase):
 
         self.assertFalse(first is second)
 
+    def test_connection_drop_during_liveness_check_restarts_session(self) -> None:
+        manager = BrowserSession(launcher=self.make_launcher())
+        first = manager.ensure()
+
+        def failing_send_command(method, params=None, timeout_seconds=None, session_id='default'):
+            first.closed = True
+            msg = 'connection dropped'
+            raise BrowserConnectionError(msg)
+
+        first.send_command = failing_send_command
+
+        second = manager.ensure()
+
+        self.assertFalse(first is second)
+        self.assertEqual(len(self.launched), 2)
+
+    def test_connection_error_during_reattach_restarts_session(self) -> None:
+        manager = BrowserSession(launcher=self.make_launcher())
+        first = manager.ensure()
+        first.page_target_ids = []  # triggers reattach
+
+        original_send = first.send_command
+
+        def fail_on_create(method, params=None, timeout_seconds=None, session_id='default'):
+            if method == 'Target.createTarget':
+                msg = 'socket reset'
+                raise BrowserConnectionError(msg)
+            return original_send(method, params, timeout_seconds, session_id)
+
+        first.send_command = fail_on_create
+
+        second = manager.ensure()
+
+        self.assertFalse(first is second)
+        self.assertEqual(len(self.launched), 2)
+
     def test_touch_on_a_stopped_session_starts_nothing(self) -> None:
         manager = BrowserSession(launcher=self.make_launcher())
         manager.touch()

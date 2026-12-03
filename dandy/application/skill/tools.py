@@ -20,15 +20,17 @@ class SkillMethodTool(BaseTool):
         self.description = description
         self._method = method
 
+        @wraps(method)
+        def _bound_handle(**kwargs: Any) -> str | BaseIntel:
+            return method(**kwargs)
+
+        self._handle = _bound_handle
+
         super().__init__()
 
     @property
     def handle(self) -> Callable:
-        @wraps(self._method)
-        def handle(**kwargs: Any) -> str | BaseIntel:
-            return self._method(**kwargs)
-
-        return handle
+        return self._handle
 
 
 class ActivateSkillTool(BaseTool):

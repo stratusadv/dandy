@@ -1,17 +1,14 @@
+import atexit
+import contextlib
+import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Callable
-
-from dandy.shared.constants import (
-    BROWSER_CONNECT_TIMEOUT_SECONDS,
-    BROWSER_DIRECTORY_NAME,
-    BROWSER_IDLE_TIMEOUT_SECONDS,
-    BROWSER_SCREENSHOTS_DIRECTORY_NAME,
-)
-from dandy.shared.settings import settings
 
 from dandy.application.agent.intelligence.tools.browser.cdp import (
     BrowserConnectionError,
@@ -24,6 +21,15 @@ from dandy.application.agent.intelligence.tools.browser.discovery import (
     find_browser_executable,
 )
 from dandy.application.agent.session import session
+from dandy.shared.cancellation import stop_signal
+from dandy.shared.constants import (
+    BROWSER_CONNECT_TIMEOUT_SECONDS,
+    BROWSER_DIRECTORY_NAME,
+    BROWSER_IDLE_TIMEOUT_SECONDS,
+    BROWSER_SCREENSHOTS_DIRECTORY_NAME,
+)
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
+from dandy.shared.settings import settings
 
 # Flags every launched browser gets: an isolated profile, no first-run noise,
 # and DevTools on an ephemeral port announced through the profile directory.
@@ -86,6 +92,21 @@ def _idle_timeout_seconds() -> float:
     return float(BROWSER_IDLE_TIMEOUT_SECONDS)
 
 
+def _signal_process(process: subprocess.Popen, sig: int, fallback: Callable[[], None]) -> None:
+    """Signal a process group only when `process` owns a distinct process group."""
+    if isinstance(process, subprocess.Popen) and hasattr(os, 'killpg'):
+        try:
+            pgid = os.getpgid(process.pid)
+            if pgid == process.pid and pgid != os.getpgrp():
+                os.killpg(pgid, sig)
+                return
+        except OSError:
+            pass
+
+    with contextlib.suppress(OSError):
+        fallback()
+
+
 class BrowserSession:
     """One persistent browser session, started lazily and reaped when idle.
 
@@ -109,6 +130,7 @@ class BrowserSession:
         self._target_id: str | None = None
         self._session_id: str | None = None
         self._last_used: float = 0.0
+        self._lock = threading.RLock()
 
     @property
     def browser_directory(self) -> Path:
@@ -120,27 +142,34 @@ class BrowserSession:
 
     @property
     def is_running(self) -> bool:
-        return self._process is not None and self._process.poll() is None
+        with self._lock:
+            return self._process is not None and self._process.poll() is None
 
     def ensure(self) -> DevToolsClient:
         """Return a live client attached to the current page, starting the browser when needed."""
-        self._reap_if_idle()
+        with self._lock:
+            self._reap_if_idle()
 
-        if self._client is not None and self.is_running and not self._client.is_closed:
-            if self._page_session_is_live():
-                self._last_used = time.monotonic()
-                return self._client
+            if self._client is not None and self.is_running and not self._client.is_closed:
+                if self._page_session_is_live():
+                    self._last_used = time.monotonic()
+                    return self._client
 
-            self.attach_page()
+                if not self._client.is_closed:
+                    try:
+                        self.attach_page()
+                    except BrowserConnectionError:
+                        pass
+                    else:
+                        self._last_used = time.monotonic()
+                        return self._client
+
+            self._shutdown()
+            self._start()
             self._last_used = time.monotonic()
+
+            assert self._client is not None
             return self._client
-
-        self._shutdown()
-        self._start()
-        self._last_used = time.monotonic()
-
-        assert self._client is not None
-        return self._client
 
     def _page_session_is_live(self) -> bool:
         assert self._client is not None
@@ -159,11 +188,13 @@ class BrowserSession:
 
     def touch(self) -> None:
         """Stamp the session as used without starting anything."""
-        if self.is_running:
-            self._last_used = time.monotonic()
+        with self._lock:
+            if self.is_running:
+                self._last_used = time.monotonic()
 
     def close(self) -> None:
-        self._shutdown()
+        with self._lock:
+            self._shutdown()
 
     def attach_page(self) -> str:
         """(Re)attach to the newest page target and route commands through its session.
@@ -172,33 +203,34 @@ class BrowserSession:
         Page.captureScreenshot, Input.*) reach a live page; the browser
         endpoint itself does not answer those.
         """
-        if self._client is None:
-            message = 'no browser is running'
-            raise BrowserConnectionError(message)
+        with self._lock:
+            if self._client is None:
+                message = 'no browser is running'
+                raise BrowserConnectionError(message)
 
-        targets = self._client.send_command('Target.getTargets', session_id=None).get(
-            'targetInfos', []
-        )
-        pages = [target for target in targets if target.get('type') == 'page']
-
-        if not pages:
-            created = self._client.send_command(
-                'Target.createTarget', {'url': 'about:blank'}, session_id=None
+            targets = self._client.send_command('Target.getTargets', session_id=None).get(
+                'targetInfos', []
             )
-            pages = [{'targetId': created.get('targetId')}]
+            pages = [target for target in targets if target.get('type') == 'page']
 
-        target_id = pages[0].get('targetId')
+            if not pages:
+                created = self._client.send_command(
+                    'Target.createTarget', {'url': 'about:blank'}, session_id=None
+                )
+                pages = [{'targetId': created.get('targetId')}]
 
-        attached = self._client.send_command(
-            'Target.attachToTarget', {'targetId': target_id, 'flatten': True}, session_id=None
-        )
+            target_id = pages[0].get('targetId')
 
-        self._target_id = target_id
-        session_id = attached.get('sessionId')
-        self._session_id = session_id if isinstance(session_id, str) else ''
-        self._client.set_session_id(self._session_id)
+            attached = self._client.send_command(
+                'Target.attachToTarget', {'targetId': target_id, 'flatten': True}, session_id=None
+            )
 
-        return self._session_id
+            self._target_id = target_id
+            session_id = attached.get('sessionId')
+            self._session_id = session_id if isinstance(session_id, str) else ''
+            self._client.set_session_id(self._session_id)
+
+            return self._session_id
 
     @property
     def session_id(self) -> str | None:
@@ -218,22 +250,26 @@ class BrowserSession:
             message = 'no Chrome/Chromium/Edge/Brave executable was found'
             raise BrowserConnectionError(message)
 
-        self._profile_directory = Path(
-            tempfile.mkdtemp(prefix='profile-', dir=self._ensure_directories())
-        )
+        try:
+            self._profile_directory = Path(
+                tempfile.mkdtemp(prefix='profile-', dir=self._ensure_directories())
+            )
 
-        self._process = self._launcher(executable, self._profile_directory, _is_headed())
+            self._process = self._launcher(executable, self._profile_directory, _is_headed())
 
-        port, ws_path = self._read_devtools_port()
+            port, ws_path = self._read_devtools_port()
 
-        version = http_get_json(f'http://127.0.0.1:{port}/json/version')
-        ws_url = version.get('webSocketDebuggerUrl') or f'ws://127.0.0.1:{port}{ws_path}'
+            version = http_get_json(f'http://127.0.0.1:{port}/json/version')
+            ws_url = version.get('webSocketDebuggerUrl') or f'ws://127.0.0.1:{port}{ws_path}'
 
-        self._client = DevToolsClient.for_target(
-            ws_url, timeout_seconds=BROWSER_CONNECT_TIMEOUT_SECONDS
-        )
+            self._client = DevToolsClient.for_target(
+                ws_url, timeout_seconds=BROWSER_CONNECT_TIMEOUT_SECONDS
+            )
 
-        self.attach_page()
+            self.attach_page()
+        except BaseException:
+            self._shutdown()
+            raise
 
     def _ensure_directories(self) -> Path:
         self.browser_directory.mkdir(parents=True, exist_ok=True)
@@ -244,6 +280,9 @@ class BrowserSession:
         deadline = time.monotonic() + BROWSER_CONNECT_TIMEOUT_SECONDS
 
         while time.monotonic() < deadline:
+            if stop_signal.is_set():
+                raise RunStoppedError(RUN_STOPPED_MESSAGE)
+
             if self._process is not None and self._process.poll() is not None:
                 message = 'the browser process exited before DevTools became available'
                 raise BrowserConnectionError(message)
@@ -258,35 +297,51 @@ class BrowserSession:
                     ws_path = lines[1].strip() if len(lines) > 1 else '/devtools/browser'
                     return int(lines[0].strip()), ws_path
 
-            time.sleep(_PORT_POLL_SECONDS)
+            if stop_signal.wait(_PORT_POLL_SECONDS):
+                raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
         message = f'the browser did not open DevTools within {BROWSER_CONNECT_TIMEOUT_SECONDS}s'
         raise BrowserConnectionError(message)
 
+    def _terminate_process(self, process: subprocess.Popen) -> None:
+        _signal_process(process, signal.SIGTERM, process.terminate)
+
+        try:
+            process.wait(timeout=_KILL_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            return
+
+        _signal_process(process, signal.SIGKILL, process.kill)
+
+        with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+            process.wait(timeout=_KILL_WAIT_SECONDS)
+
     def _shutdown(self) -> None:
-        if self._client is not None:
-            self._client.close()
-            self._client = None
+        client = self._client
+        process = self._process
+        profile_directory = self._profile_directory
 
-        if self._process is not None:
-            if self._process.poll() is None:
-                self._process.terminate()
+        self._client = None
+        self._process = None
+        self._target_id = None
+        self._session_id = None
+        self._profile_directory = None
 
-                try:
-                    self._process.wait(timeout=_KILL_WAIT_SECONDS)
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.close()
 
-                except subprocess.TimeoutExpired:
-                    self._process.kill()
-                    self._process.wait()
+        if process is not None and process.poll() is None:
+            self._terminate_process(process)
 
-            self._process = None
-
-        if self._profile_directory is not None:
-            shutil.rmtree(self._profile_directory, ignore_errors=True)
-            self._profile_directory = None
+        if profile_directory is not None:
+            shutil.rmtree(profile_directory, ignore_errors=True)
 
 
 # Module-level singleton, mirroring the `session` and `stop_signal` pattern:
 # the whole process shares one browser, and `Agent.clear()` closes it between
 # conversations.
 browser_session = BrowserSession()
+atexit.register(browser_session.close)

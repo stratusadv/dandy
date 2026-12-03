@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 from unittest import TestCase, mock
 
@@ -119,11 +120,17 @@ class TestDevToolsClient(TestCase):
         self.assertEqual(event['params']['type'], 'confirm')
 
     def test_deadline_raises_browser_error(self) -> None:
+        hold = threading.Event()
+
         def handler(connection) -> None:
             connection.read_text()
-            time.sleep(5)
+            # Hold the request open until the test releases it, so the server
+            # thread never outlives the cleanup join.
+            hold.wait(5)
 
         client = self.client(self.start(handler))
+        # Registered last so cleanup releases the handler before stopping the server.
+        self.addCleanup(hold.set)
 
         with self.assertRaises(BrowserError) as caught:
             client.send_command('Page.navigate', timeout_seconds=0.2)
@@ -141,11 +148,14 @@ class TestDevToolsClient(TestCase):
             client.send_command('Page.navigate')
 
     def test_stop_signal_aborts_a_wait(self) -> None:
+        hold = threading.Event()
+
         def handler(connection) -> None:
             connection.read_text()
-            time.sleep(5)
+            hold.wait(5)
 
         client = self.client(self.start(handler))
+        self.addCleanup(hold.set)
 
         with mock.patch(
             'dandy.application.agent.intelligence.tools.browser.cdp.stop_signal'
@@ -154,6 +164,31 @@ class TestDevToolsClient(TestCase):
 
             with self.assertRaises(RunStoppedError):
                 client.send_command('Page.navigate', timeout_seconds=10)
+
+    def test_stop_signal_set_mid_wait_aborts_promptly(self) -> None:
+        hold = threading.Event()
+
+        def handler(connection) -> None:
+            connection.read_text()
+            hold.wait(5)
+
+        client = self.client(self.start(handler))
+        self.addCleanup(hold.set)
+        stop_event = threading.Event()
+        timer = threading.Timer(0.1, stop_event.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+
+        started = time.monotonic()
+        with (
+            mock.patch(
+                'dandy.application.agent.intelligence.tools.browser.cdp.stop_signal', stop_event
+            ),
+            self.assertRaises(RunStoppedError),
+        ):
+            client.send_command('Page.navigate', timeout_seconds=10)
+
+        self.assertLess(time.monotonic() - started, 1.5)
 
     def test_large_payload_round_trips(self) -> None:
         big = 'z' * 60_000

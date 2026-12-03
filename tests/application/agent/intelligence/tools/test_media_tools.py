@@ -40,7 +40,7 @@ class TestMediaTools(TestCase):
     def test_view_image_returns_tool_result_for_supported_images(self) -> None:
         for filename, payload, expected_mime in [
             ('shot.png', _PNG_BYTES, 'image/png'),
-            ('photo.jpg', _JPEG_BYTES, 'image/jpg'),
+            ('photo.jpg', _JPEG_BYTES, 'image/jpeg'),
             ('banner.webp', _WEBP_BYTES, 'image/webp'),
         ]:
             target_path = self.temp_directory_path / filename

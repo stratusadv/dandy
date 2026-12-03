@@ -12,9 +12,9 @@ FetchFormat = Literal['markdown', 'text']
 class WebFetchTool(BaseTool):
     name = 'web_fetch'
     description = (
-        'Fetch a web page or other web resource over plain HTTP and return its content with the '
-        'page chrome scrubbed out — navigation, headers, footers, sidebars, forms, scripts and '
-        'styles are removed, so what comes back is the document itself. Default output is markdown '
+        'Fetch a web page or other web resource over plain HTTP and return the document '
+        'itself with its page chrome scrubbed out — navigation, headers, footers, sidebars, '
+        'forms, scripts and styles are removed. Default output is markdown '
         'with headings, lists, quotes, code blocks and inline links preserved; set output_format '
         'to "text" for the same content with no markup. Pass select (a comma-separated list of '
         'tag, .class or #id names such as "article, .post-body, #docs") to read only those '

@@ -3,12 +3,11 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
-from dandy.infrastructure.llm.connector import LlmConnector
 from dandy.domain.decision.exceptions import (
-    DecisionUsageError,
-    DecisionNoChoicesExternalError,
     DecisionExternalError,
+    DecisionNoChoicesExternalError,
     DecisionTooManyChoicesExternalError,
+    DecisionUsageError,
 )
 from dandy.domain.decision.intel import (
     DecisionChoiceIntel,
@@ -17,15 +16,16 @@ from dandy.domain.decision.intel import (
 )
 from dandy.domain.decision.prompts import (
     decision_guidelines_prompt,
-    decision_too_many_choices_error_prompt,
     decision_no_choices_error_prompt,
+    decision_too_many_choices_error_prompt,
 )
+from dandy.domain.prompt.prompt import Prompt
+from dandy.domain.request.prompts import service_system_prompt
+from dandy.infrastructure.llm.connector import LlmConnector
 from dandy.infrastructure.recorder.decision_events import (
     recorder_add_chosen_values_event,
     recorder_add_process_decision_value_event,
 )
-from dandy.domain.request.prompts import service_system_prompt
-from dandy.domain.prompt.prompt import Prompt
 from dandy.infrastructure.recorder.llm_events import recorder_add_llm_failure_event
 
 if TYPE_CHECKING:
@@ -41,6 +41,7 @@ class Decision:
 
         self.keys_description = None
         self.keys_values = None
+        self._keyed_mapping_cache: tuple[dict[str, Any], dict[str, tuple[str, Any]]] | None = None
 
     @property
     def llm_config(self) -> LlmConfig:
@@ -55,11 +56,15 @@ class Decision:
 
     @property
     def _keyed_mapping(self) -> dict[str, tuple[str, ...]]:
-        keyed_mapping = {}
+        cached = self._keyed_mapping_cache
+        if cached is not None and cached[0] is self.keys_values:
+            return cached[1]
 
-        for i, (choice, value) in enumerate(self.keys_values.items(), start=1):
-            key = str(i)
-            keyed_mapping[key] = (choice, value)
+        keyed_mapping = {
+            str(i): (choice, value)
+            for i, (choice, value) in enumerate(self.keys_values.items(), start=1)
+        }
+        self._keyed_mapping_cache = (self.keys_values, keyed_mapping)
 
         return keyed_mapping
 
@@ -92,17 +97,25 @@ class Decision:
 
         self.keys_description = keys_description
         self.keys_values = keys_values
+        self._keyed_mapping_cache = None
 
+        keyed_mapping = self._keyed_mapping
         decision_values_intel = DecisionValuesIntel()
         chosen_mappings = {}
 
         recorder_add_process_decision_value_event(decision=self, event_id=self.recorder_event_id)
 
         for decision_enum in self._process_decision_prompt_to_intel(prompt, max_return_values):
-            decision_value = self._get_selected_value(decision_enum.value)
+            selected_key, decision_value = keyed_mapping[decision_enum.value]
 
             decision_values_intel.append(decision_value)
-            chosen_mappings[decision_value] = str(self._get_selected_key(decision_enum.value))
+            try:
+                hash(decision_value)
+                mapping_key = decision_value
+            except TypeError:
+                mapping_key = repr(decision_value)
+
+            chosen_mappings[mapping_key] = str(selected_key)
 
         if chosen_mappings:
             recorder_add_chosen_values_event(
@@ -114,10 +127,12 @@ class Decision:
     def _process_decision_prompt_to_intel(
         self, prompt: Prompt | str, max_return_values: int | None = None
     ) -> DecisionChoicesIntel:
+        decision_enum_class = self.as_enum()
+
         if max_return_values is None or max_return_values > 1:
-            intel_class = DecisionChoicesIntel[self.as_enum()]
+            intel_class = DecisionChoicesIntel[decision_enum_class]
         else:
-            intel_class = DecisionChoiceIntel[self.as_enum()]
+            intel_class = DecisionChoiceIntel[decision_enum_class]
 
         self._llm_connector = LlmConnector(
             recorder_event_id=self.recorder_event_id,
@@ -130,7 +145,8 @@ class Decision:
             self._llm_connector.prompt_to_intel(
                 prompt=prompt if isinstance(prompt, Prompt) else Prompt(prompt),
                 intel_class=intel_class,
-            )
+            ),
+            decision_enum_class=decision_enum_class,
         )
 
         while self._llm_connector.has_retry_attempts_available:
@@ -142,12 +158,15 @@ class Decision:
                 recorder_add_llm_failure_event(error, self.recorder_event_id)
 
                 if self._llm_connector.has_retry_attempts_available:
-                    return_keys_intel = self._llm_connector.retry_request_to_intel(
-                        retry_event_description=(
-                            'Decision keys intel object came back empty, '
-                            'retrying with no key(s) prompt.'
+                    return_keys_intel = self._process_return_keys_intel(
+                        self._llm_connector.retry_request_to_intel(
+                            retry_event_description=(
+                                'Decision keys intel object came back empty, '
+                                'retrying with no key(s) prompt.'
+                            ),
+                            retry_user_prompt=decision_no_choices_error_prompt(),
                         ),
-                        retry_user_prompt=decision_no_choices_error_prompt(),
+                        decision_enum_class=decision_enum_class,
                     )
                 else:
                     raise
@@ -156,15 +175,18 @@ class Decision:
                 recorder_add_llm_failure_event(error, self.recorder_event_id)
 
                 if self._llm_connector.has_retry_attempts_available:
-                    return_keys_intel = self._llm_connector.retry_request_to_intel(
-                        retry_event_description=(
-                            'Decision keys intel object came back with too many keys, '
-                            'retrying with too many key(s) prompt.'
+                    return_keys_intel = self._process_return_keys_intel(
+                        self._llm_connector.retry_request_to_intel(
+                            retry_event_description=(
+                                'Decision keys intel object came back with too many keys, '
+                                'retrying with too many key(s) prompt.'
+                            ),
+                            retry_user_prompt=decision_too_many_choices_error_prompt(
+                                returned_count=len(return_keys_intel),
+                                max_count=max_return_values if max_return_values is not None else 0,
+                            ),
                         ),
-                        retry_user_prompt=decision_too_many_choices_error_prompt(
-                            returned_count=len(return_keys_intel),
-                            max_count=max_return_values if max_return_values is not None else 0,
-                        ),
+                        decision_enum_class=decision_enum_class,
                     )
 
                 else:
@@ -180,12 +202,13 @@ class Decision:
         return return_keys_intel
 
     def _process_return_keys_intel(
-        self, return_keys_intel: DecisionChoicesIntel | DecisionChoiceIntel
+        self,
+        return_keys_intel: DecisionChoicesIntel | DecisionChoiceIntel,
+        decision_enum_class: Enum | None = None,
     ) -> DecisionChoicesIntel:
         if isinstance(return_keys_intel, DecisionChoiceIntel):
-            return_keys_intel = DecisionChoicesIntel[self.as_enum()](
-                keys=[return_keys_intel.key.value]
-            )
+            enum_class = decision_enum_class if decision_enum_class is not None else self.as_enum()
+            return_keys_intel = DecisionChoicesIntel[enum_class](keys=[return_keys_intel.key.value])
 
         return return_keys_intel
 

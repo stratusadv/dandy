@@ -28,9 +28,11 @@ def _recorder_to_file_decorator_function(
         return func(*args, **kwargs)
 
     finally:
-        Recorder.stop_recording(recording_name)
-        Recorder.to_file(recording_name, renderer, path)
-        Recorder.delete_recording(recording_name)
+        try:
+            Recorder.stop_recording(recording_name)
+            Recorder.to_file(recording_name, renderer, path)
+        finally:
+            Recorder.delete_recording(recording_name, missing_ok=True)
 
 
 def recorder_to_html_file(

@@ -1,18 +1,38 @@
+import ipaddress
 import re
+import socket
+import time
+import zlib
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 
 from dandy.application.agent.intelligence.tools.web.extract import (
-    PageContent,
     USER_AGENT,
+    PageContent,
     extract_page_content,
     plain_text_from_raw_body,
 )
+from dandy.shared.cancellation import stop_signal
 from dandy.shared.constants import WEB_FETCH_MAX_BYTES
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 
 _HTML_CONTENT_TYPES = ('text/html', 'application/xhtml')
+_STREAM_CHUNK_BYTES = 65536
+_CHARSET_PATTERN = re.compile(r'charset\s*=\s*([^\s;]+)', re.IGNORECASE)
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
+_MAX_REDIRECTS = 10
+_READABLE_APPLICATION_TYPES = frozenset(
+    {
+        'application/json',
+        'application/xml',
+        'application/javascript',
+        'application/ecmascript',
+        'application/xhtml',
+        'application/xhtml+xml',
+    }
+)
 
 # A scheme cannot contain a colon, so a dotted prefix before the colon is a
 # host with a port (`example.com:8080`), not a scheme.
@@ -66,6 +86,69 @@ def normalize_url(url: str) -> str:
     return candidate
 
 
+def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _validate_url_host(url: str, *, allow_private_hosts: bool = False) -> None:
+    """Reject URLs targeting loopback, private, link-local, or non-public IPs."""
+    if allow_private_hosts:
+        return
+
+    parsed = urlparse(url)
+    hostname = (parsed.hostname or '').strip()
+
+    if not hostname:
+        msg = f'"{url}" is missing a host name'
+        raise ValueError(msg)
+
+    lowered = hostname.lower().rstrip('.')
+    if lowered == 'localhost' or lowered.endswith('.localhost'):
+        msg = f'Refusing to fetch private or local host "{hostname}"'
+        raise ValueError(msg)
+
+    try:
+        literal_ip = ipaddress.ip_address(hostname.split('%')[0])
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        if _is_blocked_ip(literal_ip):
+            msg = f'Refusing to fetch private or non-public IP address "{hostname}"'
+            raise ValueError(msg)
+        return
+
+    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+
+    try:
+        addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError:
+        # DNS resolution failure will be surfaced by the HTTP client as a
+        # RequestException; there is no resolved IP to connect to here.
+        return
+
+    for _family, _socktype, _proto, _canonname, sockaddr in addr_infos:
+        raw_ip = str(sockaddr[0]).split('%')[0]
+        try:
+            resolved_ip = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+
+        if _is_blocked_ip(resolved_ip):
+            msg = f'Refusing to fetch "{hostname}" resolving to private or non-public IP "{raw_ip}"'
+            raise ValueError(msg)
+
+
 def _looks_like_html(content_type: str, body: str) -> bool:
     if any(kind in content_type for kind in _HTML_CONTENT_TYPES):
         return True
@@ -79,45 +162,195 @@ def _looks_like_html(content_type: str, body: str) -> bool:
 
 
 def _is_readable(content_type: str) -> bool:
-    return 'text/' in content_type or content_type.startswith(
-        ('application/json', 'application/xml', 'application/javascript', 'application/xhtml')
-    )
+    if content_type.startswith('text/'):
+        return True
+
+    if content_type in _READABLE_APPLICATION_TYPES:
+        return True
+
+    return content_type.endswith(('+json', '+xml'))
 
 
-def fetch_url(url: str, timeout_seconds: float = 30) -> FetchedContent:
+def _decode_raw_bytes(raw_bytes: bytes, content_type_header: str) -> str:
+    charset_match = _CHARSET_PATTERN.search(content_type_header)
+    if charset_match:
+        declared_encoding = charset_match.group(1).strip('"\'')
+        try:
+            return raw_bytes.decode(declared_encoding, errors='replace')
+        except LookupError:
+            pass
+
+    try:
+        return raw_bytes.decode('utf-8')
+    except UnicodeDecodeError:
+        pass
+
+    try:
+        from charset_normalizer import from_bytes  # noqa: PLC0415
+
+        best_match = from_bytes(raw_bytes).best()
+        if best_match is not None and best_match.encoding:
+            return raw_bytes.decode(best_match.encoding, errors='replace')
+    except (ImportError, LookupError):
+        pass
+
+    return raw_bytes.decode('utf-8', errors='replace')
+
+
+def _check_stream_limits(url: str, deadline: float | None) -> None:
+    if stop_signal.is_set():
+        raise RunStoppedError(RUN_STOPPED_MESSAGE)
+
+    if deadline is not None and time.monotonic() > deadline:
+        msg = f'Timed out reading response from {url}'
+        raise requests.Timeout(msg)
+
+
+def _read_bounded_compressed_body(
+    response: requests.Response, encoding: str, deadline: float | None
+) -> bytes:
+    """Decompress gzip/deflate incrementally with a hard output byte cap."""
+    raw = response.raw
+    if raw is None or not hasattr(raw, 'stream'):
+        return b''
+
+    is_gzip = encoding in ('gzip', 'x-gzip')
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS if is_gzip else zlib.MAX_WBITS)
+    chunks: list[bytes] = []
+    remaining = WEB_FETCH_MAX_BYTES
+    tried_raw_deflate = False
+
+    for compressed_chunk in raw.stream(_STREAM_CHUNK_BYTES, decode_content=False):
+        _check_stream_limits(str(response.url), deadline)
+
+        if not compressed_chunk:
+            continue
+
+        try:
+            piece = decompressor.decompress(compressed_chunk, remaining)
+        except zlib.error:
+            if not is_gzip and not tried_raw_deflate and not chunks:
+                tried_raw_deflate = True
+                decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+                piece = decompressor.decompress(compressed_chunk, remaining)
+            else:
+                raise
+
+        if piece:
+            chunks.append(piece)
+            remaining -= len(piece)
+
+        if remaining <= 0 or decompressor.unconsumed_tail:
+            break
+
+    if remaining > 0:
+        tail = decompressor.flush(remaining)
+        if tail:
+            chunks.append(tail[:remaining])
+
+    return b''.join(chunks)
+
+
+def _read_bounded_body(response: requests.Response, deadline: float | None = None) -> str:
+    if not isinstance(response, requests.Response):
+        _check_stream_limits(str(getattr(response, 'url', '')), deadline)
+        _apply_declared_or_detected_encoding(response)
+        return response.text[:WEB_FETCH_MAX_BYTES]
+
+    content_encoding = response.headers.get('content-encoding', '').lower().strip()
+    if content_encoding in ('gzip', 'x-gzip', 'deflate') and response.raw is not None:
+        raw_bytes = _read_bounded_compressed_body(response, content_encoding, deadline)
+        return _decode_raw_bytes(raw_bytes, response.headers.get('content-type', ''))
+
+    chunks: list[bytes] = []
+    remaining = WEB_FETCH_MAX_BYTES
+
+    for chunk in response.iter_content(chunk_size=_STREAM_CHUNK_BYTES):
+        _check_stream_limits(str(response.url), deadline)
+
+        if not chunk:
+            continue
+
+        if len(chunk) >= remaining:
+            chunks.append(chunk[:remaining])
+            break
+
+        chunks.append(chunk)
+        remaining -= len(chunk)
+
+    return _decode_raw_bytes(b''.join(chunks), response.headers.get('content-type', ''))
+
+
+def fetch_url(
+    url: str, timeout_seconds: float = 30, *, allow_private_hosts: bool = False
+) -> FetchedContent:
     """Fetch a URL and hand back its body with the type that decides how it reads.
 
-    Redirects are followed and the final URL is the one reported. The body is
-    capped at `WEB_FETCH_MAX_BYTES` so an enormous download is never parsed.
-    Raises `requests.RequestException` (or `ValueError` for a non-web URL) and
-    lets the tool turn that into a message the model can react to.
+    Redirects are followed manually (up to `_MAX_REDIRECTS`) with scheme and
+    SSRF validation on every hop, and the final URL is the one reported. The
+    body is capped at `WEB_FETCH_MAX_BYTES` so an enormous download or
+    decompression bomb is never expanded into memory. Raises
+    `requests.RequestException` (or `ValueError` for a non-web or private URL)
+    and lets the tool turn that into a message the model can react to.
     """
-    request_url = normalize_url(url)
+    current_url = normalize_url(url)
+    deadline = time.monotonic() + timeout_seconds
+    headers = {
+        'User-Agent': USER_AGENT,
+        'Accept': 'text/plain, text/html;q=0.9, */*;q=0.5',
+        'Accept-Encoding': 'gzip, deflate',
+    }
 
-    response = requests.get(
-        request_url,
-        timeout=timeout_seconds,
-        headers={'User-Agent': USER_AGENT, 'Accept': 'text/plain, text/html;q=0.9, */*;q=0.5'},
-        allow_redirects=True,
-    )
+    redirects = 0
 
-    content_type = response.headers.get('content-type', '').lower().split(';')[0].strip()
+    while True:
+        if stop_signal.is_set():
+            raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
-    if content_type and not _is_readable(content_type):
-        msg = f'{request_url} returned {content_type}, which cannot be read as text'
-        raise requests.RequestException(msg)
+        _validate_url_host(current_url, allow_private_hosts=allow_private_hosts)
 
-    _apply_declared_or_detected_encoding(response)
+        remaining_timeout = deadline - time.monotonic()
+        if remaining_timeout <= 0:
+            msg = f'Timed out fetching {current_url}'
+            raise requests.Timeout(msg)
 
-    body = response.text[:WEB_FETCH_MAX_BYTES]
+        response = requests.get(
+            current_url,
+            timeout=remaining_timeout,
+            headers=headers,
+            allow_redirects=False,
+            stream=True,
+        )
 
-    return FetchedContent(
-        url=str(response.url),
-        status_code=response.status_code,
-        content_type=content_type,
-        body=body,
-        is_html=_looks_like_html(content_type, body),
-    )
+        location = response.headers.get('location')
+        if response.status_code in _REDIRECT_STATUS_CODES and location:
+            response.close()
+            if redirects >= _MAX_REDIRECTS:
+                msg = f'Exceeded {_MAX_REDIRECTS} redirects fetching {url}'
+                raise requests.TooManyRedirects(msg)
+
+            current_url = normalize_url(urljoin(current_url, location))
+            redirects += 1
+            continue
+
+        try:
+            content_type = response.headers.get('content-type', '').lower().split(';')[0].strip()
+
+            if content_type and not _is_readable(content_type):
+                msg = f'{current_url} returned {content_type}, which cannot be read as text'
+                raise requests.RequestException(msg)
+
+            body = _read_bounded_body(response, deadline=deadline)
+
+            return FetchedContent(
+                url=str(response.url),
+                status_code=response.status_code,
+                content_type=content_type,
+                body=body,
+                is_html=_looks_like_html(content_type, body),
+            )
+        finally:
+            response.close()
 
 
 def _apply_declared_or_detected_encoding(response: requests.Response) -> None:
@@ -129,7 +362,7 @@ def _apply_declared_or_detected_encoding(response: requests.Response) -> None:
     """
     declared = response.headers.get('content-type', '')
 
-    if response.encoding is None or 'charset=' not in declared.lower():
+    if response.encoding is None or _CHARSET_PATTERN.search(declared) is None:
         response.encoding = response.apparent_encoding or 'utf-8'
 
 

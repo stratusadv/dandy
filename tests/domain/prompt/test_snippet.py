@@ -60,11 +60,22 @@ class TestSnippet(TestCase):
         self.assertEqual(rendered, '```python\nx = 1\n```\n')
 
     def test_ordered_list_snippet(self):
-        snippet.OrderedListSnippet(items=self.items)
+        rendered = snippet.OrderedListSnippet(items=self.items).to_str()
 
-        self.assertTrue(True)
+        self.assertIn('1. Hello World\n', rendered)
+        self.assertIn('    3.1. This\n', rendered)
+        self.assertIn('4. 888\n', rendered)
 
     def test_unordered_list_snippet(self):
-        snippet.UnorderedListSnippet(items=self.items)
+        rendered = snippet.UnorderedListSnippet(items=self.items).to_str()
 
-        self.assertTrue(True)
+        self.assertIn('- Hello World\n', rendered)
+        self.assertIn('    - This\n', rendered)
+
+    def test_large_list_to_str(self):
+        items = [f'item-{index}' for index in range(2000)]
+
+        rendered = snippet.list_to_str(items, ordered=True)
+
+        self.assertTrue(rendered.startswith('1. item-0\n'))
+        self.assertTrue(rendered.endswith('2000. item-1999\n'))

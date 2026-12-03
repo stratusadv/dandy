@@ -8,15 +8,26 @@ jobs are reaped on access. Process-global like stop_signal, so any tool
 instance in any thread sees the same jobs.
 """
 
+import atexit
+import contextlib
+import itertools
+import os
+import selectors
+import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
 from tempfile import gettempdir
+from typing import IO
 
 from dandy.shared.cancellation import stop_signal
 
 JOB_REGISTRY_LIMIT = 20
+_TAIL_READ_CHUNK_BYTES = 8192
+_STOP_POLL_INTERVAL_SECONDS = 0.25
+_COPIER_JOIN_TIMEOUT_SECONDS = 2.0
+_REGISTRY_SEQUENCE = itertools.count(1)
 
 
 class BackgroundJob:
@@ -26,38 +37,98 @@ class BackgroundJob:
         self.log_path = log_path
         self.started_at = time.monotonic()
         self._process: subprocess.Popen[bytes] | None = None
+        self._pgid: int | None = None
         self._copier: threading.Thread | None = None
 
     def start(self, cwd: Path) -> None:
-        use_shell = True
-
-        self._process = subprocess.Popen(
-            self.command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=use_shell
-        )
+        if os.name == 'posix':
+            self._process = subprocess.Popen(  # noqa: S602
+                self.command,
+                cwd=cwd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                shell=True,
+                start_new_session=True,
+            )
+            self._pgid = self._process.pid
+        else:
+            self._process = subprocess.Popen(  # noqa: S602
+                self.command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True
+            )
 
         self._copier = threading.Thread(target=self._copy_output, daemon=True)
         self._copier.start()
+
+    @property
+    def _process_running(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
+    def _copy_output_posix(self, stdout: IO[bytes], log_file: IO[bytes]) -> None:
+        fd = stdout.fileno()
+        with selectors.DefaultSelector() as selector:
+            selector.register(fd, selectors.EVENT_READ)
+            while True:
+                if stop_signal.is_set():
+                    self.kill()
+                    log_file.write(b'\nJob killed: the run was stopped by the user.\n')
+                    log_file.flush()
+                    break
+
+                events = selector.select(timeout=_STOP_POLL_INTERVAL_SECONDS)
+                if not events:
+                    if not self._process_running:
+                        # One final zero-timeout check so bytes written right before
+                        # process exit are drained instead of dropped.
+                        if not selector.select(timeout=0):
+                            break
+                    else:
+                        continue
+
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+
+                log_file.write(chunk)
+                log_file.flush()
 
     def _copy_output(self) -> None:
         if self._process is None or self._process.stdout is None:
             return
 
-        with open(self.log_path, 'wb') as log_file:
-            for chunk in iter(lambda: self._process.stdout.read(4096), b''):
-                if stop_signal.is_set():
-                    self.kill()
-                    log_file.write(b'\nJob killed: the run was stopped by the user.\n')
-                    break
+        stdout = self._process.stdout
+        try:
+            with open(self.log_path, 'wb') as log_file:
+                if os.name == 'posix':
+                    self._copy_output_posix(stdout, log_file)
+                else:
+                    while True:
+                        if stop_signal.is_set():
+                            self.kill()
+                            log_file.write(b'\nJob killed: the run was stopped by the user.\n')
+                            log_file.flush()
+                            break
 
-                log_file.write(chunk)
-                log_file.flush()
+                        chunk = stdout.read(4096)
+                        if not chunk:
+                            break
+
+                        log_file.write(chunk)
+                        log_file.flush()
+        except (OSError, ValueError):
+            pass
+        finally:
+            with contextlib.suppress(OSError):
+                stdout.close()
 
     @property
     def running(self) -> bool:
         if self._process is None:
             return False
 
-        return self._process.poll() is None
+        if self._process.poll() is None:
+            return True
+
+        return self._copier is not None and self._copier.is_alive()
 
     @property
     def exit_code(self) -> int | None:
@@ -67,16 +138,80 @@ class BackgroundJob:
         return self._process.poll()
 
     def kill(self) -> None:
-        if self._process is not None and self.running:
-            self._process.kill()
-            self._process.wait()
+        process = self._process
+        if process is None:
+            return
+
+        if os.name == 'posix':
+            pgid = self._pgid
+            if pgid is not None and pgid != os.getpgrp():
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(pgid, signal.SIGKILL)
+
+        if process.poll() is None:
+            with contextlib.suppress(OSError):
+                process.kill()
+
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                process.wait(timeout=5)
+
+        self._pgid = None
+
+        if os.name != 'posix' and process.stdout is not None:
+            with contextlib.suppress(OSError):
+                process.stdout.close()
+
+        copier = self._copier
+        if copier is not None and copier.is_alive() and copier is not threading.current_thread():
+            copier.join(timeout=_COPIER_JOIN_TIMEOUT_SECONDS)
+
+    def cleanup_log(self) -> None:
+        copier = self._copier
+        if copier is not None and copier.is_alive() and copier is not threading.current_thread():
+            copier.join(timeout=1.0)
+
+        with contextlib.suppress(OSError):
+            self.log_path.unlink(missing_ok=True)
 
     def output_tail(self, tail_lines: int) -> str:
+        if tail_lines <= 0:
+            return '(no output recorded yet)'
+
+        process = self._process
+        copier = self._copier
+        if (
+            process is not None
+            and process.poll() is not None
+            and copier is not None
+            and copier.is_alive()
+            and copier is not threading.current_thread()
+        ):
+            copier.join(timeout=_COPIER_JOIN_TIMEOUT_SECONDS)
+
         try:
-            text = self.log_path.read_text(encoding='utf-8', errors='replace')
+            with open(self.log_path, 'rb') as log_file:
+                log_file.seek(0, os.SEEK_END)
+                file_size = log_file.tell()
+                if file_size == 0:
+                    return '(no output recorded yet)'
+
+                chunks: list[bytes] = []
+                position = file_size
+                newlines_found = 0
+
+                # Read backwards in fixed chunks until we have enough lines.
+                while position > 0 and newlines_found <= tail_lines:
+                    read_size = min(_TAIL_READ_CHUNK_BYTES, position)
+                    position -= read_size
+                    log_file.seek(position)
+                    chunk = log_file.read(read_size)
+                    chunks.append(chunk)
+                    newlines_found += chunk.count(b'\n')
         except OSError:
             return '(no output recorded yet)'
 
+        chunks.reverse()
+        text = b''.join(chunks).decode('utf-8', errors='replace')
         lines = text.splitlines()
 
         return '\n'.join(lines[-tail_lines:]) if lines else '(no output recorded yet)'
@@ -87,6 +222,8 @@ class JobRegistry:
         self._jobs: dict[str, BackgroundJob] = {}
         self._lock = threading.Lock()
         self._counter = 0
+        self._generation = 0
+        self._log_prefix = f'{os.getpid()}-{id(self)}-{next(_REGISTRY_SEQUENCE)}'
 
     def _directory(self) -> Path:
         directory = Path(gettempdir()) / 'dandy-jobs'
@@ -98,33 +235,58 @@ class JobRegistry:
         with self._lock:
             self._counter += 1
             job_id = str(self._counter)
+            generation = self._generation
+            job = BackgroundJob(
+                job_id, command, self._directory() / f'{self._log_prefix}-job-{job_id}.log'
+            )
 
-            job = BackgroundJob(job_id, command, self._directory() / f'job-{job_id}.log')
+        job.start(cwd)
 
-            self._jobs[job_id] = job
+        with self._lock:
+            if self._generation != generation:
+                kill_new_job = True
+                evicted: list[BackgroundJob] = []
+            else:
+                kill_new_job = False
+                self._jobs[job_id] = job
+                evicted = self._pop_evicted_locked()
 
-            self._evict_oldest()
+        if kill_new_job:
+            job.kill()
+            job.cleanup_log()
+            return job
 
-        try:
-            job.start(cwd)
-        except OSError as error:
-            with self._lock:
-                self._jobs.pop(job_id, None)
-            raise OSError(error) from error
+        for old_job in evicted:
+            old_job.kill()
+            old_job.cleanup_log()
 
         return job
 
-    def _evict_oldest(self) -> None:
+    def _pop_evicted_locked(self) -> list[BackgroundJob]:
+        evicted: list[BackgroundJob] = []
         while len(self._jobs) > JOB_REGISTRY_LIMIT:
             oldest = next(iter(self._jobs))
-            job = self._jobs.pop(oldest)
-            job.kill()
+            evicted.append(self._jobs.pop(oldest))
+        return evicted
 
     def get(self, job_id: str) -> BackgroundJob | None:
-        return self._jobs.get(job_id)
+        with self._lock:
+            return self._jobs.get(job_id)
 
     def list_jobs(self) -> list[BackgroundJob]:
-        return list(self._jobs.values())
+        with self._lock:
+            return list(self._jobs.values())
+
+    def kill_all(self) -> None:
+        with self._lock:
+            self._generation += 1
+            jobs = list(self._jobs.values())
+            self._jobs.clear()
+
+        for job in jobs:
+            job.kill()
+            job.cleanup_log()
 
 
 job_registry = JobRegistry()
+atexit.register(job_registry.kill_all)

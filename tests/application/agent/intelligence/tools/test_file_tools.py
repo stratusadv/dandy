@@ -1,6 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from dandy.application.agent.intelligence.tools import (
     CODE_EDITING_TOOLS,
@@ -12,7 +12,9 @@ from dandy.application.agent.intelligence.tools import (
     SearchAndReplaceTool,
     WriteFileTool,
 )
+from dandy.application.agent.intelligence.tools.file.scan import walk_project_files
 from dandy.application.agent.session import session
+from dandy.shared.utils import OUTPUT_CHARACTER_LIMIT
 
 
 class TestCodeEditingTools(TestCase):
@@ -84,13 +86,43 @@ class TestCodeEditingTools(TestCase):
 
         self.assertIn('does not exist', result)
 
+    def test_read_file_handles_empty_zero_byte_file_cleanly(self) -> None:
+        Path(self.temp_directory_path, 'empty.txt').write_text('')
+
+        result = ReadFileTool().handle(file_path='empty.txt')
+
+        self.assertIn('empty', result)
+        self.assertNotIn('Error:', result)
+
+    def test_read_file_caps_huge_single_line_and_skips_full_scan_for_huge_files(self) -> None:
+        target_path = Path(self.temp_directory_path, 'minified.js')
+        target_path.write_text('x' * (OUTPUT_CHARACTER_LIMIT * 3))
+
+        result = ReadFileTool().handle(file_path='minified.js')
+        self.assertLess(len(result), OUTPUT_CHARACTER_LIMIT + 200)
+        self.assertIn('truncated', result)
+
+        # Simulate a multi-GB file: count_lines and read must not scan past cap.
+        small_path = Path(self.temp_directory_path, 'pretend_huge.log')
+        small_path.write_text('line 1\n' * 500)
+        fake_stat = mock.Mock(st_size=500 * 1024 * 1024)
+        with (
+            mock.patch.object(Path, 'stat', return_value=fake_stat),
+            mock.patch.object(Path, 'is_file', return_value=True),
+        ):
+            counted = ReadFileTool().handle(file_path='pretend_huge.log', count_lines=True)
+            self.assertIn('line count capped', counted)
+
+            read_result = ReadFileTool().handle(file_path='pretend_huge.log')
+            self.assertIn('1 | line 1', read_result)
+
     def test_read_file_caps_long_output(self) -> None:
         target_path = Path(self.temp_directory_path, 'big.txt')
         target_path.write_text('\n'.join(f'line number {i} with padding' for i in range(1, 3001)))
 
         result = ReadFileTool().handle(file_path='big.txt')
 
-        self.assertLess(len(result), 8200)
+        self.assertLess(len(result), OUTPUT_CHARACTER_LIMIT + 200)
         self.assertIn('1 | line number 1 with padding', result)
         self.assertIn('... (truncated', result)
         self.assertIn('3000 lines', result)
@@ -146,6 +178,17 @@ class TestCodeEditingTools(TestCase):
         result = ReadFileTool().handle()
 
         self.assertIn('provide file_path or file_paths', result)
+
+    def test_walk_project_files_works_when_root_lives_under_excluded_parent_name(self) -> None:
+        workspace = self.temp_directory_path / '.venv' / 'my_project'
+        (workspace / 'src').mkdir(parents=True)
+        (workspace / 'src' / 'app.py').write_text('x = 1\n')
+        (workspace / 'node_modules' / 'dep').mkdir(parents=True)
+        (workspace / 'node_modules' / 'dep' / 'skip.js').write_text('y = 2\n')
+
+        found = [path.name for path in walk_project_files(workspace)]
+
+        self.assertEqual(found, ['app.py'])
 
     def test_search_and_replace_dry_run_changes_nothing(self) -> None:
         target = Path(self.temp_directory_path, 'code.py')
@@ -214,6 +257,15 @@ class TestCodeEditingTools(TestCase):
         SearchAndReplaceTool().handle(query='OldName', replacement='N', dry_run=False)
 
         self.assertEqual(target.read_text(), 'N\n')
+
+    def test_edit_file_rejects_empty_old_string(self) -> None:
+        target_path = Path(self.temp_directory_path, 'example.txt')
+        target_path.write_text('foo bar')
+
+        result = EditFileTool().handle(file_path='example.txt', old_string='', new_string='x')
+
+        self.assertIn('old_string must not be empty', result)
+        self.assertEqual(target_path.read_text(), 'foo bar')
 
     def test_edit_file_single_replacement(self):
         target_path = Path(self.temp_directory_path, 'example.txt')
@@ -292,6 +344,122 @@ class TestCodeEditingTools(TestCase):
         self.assertIn('"foo"', result)
         self.assertEqual(target_path.read_text(), 'bar bar bar')
 
+    def test_edit_file_batch_applies_every_edit_in_order(self):
+        target_path = Path(self.temp_directory_path, 'example.txt')
+        target_path.write_text('alpha\nbeta\ngamma\n')
+
+        result = EditFileTool().handle(
+            file_path='example.txt',
+            edits=[
+                {'old_string': 'alpha', 'new_string': 'one'},
+                {'old_string': 'gamma', 'new_string': 'three'},
+            ],
+        )
+
+        self.assertIn('Applied 2 edits (2 replacements)', result)
+        self.assertIn('edit 1: 1 replacement(s) (line 1: "alpha")', result)
+        self.assertIn('edit 2: 1 replacement(s) (line 3: "gamma")', result)
+        self.assertEqual(target_path.read_text(), 'one\nbeta\nthree\n')
+
+    def test_edit_file_batch_sees_earlier_edits(self):
+        target_path = Path(self.temp_directory_path, 'example.txt')
+        target_path.write_text('count = 1\n')
+
+        EditFileTool().handle(
+            file_path='example.txt',
+            edits=[
+                {'old_string': 'count = 1', 'new_string': 'counter = 1'},
+                {'old_string': 'counter = 1', 'new_string': 'counter = 2'},
+            ],
+        )
+
+        self.assertEqual(target_path.read_text(), 'counter = 2\n')
+
+    def test_edit_file_batch_reports_ambiguous_edit_without_writing(self):
+        target_path = Path(self.temp_directory_path, 'example.txt')
+        target_path.write_text('alpha\nbeta\nbeta\n')
+
+        result = EditFileTool().handle(
+            file_path='example.txt',
+            edits=[
+                {'old_string': 'alpha', 'new_string': 'one'},
+                {'old_string': 'beta', 'new_string': 'two'},
+            ],
+        )
+
+        self.assertIn('edit 2 of 2', result)
+        self.assertIn('found 2 times', result)
+        self.assertIn('left unchanged', result)
+        self.assertEqual(target_path.read_text(), 'alpha\nbeta\nbeta\n')
+
+    def test_edit_file_batch_replace_all_per_edit(self):
+        target_path = Path(self.temp_directory_path, 'example.txt')
+        target_path.write_text('foo foo bar\n')
+
+        result = EditFileTool().handle(
+            file_path='example.txt',
+            edits=[{'old_string': 'foo', 'new_string': 'baz', 'replace_all': True}],
+        )
+
+        self.assertIn('2 replacement(s)', result)
+        self.assertIn('line 1', result)
+        self.assertEqual(target_path.read_text(), 'baz baz bar\n')
+
+    def test_edit_file_batch_of_two_with_replace_all(self):
+        target_path = Path(self.temp_directory_path, 'example.txt')
+        target_path.write_text('foo foo bar\n')
+
+        result = EditFileTool().handle(
+            file_path='example.txt',
+            edits=[
+                {'old_string': 'foo', 'new_string': 'baz', 'replace_all': True},
+                {'old_string': 'bar', 'new_string': 'qux'},
+            ],
+        )
+
+        self.assertIn('Applied 2 edits (3 replacements)', result)
+        self.assertEqual(target_path.read_text(), 'baz baz qux\n')
+
+    def test_edit_file_batch_rejects_mixing_with_single_edit_arguments(self):
+        target_path = Path(self.temp_directory_path, 'example.txt')
+        target_path.write_text('alpha\n')
+
+        result = EditFileTool().handle(
+            file_path='example.txt',
+            old_string='alpha',
+            new_string='one',
+            edits=[{'old_string': 'alpha', 'new_string': 'one'}],
+        )
+
+        self.assertIn('not both', result)
+        self.assertEqual(target_path.read_text(), 'alpha\n')
+
+    def test_edit_file_batch_with_no_single_edit_arguments_is_valid(self):
+        target_path = Path(self.temp_directory_path, 'example.txt')
+        target_path.write_text('alpha\n')
+
+        result = EditFileTool().handle(
+            file_path='example.txt', edits=[{'old_string': 'alpha', 'new_string': 'one'}]
+        )
+
+        self.assertIn('Applied', result)
+        self.assertEqual(target_path.read_text(), 'one\n')
+
+    def test_edit_file_batch_schema_lets_replace_all_default(self):
+        schema = EditFileTool().to_function_dict()['function']['parameters']
+
+        edit_schema = schema['$defs']['FileEdit']
+
+        self.assertEqual(edit_schema['required'], ['old_string', 'new_string'])
+        self.assertIn('replace_all', edit_schema['properties'])
+        self.assertNotIn('edits', schema['required'])
+        self.assertEqual(schema['required'], ['file_path'])
+
+    def test_edit_file_batch_action_output_names_the_edit_count(self):
+        self.assertEqual(
+            EditFileTool().action_output(file_path='a.txt', edits=[{}, {}, {}]), 'a.txt (3 edits)'
+        )
+
     def test_delete_file(self):
         target_path = Path(self.temp_directory_path, 'example.txt')
         target_path.write_text('delete me')
@@ -318,14 +486,14 @@ class TestCodeEditingTools(TestCase):
         self.assertIn('nested/second.txt', result)
 
     def test_list_directory_caps_long_output(self) -> None:
-        for index in range(300):
+        for index in range(900):
             Path(self.temp_directory_path, f'file_number_{index:04d}_with_padding.txt').write_text(
                 'x'
             )
 
         result = ListDirectoryTool().handle(path='')
 
-        self.assertLess(len(result), 8200)
+        self.assertLess(len(result), OUTPUT_CHARACTER_LIMIT + 200)
         self.assertIn('... (truncated)', result)
 
     def test_absolute_path_outside_project_is_allowed(self):

@@ -12,19 +12,19 @@ from blessed import Terminal
 from blessed.keyboard import Keystroke
 
 from dandy.application.agent.session import session
+from dandy.domain.tool.beat import StoryBeat
 from dandy.interfaces.cli.tui.ascii import DANDY_ASCII
 from dandy.interfaces.cli.tui.banner import (
     agents_md_banner_line,
     agents_md_status,
     config_banner_line,
-    project_dir_banner_line,
     format_verbose_duration,
+    project_dir_banner_line,
     skills_banner_line,
 )
 from dandy.interfaces.cli.tui.printer import Printer
 from dandy.interfaces.cli.tui.story_progress import StoryProgress
 from dandy.interfaces.cli.tui.text import linkify_file_paths
-from dandy.domain.tool.beat import StoryBeat
 from dandy.shared.cancellation import StopSignal
 from dandy.shared.exceptions import RunStoppedError
 from dandy.shared.interaction import QuestionGate
@@ -243,6 +243,50 @@ class TestPrinterStory(TestCase):
         self.print_patch = mock.patch('builtins.print')
         self.mock_print = self.print_patch.start()
         self.addCleanup(self.print_patch.stop)
+
+    def _release_when_written(
+        self, marker: str, after: threading.Event | None = None
+    ) -> threading.Event:
+        """An event set once the render loop has written `marker`.
+
+        Lets a worker stay alive exactly as long as the render loop needs to
+        produce the output the test inspects, instead of sleeping a fixed
+        wall-clock guess. When `after` is given, only writes made once that
+        event is set count, so a worker can wait for the post-answer animation
+        instead of the identical frame the animation had already produced
+        before the question (the question handler sets `after` on the way out,
+        before the loop resumes animating). Watchers chain: a second call
+        keeps the first one running.
+        """
+        seen = threading.Event()
+        previous = self.mock_write.side_effect
+
+        def record(*args, **kwargs) -> None:
+            if callable(previous):
+                previous(*args, **kwargs)
+
+            if after is not None and not after.is_set():
+                return
+
+            if args and marker in str(args[0]):
+                seen.set()
+
+        self.mock_write.side_effect = record
+        return seen
+
+    def _fast_render_loop(self) -> None:
+        """Shrink the story loop's pacing pause for keystroke-driven tests.
+
+        The loop's `sleep(0.12)` only paces animation; tests that drive the
+        loop through scripted keystrokes do not assert on frames, so they
+        converge in milliseconds instead of loop ticks.
+        """
+        patch = mock.patch(
+            'dandy.interfaces.cli.tui.printer.sleep',
+            side_effect=lambda seconds: sleep(min(seconds, 0.005)),
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_settled_frame_is_plain_text_without_duration(self) -> None:
         progress = StoryProgress(Terminal(stream=io.StringIO()))
@@ -693,13 +737,20 @@ class TestPrinterStory(TestCase):
 
     def test_run_timed_task_clears_the_phrase_when_the_task_ends_after_a_question(self) -> None:
         gate = QuestionGate()
+        answered = threading.Event()
+        # The resumed animation must write its phrase line once the answer is
+        # delivered; the worker only ends after that, exactly when the cleared
+        # phrase the test asserts on has been produced.
+        phrase_written = self._release_when_written('✦', after=answered)
 
         def work(update: Callable[[StoryBeat], None]) -> object:
             gate.ask('Which color?', ['red', 'blue'])
-            sleep(0.5)
+            phrase_written.wait(5)
             return 'done'
 
         def question_handler(question: str, choices: list[str]) -> str | None:
+            # Arm the watcher before the loop resumes animating after delivery.
+            answered.set()
             return 'blue'
 
         self.printer.run_timed_task(
@@ -715,16 +766,23 @@ class TestPrinterStory(TestCase):
 
     def test_run_timed_task_does_not_reprint_the_settled_beat_after_the_question(self) -> None:
         gate = QuestionGate()
+        beat_written = self._release_when_written('src/a.py')
+        answered = threading.Event()
+        # One animation tick after the answer is the window in which a reprinted
+        # beat would show up; the worker ends as soon as that window has passed.
+        phrase_written = self._release_when_written('✦', after=answered)
 
         def work(update: Callable[[StoryBeat], None]) -> object:
             update(StoryBeat(label='Reading', description='src/a.py'))
-            sleep(0.3)
+            beat_written.wait(5)
             gate.ask('Which color?', ['red', 'blue'])
-            sleep(0.3)
+            phrase_written.wait(5)
             return 'done'
 
         def question_handler(question: str, choices: list[str]) -> str | None:
             self.mock_write.reset_mock()
+            # Arm the watcher before the loop resumes animating after delivery.
+            answered.set()
             return 'blue'
 
         self.printer.run_timed_task(
@@ -739,18 +797,19 @@ class TestPrinterStory(TestCase):
 
     def test_run_timed_task_resumes_the_thinking_animation_after_a_question(self) -> None:
         gate = QuestionGate()
-        release = threading.Event()
+        answered = threading.Event()
+        release = self._release_when_written('✦', after=answered)
 
         def work(update: Callable[[StoryBeat], None]) -> object:
             gate.ask('Which color?', ['red', 'blue'])
-            release.wait()
+            release.wait(5)
             return 'done'
 
         def question_handler(question: str, choices: list[str]) -> str | None:
             self.mock_write.reset_mock()
+            # Arm the watcher before the loop resumes animating after delivery.
+            answered.set()
             return 'blue'
-
-        threading.Timer(0.4, release.set).start()
 
         with mock.patch(
             'dandy.interfaces.cli.tui.story_progress.thinking_phrase',
@@ -854,6 +913,7 @@ class TestPrinterStory(TestCase):
     def test_run_timed_task_double_escape_sets_stop_signal(
         self, mock_inkey: mock.MagicMock
     ) -> None:
+        self._fast_render_loop()
         stop_signal = StopSignal()
         release = threading.Event()
 
@@ -865,11 +925,13 @@ class TestPrinterStory(TestCase):
         queued = [escape, escape]
 
         def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
-            return queued.pop(0) if queued else Keystroke('')
+            if not queued:
+                release.set()
+                return Keystroke('')
+
+            return queued.pop(0)
 
         mock_inkey.side_effect = inkey_side_effect
-
-        threading.Timer(0.3, release.set).start()
 
         result = self.printer.run_timed_task(task='stop me', work=work, stop_signal=stop_signal)
 
@@ -883,6 +945,7 @@ class TestPrinterStory(TestCase):
     def test_run_timed_task_combined_double_escape_sets_stop_signal(
         self, mock_inkey: mock.MagicMock
     ) -> None:
+        self._fast_render_loop()
         stop_signal = StopSignal()
         release = threading.Event()
 
@@ -894,11 +957,13 @@ class TestPrinterStory(TestCase):
         queued = [Keystroke('\x1b\x1b')]
 
         def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
-            return queued.pop(0) if queued else Keystroke('')
+            if not queued:
+                release.set()
+                return Keystroke('')
+
+            return queued.pop(0)
 
         mock_inkey.side_effect = inkey_side_effect
-
-        threading.Timer(0.3, release.set).start()
 
         result = self.printer.run_timed_task(task='stop me', work=work, stop_signal=stop_signal)
 
@@ -907,6 +972,7 @@ class TestPrinterStory(TestCase):
 
     @mock.patch.object(Terminal, 'inkey')
     def test_run_timed_task_single_escape_does_not_stop(self, mock_inkey: mock.MagicMock) -> None:
+        self._fast_render_loop()
         stop_signal = StopSignal()
         release = threading.Event()
 
@@ -917,11 +983,13 @@ class TestPrinterStory(TestCase):
         queued = [Keystroke('\x1b'), Keystroke('a')]
 
         def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
-            return queued.pop(0) if queued else Keystroke('')
+            if not queued:
+                release.set()
+                return Keystroke('')
+
+            return queued.pop(0)
 
         mock_inkey.side_effect = inkey_side_effect
-
-        threading.Timer(0.3, release.set).start()
 
         result = self.printer.run_timed_task(task='keep going', work=work, stop_signal=stop_signal)
 
@@ -980,10 +1048,13 @@ class TestPrinterStory(TestCase):
 
     def test_run_timed_task_question_prompt_lands_on_a_fresh_line(self) -> None:
         gate = QuestionGate()
+        # The beat's animating frame must be on screen before the question
+        # pauses the animation; waiting for the write replaces the old sleep.
+        beat_written = self._release_when_written('src/a.py')
 
         def work(update: Callable[[StoryBeat], None]) -> object:
             update(StoryBeat(label='Reading', description='src/a.py'))
-            sleep(0.3)
+            beat_written.wait(5)
             return {'answer': gate.ask('Which color?', ['red', 'blue'])}
 
         def question_handler(question: str, choices: list[str]) -> str | None:
@@ -1034,6 +1105,7 @@ class TestPrinterStory(TestCase):
         # blessed holds a bare escape for ESCDELAY (350ms) to look for an
         # escape sequence; the story loop parses none, and that hold would
         # stretch a deliberate two-press gesture past the stop window.
+        self._fast_render_loop()
         release = threading.Event()
 
         def work(update: Callable[[StoryBeat], None]) -> object:
@@ -1043,10 +1115,13 @@ class TestPrinterStory(TestCase):
         queued = [Keystroke('\x1b'), Keystroke('\x1b')]
 
         def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
-            return queued.pop(0) if queued else Keystroke('')
+            if not queued:
+                release.set()
+                return Keystroke('')
+
+            return queued.pop(0)
 
         mock_inkey.side_effect = inkey_side_effect
-        threading.Timer(0.3, release.set).start()
 
         with mock.patch('dandy.interfaces.cli.tui.escape_tracker.perf_counter', return_value=0.0):
             self.printer.run_timed_task(task='stop me', work=work, stop_signal=StopSignal())
@@ -1057,6 +1132,7 @@ class TestPrinterStory(TestCase):
     def test_run_timed_task_presses_outside_the_window_do_not_stop(
         self, mock_inkey: mock.MagicMock
     ) -> None:
+        self._fast_render_loop()
         stop_signal = StopSignal()
         release = threading.Event()
 
@@ -1067,7 +1143,11 @@ class TestPrinterStory(TestCase):
         queued = [Keystroke('\x1b'), Keystroke('\x1b'), Keystroke('\x1b'), Keystroke('\x1b')]
 
         def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
-            return queued.pop(0) if queued else Keystroke('')
+            if not queued:
+                release.set()
+                return Keystroke('')
+
+            return queued.pop(0)
 
         mock_inkey.side_effect = inkey_side_effect
 
@@ -1078,8 +1158,6 @@ class TestPrinterStory(TestCase):
             'dandy.interfaces.cli.tui.escape_tracker.perf_counter',
             side_effect=stepping_clock(step_seconds=2.0),
         ):
-            threading.Timer(0.3, release.set).start()
-
             result = self.printer.run_timed_task(
                 task='keep going', work=work, stop_signal=stop_signal
             )
@@ -1094,6 +1172,7 @@ class TestPrinterStory(TestCase):
     def test_run_timed_task_presses_after_the_stop_never_repeat_the_notice(
         self, mock_inkey: mock.MagicMock
     ) -> None:
+        self._fast_render_loop()
         stop_signal = StopSignal()
         release = threading.Event()
 
@@ -1106,11 +1185,13 @@ class TestPrinterStory(TestCase):
         queued = [Keystroke('\x1b')] * 8
 
         def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:
-            return queued.pop(0) if queued else Keystroke('')
+            if not queued:
+                release.set()
+                return Keystroke('')
+
+            return queued.pop(0)
 
         mock_inkey.side_effect = inkey_side_effect
-
-        threading.Timer(0.4, release.set).start()
 
         with mock.patch('dandy.interfaces.cli.tui.escape_tracker.perf_counter', return_value=0.0):
             self.printer.run_timed_task(task='stop me', work=work, stop_signal=stop_signal)
@@ -1426,6 +1507,29 @@ class TestPrinterFileChangeSections(TestCase):
         self.assertEqual(lines[4], '')
         self.assertEqual(lines[8], '')
         self.assertIn(f'{term.red}◈ {term.normal}', lines[11])
+
+
+class TestPrinterNotice(TestCase):
+    def setUp(self) -> None:
+        self.printer = Printer(
+            Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
+        )
+
+    def test_notice_prints_a_grey_line_and_is_not_an_error(self) -> None:
+        with mock.patch('builtins.print') as mock_print:
+            self.printer.notice('Attached "notes.txt" (image)')
+
+        printed = mock_print.call_args.args[0]
+        self.assertIn('Attached "notes.txt" (image)', printed)
+        self.assertIn(self.printer.term.bold_grey, printed)
+        self.assertNotIn('Error', printed)
+
+    def test_error_is_still_an_error_line(self) -> None:
+        with mock.patch('builtins.print') as mock_print:
+            self.printer.error(error='Could not attach', description='boom')
+
+        self.assertIn('Error:', mock_print.call_args_list[0].args[0])
+        self.assertIn('Could not attach', mock_print.call_args_list[0].args[0])
 
 
 class TestPrinterWelcome(TestCase):

@@ -191,6 +191,51 @@ class TestDandyCli(TestCase):
         mock_green_divider.assert_called_once_with()
         mock_output.assert_called_once_with('answer')
 
+    @mock.patch('dandy.application.agent.cli.cli_agent.CliAgent.turn')
+    @mock.patch.object(tui.printer, 'bold_green_divider')
+    @mock.patch.object(tui.printer, 'output')
+    def test_one_shot_slash_path_request_reaches_the_agent(
+        self,
+        mock_output: mock.MagicMock,
+        _mock_green_divider: mock.MagicMock,
+        mock_turn: mock.MagicMock,
+    ) -> None:
+        mock_turn.return_value = mock.MagicMock(text='answer')
+
+        should_continue = self.cli.process_user_input('/src/app.py has a bug', one_shot=True)
+
+        self.assertTrue(should_continue)
+        mock_turn.assert_called_once()
+        mock_output.assert_called_once_with('answer')
+
+    @mock.patch('dandy.application.agent.cli.cli_agent.CliAgent.turn')
+    def test_one_shot_slash_command_still_dispatches(self, mock_turn: mock.MagicMock) -> None:
+        should_continue = self.cli.process_user_input('/sessions', one_shot=True)
+
+        self.assertTrue(should_continue)
+        mock_turn.assert_not_called()
+
+    @mock.patch.object(tui.printer, 'error')
+    def test_repl_reports_unknown_slash_command(self, mock_error: mock.MagicMock) -> None:
+        should_continue = self.cli.process_user_input('/frobnicate')
+
+        self.assertTrue(should_continue)
+        self.assertIn('Unknown command', mock_error.call_args.kwargs['error'])
+
+    @mock.patch('dandy.application.agent.cli.cli_agent.CliAgent.turn')
+    @mock.patch.object(tui.printer, 'bold_green_divider')
+    @mock.patch.object(tui.printer, 'output')
+    def test_repl_reports_unknown_slash_command_even_when_one_shot_flag_absent(
+        self,
+        _mock_output: mock.MagicMock,
+        _mock_green_divider: mock.MagicMock,
+        mock_turn: mock.MagicMock,
+    ) -> None:
+        should_continue = self.cli.process_user_input('/sessions-but-wrong')
+
+        self.assertTrue(should_continue)
+        mock_turn.assert_not_called()
+
     @mock.patch(
         'dandy.application.agent.cli.cli_agent.CliAgent.turn', side_effect=RuntimeError('boom')
     )

@@ -1,13 +1,7 @@
+import threading
 from collections import deque
 from pathlib import Path
 
-from dandy.shared.settings import settings
-from dandy.shared.constants import (
-    RECORDING_DEFAULT_NAME,
-    RECORDING_OUTPUT_DIRECTORY,
-    DANDY_LOCAL_DIRECTORY_NAME,
-)
-from dandy.shared.singleton import Singleton
 from dandy.infrastructure.recorder.events import Event
 from dandy.infrastructure.recorder.exceptions import RecorderUsageError
 from dandy.infrastructure.recorder.recording import Recording
@@ -15,6 +9,13 @@ from dandy.infrastructure.recorder.renderer.html import HtmlRecordingRenderer
 from dandy.infrastructure.recorder.renderer.json import JsonRecordingRenderer
 from dandy.infrastructure.recorder.renderer.markdown import MarkdownRecordingRenderer
 from dandy.infrastructure.recorder.renderer.renderer import BaseRecordingRenderer
+from dandy.shared.constants import (
+    DANDY_LOCAL_DIRECTORY_NAME,
+    RECORDING_DEFAULT_NAME,
+    RECORDING_OUTPUT_DIRECTORY,
+)
+from dandy.shared.settings import settings
+from dandy.shared.singleton import Singleton
 
 # The flight recorder keeps the newest events in memory even when no
 # recording is running, so a failed CLI turn can dump the recent
@@ -23,6 +24,7 @@ FLIGHT_RECORDER_EVENT_LIMIT = 500
 
 
 class Recorder(Singleton):
+    _lock: threading.RLock = threading.RLock()
     recordings: dict[str, Recording] = {}
     flight_events: deque[Event] = deque(maxlen=FLIGHT_RECORDER_EVENT_LIMIT)
     # Set by hosts that want the bounded flight buffer filled even while no formal
@@ -40,32 +42,48 @@ class Recorder(Singleton):
         return cls.is_recording() or cls.capture_flight_events
 
     @classmethod
-    def add_event(cls, event: Event) -> None:
-        cls.flight_events.append(event)
+    def snapshot_flight_events(cls) -> list[Event]:
+        """Return a thread-safe snapshot of the bounded flight recorder buffer."""
+        with cls._lock:
+            return list(cls.flight_events)
 
-        for recording in cls.recordings.values():
-            if recording.is_running:
-                recording.event_store.add_event(event)
+    @classmethod
+    def add_event(cls, event: Event) -> None:
+        with cls._lock:
+            cls.flight_events.append(event)
+
+            for recording in cls.recordings.values():
+                if recording.is_running:
+                    # Copy per recording so overlapping recordings keep independent
+                    # incremental run_time_seconds / complete_run_time_seconds.
+                    recording.event_store.add_event(event.model_copy())
 
     @classmethod
     def check_recording_is_valid(cls, recording_name: str = RECORDING_DEFAULT_NAME) -> None:
-        if recording_name not in cls.recordings:
-            choices_message = ''
+        with cls._lock:
+            if recording_name not in cls.recordings:
+                choices_message = ''
 
-            if cls.recordings:
-                choices_message = f' Choices are {list(cls.recordings.keys())}'
+                if cls.recordings:
+                    choices_message = f' Choices are {list(cls.recordings.keys())}'
 
-            message = f'Recording "{recording_name}" does not exist. {choices_message}'
-            raise RecorderUsageError(message)
+                message = f'Recording "{recording_name}" does not exist. {choices_message}'
+                raise RecorderUsageError(message)
 
     @classmethod
     def delete_all_recordings(cls) -> None:
-        cls.recordings.clear()
+        with cls._lock:
+            cls.recordings.clear()
 
     @classmethod
-    def delete_recording(cls, recording_name: str = RECORDING_DEFAULT_NAME) -> None:
-        cls.check_recording_is_valid(recording_name)
-        del cls.recordings[recording_name]
+    def delete_recording(
+        cls, recording_name: str = RECORDING_DEFAULT_NAME, missing_ok: bool = False
+    ) -> None:
+        with cls._lock:
+            if missing_ok and recording_name not in cls.recordings:
+                return
+            cls.check_recording_is_valid(recording_name)
+            del cls.recordings[recording_name]
 
     @classmethod
     def get_default_recording_path(cls) -> Path:
@@ -73,27 +91,35 @@ class Recorder(Singleton):
 
     @classmethod
     def get_recording(cls, recording_name: str = RECORDING_DEFAULT_NAME) -> Recording:
-        cls.check_recording_is_valid(recording_name)
-        return cls.recordings[recording_name]
+        with cls._lock:
+            cls.check_recording_is_valid(recording_name)
+            recording = cls.recordings[recording_name]
+            if recording.is_running:
+                return recording.model_copy(deep=True)
+            return recording
 
     @classmethod
     def is_recording(cls) -> bool:
-        return any(recording.is_running for recording in cls.recordings.values())
+        with cls._lock:
+            return any(recording.is_running for recording in cls.recordings.values())
 
     @classmethod
     def start_recording(cls, recording_name: str = RECORDING_DEFAULT_NAME) -> None:
-        cls.recordings[recording_name] = Recording(name=recording_name)
-        cls.recordings[recording_name].start()
+        with cls._lock:
+            cls.recordings[recording_name] = Recording(name=recording_name)
+            cls.recordings[recording_name].start()
 
     @classmethod
     def stop_recording(cls, recording_name: str = RECORDING_DEFAULT_NAME) -> None:
-        cls.check_recording_is_valid(recording_name)
-        cls.recordings[recording_name].stop()
+        with cls._lock:
+            cls.check_recording_is_valid(recording_name)
+            cls.recordings[recording_name].stop()
 
     @classmethod
     def stop_all_recording(cls) -> None:
-        for recording in cls.recordings.values():
-            recording.stop()
+        with cls._lock:
+            for recording in cls.recordings.values():
+                recording.stop()
 
     @classmethod
     def _render(
@@ -112,12 +138,16 @@ class Recorder(Singleton):
             )
             raise RecorderUsageError(message)
 
-        cls.check_recording_is_valid(recording_name)
+        with cls._lock:
+            cls.check_recording_is_valid(recording_name)
+            recording = cls.recordings[recording_name]
+            if recording.is_running:
+                recording = recording.model_copy(deep=True)
 
         if to_file:
-            cls.renderers[renderer](recording=cls.recordings[recording_name]).to_file(path)
+            cls.renderers[renderer](recording=recording).to_file(path)
         else:
-            return cls.renderers[renderer](recording=cls.recordings[recording_name]).to_str()
+            return cls.renderers[renderer](recording=recording).to_str()
 
         return None
 

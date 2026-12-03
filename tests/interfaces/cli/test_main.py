@@ -72,7 +72,9 @@ class TestCliMain(TestCase):
         self.assertEqual(mock_session.project_base_path, cli_main.CWD_PATH)
 
         cli_instance = mock_cli_class.return_value
-        cli_instance.process_user_input.assert_called_once_with(user_input='do the thing')
+        cli_instance.process_user_input.assert_called_once_with(
+            user_input='do the thing', one_shot=True
+        )
         cli_instance.run_in_session.assert_not_called()
         cli_instance.run.assert_not_called()
 
@@ -660,7 +662,7 @@ class TestOneShotCommandFlags(TestCase):
             cli_main.main()
 
         mock_cli_class.return_value.process_user_input.assert_called_once_with(
-            user_input='/sessions'
+            user_input='/sessions', one_shot=True
         )
         mock_cli_class.return_value.run_sessions_list.assert_not_called()
 

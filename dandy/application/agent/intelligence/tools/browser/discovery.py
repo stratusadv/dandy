@@ -1,6 +1,7 @@
 import os
 import platform
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -70,28 +71,22 @@ def _system_known_paths(system: str) -> tuple[str, ...]:
     )
 
 
-def _candidate_executables() -> list[BrowserExecutable]:
-    candidates = [
-        BrowserExecutable(Path(configured).expanduser(), 'configured')
-        for configured in (
-            os.environ.get('DANDY_BROWSER_PATH', ''),
-            getattr(settings, 'BROWSER_PATH', None),
-        )
-        if configured
-    ]
+def _candidate_executables() -> Iterator[BrowserExecutable]:
+    for configured in (
+        os.environ.get('DANDY_BROWSER_PATH', ''),
+        getattr(settings, 'BROWSER_PATH', None),
+    ):
+        if configured:
+            yield BrowserExecutable(Path(configured).expanduser(), 'configured')
 
     for command_name in _PATH_COMMAND_NAMES:
         found = shutil.which(command_name)
 
         if found:
-            candidates.append(BrowserExecutable(Path(found), command_name))
+            yield BrowserExecutable(Path(found), command_name)
 
-    candidates.extend(
-        BrowserExecutable(Path(known_path), Path(known_path).stem)
-        for known_path in _system_known_paths(platform.system())
-    )
-
-    return candidates
+    for known_path in _system_known_paths(platform.system()):
+        yield BrowserExecutable(Path(known_path), Path(known_path).stem)
 
 
 def find_browser_executable() -> BrowserExecutable | None:

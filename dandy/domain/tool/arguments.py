@@ -60,9 +60,21 @@ def canonical_tool_calls(tool_calls: list[dict]) -> list[dict]:
     canonical_calls = []
 
     for tool_call in tool_calls:
+        raw_function = tool_call.get('function')
+        raw_arguments = raw_function.get('arguments') if isinstance(raw_function, dict) else None
+        canonical_arguments = canonical_tool_call_arguments(raw_arguments)
+
+        if (
+            isinstance(raw_function, dict)
+            and 'arguments' in raw_function
+            and raw_arguments is canonical_arguments
+        ):
+            canonical_calls.append(tool_call)
+            continue
+
         call = dict(tool_call)
-        function = dict(call.get('function') or {})
-        function['arguments'] = canonical_tool_call_arguments(function.get('arguments'))
+        function = dict(raw_function or {})
+        function['arguments'] = canonical_arguments
         call['function'] = function
         canonical_calls.append(call)
 

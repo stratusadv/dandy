@@ -11,9 +11,8 @@ LOCAL_TIMEZONE = 'local'
 class ClockTool(BaseTool):
     name = 'get_time'
     description = (
-        'Get the current date and time. '
-        'Returns the local date and time, or the date and time in a named IANA timezone '
-        'such as "UTC" or "America/New_York" when one is given.'
+        'Get the current date and time — local by default, or in a named IANA '
+        'timezone such as "UTC" or "America/New_York" passed as timezone.'
     )
 
     action_label = 'Getting current time'

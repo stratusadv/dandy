@@ -37,6 +37,10 @@ class InputBuffer:
         return list(self._blocks)
 
     @property
+    def block_count(self) -> int:
+        return len(self._blocks)
+
+    @property
     def cursor(self) -> int:
         return self._cursor
 
@@ -45,7 +49,7 @@ class InputBuffer:
         return not self._blocks
 
     def __len__(self) -> int:
-        return len(self.text)
+        return sum(len(block) for block in self._blocks)
 
     def clear(self) -> None:
         self._blocks = []
@@ -58,20 +62,25 @@ class InputBuffer:
         The text lands as one block per character (the same granularity typing
         produces), so a recalled or completed line can be edited anywhere in it.
         """
-        self.clear()
-
-        for character in text:
-            self.insert(character)
+        self._blocks = list(text)
+        self._paste_blocks = set()
+        self._cursor = len(self._blocks)
 
     def insert(self, characters: str) -> None:
         """Insert typed characters at the cursor as one new block."""
         if not characters:
             return
 
-        self._blocks.insert(self._cursor, characters)
-        self._paste_blocks = {
-            position + (1 if position >= self._cursor else 0) for position in self._paste_blocks
-        }
+        if self._cursor == len(self._blocks):
+            self._blocks.append(characters)
+        else:
+            self._blocks.insert(self._cursor, characters)
+            if self._paste_blocks:
+                self._paste_blocks = {
+                    position + (1 if position >= self._cursor else 0)
+                    for position in self._paste_blocks
+                }
+
         self._cursor += 1
 
     def insert_paste(self, characters: str) -> None:
@@ -94,10 +103,16 @@ class InputBuffer:
 
             return
 
-        self._blocks.insert(self._cursor, characters)
-        self._paste_blocks = {
-            position + (1 if position >= self._cursor else 0) for position in self._paste_blocks
-        }
+        if self._cursor == len(self._blocks):
+            self._blocks.append(characters)
+        else:
+            self._blocks.insert(self._cursor, characters)
+            if self._paste_blocks:
+                self._paste_blocks = {
+                    position + (1 if position >= self._cursor else 0)
+                    for position in self._paste_blocks
+                }
+
         self._paste_blocks.add(self._cursor)
         self._cursor += 1
 
@@ -167,9 +182,7 @@ class InputBuffer:
             return False
 
         word_start = self._word_start_left()
-
-        for _ in range(self._cursor - word_start):
-            self._remove(word_start)
+        self._remove_range(word_start, self._cursor)
 
         return True
 
@@ -178,8 +191,7 @@ class InputBuffer:
         if self._cursor == 0:
             return False
 
-        for _ in range(self._cursor):
-            self._remove(0)
+        self._remove_range(0, self._cursor)
 
         return True
 
@@ -188,8 +200,7 @@ class InputBuffer:
         if self._cursor >= len(self._blocks):
             return False
 
-        while self._cursor < len(self._blocks):
-            self._remove(self._cursor)
+        self._remove_range(self._cursor, len(self._blocks))
 
         return True
 
@@ -214,35 +225,96 @@ class InputBuffer:
         self._cursor = len(self._blocks)
 
     def _remove(self, index: int) -> None:
-        del self._blocks[index]
-        self._paste_blocks = {
-            position - (1 if position > index else 0)
-            for position in self._paste_blocks
-            if position != index
-        }
+        self._remove_range(index, index + 1)
 
-        if self._cursor > index:
-            self._cursor -= 1
+    def _remove_range(self, start: int, end: int) -> None:
+        count = end - start
+        if count <= 0:
+            return
+
+        del self._blocks[start:end]
+
+        if self._paste_blocks:
+            self._paste_blocks = {
+                position - count if position >= end else position
+                for position in self._paste_blocks
+                if position < start or position >= end
+            }
+
+        if self._cursor >= end:
+            self._cursor -= count
+        elif self._cursor > start:
+            self._cursor = start
 
     def display(self) -> str:
         """The line as it renders: paste blocks replaced by their compact indicator."""
+        if not self._paste_blocks:
+            return ''.join(self._blocks)
+
         return ''.join(
             self._paste_display(block) if index in self._paste_blocks else block
             for index, block in enumerate(self._blocks)
+        )
+
+    def _display_before(self, boundary: int) -> str:
+        if not self._paste_blocks:
+            return ''.join(self._blocks[:boundary])
+
+        return ''.join(
+            self._paste_display(block) if index in self._paste_blocks else block
+            for index, block in enumerate(self._blocks[:boundary])
         )
 
     def cell_count(self, prefix_cells: int) -> int:
         """The cells the whole line occupies, including the prompt prefix."""
         return prefix_cells + self.term.length(self.display())
 
+    def _column_at(self, prefix_cells: int, boundary: int) -> int:
+        return prefix_cells + self.term.length(self._display_before(boundary))
+
     def cursor_column(self, prefix_cells: int) -> int:
         """The cell column the cursor sits in (0 is the first cell of the prefix)."""
-        before = ''.join(
-            self._paste_display(block) if index in self._paste_blocks else block
-            for index, block in enumerate(self._blocks[: self._cursor])
+        return self._column_at(prefix_cells, self._cursor)
+
+    def _cursor_position_at(
+        self, boundary: int, prefix_cells: int, width: int, full_segments: list[str] | None = None
+    ) -> tuple[int, int]:
+        if full_segments is None:
+            displayed = self.display()
+            if '\n' not in displayed:
+                column = self._column_at(prefix_cells, boundary)
+
+                if width <= 0:
+                    return 0, column + 1
+
+                if column > 0 and column % width == 0 and column == self.cell_count(prefix_cells):
+                    return column // width - 1, width
+
+                return column // width, column % width + 1
+
+            full_segments = displayed.split('\n')
+
+        before_segments = self._display_before(boundary).split('\n')
+        segment_index = len(before_segments) - 1
+        before_col = (prefix_cells if segment_index == 0 else 0) + self.term.length(
+            before_segments[-1]
         )
 
-        return prefix_cells + self.term.length(before)
+        if width <= 0:
+            return segment_index, before_col + 1
+
+        prior_rows = sum(
+            max(1, -(-((prefix_cells if index == 0 else 0) + self.term.length(seg)) // width))
+            for index, seg in enumerate(before_segments[:-1])
+        )
+        full_seg_cells = (prefix_cells if segment_index == 0 else 0) + self.term.length(
+            full_segments[segment_index]
+        )
+
+        if before_col > 0 and before_col % width == 0 and before_col == full_seg_cells:
+            return prior_rows + before_col // width - 1, width
+
+        return prior_rows + before_col // width, before_col % width + 1
 
     def cursor_position(self, prefix_cells: int, width: int) -> tuple[int, int]:
         """Where the cursor lands inside the rendered block: (visual row, 1-based column).
@@ -255,32 +327,63 @@ class InputBuffer:
         (matching a real terminal's pending wrap) until the next character
         actually opens the next row.
         """
-        column = self.cursor_column(prefix_cells)
-
-        if width <= 0:
-            return 0, column + 1
-
-        if column > 0 and column % width == 0 and column == self.cell_count(prefix_cells):
-            return column // width - 1, width
-
-        return column // width, column % width + 1
+        return self._cursor_position_at(self._cursor, prefix_cells, width)
 
     def visual_line_count(self, prefix_cells: int, width: int) -> int:
+        displayed = self.display()
+        if '\n' not in displayed:
+            if width <= 0:
+                return 1
+
+            return max(1, -(-self.cell_count(prefix_cells) // width))
+
+        segments = displayed.split('\n')
         if width <= 0:
-            return 1
+            return len(segments)
 
-        return max(1, -(-self.cell_count(prefix_cells) // width))
+        return sum(
+            max(1, -(-((prefix_cells if index == 0 else 0) + self.term.length(seg)) // width))
+            for index, seg in enumerate(segments)
+        )
 
-    def move_to_row(self, row: int, prefix_cells: int, width: int) -> bool:
+    def move_to_row(self, row: int, prefix_cells: int, width: int) -> bool:  # noqa: PLR0912
         """Move the cursor to the block boundary closest to `row`'s right edge.
 
         Used by the up and down arrows to travel across the wrapped visual rows
-        of a single input line. The boundary chosen is the last one whose column
-        is not past the target row's last cell, so an edit point never jumps
-        onto the next row. False when the cursor is already on that row.
+        of a single input line (or physical lines of a recalled multi-line
+        entry). The boundary chosen is the last one whose column is not past the
+        target row's last cell, so an edit point never jumps onto the next row.
+        False when the cursor is already on that row.
         """
         if width <= 0:
             return False
+
+        displayed = self.display()
+        if '\n' in displayed:
+            full_segments = displayed.split('\n')
+            current_row, _ = self._cursor_position_at(
+                self._cursor, prefix_cells, width, full_segments=full_segments
+            )
+
+            if current_row == row:
+                return False
+
+            lo = 0
+            hi = len(self._blocks)
+
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                mid_row, _ = self._cursor_position_at(
+                    mid, prefix_cells, width, full_segments=full_segments
+                )
+                if mid_row <= row:
+                    lo = mid
+                else:
+                    hi = mid - 1
+
+            self._cursor = lo
+
+            return True
 
         target_column = row * width + width - 1
         current_column = self.cursor_column(prefix_cells)
@@ -288,25 +391,28 @@ class InputBuffer:
         if current_column // width == row:
             return False
 
-        candidates = [
-            boundary
-            for boundary in range(len(self._blocks) + 1)
-            if self._column_at(prefix_cells, boundary) <= target_column
-        ]
+        if prefix_cells > target_column:
+            chosen = 0
+        elif not self._paste_blocks and all(
+            len(block) == 1 and ' ' <= block <= '~' for block in self._blocks
+        ):
+            chosen = min(len(self._blocks), target_column - prefix_cells)
+        else:
+            # Binary search preserves exact grapheme-cluster widths via
+            # `term.length` (e.g. ZWJ emoji and variation selectors) in O(log N)
+            # measurements instead of O(N) per-block scans.
+            lo = 0
+            hi = len(self._blocks)
 
-        if not candidates:
-            self._cursor = 0
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if self._column_at(prefix_cells, mid) <= target_column:
+                    lo = mid
+                else:
+                    hi = mid - 1
 
-            return True
+            chosen = lo
 
-        self._cursor = candidates[-1]
+        self._cursor = chosen
 
         return True
-
-    def _column_at(self, prefix_cells: int, boundary: int) -> int:
-        before = ''.join(
-            self._paste_display(block) if index in self._paste_blocks else block
-            for index, block in enumerate(self._blocks[:boundary])
-        )
-
-        return prefix_cells + self.term.length(before)

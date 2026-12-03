@@ -1,12 +1,12 @@
 from typing import Any, Callable
 
+from dandy.domain.intel.intel import BaseIntel
 from dandy.infrastructure.cache.cache import BaseCache
 from dandy.infrastructure.cache.key import generate_cache_key
-from dandy.shared.utils import pascal_to_title_case
-from dandy.domain.intel.intel import BaseIntel
 from dandy.infrastructure.recorder.events import Event, EventAttribute, EventType
 from dandy.infrastructure.recorder.recorder import Recorder
 from dandy.infrastructure.recorder.utils import generate_recorder_event_id
+from dandy.shared.utils import pascal_to_title_case
 
 
 def cache_decorator_function(cache: BaseCache, func: Callable, *args, **kwargs) -> Any:
@@ -17,7 +17,7 @@ def cache_decorator_function(cache: BaseCache, func: Callable, *args, **kwargs) 
     # `is not None` because a cached falsy value ('', 0, False, an empty
     # Intel) is still a hit and must be served, not recomputed.
     if cached_value is not None:
-        if Recorder.is_recording:
+        if Recorder.should_capture():
             if isinstance(cached_value, BaseIntel):
                 response = cached_value.model_dump_json(indent=4)
             else:

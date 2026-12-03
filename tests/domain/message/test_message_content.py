@@ -2,6 +2,7 @@ import base64
 from pathlib import Path
 from unittest import TestCase
 
+from dandy.domain.message.compaction import compact_message_history
 from dandy.domain.message.message import (
     ImageUrl,
     InputAudio,
@@ -9,7 +10,6 @@ from dandy.domain.message.message import (
     MessageContent,
     MessageHistory,
 )
-from dandy.domain.message.compaction import compact_message_history
 from dandy.domain.tokens.estimate import (
     TOKEN_COUNT_REQUEST_OVERHEAD,
     TOKEN_COUNT_ROLE_OVERHEAD,
@@ -100,14 +100,14 @@ class TestMessage(TestCase):
 
         expected_base64 = base64.b64encode(IMAGE_FILE_PATH.read_bytes()).decode('utf-8')
         image_url = message.content[0].image_url.url
-        self.assertTrue(image_url.startswith('data:image/jpg;base64,'))
-        self.assertEqual(image_url, f'data:image/jpg;base64,{expected_base64}')
+        self.assertTrue(image_url.startswith('data:image/jpeg;base64,'))
+        self.assertEqual(image_url, f'data:image/jpeg;base64,{expected_base64}')
 
     def test_add_content_from_image_base64_string(self) -> None:
         message = Message(role='user')
         message.add_content_from_image_base64_string('/9j/4AAQSkZJRg')
 
-        self.assertEqual(message.content[0].image_url.url, 'data:image/jpg;base64,/9j/4AAQSkZJRg')
+        self.assertEqual(message.content[0].image_url.url, 'data:image/jpeg;base64,/9j/4AAQSkZJRg')
 
     def test_add_content_from_input_audio_url(self) -> None:
         message = Message(role='user')

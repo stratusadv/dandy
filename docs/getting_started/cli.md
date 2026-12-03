@@ -21,7 +21,7 @@ right for a CLI you run from everywhere.
 ```bash
 uv tool upgrade dandy      # when a new version ships
 uv tool uninstall dandy    # remove it
-dandy -v                   # verify: prints "Dandy 3.0.0a5"
+dandy -v                   # verify: prints "Dandy 3.0.0a10"
 ```
 
 Prefer other installers? `pipx install dandy` or `pip install dandy` give you the
@@ -36,8 +36,9 @@ dandy
 
 On startup the CLI, in order:
 
-1. loads environment variables from the first of `dandy.env`, `development.env`,
-   `dev.env`, or `.env` found in the project;
+1. loads environment variables from `dandy.env`, `development.env`, `dev.env`,
+   and `.env` (loading each file that exists in the project in order, without
+   overriding variables already set);
 2. resolves your settings — a `DANDY_SETTINGS_MODULE` module (default name
    `dandy_settings`), then `<project>/.dandy/dandy.json`, then
    `~/.config/dandy/dandy.json`; if none exist it scaffolds a `dandy_settings.py`
@@ -50,11 +51,11 @@ The banner shows what it resolved, so you always know which model you are talkin
 to:
 
 ```text
-Version      : 3.0.0a5
-Model        : gpt-6-luna
-Project Dir  : /home/nathanj/projects/api
-AGENTS.md    : found (12.4 KB) - loaded into the agent system prompt
+Version      : 3.0.0a10 · Webview http://127.0.0.1:47200/?token=...
+Config       : gpt-6-luna (~/.config/dandy/dandy.json)
+Project Dir  : /home/nathanj/projects/api (AGENTS.md Found)
 Sessions     : 3 saved, latest: 2026-11-05-14-20-fix-auth - resume with /r
+Skills       : 1 loaded (active: dandy)
 ```
 
 ## Configure it
@@ -128,7 +129,7 @@ DEBUG = False  # True adds a "↳" trace line per tool round
 
 `CLI_CONFIG` maps the CLI's `CODING` task to an `LLM_CONFIGS` entry (unknown or
 missing names fall back to `DEFAULT`). Point it at a stronger model for a particular
-project and the banner's `Model` line confirms the switch.
+project and the banner's `Config` line confirms the switch.
 
 ### Long generations
 
@@ -177,8 +178,8 @@ In the REPL (every command has a one-letter short):
 ### Read the .dandy folder in your browser
 
 While the REPL is running, Dandy automatically starts a read-only local webview
-server on `127.0.0.1` (using an obscure high port) and prints its URL on the
-welcome banner's `Version` line (`<version> · Webview http://127.0.0.1:<port>`).
+server on `127.0.0.1` (using an obscure high port and a per-session token) and prints
+its URL on the welcome banner's `Version` line (`<version> · Webview http://127.0.0.1:<port>/?token=...`).
 Click the link, run `/webview` (`/w`) inside the REPL, or run standalone
 `dandy --webview` (`-w`) to open the browser reader directly — it autoloads the
 current project's `.dandy/` folder immediately in Chrome, Edge, Firefox, and
@@ -190,7 +191,8 @@ Safari with zero permission prompts and a **↻ Refresh** button for live update
   flight-recorder dumps from failed turns
 - **Attachments** — sizes plus image, audio, video, and text previews
 - **Recordings** — recordings rendered inline, JSON recordings pretty-printed
-- **Skills and any other file** — shown as plain text
+- **Skills and any other non-secret file** — shown as plain text (`dandy.json` and
+  `*.env` files are excluded so secrets are never exposed over HTTP)
 
 It follows your browser's **light/dark setting automatically**, and the header's
 **◐ Theme** button cycles system → light → dark, remembering your pick and
@@ -214,21 +216,34 @@ to the agent verbatim when you press enter. Terminals that do not speak brackete
 paste are still usable: the `/paste` (`/p`) command reads your text from stdin
 until you press Ctrl-D and submits it as one message.
 
-Any file path in your input is picked up as an attachment for that turn:
+A path in your input is picked up as an attachment for that turn, but only when it is
+written as a path and the file actually exists: it must contain a `/` (or `\`), or
+start with `/`, `./`, `../` or `~/`. A bare word that happens to name a file is left
+as prose, so `update README.md please` and `is 3.11 correct` reach the agent exactly
+as you typed them. Comma-separated batches (`src/a.py,src/b.py`) attach every file in
+the list, and punctuation around a path (`see (src/a.py)`, `src/a.py.`) does not hide
+it. What is attached:)
 
 - **Image and audio files** (`.png .jpg .jpeg .gif .webp` / `.mp3 .wav .ogg .m4a
   .flac`) are sent to the model as native vision/audio content, so a vision-capable
-  model can actually see them.
+  model can actually see them. The file's magic header has to agree with its
+  extension; a file that only claims to be an image is attached as a project file
+  instead of being rejected by the provider.
 - **Any other file** is copied into `<project>/.dandy/attachments/` (a gitignored
   timestamped copy) and the agent is handed the saved path to read with its own
   `read_file` tool.
 
+Empty files and anything over 25 MB are reported as `Not attached:` and skipped rather
+than sent — the same limits the agent's own `view_image` and `listen_audio` tools
+enforce. Every attachment prints a quiet grey line about what it did.
+
 For example, drop a screenshot and a log into the prompt with a one-line request:
-`"why is this failing? error.log shot.png"`.
+`"why is this failing? ./error.log ./shot.png"`.
 
 ## Where it keeps state
 
-Everything lives under `<project>/.dandy/`, gitignored by default:
+Everything lives under `<project>/.dandy/`, gitignored by default (while the webview
+HTML interface is served in memory by `WebviewServer`):
 
 ```text
 .dandy/
@@ -237,7 +252,6 @@ Everything lives under `<project>/.dandy/`, gitignored by default:
  ├── recordings/                   optional recording renders
  ├── logs/errors.log               failures as text entries with session/turn correlation (rotates at 1 MB)
  ├── logs/flight-*.json            recorder event dumps from failed turns
- ├── dandy.html                    the browser reader written by /webview (see above)
  └── dandy.json                    optional project-scoped settings
 ```
 

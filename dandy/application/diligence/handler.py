@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
-    from dandy.infrastructure.llm.connector import LlmConnector
     from dandy.application.diligence.diligence import BaseDiligence
+    from dandy.infrastructure.llm.connector import LlmConnector
 
 DiligenceType = TypeVar('DiligenceType', bound='BaseDiligence')
 
@@ -40,3 +40,6 @@ class DiligenceHandler:
                 return True
 
         return False
+
+    def reset(self) -> None:
+        self._diligence_classes_instances.clear()

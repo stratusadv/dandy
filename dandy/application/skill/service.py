@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dandy.shared.service.service import BaseService
 from dandy.application.skill.tools import ActivateSkillTool, SkillMethodTool
 from dandy.domain.skill.exceptions import SkillUsageError
 from dandy.domain.skill.prompts import skill_system_prompt_section
 from dandy.domain.skill.skill import BaseSkill, SkillType, to_skill_instances
+from dandy.shared.service.service import BaseService
 
 if TYPE_CHECKING:
     from dandy.domain.tool.tool import BaseTool
@@ -27,16 +27,33 @@ class SkillService(BaseService['dandy.application.skill.mixin.SkillServiceMixin'
 
     def __post_init__(self) -> None:
         self._skills: list[BaseSkill] = []
+        self._registered_skill_names: set[str] = set()
+        self._registered_tool_names: set[str] = set()
         self._activated: set[str] = set()
         self._skill_tools: dict[str, list[BaseTool]] = {}
         self._activate_tool: ActivateSkillTool | None = None
+        self._active_tools_cache: tuple[BaseTool, ...] | None = None
+        self._active_tools_version: int = 0
+
+    @property
+    def active_tools_version(self) -> int:
+        """Monotonic counter bumped whenever the active tool set changes."""
+        return self._active_tools_version
+
+    def _invalidate_active_tools(self) -> None:
+        self._active_tools_cache = None
+        self._active_tools_version += 1
 
     def register(self, skills: list[SkillType] | None) -> None:
         """Normalize, validate, and add skills to the registry."""
         for skill in to_skill_instances(skills):
             self._validate_skill(skill)
+            built_tools = self._build_skill_tools(skill)
             self._skills.append(skill)
-            self._skill_tools[skill.name] = self._build_skill_tools(skill)
+            self._registered_skill_names.add(skill.name)
+            self._skill_tools[skill.name] = built_tools
+            self._registered_tool_names.update(tool.name for tool in built_tools)
+            self._invalidate_active_tools()
 
     def system_prompt_section(self) -> str:
         """The skills section of the system message (empty when no skills)."""
@@ -44,20 +61,23 @@ class SkillService(BaseService['dandy.application.skill.mixin.SkillServiceMixin'
 
     def active_tools(self) -> list[BaseTool]:
         """Skill method tools currently exposed, plus activate_skill if needed."""
-        tools: list[BaseTool] = []
+        if self._active_tools_cache is None:
+            tools: list[BaseTool] = []
 
-        for skill in self._skills:
-            if skill.active or skill.name in self._activated:
-                tools.extend(self._skill_tools[skill.name])
+            for skill in self._skills:
+                if skill.active or skill.name in self._activated:
+                    tools.extend(self._skill_tools[skill.name])
 
-        if self._has_unactivated_passive():
-            tools.append(self._activate_tool_instance())
+            if self._has_unactivated_passive():
+                tools.append(self._activate_tool_instance())
 
-        return tools
+            self._active_tools_cache = tuple(tools)
+
+        return list(self._active_tools_cache)
 
     def all_tool_names(self) -> set[str]:
         """Every tool name this registry can expose in the current state."""
-        names = {tool.name for tools in self._skill_tools.values() for tool in tools}
+        names = set(self._registered_tool_names)
 
         if self._has_unactivated_passive():
             names.add(_ACTIVATE_TOOL_NAME)
@@ -79,6 +99,7 @@ class SkillService(BaseService['dandy.application.skill.mixin.SkillServiceMixin'
             return f'Skill "{name}" is already active; continue following its instructions.'
 
         self._activated.add(name)
+        self._invalidate_active_tools()
 
         if skill.prompt:
             return f'Skill "{name}" is now active. Follow the instructions below.\n\n{skill.prompt}'
@@ -88,8 +109,28 @@ class SkillService(BaseService['dandy.application.skill.mixin.SkillServiceMixin'
             f'its tools are now available.'
         )
 
+    @property
+    def activated_names(self) -> list[str]:
+        """The names of the passive skills activated so far."""
+        return sorted(self._activated)
+
+    def restore_activated(self, names: list[str]) -> None:
+        """Re-mark passive skills as activated without re-emitting their prompts.
+
+        Used when a resumed conversation restores its state after a reset:
+        the saved history already carries each skill's activation tool result,
+        so only the registry's activation bookkeeping needs rebuilding.
+        """
+        supplied = set(names)
+        registered = {skill.name for skill in self._skills if not skill.active} & supplied
+
+        if registered:
+            self._activated.update(registered)
+            self._invalidate_active_tools()
+
     def reset(self) -> None:
         self._activated.clear()
+        self._invalidate_active_tools()
 
     def _validate_skill(self, skill: BaseSkill) -> None:
         if not skill.name:
@@ -106,11 +147,9 @@ class SkillService(BaseService['dandy.application.skill.mixin.SkillServiceMixin'
             )
             raise SkillUsageError(message)
 
-        if any(other.name == skill.name for other in self._skills):
+        if skill.name in self._registered_skill_names:
             message = f'Two registered skills share the name "{skill.name}".'
             raise SkillUsageError(message)
-
-        existing_tool_names = {tool.name for tools in self._skill_tools.values() for tool in tools}
 
         for tool_name in skill.tool_names:
             if tool_name == _ACTIVATE_TOOL_NAME:
@@ -120,7 +159,7 @@ class SkillService(BaseService['dandy.application.skill.mixin.SkillServiceMixin'
                 )
                 raise SkillUsageError(message)
 
-            if tool_name in existing_tool_names:
+            if tool_name in self._registered_tool_names:
                 message = f'Two registered skills generate the tool name "{tool_name}".'
                 raise SkillUsageError(message)
 

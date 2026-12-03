@@ -1,12 +1,17 @@
 import base64
+import os
 import tempfile
 from pathlib import Path
-from unittest import TestCase
+from types import SimpleNamespace
+from unittest import TestCase, mock
 
+from dandy.shared.exceptions import FileUsageError
 from dandy.shared.files import (
     append_to_file,
     clean_file_extensions,
+    encode_file_header_to_base64,
     encode_file_to_base64,
+    expand_user_path,
     file_exists,
     get_directory_listing,
     get_directory_path_or_exception,
@@ -18,7 +23,6 @@ from dandy.shared.files import (
     remove_file,
     write_to_file,
 )
-from dandy.shared.exceptions import FileUsageError
 
 
 class TestFiles(TestCase):
@@ -110,6 +114,26 @@ class TestFiles(TestCase):
             encode_file_to_base64(file_path), base64.b64encode(content).decode('utf-8')
         )
 
+    def test_expand_user_path_leaves_a_plain_path_alone(self) -> None:
+        self.assertEqual(expand_user_path('src/a.py'), Path('src/a.py'))
+
+    def test_expand_user_path_expands_a_home_reference(self) -> None:
+        self.assertFalse(str(expand_user_path('~/notes.txt')).startswith('~'))
+
+    def test_expand_user_path_survives_an_unresolvable_home(self) -> None:
+        with mock.patch(
+            'dandy.shared.files.Path.expanduser', side_effect=RuntimeError('no home directory')
+        ):
+            self.assertEqual(expand_user_path('~/notes.txt'), Path('~/notes.txt'))
+
+    def test_encode_file_header_to_base64_reads_only_prefix(self) -> None:
+        file_path = self.temp_path / 'large.bin'
+        header = b'\x89PNG\r\n\x1a\n' + b'\x00' * 10
+        file_path.write_bytes(header + b'x' * 5000)
+
+        encoded_header = encode_file_header_to_base64(file_path, num_bytes=18)
+        self.assertEqual(encoded_header, base64.b64encode(header).decode('utf-8'))
+
     def test_encode_file_to_base64_missing_raises(self) -> None:
         with self.assertRaises(FileUsageError):
             encode_file_to_base64(self.temp_path / 'missing.bin')
@@ -135,6 +159,41 @@ class TestFiles(TestCase):
         filtered_listing = get_directory_listing(self.temp_path, file_extensions=['.txt'])
         self.assertIn(str(self.temp_path / 'one.txt'), filtered_listing)
         self.assertNotIn(str(self.temp_path / 'two.py'), filtered_listing)
+
+    def test_get_directory_listing_handles_symlink_cycles_and_exclusions(self) -> None:
+        if os.name != 'posix':
+            self.skipTest('symlink test')
+
+        excluded_dir = self.temp_path / '.git'
+        excluded_dir.mkdir()
+        (excluded_dir / 'config').write_text('secret', encoding='utf-8')
+
+        sub_dir = self.temp_path / 'sub'
+        sub_dir.mkdir()
+        (sub_dir / 'loop').symlink_to(self.temp_path)
+        (sub_dir / 'file.txt').write_text('ok', encoding='utf-8')
+
+        listing = get_directory_listing(self.temp_path, exclude_dirs={'.git'})
+
+        self.assertIn(str(sub_dir / 'file.txt'), listing)
+        self.assertFalse(any('.git' in item for item in listing))
+
+    def test_get_directory_listing_traverses_subdirectories_when_inode_is_zero(self) -> None:
+        nested_dir = self.temp_path / 'nested'
+        nested_dir.mkdir()
+        nested_file = nested_dir / 'inside.txt'
+        nested_file.write_text('ok', encoding='utf-8')
+
+        original_stat = Path.stat
+
+        def zero_inode_stat(path: Path, *args, **kwargs):
+            result = original_stat(path, *args, **kwargs)
+            return SimpleNamespace(st_dev=result.st_dev, st_ino=0, st_mode=result.st_mode)
+
+        with mock.patch.object(Path, 'stat', zero_inode_stat):
+            listing = get_directory_listing(self.temp_path)
+
+        self.assertIn(str(nested_file), listing)
 
     def test_get_file_extension_from_url_string(self) -> None:
         self.assertEqual(get_file_extension_from_url_string('https://example.com/a/b.pdf'), 'pdf')

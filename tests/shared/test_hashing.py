@@ -8,7 +8,7 @@ from dandy.domain.request.request import LlmRequestBody
 from dandy.domain.skill.skill import BaseSkill
 from dandy.domain.tool.tool import BaseTool
 from dandy.infrastructure.llm.config import LlmConfig
-from dandy.shared.hashing import HASH_LENGTH, HashMixin, canonicalize
+from dandy.shared.hashing import HASH_LENGTH, SHALLOW_STRING_KEEP, HashMixin, canonicalize
 
 
 class _LocationIntel(BaseIntel):
@@ -93,6 +93,15 @@ class TestHashMixin(TestCase):
         shared_tail = 'Z' * 32
         first = _LocationIntel(location=shared_head + 'x' * 200 + shared_tail)
         second = _LocationIntel(location=shared_head + 'y' * 200 + shared_tail)
+
+        self.assertEqual(first.shallow_hash(), second.shallow_hash())
+        self.assertNotEqual(first.deep_hash(), second.deep_hash())
+
+    def test_shallow_level_fast_path_for_large_strings(self) -> None:
+        head = 'H' * 40
+        tail = 'T' * 40
+        first = _LocationIntel(location=head + 'a' * 50000 + tail)
+        second = _LocationIntel(location=head + 'b' * 50000 + tail)
 
         self.assertEqual(first.shallow_hash(), second.shallow_hash())
         self.assertNotEqual(first.deep_hash(), second.deep_hash())
@@ -188,6 +197,33 @@ class TestCanonicalize(TestCase):
 
     def test_whitespace_folds_in_both_levels(self) -> None:
         self.assertEqual(canonicalize('a  b\n c'), canonicalize('a b c'))
+
+    def test_shallow_large_string_matches_whitespace_folded_reference(self) -> None:
+        def reference_shallow(value: str) -> str:
+            folded = ' '.join(value.split())
+            if len(folded) > SHALLOW_STRING_KEEP * 2:
+                head = folded[:SHALLOW_STRING_KEEP]
+                tail = folded[-SHALLOW_STRING_KEEP:]
+                return f'{len(folded)}:{head}...{tail}'
+            return folded
+
+        samples = [
+            ' ' * 2000,
+            '  hello   world  ' + (' \t\n ' * 500) + 'end  ',
+            'x' * 70_000,
+            ('alpha   beta\n\tgamma ' * 4000) + '   tail',
+            ('a' * 65_530) + '   ' + ('b' * 65_530),
+        ]
+
+        for sample in samples:
+            with self.subTest(sample_len=len(sample)):
+                self.assertEqual(canonicalize(sample, shallow=True), reference_shallow(sample))
+
+        # deep_hash equality must imply shallow_hash equality across >1024-char whitespace drift.
+        spaced = _LocationIntel(location='  ' + ('word   \t\n' * 300) + 'end  ')
+        compact = _LocationIntel(location=' '.join(spaced.location.split()))
+        self.assertEqual(spaced.deep_hash(), compact.deep_hash())
+        self.assertEqual(spaced.shallow_hash(), compact.shallow_hash())
 
     def test_nested_models_reduce_to_their_digest(self) -> None:
         message = Message(role='user', content=[{'type': 'text', 'text': 'hi'}])

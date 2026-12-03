@@ -567,6 +567,36 @@ class TestAgentTurnOutcomes(TestCase):
         self.assertEqual([message.role for message in session.interrupted_round], ['assistant'])
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_failed_turn_quarantines_the_open_round_immediately(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        class ExplodingWeatherTool(WeatherTool):
+            def handle(self, location: str = '', units: str = 'celsius') -> str:
+                msg = 'boom'
+                raise RuntimeError(msg)
+
+        agent = Agent(ToolBot(), tools=[ExplodingWeatherTool()])
+        mock_post_request.side_effect = [
+            tool_call_response('get_weather', '{"location": "Austin"}')
+        ]
+
+        with self.assertRaises(RuntimeError):
+            agent.turn('What is the weather in Austin?')
+
+        self.assertEqual([message.role for message in agent.history.messages], ['system', 'user'])
+        self.assertEqual([message.role for message in agent.interrupted_round], ['assistant'])
+
+        mock_post_request.side_effect = [content_response('{"text": "It is sunny."}')]
+
+        result = agent.turn('And in Dallas?')
+
+        self.assertEqual(result.text, 'It is sunny.')
+        second_request_messages = (
+            mock_post_request.call_args_list[1].kwargs['request_intel'].json_data['messages']
+        )
+        self.assertNotIn('assistant', [message['role'] for message in second_request_messages])
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_turn_log_is_bounded_to_the_newest_entries(
         self, mock_post_request: mock.MagicMock
     ) -> None:

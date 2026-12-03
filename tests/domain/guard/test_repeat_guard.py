@@ -1,4 +1,5 @@
 from unittest import TestCase
+from unittest.mock import patch
 
 from dandy.domain.guard.guard import GuardEvent
 from dandy.domain.guard.repeat_guard import (
@@ -112,3 +113,26 @@ class TestRepeatGuard(TestCase):
         guard.reset()
 
         self.assertIsNone(guard.observe(_event(arguments)).note)
+
+    def test_observe_computes_signature_once_on_warning(self) -> None:
+        guard = RepeatGuard(warning_threshold=2, stop_threshold=4)
+        event = _event({'path': 'src/foo.py'})
+
+        guard.observe(event)
+
+        with patch.object(
+            RepeatGuard, '_full_signature', wraps=RepeatGuard._full_signature
+        ) as spy_signature:
+            outcome = guard.observe(event)
+
+        self.assertIn('[Note:', outcome.note)
+        self.assertEqual(spy_signature.call_count, 1)
+
+    def test_full_counts_table_is_bounded(self) -> None:
+        guard = RepeatGuard()
+
+        with patch('dandy.domain.guard.repeat_guard.MAX_TRACKED_SIGNATURES', 3):
+            for index in range(5):
+                guard.observe(_event({'path': f'src/file_{index}.py'}))
+
+        self.assertEqual(len(guard._full_counts), 3)

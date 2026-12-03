@@ -14,8 +14,6 @@ STOP_WORDS = (
     "shouldn't",
     "weren't",
     "won't",
-    "won't",
-    "wouldn't",
     "wouldn't",
     'a',
     'all',

@@ -1,18 +1,17 @@
+import builtins
 from dataclasses import dataclass
 from pathlib import Path
-
 from typing import Self, Sequence
 
 from dandy.domain.intel.intel import BaseIntel
 from dandy.domain.prompt import snippet
 from dandy.domain.tokens.estimate import get_estimated_token_count_for_string
-import builtins
 
 
 @dataclass
 class Prompt:
-    input: Self | str | None = (None,)
-    tag: str | None = (None,)
+    input: Self | str | None = None
+    tag: str | None = None
 
     def __post_init__(self) -> None:
         self.snippets: list[snippet.BaseSnippet] = []

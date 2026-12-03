@@ -114,7 +114,7 @@ class Message(HashMixin, BaseModel):
                 message_content.type,
                 hash(message_content.text) if message_content.text is not None else 0,
                 message_content.image_url.detail if message_content.image_url is not None else None,
-                hash(message_content.input_audio.data)
+                len(message_content.input_audio.data)
                 if message_content.input_audio is not None
                 else 0,
             )
@@ -122,13 +122,15 @@ class Message(HashMixin, BaseModel):
         )
 
         if self.tool_calls:
-            tool_calls_key = tuple(
-                (
-                    tool_call.get('id'),
-                    hash(str((tool_call.get('function') or {}).get('arguments', ''))),
+            tool_calls_parts = []
+            for tool_call in self.tool_calls:
+                function = tool_call.get('function') or {}
+                arguments = function.get('arguments', '')
+                arguments_hash = (
+                    hash(arguments) if isinstance(arguments, str) else hash(str(arguments))
                 )
-                for tool_call in self.tool_calls
-            )
+                tool_calls_parts.append((tool_call.get('id'), function.get('name'), arguments_hash))
+            tool_calls_key: tuple | None = tuple(tool_calls_parts)
         else:
             tool_calls_key = None
 
@@ -170,6 +172,18 @@ class Message(HashMixin, BaseModel):
 
     def model_dump(self, *args, **kwargs) -> dict:
         kwargs['exclude_none'] = True
+
+        if self.role == 'tool' or self.tool_calls:
+            caller_exclude = kwargs.get('exclude')
+            if caller_exclude is None:
+                kwargs['exclude'] = {'content'}
+            elif isinstance(caller_exclude, set):
+                kwargs['exclude'] = caller_exclude | {'content'}
+            elif isinstance(caller_exclude, dict):
+                kwargs['exclude'] = {**caller_exclude, 'content': True}
+            else:
+                kwargs['exclude'] = {*caller_exclude, 'content'}
+
         model_dict = super().model_dump(*args, **kwargs)
 
         if self.role == 'tool':
@@ -236,7 +250,7 @@ class MessageHistory(HashMixin, BaseModel):
     def __getitem__(self, index: int) -> list[Message] | Message:
         return self.messages[index]
 
-    def __iter__(self) -> Iterator[list[Message] | Message]:
+    def __iter__(self) -> Iterator[Message]:
         yield from self.messages
 
     def __setitem__(self, index: int, message: Message) -> None:

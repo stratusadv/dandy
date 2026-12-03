@@ -5,8 +5,8 @@ from dandy.interfaces.cli.tui.highlight.patterns.builder import build_code_patte
 ALIASES = ('sql', 'sqlite', 'postgres', 'postgresql', 'mysql')
 
 PATTERN = build_code_pattern(
-    comment=r'--[^\n]*|/\*[\s\S]*?\*/',
-    string=r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"",
+    comment=r'--[^\n]*+|/\*(?:[^*]++|\*(?!/))*+\*/',
+    string=r"'(?:''|[^']++)*+'|\"(?:\"\"|[^\"]++)*+\"",
     keywords=(
         'add',
         'alter',

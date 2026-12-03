@@ -4,14 +4,23 @@ from types import TracebackType
 
 from dandy.shared.settings import settings
 
+_SQLITE_BUSY_TIMEOUT_SECONDS = 30.0
+
 
 class SqliteConnection:
     def __init__(self, db_name: str) -> None:
         self.db_path = Path(settings.CACHE_SQLITE_DATABASE_PATH, db_name)
+        self.connection: sqlite3.Connection | None = None
 
     def __enter__(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(self.db_path)
+        connection = sqlite3.connect(self.db_path, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+        try:
+            connection.execute('PRAGMA journal_mode=WAL')
+        except Exception:
+            connection.close()
+            raise
+        self.connection = connection
         return self.connection
 
     def __exit__(
@@ -22,6 +31,9 @@ class SqliteConnection:
     ) -> None:
         if self.connection:
             self.connection.close()
+            self.connection = None
 
     def delete_db_file(self) -> None:
-        self.db_path.unlink()
+        self.db_path.unlink(missing_ok=True)
+        for suffix in ('-wal', '-shm'):
+            Path(f'{self.db_path}{suffix}').unlink(missing_ok=True)

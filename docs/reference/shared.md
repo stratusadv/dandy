@@ -78,6 +78,7 @@ domain prompt builder both use them).
             - append_to_file
             - clean_file_extensions
             - encode_file_to_base64
+            - expand_user_path
             - file_exists
             - get_file_path_or_exception
             - get_directory_path_or_exception

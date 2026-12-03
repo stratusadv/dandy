@@ -1,11 +1,22 @@
 import base64
 import contextlib
 import hashlib
+import select
 import socket
 import struct
 import threading
+from collections.abc import Callable
 
 _GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+
+# How long a server-side read blocks before it re-checks whether the server or
+# connection was closed, so stop() never has to wait out a wedged handler
+# thread in an uninterruptible blocking recv.
+_IDLE_POLL_SECONDS = 0.05
+
+
+class _ConnectionClosedError(Exception):
+    """Raised when a server-side read observes EOF or a shutdown connection."""
 
 
 def _frame(opcode: int, payload: bytes, mask: bool = False) -> bytes:
@@ -27,16 +38,42 @@ def _frame(opcode: int, payload: bytes, mask: bool = False) -> bytes:
     return header + payload
 
 
-def _read_exactly(sock: socket.socket, count: int) -> bytes:
+def _read_exactly(
+    sock: socket.socket, count: int, is_closed: Callable[[], bool] = lambda: False
+) -> bytes:
+    """Read exactly count bytes, waking every idle slice to honour is_closed.
+
+    A pending close (server stop or client close) surfaces as
+    _ConnectionClosedError within one idle slice instead of hanging the serve
+    thread until the OS times the socket out.
+    """
+    if count <= 0:
+        return b''
+
     chunks = []
     remaining = count
 
     while remaining:
-        chunk = sock.recv(remaining)
+        if is_closed():
+            raise _ConnectionClosedError
+
+        try:
+            readable, _, _ = select.select([sock], [], [], _IDLE_POLL_SECONDS)
+
+        except (OSError, ValueError):
+            raise _ConnectionClosedError from None
+
+        if not readable:
+            continue
+
+        try:
+            chunk = sock.recv(remaining)
+
+        except OSError:
+            raise _ConnectionClosedError from None
 
         if not chunk:
-            message = 'fake server connection closed'
-            raise OSError(message)
+            raise _ConnectionClosedError
 
         chunks.append(chunk)
         remaining -= len(chunk)
@@ -44,20 +81,53 @@ def _read_exactly(sock: socket.socket, count: int) -> bytes:
     return b''.join(chunks)
 
 
-def _server_read_frame(sock: socket.socket) -> tuple[bool, int, bytes]:
-    first, second = _read_exactly(sock, 2)
+def _read_handshake_bytes(sock: socket.socket, is_closed: Callable[[], bool]) -> bytes:
+    """Accumulate the handshake request until CRLF-CRLF or a shutdown."""
+    data = b''
+
+    while b'\r\n\r\n' not in data:
+        if is_closed():
+            raise _ConnectionClosedError
+
+        try:
+            readable, _, _ = select.select([sock], [], [], _IDLE_POLL_SECONDS)
+
+        except (OSError, ValueError):
+            raise _ConnectionClosedError from None
+
+        if not readable:
+            continue
+
+        try:
+            chunk = sock.recv(4096)
+
+        except OSError:
+            raise _ConnectionClosedError from None
+
+        if not chunk:
+            raise _ConnectionClosedError
+
+        data += chunk
+
+    return data.split(b'\r\n\r\n')[0]
+
+
+def _server_read_frame(
+    sock: socket.socket, is_closed: Callable[[], bool] = lambda: False
+) -> tuple[bool, int, bytes]:
+    first, second = _read_exactly(sock, 2, is_closed)
     fin = bool(first & 0x80)
     opcode = first & 0x0F
     is_masked = bool(second & 0x80)
     length = second & 0x7F
 
     if length == 126:
-        length = int.from_bytes(_read_exactly(sock, 2), 'big')
+        length = int.from_bytes(_read_exactly(sock, 2, is_closed), 'big')
     elif length == 127:
-        length = int.from_bytes(_read_exactly(sock, 8), 'big')
+        length = int.from_bytes(_read_exactly(sock, 8, is_closed), 'big')
 
-    mask_key = _read_exactly(sock, 4) if is_masked else b''
-    payload = _read_exactly(sock, length) if length else b''
+    mask_key = _read_exactly(sock, 4, is_closed) if is_masked else b''
+    payload = _read_exactly(sock, length, is_closed) if length else b''
 
     if mask_key:
         payload = bytes(byte ^ mask_key[index % 4] for index, byte in enumerate(payload))
@@ -72,7 +142,8 @@ class FakeWebSocketServer:
     accepted connection to a handler callable. The handler reads decoded text
     frames the client sent and pushes raw frames back, so masking, the three
     payload length encodings, fragmentation, ping/pong, and close behaviour
-    are all exercised over a real socket.
+    are all exercised over a real socket. Every server-side read wakes on
+    stop()/close(), so cleanup never waits out a wedged handler.
     """
 
     def __init__(self, handler, accept_override: str | None = None) -> None:
@@ -85,6 +156,7 @@ class FakeWebSocketServer:
         self.port = self._listener.getsockname()[1]
         self.received: list[str] = []
         self._thread: threading.Thread | None = None
+        self._stopped = threading.Event()
         self.connection: HandledConnection | None = None
         self.handshake_request = ''
 
@@ -93,6 +165,7 @@ class FakeWebSocketServer:
         self._thread.start()
 
     def stop(self) -> None:
+        self._stopped.set()
         self._listener.close()
 
         if self.connection is not None:
@@ -113,11 +186,13 @@ class FakeWebSocketServer:
             return
 
         with sock:
-            request = self._read_handshake(sock)
+            handshake = self._read_handshake(sock)
 
-            if request is None:
+            if handshake is None:
                 return
 
+            request = handshake.decode('latin-1')
+            self.handshake_request = request
             key = ''
 
             for line in request.split('\r\n'):
@@ -132,52 +207,48 @@ class FakeWebSocketServer:
                     hashlib.sha1(f'{key}{_GUID}'.encode('ascii'), usedforsecurity=False).digest()
                 ).decode('ascii')
 
-            sock.sendall(
-                (
-                    'HTTP/1.1 101 Switching Protocols\r\n'
-                    'Upgrade: websocket\r\n'
-                    'Connection: Upgrade\r\n'
-                    f'Sec-WebSocket-Accept: {accept}\r\n'
-                    '\r\n'
-                ).encode('ascii')
-            )
+            with contextlib.suppress(OSError):
+                sock.sendall(
+                    (
+                        'HTTP/1.1 101 Switching Protocols\r\n'
+                        'Upgrade: websocket\r\n'
+                        'Connection: Upgrade\r\n'
+                        f'Sec-WebSocket-Accept: {accept}\r\n'
+                        '\r\n'
+                    ).encode('ascii')
+                )
 
-            self.connection = HandledConnection(sock, self.received)
+            self.connection = HandledConnection(sock, self.received, self._stopped)
 
             try:
                 self._handler(self.connection)
 
-            except OSError:
+            except (OSError, _ConnectionClosedError):
                 pass
 
             finally:
                 self.connection.close()
 
-    def _read_handshake(self, sock: socket.socket) -> str | None:
-        chunks = []
+    def _read_handshake(self, sock: socket.socket) -> bytes | None:
+        try:
+            return _read_handshake_bytes(sock, self._stopped.is_set)
 
-        while b'\r\n\r\n' not in b''.join(chunks):
-            try:
-                chunk = sock.recv(1024)
-
-            except OSError:
-                return None
-
-            if not chunk:
-                return None
-
-            chunks.append(chunk)
-
-        self.handshake_request = b''.join(chunks).split(b'\r\n\r\n')[0].decode('latin-1')
-        return self.handshake_request
+        except _ConnectionClosedError:
+            return None
 
 
 class HandledConnection:
     """The server's view of one accepted WebSocket connection."""
 
-    def __init__(self, sock: socket.socket, received: list[str]) -> None:
+    def __init__(self, sock: socket.socket, received: list[str], stopped: threading.Event):
         self._socket = sock
         self.received = received
+        self._closed = threading.Event()
+        self._stopped = stopped
+
+    @property
+    def is_shut_down(self) -> bool:
+        return self._closed.is_set() or self._stopped.is_set()
 
     def read_raw_head(self) -> tuple[int, bytes, bytes]:
         """Read one client frame returning (header byte two, raw payload, mask key).
@@ -186,26 +257,26 @@ class HandledConnection:
         bit is set and that raw bytes differ from the cleartext while the
         unmasked payload (raw XOR the repeated mask key) matches it.
         """
-        first, second = _read_exactly(self._socket, 2)
+        first, second = _read_exactly(self._socket, 2, self._is_closed)
         opcode = first & 0x0F
         length = second & 0x7F
 
         if length == 126:
-            length = int.from_bytes(_read_exactly(self._socket, 2), 'big')
+            length = int.from_bytes(_read_exactly(self._socket, 2, self._is_closed), 'big')
         elif length == 127:
-            length = int.from_bytes(_read_exactly(self._socket, 8), 'big')
+            length = int.from_bytes(_read_exactly(self._socket, 8, self._is_closed), 'big')
 
         if opcode != 0x1:
             message = 'this reader only serves client text frames'
             raise OSError(message)
 
-        mask_key = _read_exactly(self._socket, 4) if second & 0x80 else b''
-        raw_payload = _read_exactly(self._socket, length) if length else b''
+        mask_key = _read_exactly(self._socket, 4, self._is_closed) if second & 0x80 else b''
+        raw_payload = _read_exactly(self._socket, length, self._is_closed) if length else b''
 
         return second, raw_payload, mask_key
 
     def read_request(self) -> tuple[bool, int, bytes]:
-        frame = _server_read_frame(self._socket)
+        frame = _server_read_frame(self._socket, self._is_closed)
         _fin, opcode, payload = frame
 
         if opcode == 0x1:
@@ -214,7 +285,11 @@ class HandledConnection:
         return frame
 
     def read_text(self) -> str:
-        return self.read_request()[2].decode('utf-8')
+        _fin, opcode, payload = self.read_request()
+        if opcode == 0x8:
+            message = 'client closed websocket'
+            raise OSError(message)
+        return payload.decode('utf-8')
 
     def send_text(self, text: str) -> None:
         self._socket.sendall(_frame(0x1, text.encode('utf-8')))
@@ -240,8 +315,13 @@ class HandledConnection:
         self._socket.sendall(data)
 
     def close(self) -> None:
+        self._closed.set()
+
         with contextlib.suppress(OSError):
             self._socket.close()
+
+    def _is_closed(self) -> bool:
+        return self.is_shut_down
 
 
 def _fin_frame(is_last: bool, opcode: int, payload: bytes) -> bytes:

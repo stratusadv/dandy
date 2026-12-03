@@ -1,8 +1,6 @@
 import json
 from typing import Any, Literal
 
-from dandy.domain.tool.tool import BaseTool, ToolResult
-
 from dandy.application.agent.intelligence.tools.browser.discovery import (
     browser_install_hint,
     find_browser_executable,
@@ -15,6 +13,8 @@ from dandy.application.agent.intelligence.tools.browser.page import PageActions
 from dandy.application.agent.intelligence.tools.browser.session import browser_session
 from dandy.application.agent.intelligence.tools.paths import to_display_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
+from dandy.application.agent.intelligence.tools.web.fetch import normalize_url
+from dandy.domain.tool.tool import BaseTool, ToolResult
 from dandy.shared.exceptions import RunStoppedError
 
 BrowserAction = Literal[
@@ -151,6 +151,7 @@ class BrowserTool(BaseTool):
 
             if action in ('back', 'forward'):
                 page.evaluate(f'history.{action}()')
+                page.wait_for_load()
                 return self._render_page_info(page.snapshot())
 
             if action == 'snapshot':
@@ -227,6 +228,9 @@ class BrowserTool(BaseTool):
         try:
             page = fetch_page(self._normalize_url(url))
 
+        except RunStoppedError:
+            raise
+
         except Exception as error:
             return f'Error fetching {url}: {error}'
 
@@ -236,13 +240,7 @@ class BrowserTool(BaseTool):
 
     @staticmethod
     def _normalize_url(url: str) -> str:
-        if not url:
-            return url
-
-        if '://' not in url:
-            return f'https://{url}'
-
-        return url
+        return normalize_url(url)
 
     @staticmethod
     def _render_page_info(info: dict[str, Any]) -> str:

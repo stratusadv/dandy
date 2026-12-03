@@ -3,18 +3,24 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from dandy.application.agent.intelligence.tools.browser.cdp import BrowserError
+from dandy.application.agent.intelligence.tools.browser.cdp import (
+    BrowserConnectionError,
+    BrowserError,
+)
 from dandy.application.agent.intelligence.tools.browser.page import PageActions
+from dandy.shared.exceptions import RunStoppedError
 
 
 class FakeClient:
     def __init__(self, evaluate_value=None, exception_details=None) -> None:
         self.commands: list[tuple[str, dict]] = []
+        self.timeouts: list[float | None] = []
         self.evaluate_value = evaluate_value
         self.exception_details = exception_details
 
     def send_command(self, method, params=None, timeout_seconds=None) -> dict:
         self.commands.append((method, params or {}))
+        self.timeouts.append(timeout_seconds)
 
         if method == 'Runtime.evaluate':
             if self.exception_details:
@@ -122,7 +128,7 @@ class TestPageActions(TestCase):
             mock.patch.object(page, 'snapshot', return_value={'url': 'u', 'title': 't'}),
             mock.patch('dandy.application.agent.intelligence.tools.browser.page.time.sleep'),
         ):
-            page.navigate('https://example.com')
+            page.navigate('https://example.com', timeout_seconds=5.0)
 
         self.assertEqual(client.commands[0][0], 'Page.navigate')
         self.assertEqual(client.commands[0][1], {'url': 'https://example.com'})
@@ -133,6 +139,38 @@ class TestPageActions(TestCase):
             if method == 'Runtime.evaluate'
         ]
         self.assertTrue(any('document.readyState' in expression for expression in expressions))
+        # Remaining deadline is passed to ready_state's Runtime.evaluate call.
+        self.assertIsNotNone(client.timeouts[1])
+        self.assertLessEqual(client.timeouts[1], 5.0)
+
+    def test_navigate_re_raises_connection_error_immediately(self) -> None:
+        client = FakeClient()
+        page = PageActions(client)
+
+        with (
+            mock.patch.object(
+                page, 'ready_state', side_effect=BrowserConnectionError('connection lost')
+            ) as mock_ready,
+            mock.patch('dandy.application.agent.intelligence.tools.browser.page.time.sleep'),
+            self.assertRaises(BrowserConnectionError),
+        ):
+            page.navigate('https://example.com', timeout_seconds=30.0)
+
+        self.assertEqual(mock_ready.call_count, 1)
+
+    def test_navigate_checks_stop_signal_in_poll_loop(self) -> None:
+        client = FakeClient(evaluate_value='loading')
+        page = PageActions(client)
+
+        with (
+            mock.patch(
+                'dandy.application.agent.intelligence.tools.browser.page.stop_signal'
+            ) as mock_stop,
+            mock.patch('dandy.application.agent.intelligence.tools.browser.page.time.sleep'),
+            self.assertRaises(RunStoppedError),
+        ):
+            mock_stop.is_set.side_effect = [False, False, True]
+            page.navigate('https://example.com', timeout_seconds=30.0)
 
     def test_screenshot_writes_the_decoded_png(self) -> None:
         client = FakeClient()

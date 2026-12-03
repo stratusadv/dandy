@@ -201,7 +201,32 @@ const GROUPS = [
   { kind: 'other', label: 'Other files' },
 ];
 
-const state = { root: null, files: [], filter: '', selection: null, openGroups: new Set() };
+const state = { root: null, files: [], filter: '', selection: null, openGroups: new Set(), objectUrls: [], accessKeydown: null };
+
+function revokeObjectUrls() {
+  while (state.objectUrls.length) {
+    URL.revokeObjectURL(state.objectUrls.pop());
+  }
+}
+
+function createTrackedObjectUrl(blob) {
+  const url = URL.createObjectURL(blob);
+  state.objectUrls.push(url);
+  return url;
+}
+
+function clearAccessKeydown() {
+  if (state.accessKeydown) {
+    document.removeEventListener('keydown', state.accessKeydown);
+    state.accessKeydown = null;
+  }
+}
+
+function clearContent() {
+  revokeObjectUrls();
+  clearAccessKeydown();
+  return clear(document.getElementById('content'));
+}
 
 /* The absolute path of this page (.../project/.dandy/dandy.html), filled in by
    `dandy webview` as it writes the file — a browser folder handle carries no
@@ -630,10 +655,18 @@ function isServerMode() {
   );
 }
 
+const SERVER_TOKEN = new URLSearchParams(window.location.search).get('token') || '';
+
+function serverFetchOptions() {
+  const headers = {};
+  if (SERVER_TOKEN) headers['X-Dandy-Token'] = SERVER_TOKEN;
+  return { cache: 'no-store', credentials: 'same-origin', headers };
+}
+
 function serverFileHandle(filePath) {
   return {
     getFile: async () => {
-      const response = await fetch('/api/file?path=' + encodeURIComponent(filePath), { cache: 'no-store' });
+      const response = await fetch('/api/file?path=' + encodeURIComponent(filePath), serverFetchOptions());
       if (!response.ok) throw new Error('Could not read ' + filePath + ' (HTTP ' + response.status + ')');
       const contentType = (response.headers.get('content-type') || '').split(';')[0].trim();
       const buffer = await response.arrayBuffer();
@@ -644,7 +677,7 @@ function serverFileHandle(filePath) {
 
 async function openServerFolder() {
   const selectedPath = state.selection ? state.selection.path : null;
-  const response = await fetch('/api/index', { cache: 'no-store' });
+  const response = await fetch('/api/index', serverFetchOptions());
   if (!response.ok) throw new Error('Could not load .dandy index (HTTP ' + response.status + ')');
   const data = await response.json();
 
@@ -838,7 +871,7 @@ function select(file) {
 /* ---------- views ---------- */
 
 function renderNotice(title, lines, actions) {
-  const content = clear(document.getElementById('content'));
+  const content = clearContent();
   const notice = el('div', 'notice');
   notice.appendChild(el('h2', null, title));
 
@@ -860,15 +893,17 @@ function accessCard(title, hint, buttonLabel, onButton) {
   const keyboard = (event) => {
     if (event.key !== 'Enter') return;
     if (event.target && event.target.tagName === 'BUTTON') return;
-    document.removeEventListener('keydown', keyboard);
+    clearAccessKeydown();
     button.click();
   };
   button.addEventListener('click', () => {
-    document.removeEventListener('keydown', keyboard);
+    clearAccessKeydown();
     onButton();
   });
 
   const notice = renderNotice(title, [hint], [button]);
+  clearAccessKeydown();
+  state.accessKeydown = keyboard;
   document.addEventListener('keydown', keyboard);
 
   notice.addEventListener('dragover', (event) => {
@@ -879,9 +914,9 @@ function accessCard(title, hint, buttonLabel, onButton) {
   notice.addEventListener('drop', async (event) => {
     event.preventDefault();
     notice.classList.remove('over');
-    document.removeEventListener('keydown', keyboard);
     const handle = await directoryFromDataTransfer(event.dataTransfer);
     if (handle) {
+      clearAccessKeydown();
       await openFolder(handle);
     }
   });
@@ -954,7 +989,7 @@ function unsupportedScreen() {
 }
 
 function showError(error) {
-  const content = clear(document.getElementById('content'));
+  const content = clearContent();
   const notice = el('div', 'notice');
   notice.appendChild(el('h2', null, 'Something went wrong'));
   notice.appendChild(el('p', null, String((error && error.message) || error)));
@@ -962,7 +997,7 @@ function showError(error) {
 }
 
 function pageHeader(file) {
-  const content = clear(document.getElementById('content'));
+  const content = clearContent();
   content.appendChild(el('h2', 'page', displayLabel(file)));
   content.appendChild(el('div', 'meta', file.path));
   return content;
@@ -981,7 +1016,7 @@ async function renderFile(file) {
 }
 
 function renderOverview() {
-  const content = clear(document.getElementById('content'));
+  const content = clearContent();
   const folderLabel = state.rootPath || state.root.name + '/';
   const folderName = document.getElementById('folder-name');
   folderName.textContent = folderLabel;
@@ -1214,7 +1249,7 @@ function parseLog(text) {
 async function renderAttachment(file) {
   const content = pageHeader(file);
   const handleFile = await file.handle.getFile();
-  const url = URL.createObjectURL(handleFile);
+  const url = createTrackedObjectUrl(handleFile);
 
   const meta = el('div', 'meta');
   meta.appendChild(el('span', null, formatBytes(handleFile.size) + ' · ' + (handleFile.type || 'unknown type')));
@@ -1223,6 +1258,7 @@ async function renderAttachment(file) {
   const link = el('a', null, 'Open this file in a new tab');
   link.href = url;
   link.target = '_blank';
+  link.rel = 'noopener noreferrer';
   content.appendChild(link);
   content.appendChild(el('div', 'divider', null));
 
@@ -1258,7 +1294,8 @@ async function renderRecording(file) {
     const handleFile = await file.handle.getFile();
     const content = pageHeader(file);
     const iframe = el('iframe');
-    iframe.src = URL.createObjectURL(handleFile);
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.src = createTrackedObjectUrl(handleFile);
     iframe.style.width = '100%';
     iframe.style.height = '80vh';
     iframe.style.border = '1px solid var(--border)';
@@ -1354,6 +1391,7 @@ async function boot() {
   installFilter();
   installReselect();
   installDropAnywhere();
+  window.addEventListener('pagehide', revokeObjectUrls);
 
   if (isServerMode()) {
     try {

@@ -210,3 +210,11 @@ class TestAssembleStreamedCompletionBody(TestCase):
         self.assertEqual(body['model'], 'new')
         self.assertEqual(body['created'], 99)
         self.assertEqual(body['usage'], {'total_tokens': 7})
+
+    def test_stream_exceeding_max_characters_raises(self) -> None:
+        chunks = sse(content_chunk('a' * 60), content_chunk('b' * 60))
+
+        with self.assertRaises(HttpConnectorError) as caught:
+            assemble_streamed_completion_body(chunks, max_characters=100)
+
+        self.assertIn('exceeded the maximum size', str(caught.exception))

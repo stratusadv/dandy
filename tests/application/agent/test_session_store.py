@@ -1,9 +1,10 @@
+import os
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import TestCase, mock
 
-from dandy.application.agent.exceptions import AgentUsageError, AgentExternalError
+from dandy.application.agent.exceptions import AgentExternalError, AgentUsageError
 from dandy.application.agent.intel import AgentSession, SessionRecord
 from dandy.application.agent.session_store import SessionStore
 from dandy.domain.message.message import MessageHistory
@@ -49,16 +50,83 @@ class TestSessionStore(TestCase):
         )
         write_to_file(self.store._record_path('one'), existing.model_dump_json())
 
-        record = self.store.save('one', _make_session('Second request.'))
+        with mock.patch.object(
+            SessionRecord, 'model_validate_json', wraps=SessionRecord.model_validate_json
+        ) as spy_validate:
+            record = self.store.save('one', _make_session('Second request.'))
 
+        self.assertEqual(spy_validate.call_count, 0)
         self.assertEqual(record.created_at, original_created_at)
         self.assertGreater(record.updated_at, original_created_at)
         self.assertEqual(self.store.load('one').last_request, 'Second request.')
+
+    def test_list_sessions_uses_stat_cache_and_prunes_deleted_files(self) -> None:
+        self._write_record('one', updated_at=datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC))
+        self._write_record('two', updated_at=datetime(2026, 1, 2, 0, 0, 0, tzinfo=UTC))
+
+        first = self.store.list_sessions()
+        self.assertEqual([record.name for record in first], ['two', 'one'])
+
+        with mock.patch.object(
+            SessionRecord, 'model_validate_json', wraps=SessionRecord.model_validate_json
+        ) as spy_validate:
+            second = self.store.list_sessions()
+
+        self.assertEqual([record.name for record in second], ['two', 'one'])
+        self.assertEqual(spy_validate.call_count, 0)
+
+        self.store._record_path('one').unlink()
+        third = self.store.list_sessions()
+        self.assertEqual([record.name for record in third], ['two'])
+        self.assertNotIn(self.store._record_path('one'), self.store._record_cache)
+
+    def test_list_sessions_returns_isolated_copies_and_detects_inode_replacement(self) -> None:
+        ts = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
+        first_record = SessionRecord(
+            name='one', created_at=ts, updated_at=ts, session=_make_session('AAAA request.')
+        )
+        record_path = self.store._record_path('one')
+        write_to_file(record_path, first_record.model_dump_json())
+
+        listed = self.store.list_sessions()
+        listed[0].session.last_request = 'MUTATED'
+        self.assertEqual(self.store.list_sessions()[0].session.last_request, 'AAAA request.')
+
+        # Replace with an equal-size file on a fresh inode while preserving mtime.
+        orig_stat = record_path.stat()
+        replacement_record = SessionRecord(
+            name='one', created_at=ts, updated_at=ts, session=_make_session('BBBB request.')
+        )
+        temp_path = record_path.with_name('one.json.replacement')
+        write_to_file(temp_path, replacement_record.model_dump_json())
+        os.utime(temp_path, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+        temp_path.replace(record_path)
+
+        reloaded = self.store.list_sessions()
+        self.assertEqual(reloaded[0].session.last_request, 'BBBB request.')
 
     def test_save_leaves_no_temporary_file_behind(self) -> None:
         self.store.save('one', _make_session())
 
         self.assertEqual([path.name for path in self.store.sessions_path.iterdir()], ['one.json'])
+
+    def test_save_uses_unique_temp_filenames(self) -> None:
+        observed_paths: list[Path] = []
+        original_write = write_to_file
+
+        def spy_write(file_path: Path | str, content: str) -> None:
+            observed_paths.append(Path(file_path))
+            original_write(file_path, content)
+
+        with mock.patch(
+            'dandy.application.agent.session_store.write_to_file', side_effect=spy_write
+        ):
+            self.store.save('one', _make_session('First'))
+            self.store.save('one', _make_session('Second'))
+
+        self.assertEqual(len(observed_paths), 2)
+        self.assertNotEqual(observed_paths[0], observed_paths[1])
+        self.assertTrue(all(p.suffix == '.tmp' for p in observed_paths))
 
     def test_failed_write_keeps_the_previous_record_intact(self) -> None:
         self.store.save('one', _make_session())
@@ -73,7 +141,7 @@ class TestSessionStore(TestCase):
             self.store.save('one', _make_session('Second request.'))
 
         self.assertEqual(self.store.load('one').last_request, 'Fix the login bug.')
-        self.assertFalse(self.store._record_path('one').with_name('one.json.tmp').exists())
+        self.assertEqual([path.name for path in self.store.sessions_path.iterdir()], ['one.json'])
 
     def test_load_unknown_session_lists_available(self) -> None:
         self.store.save('one', _make_session())
@@ -115,6 +183,19 @@ class TestSessionStore(TestCase):
         names = [record.name for record in self.store.list_sessions()]
 
         self.assertEqual(names, ['newer', 'older'])
+
+    def test_non_utf8_session_file_is_skipped_in_list_and_raises_external_error_on_load(
+        self,
+    ) -> None:
+        self._write_record('valid', updated_at=datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC))
+        corrupt_path = self.store.sessions_path / 'corrupt.json'
+        corrupt_path.write_bytes(b'\xff\xfe\x80\x81')
+
+        names = [record.name for record in self.store.list_sessions()]
+        self.assertEqual(names, ['valid'])
+
+        with self.assertRaises(AgentExternalError):
+            self.store.load('corrupt')
 
     def test_resolve_selection_empty_means_latest(self) -> None:
         self._write_record('one', updated_at=datetime(2026, 1, 2, 0, 0, 0, tzinfo=UTC))
@@ -209,9 +290,23 @@ class TestSessionStore(TestCase):
         self.assertEqual(second_name, f'{base_name}-2')
 
     def test_save_rejects_path_traversal_names(self) -> None:
-        for bad_name in ('', '.', '..', 'a/b', '../evil'):
+        for bad_name in ('', '.', '..', 'a/b', '../evil', '/abs/path'):
             with self.assertRaises(AgentUsageError):
                 self.store.save(bad_name, _make_session())
+
+    def test_load_and_delete_reject_path_traversal_names(self) -> None:
+        outside = Path(self._temp_dir.name) / 'outside.json'
+        write_to_file(outside, '{}')
+
+        for bad_name in ('', '.', '..', 'a/b', '../outside', '/etc/passwd', 'a\\b'):
+            with self.assertRaises(AgentUsageError):
+                self.store.load(bad_name)
+            with self.assertRaises(AgentUsageError):
+                self.store.delete(bad_name)
+            with self.assertRaises(AgentUsageError):
+                self.store._load_record(bad_name)
+
+        self.assertTrue(outside.is_file())
 
     def _write_record(self, name: str, updated_at: datetime) -> None:
         record = SessionRecord(

@@ -13,11 +13,13 @@ default:
 python *ARGS:
     {{ PYTHON }} {{ ARGS }}
 test:
+    {{ PYTHON }} -m pytest . -n auto
+test-serial:
     {{ PYTHON }} -m pytest .
 test-app app:
     {{ PYTHON }} -m pytest {{ app }}
 test-coverage:
-    {{ PYTHON }} -m pytest . --cov=dandy --cov-report=term-missing --cov-report=html:.coverage_html
+    {{ PYTHON }} -m pytest . -n auto --cov=dandy --cov-report=term-missing --cov-report=html:.coverage_html
 test-coverage-app app:
     {{ PYTHON }} -m pytest {{ app }} --cov={{ app }} --cov-report=term-missing
 test-failed:

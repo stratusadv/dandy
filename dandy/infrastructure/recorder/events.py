@@ -73,14 +73,20 @@ class EventStore(BaseModel):
     events: list[Event] = Field(default_factory=list)
 
     def add_event(self, event: Event) -> Event:
+        if not self.events:
+            event.run_time_seconds = 0.0
+            event.complete_run_time_seconds = 0.0
+        else:
+            event.calculate_run_time(self.events[-1])
+
         self.events.append(event)
-        self._calculate_event_run_times()
 
         return event
 
     def _calculate_event_run_times(self) -> None:
         if len(self.events) > 0:
             self.events[0].run_time_seconds = 0.0
+            self.events[0].complete_run_time_seconds = 0.0
             for i in range(1, len(self.events)):
                 self.events[i].calculate_run_time(self.events[i - 1])
 

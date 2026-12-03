@@ -9,6 +9,10 @@ if TYPE_CHECKING:
     from dandy.domain.intel.typing import IntelType
     from dandy.domain.prompt.prompt import Prompt
 
+# Cap per-guard signature tables so long-lived agents do not accumulate
+# unbounded tracking dicts across thousands of distinct tool calls.
+MAX_TRACKED_SIGNATURES = 10_000
+
 
 @dataclass(frozen=True)
 class GuardEvent:
@@ -116,6 +120,11 @@ class Guard:
         issued for it is an identical failure: the correction did not change
         the behavior, and repeated identical failures are what fail the loop.
         """
+        if signature not in self._corrections_issued and (
+            len(self._corrections_issued) >= MAX_TRACKED_SIGNATURES
+        ):
+            del self._corrections_issued[next(iter(self._corrections_issued))]
+
         count = self._corrections_issued.get(signature, 0) + 1
         self._corrections_issued[signature] = count
         return count

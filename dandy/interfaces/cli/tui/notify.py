@@ -14,6 +14,8 @@ NOTIFICATION_MAX_LENGTH = 100
 
 # How long the support probe waits for the terminal's answer before giving up.
 PROBE_TIMEOUT_SECONDS = 0.25
+_PROBE_POLL_SECONDS = 0.02
+_MAX_EMPTY_PROBE_POLLS = int(PROBE_TIMEOUT_SECONDS / _PROBE_POLL_SECONDS) + 2
 
 # The standard OSC 633 (`xterm-kitty`) query asking the terminal whether it
 # implements shell-integration notification support; the terminal answers with
@@ -21,16 +23,20 @@ PROBE_TIMEOUT_SECONDS = 0.25
 PROBE_QUERY = '\x1b]633;P;notify=?\x1b\\'
 
 _lock = threading.Lock()
-_support: dict[str, bool | None] = {}
+_support: dict[str, bool] = {}
 
 
 def notification_text(message: str) -> str:
-    """Collapse the message to one line, capped at 100 characters.
+    """Collapse the message to one line, strip control chars, and cap at 100 chars.
 
     Whitespace runs fold to single spaces so a multi-line answer still fits on
-    one notification line; anything longer is cut at the cap with an ellipsis.
+    one notification line; all C0/C1 control characters (including BEL and ESC)
+    are stripped so untrusted text can never break out of OSC 9; anything
+    longer is cut at the cap with an ellipsis.
     """
-    text = ' '.join(message.split())
+    folded = ' '.join(message.split())
+    stripped = ''.join(ch for ch in folded if not (ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F))
+    text = ' '.join(stripped.split())
 
     if len(text) > NOTIFICATION_MAX_LENGTH:
         text = f'{text[: NOTIFICATION_MAX_LENGTH - 1]}…'
@@ -81,6 +87,9 @@ def _probe_terminal_support(term: Terminal) -> bool:
     DSR reply; anything that does not answer — or answers no — falls back to
     the OS-level notification instead of receiving terminal sequences.
     """
+    if not term.is_a_tty:
+        return False
+
     try:
         sys.stdout.write(PROBE_QUERY)
         sys.stdout.flush()
@@ -89,15 +98,20 @@ def _probe_terminal_support(term: Terminal) -> bool:
 
     reply = ''
     deadline = time.perf_counter() + PROBE_TIMEOUT_SECONDS
+    empty_polls = 0
 
     try:
         with term.cbreak():
             while time.perf_counter() < deadline:
-                key = term.inkey(timeout=0.02)
+                key = term.inkey(timeout=_PROBE_POLL_SECONDS)
 
                 if not key:
+                    empty_polls += 1
+                    if empty_polls >= _MAX_EMPTY_PROBE_POLLS:
+                        break
                     continue
 
+                empty_polls = 0
                 reply += str(key)
 
                 if '633;1' in reply:

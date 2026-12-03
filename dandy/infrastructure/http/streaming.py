@@ -1,16 +1,22 @@
 import json
 from collections.abc import Iterable
 
+from dandy.infrastructure.http.exceptions import HttpConnectorError
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
-from dandy.infrastructure.http.exceptions import HttpConnectorError
 
 DONE_MARKER = '[DONE]'
 
 _ENVELOPE_KEYS = ('id', 'model', 'created', 'usage')
 
+# Cap accumulated streamed content/arguments so a runaway stream cannot OOM
+# the process (32 MB of text is well beyond any real completion window).
+MAX_STREAMED_CHARACTERS = 32 * 1024 * 1024
 
-def assemble_streamed_completion_body(lines: Iterable[str | bytes]) -> dict:
+
+def assemble_streamed_completion_body(
+    lines: Iterable[str | bytes], max_characters: int = MAX_STREAMED_CHARACTERS
+) -> dict:
     """Rebuild the completion body a non-streamed request would have returned.
 
     The lines are the raw SSE frames of a streamed chat completion: content
@@ -21,6 +27,7 @@ def assemble_streamed_completion_body(lines: Iterable[str | bytes]) -> dict:
     """
     envelope = {}
     choices = {}
+    accumulated_characters = 0
 
     for line in lines:
         if stop_signal.is_set():
@@ -37,7 +44,14 @@ def assemble_streamed_completion_body(lines: Iterable[str | bytes]) -> dict:
         chunk = _parse_chunk(data)
 
         _merge_envelope(envelope, chunk)
-        _merge_choices(choices, chunk)
+        accumulated_characters += _merge_choices(choices, chunk)
+
+        if accumulated_characters > max_characters:
+            message = (
+                f'The streamed LLM response exceeded the maximum size of '
+                f'{max_characters} characters.'
+            )
+            raise HttpConnectorError(message)
 
     if not choices:
         message = 'The streamed LLM response contained no completion choices.'
@@ -91,13 +105,15 @@ def _new_choice(index: int) -> dict:
     return {
         'index': index,
         'role': 'assistant',
-        'content': '',
+        'content_parts': [],
         'tool_calls': {},
         'finish_reason': None,
     }
 
 
-def _merge_choices(choices: dict[int, dict], chunk: dict) -> None:
+def _merge_choices(choices: dict[int, dict], chunk: dict) -> int:
+    added = 0
+
     for streamed_choice in chunk.get('choices') or []:
         index = streamed_choice.get('index') or 0
         choice = choices.setdefault(index, _new_choice(index))
@@ -106,42 +122,77 @@ def _merge_choices(choices: dict[int, dict], chunk: dict) -> None:
         if finish_reason:
             choice['finish_reason'] = finish_reason
 
-        _merge_delta(choice, streamed_choice.get('delta') or {})
+        added += _merge_delta(choice, streamed_choice.get('delta') or {})
+
+    return added
 
 
-def _merge_delta(choice: dict, delta: dict) -> None:
+def _merge_delta(choice: dict, delta: dict) -> int:
+    added = 0
+
     if delta.get('role'):
         choice['role'] = delta['role']
 
-    if delta.get('content'):
-        choice['content'] += delta['content']
+    content = delta.get('content')
+    if content:
+        choice['content_parts'].append(content)
+        added += len(content)
 
     for fragment in delta.get('tool_calls') or []:
-        _merge_tool_call_fragment(choice, fragment)
+        added += _merge_tool_call_fragment(choice, fragment)
+
+    return added
 
 
-def _merge_tool_call_fragment(choice: dict, fragment: dict) -> None:
+def _merge_tool_call_fragment(choice: dict, fragment: dict) -> int:
     index = fragment.get('index') or 0
     tool_call = choice['tool_calls'].setdefault(index, _new_tool_call())
-    function = tool_call['function']
     streamed_function = fragment.get('function') or {}
 
     if fragment.get('id'):
         tool_call['id'] = fragment['id']
 
-    function['name'] += streamed_function.get('name') or ''
-    function['arguments'] += streamed_function.get('arguments') or ''
+    added = 0
+
+    name_part = streamed_function.get('name')
+    if name_part:
+        tool_call['name_parts'].append(name_part)
+        added += len(name_part)
+
+    arguments_part = streamed_function.get('arguments')
+    if arguments_part:
+        tool_call['arguments_parts'].append(arguments_part)
+        added += len(arguments_part)
+
+    return added
 
 
 def _new_tool_call() -> dict:
-    return {'type': 'function', 'function': {'name': '', 'arguments': ''}}
+    return {'type': 'function', 'name_parts': [], 'arguments_parts': []}
+
+
+def _tool_call_to_body(tool_call: dict) -> dict:
+    body: dict = {
+        'type': tool_call['type'],
+        'function': {
+            'name': ''.join(tool_call['name_parts']),
+            'arguments': ''.join(tool_call['arguments_parts']),
+        },
+    }
+
+    if 'id' in tool_call:
+        body['id'] = tool_call['id']
+
+    return body
 
 
 def _choice_to_body(choice: dict) -> dict:
-    message = {'role': choice['role'], 'content': choice['content']}
+    message: dict = {'role': choice['role'], 'content': ''.join(choice['content_parts'])}
     tool_calls = choice['tool_calls']
 
     if tool_calls:
-        message['tool_calls'] = [tool_calls[index] for index in sorted(tool_calls)]
+        message['tool_calls'] = [
+            _tool_call_to_body(tool_calls[index]) for index in sorted(tool_calls)
+        ]
 
     return {'index': choice['index'], 'message': message, 'finish_reason': choice['finish_reason']}
