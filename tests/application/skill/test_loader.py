@@ -107,15 +107,25 @@ class TestLoadSkillFiles(SkillDirsCase):
         self.assertEqual(skills, [])
         self.assertEqual(issues, [])
 
-    def test_minimal_skill_defaults_to_folder_name_and_active(self) -> None:
-        write_skill(self.project_dir, 'git', '---\n---\nWork with git.\n')
+    def test_minimal_skill_without_description_is_an_issue(self) -> None:
+        skill_file = write_skill(self.project_dir, 'git', '---\n---\nWork with git.\n')
+
+        skills, issues = load_skill_files([self.global_dir, self.project_dir])
+
+        self.assertEqual(skills, [])
+        self.assertEqual(len(issues), 1)
+        self.assertIn('description', issues[0])
+        self.assertIn(str(skill_file), issues[0])
+
+    def test_skill_defaults_to_folder_name_and_active(self) -> None:
+        write_skill(self.project_dir, 'git', '---\ndescription: Git ops.\n---\nWork with git.\n')
 
         skills, issues = load_skill_files([self.global_dir, self.project_dir])
 
         self.assertEqual(issues, [])
         self.assertEqual(len(skills), 1)
         self.assertEqual(skills[0].name, 'git')
-        self.assertEqual(skills[0].description, '')
+        self.assertEqual(skills[0].description, 'Git ops.')
         self.assertEqual(skills[0].prompt, 'Work with git.')
         self.assertTrue(skills[0].active)
         self.assertEqual(skills[0].tools, [])
@@ -181,8 +191,18 @@ class TestLoadSkillFiles(SkillDirsCase):
         self.assertEqual(len(issues), 1)
         self.assertIn(str(skill_file), issues[0])
 
-    def test_passive_without_description_is_an_issue(self) -> None:
+    def test_active_without_description_is_an_issue(self) -> None:
         skill_file = write_skill(self.project_dir, 'silent', '---\nactive: false\n---\nBody.\n')
+
+        skills, issues = load_skill_files([self.project_dir])
+
+        self.assertEqual(skills, [])
+        self.assertEqual(len(issues), 1)
+        self.assertIn('description', issues[0])
+        self.assertIn(str(skill_file), issues[0])
+
+    def test_active_skill_without_description_is_an_issue(self) -> None:
+        skill_file = write_skill(self.project_dir, 'silent', '---\n---\nBody.\n')
 
         skills, issues = load_skill_files([self.project_dir])
 
@@ -223,11 +243,17 @@ class TestLoadCliSkills(SkillDirsCase):
         fake_home = self.base_path / 'home'
         fake_global = fake_home / '.config' / 'dandy' / 'skills'
         write_skill(fake_global, 'global_only', ACTIVE_SKILL)
-        write_skill(fake_global, 'shared', '---\n---\nGlobal shared.\n')
+        write_skill(
+            fake_global, 'shared', '---\ndescription: Global shared.\n---\nGlobal shared.\n'
+        )
 
         project_base = self.base_path / 'repo'
         project_base.mkdir()
-        write_skill(project_base / '.dandy' / 'skills', 'shared', '---\n---\nProject shared.\n')
+        write_skill(
+            project_base / '.dandy' / 'skills',
+            'shared',
+            '---\ndescription: Project shared.\n---\nProject shared.\n',
+        )
 
         with patch('pathlib.Path.home', return_value=fake_home):
             skills, issues = load_cli_skills(project_base)

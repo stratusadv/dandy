@@ -1,5 +1,5 @@
 import re
-from typing import Any
+from typing import Annotated, Any
 
 from dandy.application.agent.intelligence.tools.file.scan import read_text_lines, walk_project_files
 from dandy.application.agent.intelligence.tools.paths import resolve_path, to_display_path
@@ -15,19 +15,8 @@ class SearchFilesTool(BaseTool):
     name = 'search_files'
     description = (
         'Search text inside files for a query and return matching lines with their '
-        'file paths and line numbers. Relative paths resolve against the project root '
-        '(empty means the project root); absolute paths are accepted. '
-        'By default the query is a plain, '
-        'case-insensitive text search; set use_regex to True to treat the query '
-        'as a regular expression (also case-insensitive). Set include to a glob '
-        "(e.g. '*.py' or 'docs/*.md') to only search matching files. Set "
-        'context_lines to also return that many lines before and after each '
-        'match (adjacent windows merge and groups are separated by a line of '
-        '-- like grep). Set files_only to list just the matching file paths, '
-        'or count for a per-file match count (grep -c style) ending with a '
-        'total. Set invert to instead return the lines that do NOT match '
-        '(grep -v style; context_lines is ignored then). Hidden directories, '
-        'dependency folders, and binary or very large files are skipped.'
+        'file paths and line numbers. Hidden directories, dependency folders, and '
+        'binary or very large files are skipped.'
     )
 
     action_label = 'Searching'
@@ -59,14 +48,42 @@ class SearchFilesTool(BaseTool):
     @tool_error('searching files')
     def handle(
         self,
-        query: str,
-        path: str = '',
-        use_regex: bool = False,
-        include: str = '',
-        context_lines: int = 0,
-        count: bool = False,
-        files_only: bool = False,
-        invert: bool = False,
+        query: Annotated[
+            str,
+            (
+                'Text to search for; by default a plain, case-insensitive match '
+                'against every scanned line.'
+            ),
+        ],
+        path: Annotated[
+            str,
+            (
+                'Directory to search. Relative paths resolve against the project '
+                'root (empty means the project root); absolute paths are accepted.'
+            ),
+        ] = '',
+        use_regex: Annotated[
+            bool, 'Set to True to treat the query as a regular expression (also case-insensitive).'
+        ] = False,
+        include: Annotated[
+            str, "Glob (e.g. '*.py' or 'docs/*.md') limiting the search to matching files."
+        ] = '',
+        context_lines: Annotated[
+            int,
+            (
+                'Lines to also return before and after each match (adjacent windows '
+                'merge and groups are separated by a line of -- like grep).'
+            ),
+        ] = 0,
+        count: Annotated[
+            bool, 'Set to list just a per-file match count (grep -c style) ending with a total.'
+        ] = False,
+        files_only: Annotated[bool, 'Set to list just the matching file paths.'] = False,
+        invert: Annotated[
+            bool,
+            'Set to return the lines that do NOT match (grep -v style; '
+            'context_lines is ignored then).',
+        ] = False,
     ) -> str:
         search_path = resolve_path(path)
 

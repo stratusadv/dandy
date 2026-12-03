@@ -12,7 +12,7 @@ from dandy.domain.request.prompts import (
     service_empty_completion_prompt,
     service_system_validation_error_prompt,
 )
-from dandy.domain.tool.arguments import canonical_tool_calls, is_tool_arguments_rejection
+from dandy.domain.tool.arguments import canonical_tool_calls, is_tool_call_rejection
 from dandy.domain.tool.intel import ToolCallIntel, ToolCallsIntel
 from dandy.domain.tool.tool import ToolType, to_tool_instances
 from dandy.infrastructure.http.connector import HttpConnector, retry_backoff_seconds
@@ -104,26 +104,28 @@ class LlmConnector(BaseConnector):
         return http_connector.request_to_response(request_intel=request_intel)
 
     def _heal_rejected_tool_calls(self, error_text: str) -> bool:
-        """Rewrite stored tool-call arguments when the endpoint rejected them.
+        """Rewrite stored tool calls when the endpoint rejected them.
 
         Strict endpoints validate the history they are sent, so one assistant tool
-        call whose ``function.arguments`` is not JSON (a stream that stopped mid
-        argument, or a session saved before arguments were canonicalized) 400s every
-        later request. Repairing the stored messages in place is the only way the
-        conversation recovers, and it also heals the session on the next save.
+        call whose ``function.arguments`` is not JSON or whose ``function.name`` is
+        empty (a stream that stopped mid argument or never carried the name, or a
+        session saved before calls were canonicalized) 400s every later request.
+        Repairing the stored messages in place is the only way the conversation
+        recovers, and it also heals the session on the next save.
         Returns whether anything changed, so an unrelated failure still propagates.
         """
-        if not is_tool_arguments_rejection(error_text):
+        if not is_tool_call_rejection(error_text):
             return False
 
-        changed = self.request_body.messages.canonicalize_tool_call_arguments()
+        changed = self.request_body.messages.canonicalize_tool_calls()
 
         if not changed:
             return False
 
         recorder_add_llm_retry_event(
-            'The endpoint rejected a tool call in the history whose arguments were not '
-            f'valid JSON; rewrote {changed} of them and retried the request.',
+            'The endpoint rejected a tool call in the history (its arguments were not '
+            'valid JSON or its function name was empty); '
+            f'rewrote {changed} of them and retried the request.',
             self.recorder_event_id,
         )
 
@@ -303,11 +305,10 @@ class LlmConnector(BaseConnector):
         )
 
         if self.tool_calls:
-            self.request_body.messages.add_message(
-                role='assistant', tool_calls=canonical_tool_calls(self.tool_calls)
-            )
+            canonical_calls = canonical_tool_calls(self.tool_calls)
+            self.request_body.messages.add_message(role='assistant', tool_calls=canonical_calls)
 
-            return self._parse_tool_calls_to_intel()
+            return self._parse_tool_calls_to_intel(canonical_calls)
 
         if not self.response_str:
             return self._retry_empty_completion()
@@ -409,15 +410,22 @@ class LlmConnector(BaseConnector):
 
         return intel_object
 
-    def _parse_tool_calls_to_intel(self) -> ToolCallsIntel:
+    def _parse_tool_calls_to_intel(self, canonical_calls: list[dict]) -> ToolCallsIntel:
+        """The loop's view of the calls: canonical name and id, raw argument text.
+
+        The name and id come from the canonical copy so the tool results the
+        loop stores carry the same ids the history replays; the arguments stay
+        raw so invalid-argument feedback tells the model what it actually sent.
+        """
         tool_calls_intel = ToolCallsIntel(summary=(self.response_str or '').strip())
 
-        for tool_call in self.tool_calls or []:
+        for raw_call, canonical_call in zip(self.tool_calls or [], canonical_calls, strict=True):
+            raw_function = raw_call.get('function') or {}
             tool_calls_intel.append(
                 ToolCallIntel(
-                    id=tool_call.get('id'),
-                    name=tool_call['function']['name'],
-                    arguments=tool_call['function'].get('arguments') or '',
+                    id=canonical_call.get('id'),
+                    name=canonical_call['function']['name'],
+                    arguments=raw_function.get('arguments') or '',
                 )
             )
 

@@ -80,8 +80,8 @@ are framework-agnostic.
 ## Skills
 
 [Skills](../domain_model/glossary.md#glossary) bundle a prompt with methods the model can
-call; a passive skill's prompt enters the conversation when the model activates the
-skill. Documented in [Skills](../user_guide/skill.md).
+call; no skill prompt is inlined — the model loads one with `activate_skill`, whose
+result carries the instructions. Documented in [Skills](../user_guide/skill.md).
 
 ::: dandy.domain.skill.skill.BaseSkill
     options:
@@ -144,6 +144,7 @@ trims it to fit a context window (see [Options and Context](../user_guide/option
     options:
         members:
             - text_content
+            - canonicalize_tool_calls
             - estimated_token_count
             - model_dump
             - add_content_from_text
@@ -159,6 +160,7 @@ trims it to fit a context window (see [Options and Context](../user_guide/option
         members:
             - estimated_token_count
             - has_system_message
+            - canonicalize_tool_calls
             - add_message
             - append
             - extend
@@ -243,6 +245,15 @@ given.
 The value objects the tool loop and the decision produce.
 
 ::: dandy.domain.tool.intel
+
+::: dandy.domain.tool.arguments
+    options:
+        members:
+            - UNKNOWN_TOOL_NAME
+            - generate_tool_call_id
+            - canonical_tool_call_arguments
+            - canonical_tool_calls
+            - is_tool_call_rejection
 
 ::: dandy.domain.decision.intel
 

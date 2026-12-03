@@ -163,16 +163,18 @@ def cli_usage_prompt() -> Prompt:
                 ),
                 (
                     '`SKILL.md` is a `key: value` frontmatter block between `---` fences '
-                    '(`name` defaulting to the folder, `description`, `active` defaulting '
-                    'true) followed by a markdown body that is the skill prompt.'
+                    '(`name` defaulting to the folder, `description` required, `active` '
+                    'defaulting true — a deprecated gate that only controls whether the '
+                    "skill's tools are pre-wired) followed by a markdown body that is "
+                    'the skill prompt.'
                 ),
                 (
-                    'Active skills sit in the system prompt; passive ones show only name '
-                    'and description until you call the `activate_skill` tool with their '
-                    'name, which delivers their full prompt.'
+                    'No skill prompt sits in the system prompt: every skill shows only '
+                    'name and description until you call the `activate_skill` tool with '
+                    'its name, which delivers its full prompt.'
                 ),
                 (
-                    'This guide is itself the built-in passive `dandy_cli` skill; a user '
+                    'This guide is itself the built-in `dandy_cli` skill; a user '
                     'SKILL.md named `dandy_cli` replaces it.'
                 ),
             ]

@@ -107,7 +107,7 @@ overflow the window from either side.
 ### The tool round
 
 The mechanics of the loop itself — execute-and-loop, the guard chain (the repeat
-guard and the context-pressure guard), the 8000-character result cap, on-demand
+guard and the context-pressure guard), the 20,000-character result cap, on-demand
 compaction — belong to the core and are covered
 in [Tool Calling](../user_guide/tool_calling.md). The agent's contribution is the
 cap: `max_tool_rounds` (default `AGENT_MAX_TOOL_ROUNDS_DEFAULT = 200`) is passed as
@@ -179,10 +179,14 @@ configuration of the [service pattern](service_pattern.md):
 | `SessionNamingBot` | Session Naming Assistant | `SIMPLE` | 8–10 word session titles (`SessionNameIntel`) |
 
 Config names resolve through `get_cli_llm_config` (the settings `CLI_CONFIG` map,
-falling back to `DEFAULT`). `CodingBot` folds the project's
-`AGENTS.md` into its guidelines as a **Project Instructions** section
-(`dandy/application/agent/cli/agents_md.py`: `read_agents_md` + `agents_md_section`), so
-the file is part of the system message for every turn. `InitBot` deliberately does not
+falling back to `DEFAULT`). The CLI system prompt is a fixed six-section document —
+`## Role`, `## Task`, `## Guidelines`, `## Project Instructions`, `## Environment`,
+then the `## Skills` section appended by `LlmService.build_system_prompt`.
+`CodingBot` folds the project's `AGENTS.md` into that template as the
+**Project Instructions** section (`dandy/application/agent/cli/agents_md.py`:
+`read_agents_md` + `agents_md_section`, which strips the document's leading H1
+title and demotes its headings two levels — fence-aware — so the embedded tree can
+only nest under its section). `InitBot` deliberately does not
 — it is the bot that *writes* the file.
 
 ## The toolset
@@ -204,7 +208,7 @@ AGENT_TOOLS = [
 | Group | Tools |
 |---|---|
 | `CODE_EDITING_TOOLS` | `list_directory`, `read_file` (single path, a batched `file_paths` list with per-file sections, or `count_lines`), `write_file`, `edit_file`, `delete_file`, `create_directory`, `search_and_replace` (repo-wide replacement; dry-run by default, `include` glob scoping) |
-| `SEARCH_TOOLS` | `search_files` (grep-style with grep ergonomics: `include` glob, `context_lines`, `count`, `files_only`, `invert`; skips `.git`/`.dandy`/`node_modules`/`.venv`/`__pycache__`, 1 MB file and 300-char line caps, 8000-char result cap) |
+| `SEARCH_TOOLS` | `search_files` (grep-style with grep ergonomics: `include` glob, `context_lines`, `count`, `files_only`, `invert`; skips `.git`/`.dandy`/`node_modules`/`.venv`/`__pycache__`, 1 MB file and 300-char line caps, 20,000-char result cap) |
 | `COMMAND_TOOLS` | `run_command` (shell, 120 s default timeout, no user confirmation; output keeps its first and last lines around an omission marker so failure summaries survive; `background: true` returns a job id), `job_output` / `kill_job` (poll or stop a background job) |
 | `GIT_TOOLS` | `git_status` (`git status --short`), `git_diff`, `git_log` (`--oneline` history with `limit`/`path`/`since`), `git_show` (a commit, or `revision:path` file contents — read-only) |
 | `TESTING_TOOLS` | `run_tests` (runs the project's `test`/`lint`/`docs` checks: the `TEST_COMMANDS` setting, a justfile recipe, pytest detection, then an npm test script; `target` appends a path or test id; failing-test ids are listed up front) |
@@ -230,7 +234,7 @@ Three rules make the toolset safe to run unattended:
   `Error ...: ...` string it can react to instead of killing the loop.
 - **Shared subprocess primitive.** `run_command` and the git tools call
   `self.run_subprocess(...)` (the shared kernel's subprocess helper): exit-code line,
-  an 8000-character output cap that keeps the first and last lines around an
+  an 20,000-character output cap that keeps the first and last lines around an
   omission marker (failure summaries live at the end of long output), and
   `stop_signal` polling so a double-escape interrupts a
   running command.

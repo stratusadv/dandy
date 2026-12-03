@@ -1,5 +1,7 @@
-from typing import Any
+from typing import Annotated, Any
 from unittest import TestCase
+
+from pydantic import Field
 
 from dandy.shared.exceptions import DandyUsageError
 from dandy.shared.typing.exceptions import TypingUsageError
@@ -69,6 +71,67 @@ class TestTypingTools(TestCase):
 
         with self.assertRaises(TypingUsageError):
             get_typed_kwargs_from_callable_signature(sample_function)
+
+    def test_typed_kwargs_from_callable_signature_annotated_string_description(self) -> None:
+        def sample_function(
+            required: Annotated[str, 'a described parameter'],
+            defaulted: Annotated[int, 'a described defaulted parameter'] = 5,
+        ):
+            return required, defaulted
+
+        typed_kwargs = get_typed_kwargs_from_callable_signature(sample_function)
+
+        required_annotation, required_default = typed_kwargs['required']
+        self.assertEqual(required_annotation, str)
+        self.assertEqual(required_default.annotation, str)
+        self.assertEqual(required_default.description, 'a described parameter')
+        self.assertTrue(required_default.is_required())
+
+        defaulted_annotation, defaulted_default = typed_kwargs['defaulted']
+        self.assertEqual(defaulted_annotation, int)
+        self.assertEqual(defaulted_default.default, 5)
+        self.assertEqual(defaulted_default.description, 'a described defaulted parameter')
+
+    def test_typed_kwargs_from_callable_signature_annotated_field_wins_over_string(self) -> None:
+        def sample_function(
+            count: Annotated[int, Field(ge=1, description='from the field'), 'from the string'] = 1,
+        ):
+            return count
+
+        annotation, field_info = get_typed_kwargs_from_callable_signature(sample_function)['count']
+
+        self.assertEqual(annotation, int)
+        self.assertEqual(field_info.description, 'from the field')
+        self.assertEqual(field_info.default, 1)
+
+    def test_typed_kwargs_from_callable_signature_annotated_without_string_passes_through(
+        self,
+    ) -> None:
+        def sample_function(count: Annotated[int, Field(ge=1)] = 1, plain: str = 'x'):
+            return count, plain
+
+        typed_kwargs = get_typed_kwargs_from_callable_signature(sample_function)
+
+        count_annotation, count_default = typed_kwargs['count']
+        self.assertEqual(count_annotation, sample_function.__annotations__['count'])
+        self.assertEqual(count_default, 1)
+        self.assertEqual(typed_kwargs['plain'], (str, 'x'))
+
+    def test_typed_kwargs_from_callable_signature_annotated_omits_defaults_when_disabled(
+        self,
+    ) -> None:
+        def sample_function(
+            required: Annotated[str, 'a described parameter'],
+            defaulted: Annotated[int, 'a described defaulted parameter'] = 5,
+        ):
+            return required, defaulted
+
+        typed_kwargs = get_typed_kwargs_from_callable_signature(
+            sample_function, return_defaulted=False
+        )
+
+        self.assertEqual(typed_kwargs['required'][0], str)
+        self.assertNotIn('defaulted', typed_kwargs.data)
 
     def test_string_to_type_or_error(self) -> None:
         self.assertEqual(string_to_type_or_error('str'), str)

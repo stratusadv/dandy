@@ -123,10 +123,9 @@ def collect_environment() -> dict[str, str]:
 
 
 def environment_section() -> Prompt:
-    """The collected environment as a compact Environment section for agent guidelines."""
+    """The collected environment as a compact Environment body for the system prompt."""
     return (
         Prompt()
-        .sub_heading('Environment')
         .text('Snapshot of the working environment, captured when this conversation started.')
         .list([f'{key}: {value}' for key, value in collect_environment().items()])
     )

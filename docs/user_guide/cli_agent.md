@@ -122,7 +122,7 @@ directories at process start:
 | `~/.config/dandy/skills/` | Global: every project on your machine |
 | `<project>/.dandy/skills/` | Project: this project only |
 
-The one built-in skill is the passive **`dandy_cli`** skill
+The one built-in skill is the on-demand **`dandy_cli`** skill
 (`CliUsageSkill`): its prompt is a written guide to the CLI itself — the slash
 commands and one-shot flags, sessions, settings (`LLM_CONFIGS`, `CLI_CONFIG`,
 the `dandy.json` fallback), skills, attachments, and logs — so the agent can
@@ -142,24 +142,25 @@ active: false
 Always deploy with `just deploy`, never push tags by hand.
 ```
 
-- The frontmatter supplies `name` (defaults to the folder name), `description`, and
-  `active` (defaults to `true`; a passive skill needs a `description`). Unknown keys
-  are ignored; the markdown body is the skill `prompt`. File skills are prompt-only —
-  they carry no typed methods.
+- The frontmatter supplies `name` (defaults to the folder name), `description`
+  (required — the system message lists only names and descriptions), and
+  `active` (defaults to `true`; a deprecated gate that only controls whether
+  the skill's tools are pre-wired). Unknown keys are ignored; the markdown
+  body is the skill `prompt`. File skills are prompt-only — they carry no
+  typed methods.
 - **Project overrides global, and either overrides the built-in by name**: when
   several sources hold a skill with the same final name, the later one wins.
-- Active skills put their prompt in the system message from the first turn; passive
-  ones show only `name: description` until the model calls the built-in
-  `activate_skill` tool. The loader (`dandy/application/skill/loader.py`) registers
-  them through the normal `SkillService` path, so activation works exactly as for
+- No skill prompt sits in the system message: every skill shows only
+  `name: description` until the model calls the built-in `activate_skill`
+  tool. The loader (`dandy/application/skill/loader.py`) registers
+  them through the normal `SkillService` path, so loading works exactly as for
   code-defined skills.
 - The welcome banner shows a `Skills` line with the loaded count and the
-  loaded skills grouped active vs passive (up to 20 names per group, `...`
-  when a group is longer). Malformed files (missing frontmatter fence,
-  passive without a description, ...) are skipped with one `Skill skipped`
-  notice per file — they never crash the CLI.
+  loaded skill names (up to 20, `...` when there are more). Malformed files
+  (missing frontmatter fence, missing description, ...) are skipped with one
+  `Skill skipped` notice per file — they never crash the CLI.
 - Skills are loaded once at process start for both the REPL and one-shot mode.
-  `/new` keeps the registration but re-arms passive activation; a **resumed**
+  `/new` keeps the registration but re-arms skill loading; a **resumed**
   session replays its saved system message, so skill changes only apply after `/new`
   (the same staleness as AGENTS.md in a resumed session).
 

@@ -4,6 +4,23 @@ Please make sure to check off the tasks as they are completed for tracking progr
 
 ## v3.0.0 (Release)
 
+### Design
+
 - [ ] Project Architecture Review
 - [ ] Bots Integrity Review
 - [ ] Agents Integrity Review
+
+### Fixes
+
+- [x] System Prompt is seemingly very bloated
+- [x] Tool Descriptions or Names Not loaded into the System Prompt
+- [x] Skills printing whole messages when Active VS Description of when to use
+- [x] When loading a AGENTS.md we need to check the top line for a heading 1 and strip it before injecting into the system prompt.
+maybe reads the size of the file first?
+- [x] Thoughts output using the markdown render used in summary
+- [x] `Stopping...` should have a line break at the begginning to drop to the next line
+- [x] To much commenting in code which is confusing and can become stale
+
+### Questions
+- [x] what is the token for in the uri arguments for the web server? 
+  - Answer: Secures again browser tabs creeping on other tabs through javascript!

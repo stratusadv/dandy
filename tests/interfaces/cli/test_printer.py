@@ -160,7 +160,7 @@ class TestSkillsBannerLine(TestCase):
         skill.name = name
         return skill
 
-    def test_banner_line_counts_active_and_passive_skills(self) -> None:
+    def test_banner_line_counts_loaded_skills(self) -> None:
         skills = [
             self._skill('alpha', True),
             self._skill('bravo', True),
@@ -171,46 +171,43 @@ class TestSkillsBannerLine(TestCase):
             'dandy.interfaces.cli.tui.banner.load_cli_skills', return_value=(skills, [])
         ):
             self.assertEqual(
-                skills_banner_line(Path('/nonexistent')),
-                '3 loaded (active: alpha, bravo, passive: charlie)',
+                skills_banner_line(Path('/nonexistent')), '3 loaded (alpha, bravo, charlie)'
             )
 
-    def test_banner_line_lists_only_the_first_twenty_skills_per_group(self) -> None:
-        skills = [self._skill(f'active-{index}', True) for index in range(25)]
-        skills += [self._skill(f'passive-{index}', False) for index in range(3)]
+    def test_banner_line_lists_only_the_first_twenty_skills(self) -> None:
+        skills = [self._skill(f'skill-{index}', True) for index in range(25)]
 
         with mock.patch(
             'dandy.interfaces.cli.tui.banner.load_cli_skills', return_value=(skills, [])
         ):
             line = skills_banner_line(Path('/nonexistent'))
 
-        self.assertTrue(line.startswith('28 loaded (active: '))
-        self.assertIn('active-0, active-1, active-2', line)
-        self.assertIn('active-19', line)
-        self.assertNotIn('active-20', line)
-        self.assertIn('active-19...,', line)
-        self.assertIn('passive: passive-0, passive-1, passive-2)', line)
+        self.assertTrue(line.startswith('25 loaded ('))
+        self.assertIn('skill-0, skill-1, skill-2', line)
+        self.assertIn('skill-19', line)
+        self.assertNotIn('skill-20', line)
+        self.assertIn('skill-19...', line)
 
-    def test_banner_line_full_group_names_when_under_the_limit(self) -> None:
-        skills = [self._skill(f'active-{index}', True) for index in range(20)]
+    def test_banner_line_full_names_when_under_the_limit(self) -> None:
+        skills = [self._skill(f'skill-{index}', True) for index in range(20)]
 
         with mock.patch(
             'dandy.interfaces.cli.tui.banner.load_cli_skills', return_value=(skills, [])
         ):
             line = skills_banner_line(Path('/nonexistent'))
 
-        self.assertIn('active-19)', line)
+        self.assertIn('skill-19)', line)
         self.assertNotIn('...', line)
 
-    def test_banner_line_all_passive(self) -> None:
-        skills = [self._skill(f'passive-{index}', False) for index in range(3)]
+    def test_banner_line_all_inactive_skills(self) -> None:
+        skills = [self._skill(f'quiet-{index}', False) for index in range(3)]
 
         with mock.patch(
             'dandy.interfaces.cli.tui.banner.load_cli_skills', return_value=(skills, [])
         ):
             line = skills_banner_line(Path('/nonexistent'))
 
-        self.assertEqual(line, '3 loaded (passive: passive-0, passive-1, passive-2)')
+        self.assertEqual(line, '3 loaded (quiet-0, quiet-1, quiet-2)')
 
 
 class TestPrinterStory(TestCase):
@@ -452,22 +449,26 @@ class TestPrinterStory(TestCase):
         self.assertNotIn('Executing', settled_frame)
         self.assertIn('rm -rf .', settled_frame)
 
-    def test_narration_beat_renders_bold_blue(self) -> None:
+    def test_narration_beat_settles_as_markdown_between_blue_dividers(self) -> None:
         progress = StoryProgress(
             Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
         )
         term = progress.term
-        beat = StoryBeat(description='Let me check the weather.', kind='narration')
+        beat = StoryBeat(description='**Let me check** the weather.', kind='narration')
 
         animating_frame = progress.frame(beat)
         settled_frame = progress.settled_frame(beat)
 
-        for frame in (animating_frame, settled_frame):
-            self.assertNotIn('•', frame)
-            self.assertIn(term.bold_blue, frame)
-            self.assertIn('Let me check the weather.', frame)
+        self.assertNotIn('•', animating_frame)
+        self.assertIn(term.bold_blue, animating_frame)
+        self.assertIn('**Let me check** the weather.', animating_frame)
 
+        self.assertNotIn('•', settled_frame)
+        self.assertIn(f'{term.bold}Let me check{term.normal} the weather.', settled_frame)
+        self.assertNotIn(term.bold_blue, settled_frame)
         self.assertNotIn(term.bold_grey, settled_frame)
+        divider = term.blue('\u2500' * term.width)
+        self.assertEqual(settled_frame.count(divider), 2)
 
     def test_compaction_beat_renders_bold_purple_after_a_blank_line(self) -> None:
         with mock.patch(
@@ -1200,6 +1201,7 @@ class TestPrinterStory(TestCase):
         notices = [line for line in printed_lines if 'Stopping...' in line]
 
         self.assertEqual(len(notices), 1)
+        self.assertTrue(notices[0].startswith('\n'))
         self.assertTrue(stop_signal.is_set())
 
     @mock.patch.object(Terminal, 'flushinp', return_value='')
@@ -1412,7 +1414,7 @@ class TestLinkifyFilePaths(TestCase):
             self.assertIn(f'\x1b]8;;{expected_uri}\x1b\\src/foo.py\x1b]8;;\x1b\\', frame)
             self.assertIn('lines 1-10', frame)
 
-    def test_description_only_beats_are_not_linked(self) -> None:
+    def test_narration_settles_linked_but_animates_plain(self) -> None:
         progress = StoryProgress(
             Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
         )
@@ -1421,8 +1423,9 @@ class TestLinkifyFilePaths(TestCase):
         animating_frame = progress.frame(beat)
         settled_frame = progress.settled_frame(beat)
 
-        for frame in (animating_frame, settled_frame):
-            self.assertNotIn('\x1b]8', frame)
+        self.assertNotIn('\x1b]8', animating_frame)
+        expected_uri = (self.project_base_path / 'src' / 'foo.py').as_uri()
+        self.assertIn(f'\x1b]8;;{expected_uri}\x1b\\src/foo.py\x1b]8;;\x1b\\', settled_frame)
 
 
 class TestPrinterFileChangeSections(TestCase):

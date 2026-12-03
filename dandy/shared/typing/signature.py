@@ -1,10 +1,36 @@
 import inspect
 import json
-from typing import Callable
+from typing import Annotated, Any, Callable, get_args, get_origin
+
+from pydantic.fields import FieldInfo
 
 from dandy.shared.typing.constants import STRING_TO_TYPE_MAP
 from dandy.shared.typing.exceptions import TypingUsageError
 from dandy.shared.typing.typed_kwargs import TypedKwargs
+
+
+def _annotated_string_description(annotation: Any) -> str | None:
+    if get_origin(annotation) is not Annotated:
+        return None
+
+    return next((item for item in get_args(annotation)[1:] if isinstance(item, str)), None)
+
+
+def _typed_kwarg_pair(annotation: Any, default: Any) -> tuple[Any, Any]:
+    description = _annotated_string_description(annotation)
+
+    if description is None:
+        return annotation, default
+
+    # Pydantic ignores bare strings inside Annotated, so a string description is lifted
+    # into a FieldInfo; FieldInfo metadata (constraints, an explicit Field description)
+    # rides along, and an explicit Field(description=...) keeps priority over the string.
+    field_info = FieldInfo.from_annotated_attribute(annotation, default)
+
+    if field_info.description is None:
+        field_info.description = description
+
+    return field_info.annotation, field_info
 
 
 def get_typed_kwargs_from_callable_signature(
@@ -20,10 +46,10 @@ def get_typed_kwargs_from_callable_signature(
             raise TypingUsageError(message)
 
         if param.default is inspect._empty:
-            typed_kwargs_dict[name] = (param.annotation, ...)
+            typed_kwargs_dict[name] = _typed_kwarg_pair(param.annotation, ...)
 
         elif return_defaulted and param.default is not inspect._empty:
-            typed_kwargs_dict[name] = (param.annotation, param.default)
+            typed_kwargs_dict[name] = _typed_kwarg_pair(param.annotation, param.default)
 
     return TypedKwargs(typed_kwargs_dict)
 

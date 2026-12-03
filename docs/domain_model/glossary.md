@@ -62,10 +62,11 @@ cycle of the model calling tools and the framework feeding results back.
 ### Skill
 
 A `BaseSkill` is a named bundle of instructions (a `prompt`) and typed Python methods
-the model can call. An *active* skill puts its prompt in the system message and its
-methods in the tool list from the first request; a *passive* skill contributes only its
-name and description until the model calls the built-in `activate_skill` tool, at which
-point its prompt enters the conversation as a tool result and its tools join the list.
+the model can call. No skill prompt is inlined in the system message: every skill
+contributes only a `name: description` line, and the model loads the full prompt on
+demand with the built-in `activate_skill` tool, which delivers it as a tool result.
+An *active* skill (the deprecated `active` gate) has its methods in the tool list
+from the first request; a non-active skill's tools join the list only after loading.
 A skill is a tool with a payload: the tool carries execution, the skill carries when and
 how to use it. A skill's methods are exposed as tools named `{skill}_{method}`.
 

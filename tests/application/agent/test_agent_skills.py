@@ -146,7 +146,7 @@ class TestAgentPassiveSkills(TestCase):
 
 class TestAgentActiveSkills(TestCase):
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
-    def test_active_skill_tools_and_prompt_from_first_turn(
+    def test_active_skill_tools_from_first_turn_prompt_on_demand(
         self, mock_post_request: mock.MagicMock
     ) -> None:
         recorded, fake = make_fake_request_to_response(
@@ -160,7 +160,10 @@ class TestAgentActiveSkills(TestCase):
         first_tools = request_tool_names(recorded[0])
         self.assertIn('notes_save', first_tools)
         self.assertIn('notes_recall', first_tools)
-        self.assertNotIn('activate_skill', first_tools)
+        self.assertIn('activate_skill', first_tools)
 
-        skill_prompt = 'Store notes with notes_save and find them with notes_recall.'
-        self.assertIn(skill_prompt, system_text(recorded[0]))
+        system_message = system_text(recorded[0])
+        self.assertIn('notes: Keep and recall notes.', system_message)
+        self.assertNotIn(
+            'Store notes with notes_save and find them with notes_recall.', system_message
+        )

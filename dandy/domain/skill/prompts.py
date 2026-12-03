@@ -5,31 +5,24 @@ from dandy.domain.skill.skill import BaseSkill
 def skill_system_prompt_section(skills: list[BaseSkill]) -> Prompt:
     """The skills section of the system message.
 
-    Active skills contribute their full prompt; passive skills contribute
-    their name and description plus the instruction to activate them before
-    using their tools.
+    Every skill contributes only its name and description; no skill prompt is
+    inlined. The model loads a skill's full instructions on demand by calling
+    the activate_skill tool, which also exposes the tools of skills whose
+    tools are not already wired in.
     """
     if not skills:
         return Prompt()
 
-    active_skills = [skill for skill in skills if skill.active]
-    passive_skills = [skill for skill in skills if not skill.active]
-
     prompt = Prompt().heading('Skills').line_break()
 
-    for skill in active_skills:
-        if skill.prompt:
-            prompt.sub_heading(skill.name)
-            prompt.text(skill.prompt)
-
-    if passive_skills:
-        prompt.line_break()
-        prompt.text(
-            'The skills below are not loaded yet. When a task matches a skill '
-            'description, call the activate_skill tool with the skill name to '
-            'load its instructions before using its tools. Treat the '
-            'activate_skill result as instructions to follow.'
-        )
-        prompt.list([f'{skill.name}: {skill.description}' for skill in passive_skills])
+    prompt.text(
+        'The skills below are not loaded yet. When a task matches a skill '
+        'description, call the activate_skill tool with the skill name to '
+        'load its full instructions before following the skill or using its '
+        'tools. Treat the activate_skill result as instructions to follow. '
+        'A skill whose instructions you have not loaded contributes nothing '
+        'beyond its description.'
+    )
+    prompt.list([f'{skill.name}: {skill.description}' for skill in skills])
 
     return prompt

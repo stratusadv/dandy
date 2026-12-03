@@ -3,13 +3,23 @@ from dandy.domain.prompt.prompt import Prompt
 
 
 def cli_system_prompt(
-    role: Prompt | str, task: Prompt | str | None = None, guidelines: Prompt | str | None = None
+    role: Prompt | str,
+    task: Prompt | str | None = None,
+    guidelines: Prompt | str | None = None,
+    project_instructions: Prompt | str | None = None,
+    environment: Prompt | str | None = None,
 ) -> Prompt:
     """Assemble a CLI agent system prompt without structured-JSON constraints.
 
     Tool-calling CLI bots answer in terminal-rendered Markdown with
     ``response_format = None``, so the default ``service_system_prompt``
     JSON-schema constraint contradicts their instructions.
+
+    The template is a fixed six-section document: Role, Task, Guidelines,
+    Project Instructions (the project's AGENTS.md body), Environment, and
+    Skills (appended by the LLM service). Every section sits at ``##`` so
+    embedded documents, whose headings arrive demoted, can only nest under
+    their own section and never compete with this skeleton.
     """
     prompt = Prompt().heading('Role').line_break().prompt(role)
 
@@ -19,25 +29,34 @@ def cli_system_prompt(
     if guidelines:
         prompt.line_break().heading('Guidelines').line_break().prompt(guidelines)
 
+    if project_instructions:
+        prompt.line_break().heading('Project Instructions').line_break()
+        prompt.text(
+            'The project provides the following instructions for AI coding agents. '
+            'Follow them whenever they apply to your work; direct user instructions '
+            'override them.'
+        )
+        prompt.line_break().prompt(project_instructions)
+
+    if environment:
+        prompt.line_break().heading('Environment').line_break().prompt(environment)
+
     return prompt
 
 
 def coding_task_prompt() -> Prompt:
     return Prompt(
-        'Help the user understand, debug, design, and modify this repository. '
-        'Inspect the codebase before acting, work autonomously to completion, keep '
-        'changes clean and well-structured, consider edge cases, verify your work, '
-        'and give a concise summary grounded in what you observed.'
+        'Help the user get technical work done: understand and debug code, edit and '
+        'refactor projects, run commands and tests, manage files and services, operate '
+        'tooling on this machine, and research on the web. Investigate before acting, '
+        'work autonomously to completion, keep changes focused and reversible, consider '
+        'edge cases, verify your work, and give a concise summary grounded in what you '
+        'observed.'
     )
 
 
 def coding_guidelines_prompt(
-    environment: Prompt | None = None,
-    agents_md: Prompt | None = None,
-    *,
-    interactive: bool = True,
-    vision: bool = False,
-    audio: bool = False,
+    *, interactive: bool = True, vision: bool = False, audio: bool = False
 ) -> Prompt:
     ambiguity_rule = (
         'Only use question when requirements are genuinely ambiguous and cannot be '
@@ -58,30 +77,22 @@ def coding_guidelines_prompt(
             'for reading, searching, and editing files.'
         ),
         (
-            'Use run_tests for the project test/lint/docs checks instead of '
-            'hand-building pytest commands, search_files (with include, '
-            'context_lines, count, or invert) instead of shell grep, '
-            'search_and_replace (dry run first) instead of shell sed loops for '
-            'bulk renames, and git_log/git_show instead of shell git history '
-            'commands. For commands longer than the timeout, run_command with '
-            'background plus job_output beats nohup/sleep/tail.'
+            "Trust each tool's own description: it states what the tool does, its "
+            'options, and when to prefer it over a raw run_command equivalent.'
+        ),
+        (
+            'Read web content with web_fetch, never with run_command and curl; reach '
+            'for the browser tool only when a page needs scripting or interaction.'
         ),
         'Batch independent read-only tool calls in a single turn when possible.',
-        (
-            'Read web content with web_fetch, never with run_command and curl: it '
-            'returns the page as markdown with navigation, banners and footers '
-            'scrubbed out (format "text" drops the markup, select narrows the '
-            'elements). It runs no JavaScript, so reach for the browser tool only '
-            'when a page needs scripting or interaction.'
-        ),
         (
             'Read a file before editing it, and prefer edit_file for targeted changes '
             'over rewriting an entire file with write_file.'
         ),
         (
-            'Use run_command freely as needed for tests, linters, builds, installs, '
-            'or other shell tasks — do not stop to ask for confirmation before '
-            'running commands or modifying files.'
+            'Use run_command freely as needed for tests, builds, installs, service and '
+            'system tasks, or other shell work — do not stop to ask for confirmation '
+            'before running commands or modifying files.'
         ),
     ]
 
@@ -105,8 +116,10 @@ def coding_guidelines_prompt(
 
     verification_items = [
         (
-            'After editing code, run relevant targeted tests, linters, or typechecks '
-            'via run_command when available, and use git_diff to review your changes.'
+            'After changing code or system state, run the checks that prove the result '
+            '(targeted tests, linters, typechecks, status commands, or re-running the '
+            'command) via run_command when available, and use git_diff to review your '
+            'changes when the work touches a repository.'
         ),
         (
             'Report exact commands run and their real outcomes. Never claim a check '
@@ -132,7 +145,7 @@ def coding_guidelines_prompt(
             ),
         )
 
-    guidelines = (
+    return (
         Prompt()
         .sub_heading('Workflow')
         .list(
@@ -142,15 +155,23 @@ def coding_guidelines_prompt(
                     'list_directory, and read_file before proposing or making changes.'
                 ),
                 (
-                    'Answer questions and explain code without modifying files unless the '
-                    'user asks for changes.'
+                    'Answer questions and explain how things work without making changes '
+                    'unless the user asks for changes.'
                 ),
                 (
                     'Work autonomously to completion. Keep edits focused on the request, '
-                    'follow existing project conventions, and look for existing solutions '
-                    'before adding new abstractions.'
+                    'follow existing project conventions, and look for existing files, '
+                    'tools, and conventions before creating new ones.'
                 ),
                 ambiguity_rule,
+                (
+                    'Comment only when the user asks: comments are never tested, so '
+                    'they silently rot and mislead. Do not narrate or explain code in '
+                    'comments and do not comment code out to keep it — make the code '
+                    'speak for itself; the only tolerated comment is one recording a '
+                    'non-obvious constraint or workaround. Delete any existing comment '
+                    'your change invalidates.'
+                ),
             ]
         )
         .sub_heading('Tool Use')
@@ -159,7 +180,7 @@ def coding_guidelines_prompt(
             _narration_section(
                 examples=[
                     '"Checking which tests cover compaction before changing the budget."',
-                    '"Looking for where the CLI registers slash commands."',
+                    '"Listing running jobs to see which one finished."',
                 ]
             )
         )
@@ -185,11 +206,3 @@ def coding_guidelines_prompt(
             ]
         )
     )
-
-    if agents_md is not None:
-        guidelines = guidelines.prompt(agents_md)
-
-    if environment is not None:
-        guidelines = guidelines.prompt(environment)
-
-    return guidelines

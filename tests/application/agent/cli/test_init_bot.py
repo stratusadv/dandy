@@ -86,7 +86,7 @@ class TestRunInitPass(TestCase):
         system_text = ''.join(part.get('text') or '' for part in turn_messages[0]['content'])
 
         self.assertEqual(turn_messages[0]['role'], 'system')
-        self.assertIn('### Project Instructions', system_text)
+        self.assertIn('## Project Instructions', system_text)
         self.assertIn('Use make smoke.', system_text)
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')

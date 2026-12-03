@@ -1335,7 +1335,7 @@ class TestDandyCliSkillLoading(TestCase):
 
     def test_loaded_skills_are_registered_with_the_agent(self) -> None:
         skills = [
-            self._file_skill('alpha', 'Always do alpha things.'),
+            self._file_skill('alpha', 'Always do alpha things.', description='Alpha help.'),
             self._file_skill('beta', 'Do beta things.', active=False, description='Beta help.'),
         ]
 
@@ -1348,13 +1348,13 @@ class TestDandyCliSkillLoading(TestCase):
         self.assertEqual([skill.name for skill in cli.agent.skills], ['alpha', 'beta'])
 
         section = cli.agent.bot.llm.skills.system_prompt_section()
-        self.assertIn('Always do alpha things.', section)
+        self.assertIn('Alpha help.', section)
         self.assertIn('Beta help.', section)
-
+        self.assertNotIn('Always do alpha things.', section)
         self.assertIn('activate_skill', cli.agent.bot.llm.skills.all_tool_names())
 
     def test_skill_issues_print_a_notice(self) -> None:
-        skills = [self._file_skill('alpha', 'Do alpha.')]
+        skills = [self._file_skill('alpha', 'Do alpha.', description='Alpha help.')]
         issues = ['/bad/SKILL.md: missing frontmatter closing "---" fence']
 
         with (

@@ -29,8 +29,7 @@ class SessionNamingBot(Bot):
         )
 
     task = (
-        "Create a short title for the user's coding request: 6 to 10 words, "
-        'title case, plain words only.'
+        "Create a short title for the user's request: 6 to 10 words, title case, plain words only."
     )
 
     def process(self, request_text: Prompt | str) -> SessionNameIntel:

@@ -111,11 +111,16 @@ class TestActiveSkillInToolLoop(TestCase):
         first_tools = request_tool_names(recorded[0])
         self.assertIn('notes_save', first_tools)
         self.assertIn('notes_recall', first_tools)
-        self.assertNotIn('activate_skill', first_tools)
+        self.assertIn('activate_skill', first_tools)
         self.assertNotIn('response_format', recorded[0])
 
-        skill_prompt = 'Store notes with notes_save and find them with notes_recall.'
-        self.assertIn(skill_prompt, system_text(recorded[0]))
+        skill_line = (
+            'notes: Keep and recall notes. Use when the user wants to store or find a note.'
+        )
+        self.assertIn(skill_line, system_text(recorded[0]))
+        self.assertNotIn(
+            'Store notes with notes_save and find them with notes_recall.', system_text(recorded[0])
+        )
 
         second_messages = recorded[1]['messages']
         tool_messages = [m for m in second_messages if m.get('role') == 'tool']

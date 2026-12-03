@@ -98,7 +98,8 @@ class TestEnvironmentSection(EnvironmentTestCase):
 
         section_text = environment_section().to_str()
 
-        self.assertIn('### Environment', section_text)
+        self.assertFalse(section_text.lstrip().startswith('#'))
+        self.assertIn('Snapshot of the working environment', section_text)
         self.assertIn('Project root:', section_text)
         self.assertIn('Git:', section_text)
 
@@ -112,5 +113,4 @@ class TestEnvironmentSection(EnvironmentTestCase):
         ):
             section_text = environment_section().to_str()
 
-        self.assertIn('### Environment', section_text)
         self.assertIn('not a git repository', section_text)

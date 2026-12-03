@@ -1,7 +1,7 @@
 # Skills
 
-**Domain concepts:** [Skill](../domain_model/glossary.md#glossary), active skill, passive
-skill, skill activation.
+**Domain concepts:** [Skill](../domain_model/glossary.md#glossary), skill loading,
+`activate_skill`.
 
 **Lives in:** `dandy/domain/skill/` (the `BaseSkill` descriptor — pure) and
 `dandy/application/skill/` (the `SkillService` registry — a use case).
@@ -33,28 +33,34 @@ class WeatherSkill(BaseSkill):
 - The method's docstring first line is the tool description; the method's typed
   signature is the tool's parameter schema — same rules as a tool's `handle`
   (every parameter needs an annotation; no default = required).
-- `active` (default `True`) decides the registration mode (below). It can be
-  overridden at instantiation: `WeatherSkill(active=True)`.
+- `active` (default `True`) is a deprecated gate that now only controls tool
+  exposure (below). It can be overridden at instantiation:
+  `WeatherSkill(active=False)`.
 - A skill with an empty `tools` list is legal: it contributes instructions only.
 
-## Active and passive
+## On-demand prompts
 
-| | Active | Passive |
+No skill prompt is inlined in the system message. The system message lists
+every registered skill as a `- name: description` line, and the model loads a
+skill's full instructions on demand by calling the built-in `activate_skill`
+tool with the skill's `name`. The tool's result is the skill's `prompt`,
+delivered as a `role='tool'` message — the instructions enter the conversation
+at the moment the model decides it needs them, instead of sitting in the
+system prompt of every conversation.
+
+| | `active = True` | `active = False` |
 |---|---|---|
-| System message | Full `prompt` from the first request | `name: description` line only |
-| Tools | All method tools from the first request | Method tools appear after activation |
-| `activate_skill` offered | Never | Until every passive skill is active |
-| Context cost | Always in context | Metadata only, until the model needs it |
+| System message | `name: description` line only | `name: description` line only |
+| Tools | All method tools from the first request | Method tools appear after `activate_skill` |
+| `activate_skill` offered | Until the skill's prompt is loaded | Until the skill is loaded |
+| Prompt context cost | Never inlined | Never inlined |
 
-A **passive skill** is activated by the model calling the built-in `activate_skill`
-tool with the skill's `name`. The tool's result is the skill's `prompt`, delivered
-as a `role='tool'` message — the instructions enter the conversation at the moment
-the model decides it needs them, instead of sitting in the system prompt of every
-conversation.
-
-Activation is one-way within a conversation: once active, a skill stays active
-(there is no de-activation), so the tool list only ever grows. `bot.reset()` (or
-`Agent.clear()`) clears activation, so the next conversation starts fresh.
+`activate_skill` stays on the tool array while any registered skill still has
+an unread prompt (or gated tools to unlock); once every skill is loaded it
+drops off. Loading is one-way within a conversation: a loaded skill stays
+loaded (re-loading it just re-delivers its instructions), so the tool list
+only ever grows. `bot.reset()` (or `Agent.clear()`) clears the load
+bookkeeping, so the next conversation starts fresh.
 
 ## Registering skills
 
@@ -84,17 +90,17 @@ agent = Agent(bot, tools=[...], skills=[GitSkill])
   tool you pass to `prompt_to_intel`; a collision fails fast with
   `LlmUsageError` before any request goes out.
 - `activate_skill` is reserved; a skill must not generate it as a tool name.
-- A passive skill must have a `description` — it is the only thing the model sees
-  before activation, so write it as a trigger: what the skill does and *when* to
-  use it.
+- Every skill must have a `description` — the system message lists only names
+  and descriptions, so without one the model never knows the skill exists.
+  Write it as a trigger: what the skill does and *when* to use it.
 
 ## How it maps to the wire
 
 - The skill section is static per conversation: it is part of the system message
   at/before the first request and is never rewritten mid-loop.
 - Skill tools join the per-round tool array of the [execute-and-loop](tool_calling.md):
-  the `tools=...` you pass at call time, plus whatever skills are active in that
-  round. When a passive skill activates mid-loop, its tools join the next round's
-  array and `activate_skill` drops off once every passive skill is active.
+  the `tools=...` you pass at call time, plus whatever skills are loaded in that
+  round. When a skill with gated tools loads mid-loop, its tools join the next
+  round's array and `activate_skill` drops off once every skill is loaded.
 - Everything downstream of the tool array is unchanged: argument validation,
   `handle()`-style dispatch, `progress_callback` action sentences, and recording.

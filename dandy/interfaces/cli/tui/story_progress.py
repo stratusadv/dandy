@@ -5,6 +5,7 @@ from blessed import Terminal
 
 from dandy.domain.tool.beat import StoryBeat
 from dandy.interfaces.cli.thinking_phrases import thinking_phrase
+from dandy.interfaces.cli.tui.markdown import MarkdownRenderer
 from dandy.interfaces.cli.tui.text import linkify_file_paths
 
 EVALUATING_PHRASE_CHANGE_SECONDS = 3.0
@@ -28,8 +29,10 @@ class StoryProgress:
     prints below it on its own line prefixed by a `↳` arrow colored like
     the label. Each heading, and each narration, is preceded by a blank
     line. File paths in a tool beat's description are emitted as clickable
-    file:// links. Non-tool beats (narration in bold blue, compaction
-    notices in bold purple, system notices plain) print with no prefix.
+    file:// links. Non-tool beats print with no prefix: a settled narration
+    renders its text as markdown (like the final answer) between blue
+    divider lines, compaction notices print bold purple, and system notices
+    print plain.
     The newest beat animates with a bold blue thinking-phrase line below
     it: a random phrase is drawn once and held for
     `EVALUATING_PHRASE_CHANGE_SECONDS`, and the region is redrawn in place
@@ -52,6 +55,7 @@ class StoryProgress:
 
     def __init__(self, term: Terminal) -> None:
         self.term = term
+        self.markdown_renderer = MarkdownRenderer(term)
         self._beats: list[StoryBeat] = []
         self._beat_indices: dict[int, list[int]] = {}
         self._lock = threading.Lock()
@@ -360,9 +364,30 @@ class StoryProgress:
 
         return '\n'.join(parts)
 
+    def _narration_block(self, description: str) -> str:
+        """The settled narration: markdown text framed by blue divider lines.
+
+        The thought renders like the final answer (markdown, so a long
+        question or wall of feedback stays readable), with a blue divider
+        above and below so scrolling readers can spot the thought boundary.
+        The leading newline keeps the blank line that separates a narration
+        from the lines before it.
+        """
+        divider = self.term.blue('\u2500' * self.term.width)
+        rendered = self.markdown_renderer.render(description)
+
+        if not rendered:
+            return f'\n{divider}'
+
+        return f'\n{divider}\n{rendered}\n{divider}'
+
     def settled_frame(self, beat: StoryBeat) -> str:
         heading = self._emit_heading(beat)
-        description = self._styled_description(beat, beat.description)
+
+        if not beat.label and beat.kind == 'narration':
+            description = self._narration_block(beat.description)
+        else:
+            description = self._styled_description(beat, beat.description)
 
         if beat.label:
             line = f'{self._label_style(beat)}↳{self.term.normal} {description}'
@@ -373,6 +398,7 @@ class StoryProgress:
         # description gets an explicit CR back to column zero.
         line = line.replace('\n', '\n\r')
         content = f'{heading}{line}'
+        content_lines = content.count('\n') + 1
 
         if not self._live_frame:
             self._last_live_key = None
@@ -390,10 +416,10 @@ class StoryProgress:
             # region start so the content's leading newline lands the text
             # on its own line, and clear the stale start line.
             move_up = f'\x1b[{live_lines - 1}A\r{self.term.clear_eol()}'
-            leftover_lines = max(0, live_lines - (content.count('\n') + 1))
+            leftover_lines = max(0, live_lines - content_lines)
         else:
             move_up = f'\x1b[{live_lines - desc_index}A\r'
-            leftover_lines = max(0, (live_lines - desc_index + 1) - (content.count('\n') + 1))
+            leftover_lines = max(0, (live_lines - desc_index + 1) - content_lines)
 
         self._carry_lines = leftover_lines
         clear_leftover = f'{self.term.clear_eol()}\n\r' * leftover_lines

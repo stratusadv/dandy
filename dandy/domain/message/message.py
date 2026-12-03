@@ -86,10 +86,10 @@ class Message(HashMixin, BaseModel):
             message_content.text or '' for message_content in self.content if message_content.text
         )
 
-    def canonicalize_tool_call_arguments(self) -> int:
-        """Rewrite this message's tool-call arguments to valid JSON.
+    def canonicalize_tool_calls(self) -> int:
+        """Rewrite this message's tool calls so the endpoint accepts them replayed.
 
-        Returns how many argument blobs changed, so a caller can tell whether the
+        Returns how many calls changed, so a caller can tell whether the
         repair is worth a retry.
         """
         if not self.tool_calls:
@@ -99,8 +99,7 @@ class Message(HashMixin, BaseModel):
         changed = sum(
             1
             for original, canonical in zip(self.tool_calls, canonical_calls, strict=True)
-            if (original.get('function') or {}).get('arguments')
-            != canonical['function']['arguments']
+            if original is not canonical
         )
 
         if changed:
@@ -266,9 +265,33 @@ class MessageHistory(HashMixin, BaseModel):
     def has_system_message(self) -> bool:
         return len(self.messages) > 0 and self.messages[0].role == 'system'
 
-    def canonicalize_tool_call_arguments(self) -> int:
-        """Make every stored tool call replayable; returns how many arguments changed."""
-        return sum(message.canonicalize_tool_call_arguments() for message in self.messages)
+    def canonicalize_tool_calls(self) -> int:
+        """Make every stored tool call and result replayable.
+
+        Repairs each declaration through ``Message.canonicalize_tool_calls``
+        and claims a declared id for each following result that is missing one
+        (the loop stores results with the id the endpoint sent, so an idless
+        call leaves its results dangling too). Returns how many messages
+        changed.
+        """
+        changed = 0
+        unclaimed_ids: list[str] = []
+
+        for message in self.messages:
+            if message.tool_calls:
+                changed += message.canonicalize_tool_calls()
+                unclaimed_ids = [
+                    tool_call['id']
+                    for tool_call in message.tool_calls
+                    if isinstance(tool_call.get('id'), str) and tool_call['id']
+                ]
+                continue
+
+            if message.role == 'tool' and not message.tool_call_id and unclaimed_ids:
+                message.tool_call_id = unclaimed_ids.pop(0)
+                changed += 1
+
+        return changed
 
     def add_message(
         self,

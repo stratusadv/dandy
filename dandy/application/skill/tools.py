@@ -36,9 +36,10 @@ class SkillMethodTool(BaseTool):
 class ActivateSkillTool(BaseTool):
     name = 'activate_skill'
     description = (
-        'Activate a passive skill by name so its instructions are loaded and '
-        'its tools become available. The result contains the skill instructions '
-        'to follow.'
+        "Load a skill's full instructions by name so they enter the "
+        "conversation as this tool's result; for a skill whose tools are not "
+        'yet exposed it also makes them available. The result contains the '
+        'skill instructions to follow.'
     )
 
     action_label = 'Using Skill'

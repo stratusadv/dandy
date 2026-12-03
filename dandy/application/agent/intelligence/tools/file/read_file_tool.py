@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Annotated, Any
 
 from dandy.application.agent.intelligence.tools.paths import resolve_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
@@ -16,13 +16,10 @@ class ReadFileTool(BaseTool):
     description = (
         'Read the contents of a file with line numbers. '
         'Relative paths resolve against the project root; absolute paths are accepted. '
-        'Optionally provide start_line and end_line (1-based, inclusive) '
-        'to read only part of the file. '
-        'Long files are returned truncated; page through them with start_line and end_line. '
-        'To read several small files in one call pass file_paths (a comma-separated '
-        'list) instead of file_path; each file gets its own header and is truncated '
-        "independently. Set count_lines to True to only report each file's line "
-        'count (like wc -l).'
+        'Long files are returned truncated; page through them with start_line and '
+        'end_line. To read several small files in one call pass file_paths instead of '
+        "file_path. Set count_lines to True to only report each file's line count "
+        '(like wc -l).'
     )
 
     action_label = 'Viewing'
@@ -54,11 +51,21 @@ class ReadFileTool(BaseTool):
     @tool_error('reading file')
     def handle(
         self,
-        file_path: str = '',
-        start_line: int | None = None,
-        end_line: int | None = None,
-        file_paths: str = '',
-        count_lines: bool = False,
+        file_path: Annotated[str, 'Path of the file to read.'] = '',
+        start_line: Annotated[
+            int | None, 'Optional 1-based first line to read (inclusive).'
+        ] = None,
+        end_line: Annotated[int | None, 'Optional 1-based last line to read (inclusive).'] = None,
+        file_paths: Annotated[
+            str,
+            (
+                'Comma-separated list of file paths to read in one batch instead of '
+                'file_path; each file gets its own header and is truncated independently.'
+            ),
+        ] = '',
+        count_lines: Annotated[
+            bool, "Set to True to only report each file's line count (like wc -l)."
+        ] = False,
     ) -> str:
         if file_paths:
             requested = [path.strip() for path in file_paths.split(',') if path.strip()]

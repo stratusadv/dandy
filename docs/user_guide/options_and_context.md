@@ -107,7 +107,7 @@ its assistant tool-call. Compaction reports progress through the agent's
 `progress_callback` with a `kind='compaction'` beat ("Compacting my thoughts into a
 more manageable size").
 
-Tool results are capped at 8000 characters (`OUTPUT_CHARACTER_LIMIT`) before they enter the conversation — the
+Tool results are capped at 20,000 characters (`OUTPUT_CHARACTER_LIMIT`) before they enter the conversation — the
 built-in `read_file`, `list_directory`, and `search_files` tools cap their own output the same way — so
 a single oversized result can never overflow the window or be dropped whole. If the
 conversation still cannot fit the window after compaction, the coding agent raises

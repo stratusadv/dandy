@@ -70,14 +70,16 @@ class TestSkillServiceRegister(TestCase):
         self.assertEqual(service.active_tools(), [])
         self.assertEqual(service.all_tool_names(), set())
 
-    def test_active_skill_prompt_in_section(self) -> None:
+    def test_skill_metadata_in_section_not_prompt(self) -> None:
         service = make_skill_service()
         service.register([NotesSkill])
 
         section = service.system_prompt_section()
 
         self.assertIn('notes', section)
-        self.assertIn('Store notes with notes_save and find them with notes_recall.', section)
+        self.assertIn('Keep and recall notes', section)
+        self.assertIn('activate_skill', section)
+        self.assertNotIn('Store notes with notes_save and find them with notes_recall.', section)
 
     def test_passive_skill_metadata_in_section_not_prompt(self) -> None:
         service = make_skill_service()
@@ -97,7 +99,7 @@ class TestSkillServiceRegister(TestCase):
         with self.assertRaises(SkillUsageError):
             service.register([NamelessSkill])
 
-    def test_passive_skill_without_description_raises(self) -> None:
+    def test_skill_without_description_raises(self) -> None:
         service = make_skill_service()
 
         with self.assertRaises(SkillUsageError):
@@ -139,6 +141,16 @@ class TestSkillServiceActiveTools(TestCase):
 
         self.assertIn('notes_save', tool_names)
         self.assertIn('notes_recall', tool_names)
+        self.assertIn('activate_skill', tool_names)
+
+    def test_active_skill_offers_no_activate_tool_once_prompt_loaded(self) -> None:
+        service = make_skill_service()
+        service.register([NotesSkill])
+        service.activate('notes')
+
+        tool_names = [tool.name for tool in service.active_tools()]
+
+        self.assertIn('notes_save', tool_names)
         self.assertNotIn('activate_skill', tool_names)
 
     def test_passive_skill_tools_hidden_until_activated(self) -> None:
@@ -232,16 +244,24 @@ class TestSkillServiceActivate(TestCase):
 
         result = service.activate('nope')
 
-        self.assertIn('No passive skill named "nope"', result)
+        self.assertIn('No skill named "nope"', result)
         self.assertIn('weather', result)
 
-    def test_activate_active_skill_reports_no_passive(self) -> None:
+    def test_activate_active_skill_returns_prompt_without_tool_changes(self) -> None:
         service = make_skill_service()
         service.register([NotesSkill, WeatherSkill])
+        before = service.active_tools()
 
         result = service.activate('notes')
 
-        self.assertIn('No passive skill named "notes"', result)
+        self.assertIn('Store notes with notes_save and find them with notes_recall.', result)
+        self.assertEqual(service.active_tools(), before)
+
+        tool_names = [tool.name for tool in service.active_tools()]
+        self.assertIn('activate_skill', tool_names)
+
+        service.activate('weather')
+        self.assertNotIn('activate_skill', [tool.name for tool in service.active_tools()])
 
     def test_activate_twice(self) -> None:
         service = make_skill_service()
@@ -250,9 +270,10 @@ class TestSkillServiceActivate(TestCase):
 
         result = service.activate('weather')
 
-        self.assertIn('already active', result)
+        self.assertIn('was already loaded', result)
+        self.assertIn('Answer weather questions using the weather tool.', result)
 
-    def test_reset_deactivates_passive_skills(self) -> None:
+    def test_reset_rehides_passive_skill_tools(self) -> None:
         service = make_skill_service()
         service.register([WeatherSkill])
         service.activate('weather')

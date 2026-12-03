@@ -106,12 +106,13 @@ class TestSkillSystemPromptSection(TestCase):
     def test_no_skills_is_empty(self) -> None:
         self.assertEqual(skill_system_prompt_section([]).to_str(), '')
 
-    def test_active_skill_contributes_full_prompt(self) -> None:
+    def test_active_skill_contributes_no_prompt(self) -> None:
         section = skill_system_prompt_section([ActiveDemoSkill()]).to_str()
 
         self.assertIn('Skills', section)
-        self.assertIn('active_demo', section)
-        self.assertIn('Follow the active demo instructions.', section)
+        self.assertIn('active_demo: Always-on demo skill.', section)
+        self.assertIn('activate_skill', section)
+        self.assertNotIn('Follow the active demo instructions.', section)
 
     def test_passive_skill_contributes_name_and_description_only(self) -> None:
         section = skill_system_prompt_section([PassiveDemoSkill()]).to_str()
@@ -120,14 +121,15 @@ class TestSkillSystemPromptSection(TestCase):
         self.assertIn('activate_skill', section)
         self.assertNotIn('Follow the passive demo instructions.', section)
 
-    def test_mixed_skills(self) -> None:
+    def test_mixed_skills_contribute_metadata_only(self) -> None:
         section = skill_system_prompt_section([ActiveDemoSkill(), PassiveDemoSkill()]).to_str()
 
-        self.assertIn('Follow the active demo instructions.', section)
+        self.assertIn('active_demo: Always-on demo skill.', section)
         self.assertIn('passive_demo: Passive demo skill. Use for demoing.', section)
+        self.assertNotIn('Follow the active demo instructions.', section)
         self.assertNotIn('Follow the passive demo instructions.', section)
 
-    def test_active_skill_with_empty_prompt_is_omitted(self) -> None:
+    def test_skill_with_empty_prompt_is_listed(self) -> None:
         class EmptyPromptSkill(BaseSkill):
             name = 'empty_prompt'
             description = 'A skill with no prompt text.'
@@ -135,4 +137,4 @@ class TestSkillSystemPromptSection(TestCase):
 
         section = skill_system_prompt_section([EmptyPromptSkill()]).to_str()
 
-        self.assertNotIn('empty_prompt', section)
+        self.assertIn('empty_prompt: A skill with no prompt text.', section)

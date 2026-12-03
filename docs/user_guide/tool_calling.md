@@ -9,9 +9,14 @@
 
 `BaseTool` is an abstract, inheritance-style descriptor: set `name` and `description`,
 override `handle()` with a typed signature. The signature *is* the schema the model sees
-— there is no separate schema declaration, and nothing to keep in sync.
+— there is no separate schema declaration, and nothing to keep in sync. Each parameter
+can also describe itself with `Annotated[type, 'description']`, which emits a per-property
+`description` in the wire schema (providers weight those heavily when choosing argument
+values), so the tool-level `description` can stay about the tool's purpose:
 
 ```python
+from typing import Annotated
+
 from dandy import BaseTool
 
 
@@ -19,11 +24,19 @@ class GetWeatherTool(BaseTool):
     name = 'get_weather'
     description = 'Get the current weather for a location.'
 
-    def handle(self, location: str = '', units: str = 'celsius') -> str:
+    def handle(
+        self,
+        location: Annotated[str, 'City or postal code to look up.'] = '',
+        units: Annotated[str, 'Temperature scale for the result.'] = 'celsius',
+    ) -> str:
         return weather_service.get(location, units)
 ```
 
 - No default on a parameter ⇒ required in the schema; with a default ⇒ optional.
+- A plain string in `Annotated[...]` becomes the property's `description` (pydantic ignores
+  bare strings, so the framework lifts it into a `FieldInfo`); an
+  `Annotated[type, Field(description=..., ...)]` passes through with its constraints, and an
+  explicit `Field(description=...)` wins over a plain string in the same annotation.
 - A `handle(self)` with no parameters yields a no-argument tool (empty `properties`).
 - `handle` is abstract: a tool class without an override cannot be instantiated.
 - `tools=[...]` accepts a mix of classes and instances; everything is normalized to
@@ -106,9 +119,12 @@ types (booleans and integers parsed, not left as JSON text), feeds the result ba
   has printed in between, with each description on its own
   line below the heading prefixed by a `↳` arrow colored like the label, so
   arrows exist only on tool output lines; each heading, and each narration, is
-  preceded by a blank line; the model's narration renders in bold blue and
-  compaction notices in bold purple, both with no prefix, and system beats
-  print plain). The newest beat animates: a bold blue thinking-phrase line
+  preceded by a blank line; the model's narration settles as markdown (the
+  same renderer as the final answer) framed by a blue divider line above and
+  below, so a long thought or question stays readable and its boundary is easy
+  to spot while scrolling, while compaction notices render in bold purple and
+  system beats
+  print plain, all with no prefix). The newest beat animates: a bold blue thinking-phrase line
   sits on its own line below the beat, a random phrase is drawn once and held
   for three seconds (the phrase line carries no animated dots), and the
   region is redrawn in place every tick so it never appends to the scrollback;
@@ -134,7 +150,7 @@ types (booleans and integers parsed, not left as JSON text), feeds the result ba
 
 `BaseTool` carries a subprocess helper. Subprocess tools set `working_directory` (or
 override the property), `timeout_seconds = 30`, and `use_shell = False`, then call
-`self.run_subprocess(command, timeout_seconds=None)` — an 8000-char output cap, never
+`self.run_subprocess(command, timeout_seconds=None)` — an 20,000-char output cap, never
 raises, so the model always gets a string it can react to. The CLI's
 `run_command` / `git_status` / `git_diff` tools are exactly this pattern.
 

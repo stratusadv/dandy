@@ -8,11 +8,12 @@ class BaseSkill(HashMixin):
     """Base class for defining skills.
 
     A skill bundles a prompt (instructions for the model) with a set of
-    methods that are exposed to the model as tools. Register a skill active
-    and its prompt is always part of the system message and its tools are
-    always available; register it passive and the model only sees its name
-    and description until it activates the skill, which loads its prompt and
-    tools.
+    methods that are exposed to the model as tools. The system message never
+    inlines a skill prompt: it lists every skill's name and description, and
+    the model loads the full instructions on demand with the activate_skill
+    tool. ``active`` is a deprecated tools-exposure gate: an active skill's
+    method tools are wired in from the first request, while a non-active
+    skill's tools join the tool list only after activation.
 
     Example:
         class GitSkill(BaseSkill):
@@ -31,6 +32,7 @@ class BaseSkill(HashMixin):
     name: str = ''
     description: str = ''
     prompt: str = ''
+    # Deprecated as a prompt-inlining switch: it only gates tool exposure now.
     active: bool = True
     tools: list[str] = []
 

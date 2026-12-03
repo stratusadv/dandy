@@ -2,10 +2,13 @@ import inspect
 from typing import Any, Callable
 from unittest import TestCase
 
+from pydantic import ValidationError
+
 from dandy.domain.message.message import Message, MessageHistory
 from dandy.domain.tool.exceptions import ToolUsageError
 from dandy.domain.tool.tool import BaseTool, to_tool_instances
 from tests.application.tool.intelligence.tools import (
+    DescribedWeatherTool,
     NoParametersTool,
     RequiredWeatherTool,
     WeatherTool,
@@ -66,6 +69,29 @@ class TestBaseTool(TestCase):
         self.assertEqual(set(parameters['properties'].keys()), {'location', 'units'})
         self.assertEqual(parameters['properties']['location']['type'], 'string')
         self.assertNotIn('required', parameters)
+
+    def test_to_function_dict_carries_annotated_parameter_descriptions(self):
+        parameters = DescribedWeatherTool().to_function_dict()['function']['parameters']
+
+        self.assertEqual(
+            parameters['properties']['location']['description'], 'City or postal code to look up.'
+        )
+        self.assertEqual(
+            parameters['properties']['units']['description'], 'Temperature scale for the result.'
+        )
+        self.assertEqual(parameters['required'], ['location'])
+        self.assertEqual(parameters['properties']['units']['default'], 'celsius')
+
+    def test_annotated_parameter_descriptions_do_not_change_validation(self):
+        parameters_intel_class = DescribedWeatherTool().get_parameters_intel_class()
+
+        model = parameters_intel_class.model_validate({'location': 'Paris'})
+
+        self.assertEqual(model.location, 'Paris')
+        self.assertEqual(model.units, 'celsius')
+
+        with self.assertRaises(ValidationError):
+            parameters_intel_class.model_validate({})
 
     def test_to_function_dict_without_parameters(self):
         parameters = NoParametersTool().to_function_dict()['function']['parameters']

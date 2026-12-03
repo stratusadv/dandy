@@ -1,4 +1,5 @@
 import json
+from typing import Annotated
 from unittest import TestCase
 
 from pydantic import ValidationError
@@ -77,3 +78,27 @@ class TestIntelClassGenerator(TestCase):
         self.assertEqual(new_intel.height, 80.5)
         self.assertEqual(new_intel.friends[1], 'Larry')
         self.assertEqual(new_intel.cards[45], 'green')
+
+    def test_from_callable_signature_annotated_parameter_descriptions(self):
+        def greet(
+            name: Annotated[str, 'who to greet'], times: Annotated[int, 'how many greetings'] = 1
+        ) -> str:
+            return name * times
+
+        new_intel_class = IntelFactory.callable_signature_to_intel_class(greet)
+
+        json_schema = IntelFactory.intel_to_json_inc_ex_schema(new_intel_class)
+        properties = json_schema['properties']
+
+        self.assertEqual(properties['name']['description'], 'who to greet')
+        self.assertEqual(properties['times']['description'], 'how many greetings')
+        self.assertEqual(properties['times']['default'], 1)
+        self.assertEqual(json_schema['required'], ['name'])
+
+        new_intel = new_intel_class.model_validate_json('{"name": "Phil"}')
+
+        self.assertEqual(new_intel.name, 'Phil')
+        self.assertEqual(new_intel.times, 1)
+
+        with self.assertRaises(ValidationError):
+            new_intel_class.model_validate_json('{"name": 5}')

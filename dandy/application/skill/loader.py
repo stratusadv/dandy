@@ -140,8 +140,8 @@ def load_skill_files(directories: list[Path]) -> tuple[list[BaseSkill], list[str
 
             skill = build_skill(skill_dir, frontmatter, body)
 
-            if not skill.active and not skill.description:
-                issues.append(f'{skill_file}: passive skill requires a description')
+            if not skill.description:
+                issues.append(f'{skill_file}: skill requires a description')
                 continue
 
             loaded[skill.name] = skill

@@ -35,6 +35,32 @@ TOOL_ARGUMENTS_REJECTION = (
     '(the endpoint rejected the request itself, so repeating it cannot help)'
 )
 
+TOOL_NAME_REJECTION = (
+    'HttpConnector request rejected: status code 400 with the following message '
+    'Bad Request and body text litellm.BadRequestError: Hosted_vllmException - '
+    'Value error, tool_calls[0]: function.name is required '
+    '(the endpoint rejected the request itself, so repeating it cannot help)'
+)
+
+
+def nameless_tool_call_response(arguments: str) -> HttpResponseIntel:
+    """The shape a stream produces when the provider never sent a name or id."""
+    return HttpResponseIntel(
+        status_code=200,
+        json_data={
+            'choices': [
+                {
+                    'message': {
+                        'content': None,
+                        'tool_calls': [
+                            {'type': 'function', 'function': {'name': '', 'arguments': arguments}}
+                        ],
+                    }
+                }
+            ]
+        },
+    )
+
 
 def content_response(content: str) -> HttpResponseIntel:
     return HttpResponseIntel(
@@ -601,6 +627,77 @@ class TestLlmConnector(TestCase):
             connector.prompt_to_intel(prompt='Hi')
 
         self.assertEqual(mock_post_request.call_count, 1)
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_a_nameless_and_idless_call_is_stored_wire_safe(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        mock_post_request.return_value = nameless_tool_call_response('{"file_path": "a.py"}')
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        result = connector.prompt_to_intel(prompt='Hi')
+
+        self.assertEqual(result[0].name, 'unknown_tool')
+        self.assertTrue(result[0].id)
+
+        stored = [message for message in connector.request_body.messages if message.tool_calls]
+        stored_call = stored[0].tool_calls[0]
+
+        self.assertEqual(stored_call['function']['name'], 'unknown_tool')
+        self.assertEqual(stored_call['function']['arguments'], '{"file_path": "a.py"}')
+        self.assertEqual(stored_call['id'], result[0].id)
+        self.assertEqual(stored_call['type'], 'function')
+
+    @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
+    def test_a_history_rejected_for_an_empty_name_is_repaired_and_retried(
+        self, mock_post_request: mock.MagicMock
+    ) -> None:
+        history = MessageHistory()
+        history.add_message(role='system', text='sys')
+        history.add_message(
+            role='assistant',
+            tool_calls=[
+                {
+                    'type': 'function',
+                    'function': {
+                        'name': '',
+                        'arguments': '{"file_path": "web-app/system/development/urls.py"}',
+                    },
+                }
+            ],
+        )
+        history.add_message(role='tool', text='Tool "" does not exist.')
+
+        sent: list[list[dict]] = []
+
+        def respond(request_intel):
+            sent.append(copy.deepcopy(request_intel.json_data['messages']))
+
+            if len(sent) == 1:
+                raise HttpConnectorError(TOOL_NAME_REJECTION)
+
+            return content_response('{"text": "ok"}')
+
+        mock_post_request.side_effect = respond
+
+        connector = self.make_connector(intel_class=AnswerIntel)
+
+        result = connector.prompt_to_intel(
+            prompt='Hi', message_history=history, replace_message_history=True
+        )
+
+        self.assertEqual(result.text, 'ok')
+        self.assertEqual(mock_post_request.call_count, 2)
+
+        replayed = sent[-1]
+        repaired_call = replayed[1]['tool_calls'][0]
+
+        self.assertEqual(repaired_call['function']['name'], 'unknown_tool')
+        self.assertTrue(repaired_call['id'])
+        self.assertEqual(replayed[2]['tool_call_id'], repaired_call['id'])
+        self.assertEqual(history.messages[1].tool_calls[0]['function']['name'], 'unknown_tool')
+        self.assertEqual(history.messages[2].tool_call_id, repaired_call['id'])
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_reused_connector_gets_full_empty_completion_retry_budget_after_exhaustion(

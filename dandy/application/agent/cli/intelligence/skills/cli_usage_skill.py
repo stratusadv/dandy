@@ -3,7 +3,7 @@ from dandy.domain.skill.skill import BaseSkill
 
 
 class CliUsageSkill(BaseSkill):
-    """Built-in passive skill teaching the agent how to use and configure the CLI."""
+    """Built-in on-demand skill teaching the agent how to use and configure the CLI."""
 
     name = 'dandy_cli'
     description = (

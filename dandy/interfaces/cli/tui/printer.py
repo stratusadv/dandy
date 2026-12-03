@@ -114,7 +114,8 @@ class Printer:
         the system, bold purple when it mutates state, bold red when dangerous),
         re-printed whenever the label changes or a non-tool line settles in
         between, with each description on its own line prefixed by a `↳` in the
-        label's color; non-tool beats settle as plain lines; the most recent
+        label's color; narration beats settle as markdown framed by blue
+        dividers and other non-tool beats settle as plain lines; the most recent
         beat is rendered with a thinking-phrase line below it (a random phrase
         held for 3 seconds, so it is clear the task is still running). When
         `work` finishes, a desktop notification alerts the desktop and a
@@ -272,7 +273,7 @@ class Printer:
 
         if escape_tracker.press(str(key)):
             stop_signal.set()
-            print(f'{self.term.yellow}Stopping...{self.term.normal}', flush=True)
+            print(f'\n{self.term.yellow}Stopping...{self.term.normal}', flush=True)
             return True
 
         return False

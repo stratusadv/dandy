@@ -18,13 +18,13 @@ class TestCodingBotToolLoop(TestCase):
         session.project_base_path = self.original_project_base_path
         self.temp_directory_context.cleanup()
 
-    def test_coding_bot_guidelines_include_the_environment_section(self) -> None:
+    def test_coding_bot_system_prompt_includes_the_environment_section(self) -> None:
         (self.temp_directory_path / 'main.py').touch()
 
-        guidelines = CodingBot.build_guidelines()
+        system_prompt = CodingBot().llm.build_system_prompt()
 
-        self.assertIn('### Environment', guidelines.to_str())
-        self.assertIn(str(self.temp_directory_path), guidelines.to_str())
+        self.assertIn('## Environment', system_prompt)
+        self.assertIn(str(self.temp_directory_path), system_prompt)
 
     def test_coding_bot_system_prompt_omits_json_schema_constraints(self) -> None:
         bot = CodingBot()
@@ -35,19 +35,44 @@ class TestCodingBotToolLoop(TestCase):
         self.assertIn('### Response Style', system_prompt)
         self.assertIn('concise Markdown', system_prompt)
 
-    def test_coding_bot_orders_static_then_agents_md_then_environment(self) -> None:
-        (self.temp_directory_path / 'AGENTS.md').write_text('Use just test.', encoding='utf-8')
+    def test_coding_bot_orders_the_six_section_template(self) -> None:
+        (self.temp_directory_path / 'AGENTS.md').write_text(
+            '# AGENTS.md\n\n## Build\n\nUse just test.', encoding='utf-8'
+        )
 
         system_prompt = CodingBot().llm.build_system_prompt()
 
+        role_index = system_prompt.index('## Role')
+        task_index = system_prompt.index('## Task')
+        guidelines_index = system_prompt.index('## Guidelines')
         workflow_index = system_prompt.index('### Workflow')
         response_style_index = system_prompt.index('### Response Style')
-        agents_md_index = system_prompt.index('### Project Instructions')
-        environment_index = system_prompt.index('### Environment')
+        project_index = system_prompt.index('## Project Instructions')
+        environment_index = system_prompt.index('## Environment')
 
+        self.assertLess(role_index, task_index)
+        self.assertLess(task_index, guidelines_index)
+        self.assertLess(guidelines_index, workflow_index)
         self.assertLess(workflow_index, response_style_index)
-        self.assertLess(response_style_index, agents_md_index)
-        self.assertLess(agents_md_index, environment_index)
+        self.assertLess(response_style_index, project_index)
+        self.assertLess(project_index, environment_index)
+
+    def test_coding_bot_embeds_agents_md_demoted_under_its_own_section(self) -> None:
+        (self.temp_directory_path / 'AGENTS.md').write_text(
+            '# AGENTS.md\n\nGuidance here.\n\n## Build\n\nUse just test.\n', encoding='utf-8'
+        )
+
+        system_prompt = CodingBot().llm.build_system_prompt()
+
+        self.assertNotIn('# AGENTS.md', system_prompt)
+        self.assertIn('#### Build', system_prompt)
+        self.assertIn('direct user instructions override them', system_prompt)
+
+    def test_coding_bot_omits_the_project_instructions_section_without_agents_md(self) -> None:
+        system_prompt = CodingBot().llm.build_system_prompt()
+
+        self.assertNotIn('## Project Instructions', system_prompt)
+        self.assertIn('## Environment', system_prompt)
 
     def test_coding_bot_prompt_adapts_to_non_interactive_mode(self) -> None:
         interactive_prompt = CodingBot(interactive=True).llm.build_system_prompt()

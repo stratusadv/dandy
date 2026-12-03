@@ -15,8 +15,8 @@ from dandy.shared.settings.load import get_cli_llm_config
 
 class CodingBot(Bot):
     role = (
-        'You are Dandy, an autonomous software engineering CLI agent working in the '
-        "user's local repository."
+        'You are Dandy, an autonomous agent for hands-on technical work, operating '
+        "from the terminal in the user's local environment."
     )
     task = coding_task_prompt()
     interactive: bool = True
@@ -42,23 +42,25 @@ class CodingBot(Bot):
             interactive=self.interactive, vision=self.vision, audio=self.audio
         )
         self.system_override_prompt = cli_system_prompt(
-            role=self.role, task=self.task, guidelines=self.guidelines
+            role=self.role,
+            task=self.task,
+            guidelines=self.guidelines,
+            project_instructions=self.build_project_instructions(),
+            environment=environment_section(),
         )
 
     @staticmethod
     def build_guidelines(
         *, interactive: bool = True, vision: bool = False, audio: bool = False
     ) -> Prompt:
-        agents_md = read_agents_md(session.agents_md_path)
-        agents_md_prompt = agents_md_section(agents_md) if agents_md is not None else None
+        return coding_guidelines_prompt(interactive=interactive, vision=vision, audio=audio)
 
-        return coding_guidelines_prompt(
-            environment=environment_section(),
-            agents_md=agents_md_prompt,
-            interactive=interactive,
-            vision=vision,
-            audio=audio,
-        )
+    @staticmethod
+    def build_project_instructions() -> Prompt | None:
+        """The project's AGENTS.md as the Project Instructions body, or None when missing."""
+        agents_md = read_agents_md(session.agents_md_path)
+
+        return agents_md_section(agents_md) if agents_md is not None else None
 
     def process(self, user_input: Prompt | str) -> DefaultIntel:
         return self.llm.tools.prompt_to_intel(prompt=user_input, tools=AGENT_TOOLS)

@@ -62,8 +62,8 @@ running requested tools, and feeding results back until a final answer arrives.
 ## Skill service
 
 The [skill](../user_guide/skill.md) registry on the LLM service: holds the bot's skills,
-exposes the active ones' methods as tools, and offers `activate_skill` while any
-passive skill is unactivated. Access via `bot.llm.skills`.
+exposes the loaded and active ones' methods as tools, and offers `activate_skill` while
+any skill still has an unread prompt or gated tools. Access via `bot.llm.skills`.
 
 ::: dandy.application.skill.service.SkillService
     options:
@@ -214,6 +214,10 @@ interface on top of it; see [The CLI Agent](../user_guide/cli_agent.md).
 ::: dandy.application.agent.cli.agents_md.read_agents_md
 
 ::: dandy.application.agent.cli.agents_md.agents_md_section
+
+::: dandy.application.agent.cli.agents_md.strip_leading_title
+
+::: dandy.application.agent.cli.agents_md.demote_markdown_headings
 
 ::: dandy.application.agent.cli.intelligence.bots.coding_bot.CodingBot
 

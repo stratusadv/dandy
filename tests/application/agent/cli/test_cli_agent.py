@@ -68,7 +68,7 @@ class TestCliAgentMultiTurn(TestCase):
         self.assertEqual(messages[0]['role'], 'system')
         system_text = self._message_text(messages[0])
 
-        self.assertIn('### Project Instructions', system_text)
+        self.assertIn('## Project Instructions', system_text)
         self.assertIn('Use the make smoke command for local checks.', system_text)
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
@@ -82,7 +82,7 @@ class TestCliAgentMultiTurn(TestCase):
 
         messages = self._request_messages_for_call(mock_post_request, 0)
 
-        self.assertNotIn('### Project Instructions', self._message_text(messages[0]))
+        self.assertNotIn('## Project Instructions', self._message_text(messages[0]))
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_reload_agents_md_syncs_the_running_conversation(

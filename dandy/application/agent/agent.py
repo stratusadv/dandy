@@ -464,9 +464,10 @@ class Agent:
         self.interrupted_round = list(session.interrupted_round)
         self._turn_count = max((entry.turn_number for entry in self.turn_log), default=0)
 
-        # The reset below clears skill activations, but the restored history
-        # already tells the model its activated passive skill tools are live,
-        # so the registry bookkeeping is rebuilt from the saved snapshot.
+        # The reset below clears the skill load bookkeeping, but the restored
+        # history already tells the model which skill prompts it has read and
+        # which gated skill tools are live, so the registry state is rebuilt
+        # from the saved snapshot.
         self.bot.reset()
         self.bot.llm.skills.restore_activated(session.activated_skills)
 

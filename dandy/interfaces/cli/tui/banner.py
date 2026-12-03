@@ -115,12 +115,12 @@ def session_banner_line(store: SessionStore) -> str:
     return f'{len(sessions)} saved, latest: {sessions[0].name} - resume with /r'
 
 
-SKILL_BANNER_GROUP_LIMIT = 20
+SKILL_BANNER_NAME_LIMIT = 20
 
 
-def _skill_group_names(skills: list[BaseSkill]) -> str:
-    """Up to 20 skill names for one group, with `...` when the group is longer."""
-    listed = [skill.name for skill in skills[:SKILL_BANNER_GROUP_LIMIT]]
+def _skill_names(skills: list[BaseSkill]) -> str:
+    """Up to 20 skill names, with `...` when the list is longer."""
+    listed = [skill.name for skill in skills[:SKILL_BANNER_NAME_LIMIT]]
     extra = len(skills) - len(listed)
     return ', '.join(listed) + ('...' if extra else '')
 
@@ -135,15 +135,4 @@ def skills_banner_line(project_base_path: Path, skills: Sequence[BaseSkill] | No
     if not loaded_skills:
         return 'none found - drop SKILL.md folders in .dandy/skills/'
 
-    active_skills = [skill for skill in loaded_skills if skill.active]
-    passive_skills = [skill for skill in loaded_skills if not skill.active]
-
-    groups: list[str] = []
-
-    if active_skills:
-        groups.append(f'active: {_skill_group_names(active_skills)}')
-
-    if passive_skills:
-        groups.append(f'passive: {_skill_group_names(passive_skills)}')
-
-    return f'{len(loaded_skills)} loaded ({", ".join(groups)})'
+    return f'{len(loaded_skills)} loaded ({_skill_names(loaded_skills)})'

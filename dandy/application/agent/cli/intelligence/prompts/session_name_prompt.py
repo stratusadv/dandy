@@ -5,7 +5,7 @@ def session_name_prompt(request_text: str) -> Prompt:
     return (
         Prompt()
         .text(
-            'Write a short title for this coding request: 8 to 10 words, title '
+            'Write a short title for this request: 8 to 10 words, title '
             'case, plain words only (no quotes, no trailing punctuation, no '
             'markdown, no code). The title becomes the session name.'
         )
