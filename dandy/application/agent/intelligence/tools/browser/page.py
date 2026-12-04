@@ -14,22 +14,16 @@ from dandy.shared.cancellation import stop_signal
 from dandy.shared.constants import BROWSER_PAGE_LOAD_TIMEOUT_SECONDS
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 
-# How many interactive elements a snapshot lists before it stops.
 _ELEMENT_LIMIT = 200
 
-# Cap visible body text transferred across DevTools during a snapshot.
 _MAX_SNAPSHOT_TEXT_CHARACTERS = 50_000
 
-# Pixels a bare scroll moves when the model does not name an amount.
 _SCROLL_DEFAULT_PIXELS = 600
 
 # A short settle after `load` so single-page apps have painted something.
 _NAVIGATION_SETTLE_SECONDS = 0.5
 _READY_STATE_POLL_SECONDS = 0.05
 
-# The JS every action evaluates first; it defines the helpers the action
-# bodies use. Each navigation gives the page a fresh context, so the guard
-# only matters for repeated calls on the same page.
 _JS_LIBRARY = """
 if (!window.__dandy) {
   window.__dandy = {

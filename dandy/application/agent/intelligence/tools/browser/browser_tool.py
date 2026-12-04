@@ -33,7 +33,6 @@ BrowserAction = Literal[
     'close',
 ]
 
-# Actions that work without a real browser through the HTTP text fallback.
 _FALLBACK_ACTIONS = frozenset({'open', 'get_text', 'snapshot', 'close'})
 
 _SCROLL_MODES = ('down', 'up', 'top', 'bottom')

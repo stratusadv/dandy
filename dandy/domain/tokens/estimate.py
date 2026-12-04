@@ -1,15 +1,8 @@
 from collections import Counter
 
-# Per-character token costs fitted against a BPE tokenizer over representative
-# Python code, JSON, prose, and markdown. Letters tokenize at roughly 4.5
-# characters per token, digits and symbols at 2-1.5 per token, and whitespace
-# costs almost nothing. The previous flat character-per-token rate ignored
-# content type, which under-counted symbol-heavy payloads and over-counted prose.
-#
-# The character-class model below is then run through two calibration terms
-# (see TOKEN_COUNT_CALIBRATION_SCALE and TOKEN_COUNT_REQUEST_OVERHEAD) fitted
-# against real API prompt-token counts, so the estimate tracks what the provider
-# actually bills.
+# Per-character token costs fitted against a BPE tokenizer over code, JSON, prose and
+# markdown, then run through TOKEN_COUNT_CALIBRATION_SCALE and TOKEN_COUNT_REQUEST_OVERHEAD
+# so the estimate tracks what the provider actually bills.
 
 _TOKEN_COUNT_FIXED_BASE = 3
 
@@ -28,18 +21,14 @@ _TOKEN_COUNT_BASE64_CHAR_COST = (
     + (2 * _TOKEN_COUNT_SYMBOL_CHAR_COST)
 ) / 64
 
-# Calibration against real provider prompt-token counts (stratus.turbo, via the
-# eval usage proxy, 251 requests across two agentic coding sessions): the
-# character-class model above under-counts the wire token count by about 5.5%.
-# Applied to every string estimate so all content (message text, tool-call
-# ids/names/arguments, prompts, response schemas) is scaled consistently.
+# Calibration fitted against real provider prompt-token counts (stratus.turbo, 251
+# requests): the character-class model under-counts the wire token count ~5.5%.
 
 TOKEN_COUNT_CALIBRATION_SCALE = 1.055
 
 # Per-request framing the per-message sum never sees, chiefly the tool function
-# definitions sent alongside the messages. Fitted on the size range where
-# compaction actually decides (16k-40k estimated tokens), where
-# real ~= 1.0547 * per-message-estimate + 2632 to within a 5-token mean error.
+# definitions sent alongside the messages: real ~= 1.0547 * estimate + 2632
+# (fitted at 16k-40k estimated tokens, where compaction decisions land).
 
 TOKEN_COUNT_REQUEST_OVERHEAD = 2633
 
@@ -53,10 +42,8 @@ TOKEN_COUNT_ROLE_OVERHEAD = 4
 TOKEN_COUNT_TOOL_CALL_OVERHEAD = 8
 TOKEN_COUNT_TOOL_CALL_ID_OVERHEAD = 3
 
-# Image tokens as documented for the OpenAI vision API: low detail is a fixed
-# cost, high detail is a base cost plus a per-tile cost. With no dimensions
-# available the tile count defaults to a 1024x1024 equivalent, and 'auto' is
-# treated as high to stay conservative.
+# Image tokens as documented for the OpenAI vision API; with no dimensions the tile
+# count assumes a 1024x1024 equivalent and 'auto' is treated as high.
 
 TOKEN_COUNT_IMAGE_LOW = 85
 _TOKEN_COUNT_IMAGE_TILE = 170

@@ -40,7 +40,6 @@ class TestHighlightCode(TestCase):
         self.assertIn(self.term.yellow('3'), styled[1])
         self.assertIn(self.term.cyan('None'), styled[1])
         self.assertIn(self.term.grey('# note'), styled[1])
-        # Multi-line docstring re-applies green per line and keeps blank lines empty.
         self.assertIn(self.term.green('"""first line'), styled[2])
         self.assertEqual(styled[3], '')
         self.assertIn(self.term.green('    second line"""'), styled[4])

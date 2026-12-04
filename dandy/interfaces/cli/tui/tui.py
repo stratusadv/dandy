@@ -42,11 +42,6 @@ class Tui:
         self._suggestion_visible = False
         self._rendered_lines = 1
         self._cursor_row = 0
-        # True once bracketed paste is enabled for this input: blessed's
-        # DEC-mode cache marks 2004 SET, so blessed parses a whole paste as a
-        # single BRACKETED_PASTE key. When the terminal ignored the enable
-        # anyway, KeyRouter's character-level marker fallback still covers the
-        # paste bytes arriving as ordinary keys.
         self._bracketed_paste_native = False
         self._bracketed_paste_we_enabled = False
         self._router = KeyRouter(

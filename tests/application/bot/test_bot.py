@@ -57,7 +57,6 @@ class TestBot(TestCase):
             Recorder.stop_recording(recording_name)
 
         recording = Recorder.get_recording(recording_name)
-        # One process start event + one result event (super().process() not double-recorded).
         self.assertEqual(len(recording.event_store.events), 2)
         Recorder.delete_recording(recording_name)
 
@@ -92,7 +91,6 @@ class TestBot(TestCase):
                     Recorder.stop_recording(recording_name)
 
                 recording = Recorder.get_recording(recording_name)
-                # 1 start event on failure + 2 events (start + result) on subsequent success.
                 self.assertEqual(len(recording.event_store.events), 3)
                 Recorder.delete_recording(recording_name)
 

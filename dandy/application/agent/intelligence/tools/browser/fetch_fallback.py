@@ -19,7 +19,6 @@ from dandy.application.agent.intelligence.tools.web.fetch import (
     fetch_url,
 )
 
-# The longest extraction the fallback returns before truncating.
 _FALLBACK_CHARACTER_LIMIT = 6000
 
 __all__ = ['TEXT_CONTENT_TYPES', 'FetchedPage', 'extract_page_text', 'fetch_page', 'render_page']

@@ -31,8 +31,6 @@ from dandy.shared.constants import (
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 from dandy.shared.settings import settings
 
-# Flags every launched browser gets: an isolated profile, no first-run noise,
-# and DevTools on an ephemeral port announced through the profile directory.
 _BASE_FLAGS: tuple[str, ...] = (
     '--remote-debugging-port=0',
     '--no-first-run',
@@ -340,8 +338,5 @@ class BrowserSession:
             shutil.rmtree(profile_directory, ignore_errors=True)
 
 
-# Module-level singleton, mirroring the `session` and `stop_signal` pattern:
-# the whole process shares one browser, and `Agent.clear()` closes it between
-# conversations.
 browser_session = BrowserSession()
 atexit.register(browser_session.close)

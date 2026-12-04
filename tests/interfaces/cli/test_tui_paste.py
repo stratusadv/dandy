@@ -112,8 +112,6 @@ class TestTuiBracketedPaste(TestCase):
         self.assertEqual(len(tui._buffer.blocks), 1)
 
     def test_enter_after_a_stale_escape_still_submits(self) -> None:
-        # A typed newline while the held escape is pending flushes the escape
-        # (swallowed) and then submits the input.
         keys = [*_chars('hello'), ESCAPE_KEY, ENTER_KEY]
 
         result = _run_prompt(keys, kbhit=False)
@@ -121,9 +119,6 @@ class TestTuiBracketedPaste(TestCase):
         self.assertEqual(result, 'hello')
 
     def test_typed_characters_after_a_stale_escape_land_in_the_input(self) -> None:
-        # The user presses escape, then types a character that is not part of
-        # a paste marker: the held escape is flushed (the ESC is swallowed,
-        # like a stray escape) and the character lands in the input.
         keys = [ESCAPE_KEY, *_chars('z'), ENTER_KEY]
 
         result = _run_prompt(keys, kbhit=False)
@@ -131,8 +126,6 @@ class TestTuiBracketedPaste(TestCase):
         self.assertEqual(result, 'z')
 
     def test_completing_the_start_marker_by_hand_opens_a_paste(self) -> None:
-        # If the typed bytes really do spell the start marker, they are
-        # treated as a paste boundary (the content comes after the marker).
         keys = [
             ESCAPE_KEY,
             _csi('[200~', 'CSI'),
@@ -171,9 +164,6 @@ class TestTuiBracketedPaste(TestCase):
         self.assertNotIn('secret', ''.join(written))
 
     def test_backspace_removes_the_whole_paste_block(self) -> None:
-        # One backspace after the paste wipes the entire block, leaving an
-        # empty input; a second backspace on the empty input is a no-op and
-        # double-escape exits (an empty line is never submitted).
         keys = [
             ESCAPE_KEY,
             _csi('[200~', 'CSI'),

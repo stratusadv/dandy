@@ -3,11 +3,8 @@ from dataclasses import dataclass, field
 
 from dandy.shared.cancellation import StopSignal
 
-# The answer a waiting worker sees when the run is stopped while a question is
-# on screen (or a stop is requested without one).
 STOPPED_ANSWER = 'The user stopped the run. Do not continue the work.'
 
-# How often a blocked ask polls for an externally set stop signal.
 STOP_POLL_SECONDS = 0.25
 
 
@@ -78,6 +75,4 @@ class QuestionGate:
             self._stop_signal = None
 
 
-# Module-level singleton, mirroring the `stop_signal` pattern: the CLI's
-# render loop and the agent's question tool both import and share this gate.
 question_gate = QuestionGate()

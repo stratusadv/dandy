@@ -4,11 +4,15 @@ Please make sure to check off the tasks as they are completed for tracking progr
 
 ## v3.0.0 (Release)
 
-### Design
+### Architecture
 
 - [ ] Project Architecture Review
-- [ ] Bots Integrity Review
-- [ ] Agents Integrity Review
+
+### Design
+
+- [x] Bots Integrity Review
+- [x] Agents Integrity Review
+- [x] Comment Evaluation
 
 ### Fixes
 

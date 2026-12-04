@@ -92,7 +92,6 @@ class TestSessionStore(TestCase):
         listed[0].session.last_request = 'MUTATED'
         self.assertEqual(self.store.list_sessions()[0].session.last_request, 'AAAA request.')
 
-        # Replace with an equal-size file on a fresh inode while preserving mtime.
         orig_stat = record_path.stat()
         replacement_record = SessionRecord(
             name='one', created_at=ts, updated_at=ts, session=_make_session('BBBB request.')

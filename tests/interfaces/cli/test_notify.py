@@ -179,7 +179,6 @@ class TestTerminalSupportProbe(TestCase):
             mock.patch.object(self.term, 'inkey', return_value=Keystroke('')),
             mock.patch('dandy.interfaces.cli.tui.notify.time') as mock_time,
         ):
-            # The clock jumps past the probe deadline after the first poll.
             mock_time.perf_counter.side_effect = [0.0, 10.0]
             self.assertFalse(_terminal_supports_notifications(self.term))
 

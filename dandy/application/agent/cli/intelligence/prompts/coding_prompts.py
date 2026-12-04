@@ -122,6 +122,14 @@ def coding_guidelines_prompt(
             'changes when the work touches a repository.'
         ),
         (
+            'Smoke test whenever it is accessible: alongside the automated checks, '
+            'exercise the real flow your change affects with the tools you have (run '
+            'the actual command, entry point, or app end to end; drive the affected '
+            'tool on a representative input) and ground your summary in what that run '
+            'showed. Lean on your tools for this when possible; rely on the automated '
+            'checks alone only when no such path is reachable here.'
+        ),
+        (
             'Report exact commands run and their real outcomes. Never claim a check '
             'passed without running it, and never weaken assertions, skip tests, or '
             'silence linters to force a pass — fix the root cause or surface '

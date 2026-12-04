@@ -140,19 +140,16 @@ class TestKeyRouterEditing(TestCase):
         self.history.push('older')
         self._feed(_chars('abcdefghijkl'))
 
-        # Cursor is on row 1 (past the 12-cell first row); first UP moves to row 0.
         self._feed([UP_KEY])
 
         self.assertEqual(self.buffer.text, 'abcdefghijkl')
         self.assertEqual(self.buffer.cursor_position(2, 12)[0], 0)
 
-        # DOWN moves back to row 1 instead of recalling history.
         self._feed([DOWN_KEY])
 
         self.assertEqual(self.buffer.text, 'abcdefghijkl')
         self.assertEqual(self.buffer.cursor_position(2, 12)[0], 1)
 
-        # Two UPs: row 1 -> row 0 -> history recall.
         self._feed([UP_KEY, UP_KEY])
 
         self.assertEqual(self.buffer.text, 'older')

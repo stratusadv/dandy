@@ -124,12 +124,9 @@ class TestDevToolsClient(TestCase):
 
         def handler(connection) -> None:
             connection.read_text()
-            # Hold the request open until the test releases it, so the server
-            # thread never outlives the cleanup join.
             hold.wait(5)
 
         client = self.client(self.start(handler))
-        # Registered last so cleanup releases the handler before stopping the server.
         self.addCleanup(hold.set)
 
         with self.assertRaises(BrowserError) as caught:

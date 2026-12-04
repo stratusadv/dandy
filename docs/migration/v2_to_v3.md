@@ -28,10 +28,18 @@ inside the framework (anything other than the package root) must update its impo
   `DandyCriticalError` / `DandyRecoverableError`, and 3.0 replaces that two-branch
   split with the four-branch taxonomy (`DandyConfigurationError`, `DandyUsageError`,
   `DandyExternalError`, `DandyFlowError` under `DandyError`) — see
-  [Error Handling](../user_guide/error_handling.md).
+  [Error Handling](../user_guide/error_handling.md). Two re-exported names keep
+  their import path but not their 2.x shape: `BaseTool` is now the abstract
+  `handle()` descriptor (typed signature becomes the wire schema) rather than the
+  2.x `setup()` hook, and `BaseIntel` gained `HashMixin` (state hashing for cache
+  keys).
 - **Configuration.** `DANDY_SETTINGS_MODULE`, the `dandy_settings.py` module, the
   `dandy.json` fallback, `LLM_CONFIGS` with a required `DEFAULT` entry, `CLI_CONFIG`
-  task mapping, and `CONTEXT_SIZE` all work exactly as before.
+  task mapping, and `CONTEXT_SIZE` all work exactly as before. Two template
+  details changed: the port env var is `AI_API_PORT` (the 2.x template typo
+  `AI_API_POST` never read your real value), and `prompt_retry_count` is no longer
+  an `OPTIONS` entry — it is the config-level `PROMPT_RETRY_COUNT` key. See the
+  [changelog](../changelog/v3.md) for both.
 - **Core behavior.** Prompt building, Intel validation and retries, the tool loop,
   decision retries, the reset chain, recording, caching, and futures are unchanged,
   and the OpenAI-compatible-endpoint contract is unchanged. The CLI evolved
@@ -49,8 +57,7 @@ inside the framework (anything other than the package root) must update its impo
 | `dandy.intel.service` (IntelService) | `dandy.domain.intel.service` |
 | `dandy.intel.typing`, `dandy.intel.field.annotation` | `dandy.domain.intel.typing`, `dandy.domain.intel.annotation` |
 | `dandy.intel.exceptions` | `dandy.domain.intel.exceptions` |
-| `dandy.tool.tool` (BaseTool, run_subprocess) | `dandy.domain.tool.tool` |
-| `dandy.tool.exceptions` | `dandy.domain.tool.exceptions` |
+| `dandy.tool.tool` (`BaseTool` with `setup()`) | `dandy.domain.tool.tool` — the same name, a **redesigned class**: the abstract `handle()` (typed signature = wire schema) replaces 2.x `setup()`, and 2.x's only built-in, `dandy.tool.git.GitTool`, has no equivalent (git is reached through the agent's git tools) |
 | `dandy.llm.prompt.*` (Prompt, snippets) | `dandy.domain.prompt.*` |
 | `dandy.llm.request.*` (Message, MessageHistory) | `dandy.domain.message.message` |
 | `dandy.llm.request.*` (LlmRequestBody) | `dandy.domain.request.request` |

@@ -9,10 +9,6 @@ from typing import Any, Callable
 
 from pydantic_core import PydanticSerializationError
 
-# Head and tail characters kept when a long string is reduced in the shallow
-# level. Strings of twice this length or shorter pass through unchanged, so
-# small payloads keep a true fingerprint while large ones (base64 media, file
-# contents) fold down to their length plus their edges.
 SHALLOW_STRING_KEEP = 32
 
 # Above this raw length, shallow canonicalization avoids splitting the entire
@@ -21,7 +17,6 @@ _SHALLOW_FAST_THRESHOLD = SHALLOW_STRING_KEEP * 32
 _FOLD_CHUNK_SIZE = 65_536
 _WHITESPACE_RE = re.compile(r'\s')
 
-# Digest length in hex characters for both hash levels.
 HASH_LENGTH = 32
 
 

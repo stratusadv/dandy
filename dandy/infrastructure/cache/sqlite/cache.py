@@ -49,7 +49,6 @@ class SqliteCache(BaseCache):
             if pk_columns != {'key', 'cache_name'}:
                 cursor.execute(f'DROP TABLE {SQLITE_CACHE_TABLE_NAME}')
 
-        # The value column is BLOB because entries are pickled bytes.
         cursor.execute(f"""
             CREATE TABLE IF NOT EXISTS {SQLITE_CACHE_TABLE_NAME} (
                 key TEXT NOT NULL,

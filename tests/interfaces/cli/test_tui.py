@@ -55,7 +55,6 @@ class TestTuiEscapeExit(TestCase):
         with mock.patch.object(
             tui.term, 'inkey', side_effect=[ESCAPE_KEY, FakeKey('a', None), ENTER_KEY]
         ):
-            # 'a' resets the escape count, so the trailing text is returned.
             tui._escape_exit = False
             result = tui.get_user_input()
 
@@ -63,8 +62,6 @@ class TestTuiEscapeExit(TestCase):
 
     @mock.patch('sys.stdout.write')
     def test_presses_outside_the_window_do_not_exit(self, mock_write) -> None:
-        # The clock advances two seconds per escape press, so the two escapes
-        # are unrelated single presses, not the exit gesture.
         with (
             mock.patch.object(
                 tui.term,
@@ -327,8 +324,6 @@ class TestTuiCommandCompletion(TestCase):
         self.printer_term_patch.start()
         self.addCleanup(self.printer_term_patch.stop)
 
-        # The suggestion is suppressed when it does not fit, so pin a width
-        # wide enough to hold the full command list.
         self.width_patch = mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=100))
         self.width_patch.start()
         self.addCleanup(self.width_patch.stop)
@@ -797,16 +792,12 @@ class TestTuiMultiLineInput(TestCase):
         return result, screen, snapshots
 
     def test_typing_past_one_line_and_backspacing_leaves_no_duplicate_rows(self) -> None:
-        # The prompt bullet takes two cells, so the row fills at ten buffer
-        # characters.
         keys = [*self._keys('abcdefghij'), *self._keys('kl'), BACKSPACE_KEY, ENTER_KEY]
 
         result, screen, snapshots = self._run(keys)
 
         self.assertEqual(result, 'abcdefghijk')
 
-        # The snapshot taken while inkey returns a key shows the screen as
-        # the keys before it rendered it.
         expected = ''
 
         for index, key in enumerate(keys):
@@ -838,8 +829,6 @@ class TestTuiMultiLineInput(TestCase):
 
         self.assertEqual(result, 'abcdefghi')
 
-        # The snapshot taken while inkey returns a key shows the screen as
-        # the keys before it rendered it.
         expected = ''
 
         for index, key in enumerate(keys):
@@ -848,10 +837,6 @@ class TestTuiMultiLineInput(TestCase):
             for char in set(expected):
                 self.assertEqual(snapshot.count(char), 1, f'duplicate rows in {snapshot!r}')
 
-            # The divider above the prompt is the only non-input row (the
-            # closing one prints after the loop ends); the block itself
-            # takes one row per twelve cells, the prompt bullet costing two
-            # of them.
             rows = [line for line in snapshot.splitlines() if line]
             self.assertEqual(len(rows), 1 + (len(expected) + 13) // 12, f'unexpected {snapshot!r}')
 
@@ -881,9 +866,6 @@ class TestTuiMultiLineInput(TestCase):
 
         self.assertEqual(result, 'abcdefghi')
 
-        # The moment the buffer falls back to one row, the second row must
-        # be cleared in the same redraw (only the closing divider may sit
-        # below the block).
         self.assertEqual(screen.line(1), '❯ abcdefghi')
         self.assertEqual(screen.line(2), '─' * self.screen_width)
         self.assertNotIn('kl', snapshots[-1])
@@ -987,9 +969,6 @@ class TestTuiInlineEditingAndHistory(TestCase):
         self.assertEqual(result, 'keep')
 
     def test_submitting_while_cursor_is_on_first_wrapped_row_preserves_all_rows(self) -> None:
-        # 12-cell width with 2-cell prefix: 'abcdefghijkl' wraps across 2 rows.
-        # Pressing Home puts the cursor back on row 0; pressing Enter must move
-        # below row 1 before printing the closing divider so row 1 is untouched.
         result, screen = self._run(
             [*self._keys('abcdefghijkl'), HOME_KEY, FakeKey('X', None), ENTER_KEY]
         )

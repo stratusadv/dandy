@@ -1,11 +1,8 @@
 from dandy.domain.message.message import Message, MessageHistory
 from dandy.domain.tokens.estimate import TOKEN_COUNT_REQUEST_OVERHEAD
 
-# Fallback context window in tokens when the LLM config has no CONTEXT_SIZE.
 DEFAULT_CONTEXT_WINDOW = 65536
 
-# Compaction trims the history down to this share of the context window,
-# leaving the rest as headroom for the completion.
 COMPACTION_TARGET_RATIO = 0.70
 
 # Compaction triggers at this higher share of the window and compacts back
@@ -13,8 +10,6 @@ COMPACTION_TARGET_RATIO = 0.70
 # compaction just dropped does not re-compact on every round.
 COMPACTION_TRIGGER_RATIO = 0.80
 
-# When summarizing, the newest rounds up to this many tokens are kept verbatim
-# so the model continues seamlessly; everything older folds into the summary.
 COMPACTION_RECENT_TAIL_TOKENS = 16384
 
 

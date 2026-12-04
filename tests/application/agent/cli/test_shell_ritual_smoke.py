@@ -50,13 +50,10 @@ class TestShellRitualsBecomeStructuredCalls(TestCase):
         from dandy.shared.jobs import job_registry
 
         static_responses = {
-            # 1. batched read_file replaces 'cat a.py b.py'
             0: tool_call_response('read_file', '{"file_paths": "a.py, b.py"}'),
-            # 2. search_files include mode replaces "grep -rn OldName --include='*.py'"
             1: tool_call_response(
                 'search_files', '{"query": "OldName", "include": "*.py", "count": true}'
             ),
-            # 3. search_and_replace apply replaces a sed -i loop
             2: tool_call_response(
                 'search_and_replace',
                 json.dumps(
@@ -68,11 +65,8 @@ class TestShellRitualsBecomeStructuredCalls(TestCase):
                     }
                 ),
             ),
-            # 4. run_tests replaces the env-export + pytest + tail pipeline
             3: tool_call_response('run_tests', '{}'),
-            # 5. git_log replaces 'git log --oneline -5'
             4: tool_call_response('git_log', '{"limit": 5}'),
-            # 6. background run_command replaces nohup + polling sleep + tail
             5: tool_call_response(
                 'run_command', '{"command": "echo hi from the job", "background": true}'
             ),

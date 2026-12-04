@@ -243,7 +243,6 @@ class TestWebviewServer(TestCase):
             self.assertEqual(body.decode('utf-8'), 'log line\n')
             self.assertIn('text/plain', content_type)
 
-            # Calling index a second time hits the session summary cache cleanly.
             status, _content_type, body = _http_get(server.url, '/api/index')
             self.assertEqual(status, 200)
             second_index = json.loads(body.decode('utf-8'))

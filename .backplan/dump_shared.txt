@@ -1,0 +1,317 @@
+=== dandy/shared/cancellation.py ===
+--- L34 full ---
+34:# Module-level singleton, mirroring the `session` singleton pattern. The CLI
+    (next: # clears it before each turn and sets it on double-escape; every layer that)
+--- L35 full ---
+35:# clears it before each turn and sets it on double-escape; every layer that
+    (next: # needs to react to a stop imports and checks the same instance.)
+--- L36 full ---
+36:# needs to react to a stop imports and checks the same instance.
+    (next: stop_signal = StopSignal())
+
+=== dandy/shared/constants.py ===
+--- L3 full ---
+3:# Cache
+--- L9 trail(col7) ---
+9:    3  # This should be set to 3 as anything higher will pull in unwanted attributes for caching.
+    (trail of: 3)
+--- L12 full ---
+12:# Recording
+--- L18 full ---
+18:# Settings
+--- L26 full ---
+26:# HTTP
+--- L28 trail(col37) ---
+28:HTTP_RETRY_BACKOFF_MAX_SECONDS = 30  # The longest a retry pause is allowed to run.
+    (trail of: HTTP_RETRY_BACKOFF_MAX_SECONDS = 30)
+--- L30 full ---
+30:# LLM
+--- L32 full ---
+32:# How many extra attempts a completion that came back with neither text nor a tool
+    (next: # call gets before the request gives up. An empty reply is a provider hiccup rather)
+--- L33 full ---
+33:# call gets before the request gives up. An empty reply is a provider hiccup rather
+    (next: # than a formatting mistake, so it is retried apart from the validation budget.)
+--- L34 full ---
+34:# than a formatting mistake, so it is retried apart from the validation budget.
+    (next: EMPTY_COMPLETION_RETRY_COUNT = 2)
+--- L37 full ---
+37:# CLI
+--- L43 full ---
+43:# Two escape presses inside this window stop a running turn, and exit the REPL at
+    (next: # the prompt; presses further apart are unrelated single escapes.)
+--- L44 full ---
+44:# the prompt; presses further apart are unrelated single escapes.
+    (next: DOUBLE_ESCAPE_WINDOW_SECONDS = 1.0)
+--- L47 full ---
+47:# Agent
+--- L55 full ---
+55:# Browser
+--- L60 full ---
+60:# An idle browser session older than this is reaped before the next action,
+    (next: # so an abandoned browser never lingers past the conversation that started it.)
+--- L61 full ---
+61:# so an abandoned browser never lingers past the conversation that started it.
+    (next: BROWSER_IDLE_TIMEOUT_SECONDS = 300)
+--- L64 full ---
+64:# How long to wait for a launched browser to announce its DevTools port.
+    (next: BROWSER_CONNECT_TIMEOUT_SECONDS = 20)
+--- L67 full ---
+67:# How long a navigation waits for the page to finish loading.
+    (next: BROWSER_PAGE_LOAD_TIMEOUT_SECONDS = 30)
+--- L70 full ---
+70:# How long a single DevTools command or WebSocket read may take.
+    (next: BROWSER_COMMAND_TIMEOUT_SECONDS = 15)
+--- L73 full ---
+73:# Web
+--- L75 full ---
+75:# The largest fetched body the web tools will read; a bigger download is cut
+    (next: # here rather than parsed, so one huge page cannot exhaust memory or context.)
+--- L76 full ---
+76:# here rather than parsed, so one huge page cannot exhaust memory or context.
+    (next: WEB_FETCH_MAX_BYTES = 2_000_000)
+
+=== dandy/shared/exceptions.py ===
+--- L37 full ---
+37:# The message every stop checkpoint raises with, so a stopped run reads the
+    (next: # same way no matter which layer noticed the signal.)
+--- L38 full ---
+38:# same way no matter which layer noticed the signal.
+    (next: RUN_STOPPED_MESSAGE = 'Run stopped by user.')
+
+=== dandy/shared/hashing.py ===
+--- L12 full ---
+12:# Head and tail characters kept when a long string is reduced in the shallow
+    (next: # level. Strings of twice this length or shorter pass through unchanged, so)
+--- L13 full ---
+13:# level. Strings of twice this length or shorter pass through unchanged, so
+    (next: # small payloads keep a true fingerprint while large ones (base64 media, file)
+--- L14 full ---
+14:# small payloads keep a true fingerprint while large ones (base64 media, file
+    (next: # contents) fold down to their length plus their edges.)
+--- L15 full ---
+15:# contents) fold down to their length plus their edges.
+    (next: SHALLOW_STRING_KEEP = 32)
+--- L18 full ---
+18:# Above this raw length, shallow canonicalization avoids splitting the entire
+    (next: # multi-MB payload into one giant list of words in memory.)
+--- L19 full ---
+19:# multi-MB payload into one giant list of words in memory.
+    (next: _SHALLOW_FAST_THRESHOLD = SHALLOW_STRING_KEEP * 32)
+--- L24 full ---
+24:# Digest length in hex characters for both hash levels.
+    (next: HASH_LENGTH = 32)
+--- L47 full ---
+47:    # Stream in fixed chunks so peak memory stays O(1) while matching
+    (next: # `' '.join(value.split())` character-for-character.)
+--- L48 full ---
+48:    # `' '.join(value.split())` character-for-character.
+    (next: max_unfolded = SHALLOW_STRING_KEEP * 2)
+
+=== dandy/shared/interaction.py ===
+--- L6 full ---
+6:# The answer a waiting worker sees when the run is stopped while a question is
+    (next: # on screen (or a stop is requested without one).)
+--- L7 full ---
+7:# on screen (or a stop is requested without one).
+    (next: STOPPED_ANSWER = 'The user stopped the run. Do not continue the work.')
+--- L10 full ---
+10:# How often a blocked ask polls for an externally set stop signal.
+    (next: STOP_POLL_SECONDS = 0.25)
+--- L81 full ---
+81:# Module-level singleton, mirroring the `stop_signal` pattern: the CLI's
+    (next: # render loop and the agent's question tool both import and share this gate.)
+--- L82 full ---
+82:# render loop and the agent's question tool both import and share this gate.
+    (next: question_gate = QuestionGate())
+
+=== dandy/shared/jobs.py ===
+--- L80 full ---
+80:                        # One final zero-timeout check so bytes written right before
+    (next: # process exit are drained instead of dropped.)
+--- L81 full ---
+81:                        # process exit are drained instead of dropped.
+    (next: if not selector.select(timeout=0):)
+--- L202 full ---
+202:                # Read backwards in fixed chunks until we have enough lines.
+    (next: while position > 0 and newlines_found <= tail_lines:)
+
+=== dandy/shared/media.py ===
+--- L8 full ---
+8:# Ordered longest-prefix-first so shorter prefixes (e.g. '//') never shadow
+    (next: # longer ones (e.g. '//O').)
+--- L9 full ---
+9:# longer ones (e.g. '//O').
+    (next: _BASE64_AUDIO_MIME_SIGNATURES = tuple()
+--- L39 full ---
+39:# The OpenAI chat-completions `input_audio.format` values the provider accepts.
+    (next: # A MIME type's subtype is usually one of them, but JPEG spells `jpeg` in the)
+--- L40 full ---
+40:# A MIME type's subtype is usually one of them, but JPEG spells `jpeg` in the
+    (next: # wire vocabulary while the sniffed MIME is `jpg`, so the mapping names the)
+--- L41 full ---
+41:# wire vocabulary while the sniffed MIME is `jpg`, so the mapping names the
+    (next: # handful of exceptions rather than trusting the subtype.)
+--- L42 full ---
+42:# handful of exceptions rather than trusting the subtype.
+    (next: _AUDIO_FORMAT_BY_MIME_TYPE = {)
+
+=== dandy/shared/notifications.py ===
+--- L16 full ---
+16:# Process-lifetime flags: 'missing' is set once the first spawn found no
+    (next: # notification binary (or the platform has no known form).)
+--- L17 full ---
+17:# notification binary (or the platform has no known form).
+    (next: _flags: dict[str, bool] = {})
+--- L37 full ---
+37:        # `--urgency=low` is the best-effort hint for desktops that suppress
+    (next: # low-urgency popups while the app's own window has focus; Plasma does)
+--- L38 full ---
+38:        # low-urgency popups while the app's own window has focus; Plasma does
+    (next: # not implement it for foreign app names (verified live), so treat it)
+--- L39 full ---
+39:        # not implement it for foreign app names (verified live), so treat it
+    (next: # as a no-op elsewhere and never block on it.)
+--- L40 full ---
+40:        # as a no-op elsewhere and never block on it.
+    (next: command = ['notify-send', '--urgency=low', '--', 'Dandy', message])
+
+=== dandy/shared/settings/default_settings.py ===
+--- L10 full ---
+10:# Show the agent's browser window instead of running headless.
+    (next: BROWSER_HEADED: bool = False)
+--- L13 full ---
+13:# Absolute path to a Chrome/Chromium/Edge/Brave executable; when unset the
+    (next: # CLI searches PATH and the per-OS install locations (the DANDY_BROWSER_PATH)
+--- L14 full ---
+14:# CLI searches PATH and the per-OS install locations (the DANDY_BROWSER_PATH
+    (next: # environment variable wins over this setting).)
+--- L15 full ---
+15:# environment variable wins over this setting).
+    (next: BROWSER_PATH: str | None = None)
+--- L24 full ---
+24:# Ask the terminal for a desktop notification when a request completes or
+    (next: # the agent parks a question. Even when true, the sequences are only sent)
+--- L25 full ---
+25:# the agent parks a question. Even when true, the sequences are only sent
+    (next: # after the terminal answers the OSC 633 support probe, so a terminal that)
+--- L26 full ---
+26:# after the terminal answers the OSC 633 support probe, so a terminal that
+    (next: # breaks on them (e.g. Konsole) never receives them; set False to disable.)
+--- L27 full ---
+27:# breaks on them (e.g. Konsole) never receives them; set False to disable.
+    (next: DESKTOP_NOTIFICATIONS: bool = True)
+--- L34 full ---
+34:# The first retry pause, doubling with each attempt up to the
+    (next: # HTTP_RETRY_BACKOFF_MAX_SECONDS cap. Set to 0 to retry immediately again.)
+--- L35 full ---
+35:# HTTP_RETRY_BACKOFF_MAX_SECONDS cap. Set to 0 to retry immediately again.
+    (next: HTTP_CONNECTION_RETRY_BACKOFF_SECONDS: int = 2)
+--- L38 full ---
+38:# The read gap: seconds to wait for the next byte once the connection is open.
+    (next: # With a streamed completion this only has to cover the gap between chunks; a)
+--- L39 full ---
+39:# With a streamed completion this only has to cover the gap between chunks; a
+    (next: # provider that cannot stream spends its whole generation inside this number.)
+--- L40 full ---
+40:# provider that cannot stream spends its whole generation inside this number.
+    (next: HTTP_CONNECTION_TIMEOUT_SECONDS: int | None = 300)
+--- L43 full ---
+43:# How long to wait for the connection to open. Kept short on purpose, so an
+    (next: # unreachable host fails in seconds instead of waiting out the read timeout.)
+--- L44 full ---
+44:# unreachable host fails in seconds instead of waiting out the read timeout.
+    (next: HTTP_CONNECTION_CONNECT_TIMEOUT_SECONDS: int | None = 10)
+--- L47 full ---
+47:# Stream the chat completion so the read timeout covers the gap between chunks
+    (next: # instead of the whole generation. Set False for a provider whose chat)
+--- L48 full ---
+48:# instead of the whole generation. Set False for a provider whose chat
+    (next: # completions endpoint does not support `stream: true`.)
+--- L49 full ---
+49:# completions endpoint does not support `stream: true`.
+    (next: LLM_STREAM_RESPONSES: bool = True)
+--- L77 full ---
+77:# Shell commands the run_tests tool runs per preset ('test', 'lint', 'docs'),
+    (next: # taking precedence over auto-discovery (justfile recipe, pytest, npm test).)
+--- L78 full ---
+78:# taking precedence over auto-discovery (justfile recipe, pytest, npm test).
+    (next: # Example: TEST_COMMANDS = {'test': 'just test', 'lint': 'just lint'})
+--- L79 full ---
+79:# Example: TEST_COMMANDS = {'test': 'just test', 'lint': 'just lint'}
+    (next: TEST_COMMANDS: dict[str, str] = {})
+
+=== dandy/shared/settings/settings.py ===
+--- L69 full ---
+69:            # A module that imports but cannot resolve a default LLM config
+    (next: # (e.g. MODEL read from an unset environment variable) is unusable,)
+--- L70 full ---
+70:            # (e.g. MODEL read from an unset environment variable) is unusable,
+    (next: # so the dandy.json fallback gets a chance before the CLI scaffolds)
+--- L71 full ---
+71:            # so the dandy.json fallback gets a chance before the CLI scaffolds
+    (next: # a new .py on top of it.)
+--- L72 full ---
+72:            # a new .py on top of it.
+    (next: self._user_settings = None)
+
+=== dandy/shared/subprocess.py ===
+--- L20 full ---
+20:# Keep enough head + tail characters per stream to support line-aligned end-keeping
+    (next: # truncation while preventing gigabyte-scale output from ever OOMing Python.)
+--- L21 full ---
+21:# truncation while preventing gigabyte-scale output from ever OOMing Python.
+    (next: _STREAM_HEAD_BUFFER_LIMIT = OUTPUT_CHARACTER_LIMIT * 2)
+
+=== dandy/shared/typing/signature.py ===
+--- L25 full ---
+25:    # Pydantic ignores bare strings inside Annotated, so a string description is lifted
+    (next: # into a FieldInfo; FieldInfo metadata (constraints, an explicit Field description))
+--- L26 full ---
+26:    # into a FieldInfo; FieldInfo metadata (constraints, an explicit Field description)
+    (next: # rides along, and an explicit Field(description=...) keeps priority over the string.)
+--- L27 full ---
+27:    # rides along, and an explicit Field(description=...) keeps priority over the string.
+    (next: field_info = FieldInfo.from_annotated_attribute(annotation, default))
+
+=== dandy/shared/utils.py ===
+--- L8 full ---
+8:# Cap in characters for external output fed back into the model's
+    (next: # conversation: command output, tool results, and large file, search, and)
+--- L9 full ---
+9:# conversation: command output, tool results, and large file, search, and
+    (next: # listing results are all limited to this length so one oversized result can)
+--- L10 full ---
+10:# listing results are all limited to this length so one oversized result can
+    (next: # never blow past the context window.)
+--- L11 full ---
+11:# never blow past the context window.
+    (next: #)
+--- L12 full ---
+12:#
+    (next: # This is the framework's context-budget constant. Raising it lets the agent)
+--- L13 full ---
+13:# This is the framework's context-budget constant. Raising it lets the agent
+    (next: # see more of a file or command per call (far fewer paging calls) at the cost of)
+--- L14 full ---
+14:# see more of a file or command per call (far fewer paging calls) at the cost of
+    (next: # a heavier conversation: every round's result stays verbatim in the history)
+--- L15 full ---
+15:# a heavier conversation: every round's result stays verbatim in the history
+    (next: # until compaction, and compaction triggers at COMPACTION_TRIGGER_RATIO (0.80))
+--- L16 full ---
+16:# until compaction, and compaction triggers at COMPACTION_TRIGGER_RATIO (0.80)
+    (next: # of CONTEXT_SIZE. Keep this comfortably under that budget (about 52000 tokens)
+--- L17 full ---
+17:# of CONTEXT_SIZE. Keep this comfortably under that budget (about 52000 tokens
+    (next: # for the 65536-token DEFAULT_CONTEXT_WINDOW, and code estimates at roughly)
+--- L18 full ---
+18:# for the 65536-token DEFAULT_CONTEXT_WINDOW, and code estimates at roughly
+    (next: # 0.25 tokens per character) or one result alone will trip compaction every)
+--- L19 full ---
+19:# 0.25 tokens per character) or one result alone will trip compaction every
+    (next: # round.)
+--- L20 full ---
+20:# round.
+    (next: OUTPUT_CHARACTER_LIMIT = 20_000)
+

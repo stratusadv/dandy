@@ -150,8 +150,6 @@ class TestRunSubprocess(TestCase):
         omitted_match = re.search(r'\.\.\. \((\d+) characters omitted\) \.\.\.', output)
         self.assertIsNotNone(omitted_match)
         omitted_count = int(omitted_match.group(1))
-        # Total output is OUTPUT_CHARACTER_LIMIT * 15 + 1 chars and kept output is
-        # OUTPUT_CHARACTER_LIMIT chars, so nearly all of it is reported as omitted.
         self.assertGreaterEqual(omitted_count, OUTPUT_CHARACTER_LIMIT * 13)
 
     def test_stop_signal_kills_a_long_running_command(self) -> None:

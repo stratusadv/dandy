@@ -201,7 +201,6 @@ class TestMarkdownRenderer(TestCase):
 
         self.assertEqual(len(lines), 5)
         self.assertEqual({renderer.term.length(line) for line in lines}, {80})
-        # Compact left/right columns while the middle Session column absorbs extra width.
         self.assertIn('│ 1 │ fix-auth', lines[3])
         self.assertTrue(lines[3].endswith('│ 2026-11-02 10:00 │'))
 

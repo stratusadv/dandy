@@ -1,0 +1,812 @@
+=== tests/application/agent/cli/test_shell_ritual_smoke.py ===
+--- L53 full ---
+53:            # 1. batched read_file replaces 'cat a.py b.py'
+    (next: 0: tool_call_response('read_file', '{"file_paths": "a.py, b.py"}'),)
+--- L55 full ---
+55:            # 2. search_files include mode replaces "grep -rn OldName --include='*.py'"
+    (next: 1: tool_call_response()
+--- L59 full ---
+59:            # 3. search_and_replace apply replaces a sed -i loop
+    (next: 2: tool_call_response()
+--- L71 full ---
+71:            # 4. run_tests replaces the env-export + pytest + tail pipeline
+    (next: 3: tool_call_response('run_tests', '{}'),)
+--- L73 full ---
+73:            # 5. git_log replaces 'git log --oneline -5'
+    (next: 4: tool_call_response('git_log', '{"limit": 5}'),)
+--- L75 full ---
+75:            # 6. background run_command replaces nohup + polling sleep + tail
+    (next: 5: tool_call_response()
+
+=== tests/application/agent/intelligence/tools/browser/intelligence/websocket_server.py ===
+--- L12 full ---
+12:# How long a server-side read blocks before it re-checks whether the server or
+    (next: # connection was closed, so stop() never has to wait out a wedged handler)
+--- L13 full ---
+13:# connection was closed, so stop() never has to wait out a wedged handler
+    (next: # thread in an uninterruptible blocking recv.)
+--- L14 full ---
+14:# thread in an uninterruptible blocking recv.
+    (next: _IDLE_POLL_SECONDS = 0.05)
+--- L205 full ---
+205:                # The RFC 6455 handshake digest; SHA-1 is the protocol here.
+    (next: accept = base64.b64encode()
+
+=== tests/application/agent/intelligence/tools/browser/test_browser_performance.py ===
+--- L98 full ---
+98:                # Send HTTP 101 + first WebSocket frame in one TCP write.
+    (next: conn.sendall(handshake + frame))
+--- L127 full ---
+127:        # Split the frame across a socket timeout between header and body.
+    (next: fake_sock = _FakeSocket([frame[:4], TimeoutError('timed out'), frame[4:]]))
+--- L202 full ---
+202:        # Must have slept at least once between 'loading' and 'complete', plus settle sleep.
+    (next: self.assertGreaterEqual(mock_sleep.call_count, 2))
+
+=== tests/application/agent/intelligence/tools/browser/test_cdp.py ===
+--- L40 full ---
+40:            # A stale response for an id this client never sent (or already
+    (next: # consumed) must not satisfy the pending command.)
+--- L41 full ---
+41:            # consumed) must not satisfy the pending command.
+    (next: connection.send_text(json.dumps({'id': request['id'] + 100, 'result': {'stale': True}})))
+--- L127 full ---
+127:            # Hold the request open until the test releases it, so the server
+    (next: # thread never outlives the cleanup join.)
+--- L128 full ---
+128:            # thread never outlives the cleanup join.
+    (next: hold.wait(5))
+--- L132 full ---
+132:        # Registered last so cleanup releases the handler before stopping the server.
+    (next: self.addCleanup(hold.set))
+
+=== tests/application/agent/intelligence/tools/browser/test_page.py ===
+--- L142 full ---
+142:        # Remaining deadline is passed to ready_state's Runtime.evaluate call.
+    (next: self.assertIsNotNone(client.timeouts[1]))
+
+=== tests/application/agent/intelligence/tools/browser/test_session.py ===
+--- L162 trail(col25) ---
+162:        manager.close()  # closing twice is harmless
+    (trail of: manager.close())
+--- L229 trail(col36) ---
+229:        first.page_target_ids = []  # triggers reattach
+    (trail of: first.page_target_ids = [])
+--- L290 trail(col37) ---
+290:        client.page_target_ids = []  # the model closed the tab
+    (trail of: client.page_target_ids = [])
+
+=== tests/application/agent/intelligence/tools/browser/test_websocket.py ===
+--- L133 full ---
+133:            # The continuation frames carry FIN=False until the last one, the
+    (next: # way a real fragmented message looks on the wire.)
+--- L134 full ---
+134:            # way a real fragmented message looks on the wire.
+    (next: connection.send_fragments(['part one ', 'part two ', 'part three']))
+--- L262 full ---
+262:        # The abandoned read resumes exactly where it stopped.
+    (next: self.assertEqual(connection.receive_text(), 'late'))
+
+=== tests/application/agent/intelligence/tools/test_agent_tools.py ===
+--- L145 full ---
+145:        # windows for lines 1,2 and 4 all overlap or touch -> one block, no separator
+    (next: self.assertNotIn('--', result))
+--- L386 full ---
+386:        # The naive datetime is the case under test: ClockTool localizes it.
+    (next: fixed_now = datetime(2026, 11, 13, 14, 35, 7)  # noqa: DTZ001)
+
+=== tests/application/agent/intelligence/tools/test_file_tools.py ===
+--- L105 full ---
+105:        # Simulate a multi-GB file: count_lines and read must not scan past cap.
+    (next: small_path = Path(self.temp_directory_path, 'pretend_huge.log'))
+
+=== tests/application/agent/intelligence/tools/test_web_fetch_tool.py ===
+--- L299 full ---
+299:        # Explicit opt-in allows private hosts when callers need localhost.
+    (next: with mock.patch(_FETCH, return_value=make_response('<p>ok</p>', url='http://127.0.0.1/')):)
+
+=== tests/application/agent/test_agent.py ===
+--- L41 full ---
+41:# A minimal PNG whose base64 starts with 'iVBORw0KGgo' so the shared
+    (next: # base64-to-mime signature check recognizes it as an image.)
+--- L42 full ---
+42:# base64-to-mime signature check recognizes it as an image.
+    (next: _MINI_PNG_BYTES = b'\x89PNG\r\n\x1a\x0a' + b'\x00' * 8)
+--- L796 full ---
+796:        # The connector mutates one shared request body, so every captured
+    (next: # request shows the final conversation; the final state carries all)
+--- L797 full ---
+797:        # request shows the final conversation; the final state carries all
+    (next: # four executions in order, and the note appears only from the third)
+--- L798 full ---
+798:        # four executions in order, and the note appears only from the third
+    (next: # (the first turn's executions stay note-free, proving the guard)
+--- L799 full ---
+799:        # (the first turn's executions stay note-free, proving the guard
+    (next: # instance's count carried across the turns rather than a fresh)
+--- L800 full ---
+800:        # instance's count carried across the turns rather than a fresh
+    (next: # default guard per turn).)
+--- L801 full ---
+801:        # default guard per turn).
+    (next: final_request_tool_contents = [)
+--- L817 full ---
+817:        # Two identical calls per turn: without the clear() reset, the second
+    (next: # turn's second call would hit the stop threshold on the persisted)
+--- L818 full ---
+818:        # turn's second call would hit the stop threshold on the persisted
+    (next: # count and fail the loop.)
+--- L819 full ---
+819:        # count and fail the loop.
+    (next: repeat_guard = RepeatGuard(warning_threshold=3, stop_threshold=4))
+
+=== tests/application/agent/test_session_store.py ===
+--- L95 full ---
+95:        # Replace with an equal-size file on a fresh inode while preserving mtime.
+    (next: orig_stat = record_path.stat())
+
+=== tests/application/bot/test_bot.py ===
+--- L60 full ---
+60:        # One process start event + one result event (super().process() not double-recorded).
+    (next: self.assertEqual(len(recording.event_store.events), 2))
+--- L95 full ---
+95:                # 1 start event on failure + 2 events (start + result) on subsequent success.
+    (next: self.assertEqual(len(recording.event_store.events), 3))
+--- L116 full ---
+116:            # This commented prompt freezes or locks the llm in indefinite inference !!!
+    (next: # user_input='Please give me 22 coins and 17 gems.',)
+--- L117 full ---
+117:            # user_input='Please give me 22 coins and 17 gems.',
+    (next: user_input=()
+
+=== tests/application/bot/test_bot_vision.py ===
+--- L39 full ---
+39:    # @run_llm_configs(['GEMMA_3_12B_VISION', 'GPT_4o'])
+    (next: # def test_llm_bot_intel_class_include(self, llm_config: str):)
+--- L40 full ---
+40:    # def test_llm_bot_intel_class_include(self, llm_config: str):
+    (next: #     ImageBreakdownLlmBot.config = llm_config)
+--- L41 full ---
+41:    #     ImageBreakdownLlmBot.config = llm_config
+    (next: #)
+--- L42 full ---
+42:    #
+    (next: #     image_breakdown_intel = ImageBreakdownLlmBot.process()
+--- L43 full ---
+43:    #     image_breakdown_intel = ImageBreakdownLlmBot.process(
+    (next: #         prompt=()
+--- L44 full ---
+44:    #         prompt=(
+    (next: #             Prompt())
+--- L45 full ---
+45:    #             Prompt()
+    (next: #             .text('Please describe the following image and count the objects in the image?'))
+--- L46 full ---
+46:    #             .text('Please describe the following image and count the objects in the image?')
+    (next: #             .text('Count all the vehicles even if they are partially visible.'))
+--- L47 full ---
+47:    #             .text('Count all the vehicles even if they are partially visible.')
+    (next: #             .text('How many buildings are there in the image?'))
+--- L48 full ---
+48:    #             .text('How many buildings are there in the image?')
+    (next: #             .text('Respond with a description for each person in the image.'))
+--- L49 full ---
+49:    #             .text('Respond with a description for each person in the image.')
+    (next: #         ),)
+--- L50 full ---
+50:    #         ),
+    (next: #         intel_class=ImageBreakdownIntel,)
+--- L51 full ---
+51:    #         intel_class=ImageBreakdownIntel,
+    (next: #         image_files=[)
+--- L52 full ---
+52:    #         image_files=[
+    (next: #             Path(settings.BASE_PATH, 'assets', 'images', 'vision_test_image.jpg'),)
+--- L53 full ---
+53:    #             Path(settings.BASE_PATH, 'assets', 'images', 'vision_test_image.jpg'),
+    (next: #         ],)
+--- L54 full ---
+54:    #         ],
+    (next: #     ))
+--- L55 full ---
+55:    #     )
+    (next: #)
+--- L56 full ---
+56:    #
+    (next: #     self.assertEqual(image_breakdown_intel.elk, 1))
+--- L57 full ---
+57:    #     self.assertEqual(image_breakdown_intel.elk, 1)
+    (next: #     self.assertEqual(image_breakdown_intel.buildings, 2))
+--- L58 full ---
+58:    #     self.assertEqual(image_breakdown_intel.buildings, 2)
+
+=== tests/application/diligence/test_diligence_hermetic.py ===
+--- L67 full ---
+67:        # remove_stop_words lowercases the text it strips
+    (next: self.assertTrue(messages[0].text_content.startswith('system prompt.')))
+--- L216 full ---
+216:        # Pre-diligence runs before the outgoing request, so this request
+    (next: # already carries the stripped text, and the same stripped messages)
+--- L217 full ---
+217:        # already carries the stripped text, and the same stripped messages
+    (next: # persist into the history for the next request.)
+--- L218 full ---
+218:        # persist into the history for the next request.
+    (next: first_request_messages = ()
+
+=== tests/application/skill/test_service.py ===
+--- L207 full ---
+207:        # Mutating the returned list must not corrupt the cached tuple.
+    (next: first_tools.clear())
+
+=== tests/application/tool/test_service.py ===
+--- L455 full ---
+455:        # The window is derived from the result cap so the geometry holds at any
+    (next: # OUTPUT_CHARACTER_LIMIT: one capped result alone must stay under the 80%)
+--- L456 full ---
+456:        # OUTPUT_CHARACTER_LIMIT: one capped result alone must stay under the 80%
+    (next: # compaction trigger (otherwise every round would compact), while a)
+--- L457 full ---
+457:        # compaction trigger (otherwise every round would compact), while a
+    (next: # pre-grown conversation plus one capped result must cross it. Padding is)
+--- L458 full ---
+458:        # pre-grown conversation plus one capped result must cross it. Padding is
+    (next: # sized to land just past the trigger but inside the 16384-token kept tail,)
+--- L459 full ---
+459:        # sized to land just past the trigger but inside the 16384-token kept tail,
+    (next: # so there is nothing to summarize and the drop-only compactor runs.)
+--- L460 full ---
+460:        # so there is nothing to summarize and the drop-only compactor runs.
+    (next: bot.llm.config.context_size = int(OUTPUT_CHARACTER_LIMIT * 1.5))
+--- L856 full ---
+856:        # The first round ran; the second round's checkpoint raised before any
+    (next: # further LLM request.)
+--- L857 full ---
+857:        # further LLM request.
+    (next: self.assertEqual(mock_post_request.call_count, 1))
+--- L952 full ---
+952:        # Oslo and Tromso alternate, so no two identical calls are consecutive,
+    (next: # but the Oslo call still accumulates toward the stop threshold.)
+--- L953 full ---
+953:        # but the Oslo call still accumulates toward the stop threshold.
+    (next: mock_post_request.side_effect = [)
+--- L980 full ---
+980:        # The model re-types the same call with different key order and JSON
+    (next: # spacing; the canonical arguments keep one signature.)
+--- L981 full ---
+981:        # spacing; the canonical arguments keep one signature.
+    (next: mock_post_request.side_effect = [)
+--- L1021 full ---
+1021:        # The model re-words the command every round and the tool returns the
+    (next: # same output for every one; different arguments are different calls,)
+--- L1022 full ---
+1022:        # same output for every one; different arguments are different calls,
+    (next: # so the repeat guard must not accumulate them.)
+--- L1023 full ---
+1023:        # so the repeat guard must not accumulate them.
+    (next: mock_post_request.side_effect = [)
+--- L1053 full ---
+1053:        # The headline bug: a model that keeps re-wording a command used to
+    (next: # fail fast once its repeated results hit the stop threshold, even)
+--- L1054 full ---
+1054:        # fail fast once its repeated results hit the stop threshold, even
+    (next: # though every call was a different one; the loop must run on and finish.)
+--- L1055 full ---
+1055:        # though every call was a different one; the loop must run on and finish.
+    (next: mock_post_request.side_effect = [)
+--- L1085 full ---
+1085:        # Two tools return the same output for different arguments; every
+    (next: # signature is distinct either way, so nothing accumulates at all.)
+--- L1086 full ---
+1086:        # signature is distinct either way, so nothing accumulates at all.
+    (next: mock_post_request.side_effect = [)
+--- L1120 full ---
+1120:        # Distinct edits in one round used to share one generic success string,
+    (next: # so result-based counting false-positived from the third call on.)
+--- L1121 full ---
+1121:        # so result-based counting false-positived from the third call on.
+    (next: temp_directory_context = TemporaryDirectory())
+--- L1204 full ---
+1204:        # The request framing alone exceeds the deliberately tiny context
+    (next: # window, so compaction cannot relieve the pressure; the guard fails)
+--- L1205 full ---
+1205:        # window, so compaction cannot relieve the pressure; the guard fails
+    (next: # the loop before the second LLM request.)
+--- L1206 full ---
+1206:        # the loop before the second LLM request.
+    (next: mock_post_request.side_effect = [)
+
+=== tests/dandy_settings.py ===
+--- L10 full ---
+10:# Each test process (every pytest-xdist worker is one) gets its own SQLite
+    (next: # cache directory, so a worker's clear()/destroy_all() can never delete the)
+--- L11 full ---
+11:# cache directory, so a worker's clear()/destroy_all() can never delete the
+    (next: # database file another worker is mid-test using. Still inside the project's)
+--- L12 full ---
+12:# database file another worker is mid-test using. Still inside the project's
+    (next: # .dandy directory, so the cache-path test keeps proving that behavior.)
+--- L13 full ---
+13:# .dandy directory, so the cache-path test keeps proving that behavior.
+    (next: CACHE_SQLITE_DATABASE_PATH = Path(BASE_PATH, '.dandy', 'cache', f'pid-{os.getpid()}'))
+--- L16 full ---
+16:# The per-process cache directory is transient; sweep it (with the database
+    (next: # inside) when the test process exits, only ever touching this process's own)
+--- L17 full ---
+17:# inside) when the test process exits, only ever touching this process's own
+    (next: # directory so a still-running xdist worker never loses its database.)
+--- L18 full ---
+18:# directory so a still-running xdist worker never loses its database.
+    (next: atexit.register(shutil.rmtree, CACHE_SQLITE_DATABASE_PATH, True))
+--- L26 full ---
+26:    # DEBUG mode installs the stack-trace warning handler; the star import is
+    (next: # deliberate and module-level by design (see dandy/shared/debug.py).)
+--- L27 full ---
+27:    # deliberate and module-level by design (see dandy/shared/debug.py).
+    (next: from dandy.shared.debug import *  # noqa: F403)
+--- L30 full ---
+30:# These defaults keep the test suite hermetic: hermetic (mocked) tests can build
+    (next: # LLM configs without a live endpoint, while live-LLM tests still skip unless a)
+--- L31 full ---
+31:# LLM configs without a live endpoint, while live-LLM tests still skip unless a
+    (next: # real AI_API_KEY is exported (see tests/consts.py). Real env vars override them.)
+--- L32 full ---
+32:# real AI_API_KEY is exported (see tests/consts.py). Real env vars override them.
+    (next: AI_API = {)
+
+=== tests/domain/request/test_request.py ===
+--- L97 full ---
+97:        # In-place mutation must invalidate the cached token count.
+    (next: request_body.json_schema['properties']['extra_field'] = {)
+
+=== tests/infrastructure/cache/test_cache.py ===
+--- L200 full ---
+200:        # Access 'a' so 'b' becomes least-recently used.
+    (next: self.assertEqual(cache.get('a'), 1))
+--- L208 full ---
+208:        # Lowering limit evicts all excess entries in one clean() call.
+    (next: smaller = MemoryCache(cache_name='lru_test', limit=1))
+
+=== tests/infrastructure/cache/test_cache_hashing.py ===
+--- L104 full ---
+104:        # The concatenation mirrors the API call under test.
+    (next: args = (  # noqa: RUF005)
+
+=== tests/infrastructure/future/test_future.py ===
+--- L40 full ---
+40:        # Reading `.result` blocks until each future finishes; the two overlap
+    (next: # on the pool, so the wall time proves they ran concurrently.)
+--- L41 full ---
+41:        # on the pool, so the wall time proves they ran concurrently.
+    (next: self.assertEqual(squared_future.result, 25))
+--- L83 full ---
+83:        # Lock must not be held by `long_waiter` while it blocks on future.result().
+    (next: acquired = future._lock.acquire(blocking=False))
+
+=== tests/infrastructure/http/test_http_connector.py ===
+--- L210 full ---
+210:        # The first attempt ran and failed; the stop was noticed before the
+    (next: # second attempt was issued.)
+--- L211 full ---
+211:        # second attempt was issued.
+    (next: self.assertEqual(mock_to_response.call_count, 1))
+
+=== tests/infrastructure/http/test_http_service.py ===
+--- L22 full ---
+22:            # Verify the HttpRequestIntel passed into connector
+    (next: self.assertIsInstance(request_intel, HttpRequestIntel))
+--- L29 full ---
+29:            # Body-related fields should be None for GET
+    (next: self.assertIsNone(request_intel.data))
+
+=== tests/infrastructure/llm/test_connector.py ===
+--- L102 full ---
+102:        # Empty-response retries pause; the suite never really sleeps.
+    (next: backoff_patch = mock.patch.object(settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=0))
+--- L305 full ---
+305:        # The connector reuses one request intel, so each round's messages are
+    (next: # snapshotted as they go past.)
+--- L306 full ---
+306:        # snapshotted as they go past.
+    (next: sent: list[list[dict]] = [])
+
+=== tests/infrastructure/llm/test_connector_performance.py ===
+--- L67 full ---
+67:        # Warm the tool's own cached parameter schema so only connector schema work is measured.
+    (next: _EchoTool().to_function_dict())
+
+=== tests/infrastructure/recorder/test_event_gating.py ===
+--- L16 full ---
+16:        # The CLI arms flight capture as a process-wide flag, so gating tests pin it
+    (next: # off rather than trusting whatever an earlier test left behind.)
+--- L17 full ---
+17:        # off rather than trusting whatever an earlier test left behind.
+    (next: Recorder.capture_flight_events = False)
+
+=== tests/infrastructure/recorder/test_recorder.py ===
+--- L118 full ---
+118:            # This another prompt that seems to freeze the LLM indefinitely !!!
+    (next: # prompt='How many countries are in the 🌎? please respond with emojis!',)
+--- L119 full ---
+119:            # prompt='How many countries are in the 🌎? please respond with emojis!',
+    (next: prompt='How many countries are in the 🌎? please respond with numbers and emojis!')
+
+=== tests/interfaces/cli/intelligence/screen.py ===
+--- L32 full ---
+32:        # The DECSTBM scroll region, 0-based and inclusive; a normal screen
+    (next: # scrolls as a whole, so the region starts as the full screen.)
+--- L33 full ---
+33:        # scrolls as a whole, so the region starts as the full screen.
+    (next: self.region_top = 0)
+--- L126 full ---
+126:        # Setting a region homes the cursor, like a real terminal does.
+    (next: self.row = 0)
+--- L143 full ---
+143:            # the line is full and the wrap is pending: real terminals move
+    (next: # down only once, whether the next event is a character or a)
+--- L144 full ---
+144:            # down only once, whether the next event is a character or a
+    (next: # line break)
+--- L145 full ---
+145:            # line break
+    (next: self._line_feed())
+--- L160 full ---
+160:            # Below the region (the pinned zone rows): a line feed or a wrap
+    (next: # just moves down, never scrolling the region above.)
+--- L161 full ---
+161:            # just moves down, never scrolling the region above.
+    (next: self.row = min(self.height - 1, self.row + 1))
+--- L173 full ---
+173:        # At the region's bottom row the screen scrolls the region by one line
+    (next: # (the row above the region, if any, is never touched) and the cursor)
+--- L174 full ---
+174:        # (the row above the region, if any, is never touched) and the cursor
+    (next: # stays on the region's bottom row.)
+--- L175 full ---
+175:        # stays on the region's bottom row.
+    (next: if self.region_bottom > self.region_top:)
+--- L180 full ---
+180:            # A one-line region just erases it, like a real terminal.
+    (next: self.lines[self.region_top] = [' '] * self.width)
+
+=== tests/interfaces/cli/test_cli_performance.py ===
+--- L202 full ---
+202:        # Pushing the same StoryBeat instance twice preserves its first index.
+    (next: dup_progress = StoryProgress(term))
+--- L295 full ---
+295:        # Verify paste-block tracking survives range deletions cleanly.
+    (next: buf.clear())
+--- L372 full ---
+372:        # Nested PASTE_START_MARKER must flush existing buffered paste chunks rather than drop them.
+    (next: buf.clear())
+
+=== tests/interfaces/cli/test_highlight.py ===
+--- L43 full ---
+43:        # Multi-line docstring re-applies green per line and keeps blank lines empty.
+    (next: self.assertIn(self.term.green('"""first line'), styled[2]))
+
+=== tests/interfaces/cli/test_input_buffer.py ===
+--- L319 full ---
+319:        # eight cells in from column 2 is cell 10: mid-text, so the eager
+    (next: # per-row paint has already started the next row — the caret sits on)
+--- L320 full ---
+320:        # per-row paint has already started the next row — the caret sits on
+    (next: # the first cell of row 1.)
+--- L321 full ---
+321:        # the first cell of row 1.
+    (next: self.assertEqual(self.buffer.cursor_position(2, self.WIDTH), (1, 1)))
+--- L331 full ---
+331:        # 2 prefix cells plus 8 characters is exactly one row wide: with the
+    (next: # caret at the very end of the text it rests on row 0's last cell,)
+--- L332 full ---
+332:        # caret at the very end of the text it rests on row 0's last cell,
+    (next: # like a real terminal's pending wrap.)
+--- L333 full ---
+333:        # like a real terminal's pending wrap.
+    (next: self.assertEqual(self.buffer.cursor_position(2, self.WIDTH), (0, 10)))
+
+=== tests/interfaces/cli/test_input_keys.py ===
+--- L143 full ---
+143:        # Cursor is on row 1 (past the 12-cell first row); first UP moves to row 0.
+    (next: self._feed([UP_KEY]))
+--- L149 full ---
+149:        # DOWN moves back to row 1 instead of recalling history.
+    (next: self._feed([DOWN_KEY]))
+--- L155 full ---
+155:        # Two UPs: row 1 -> row 0 -> history recall.
+    (next: self._feed([UP_KEY, UP_KEY]))
+
+=== tests/interfaces/cli/test_markdown.py ===
+--- L204 full ---
+204:        # Compact left/right columns while the middle Session column absorbs extra width.
+    (next: self.assertIn('│ 1 │ fix-auth', lines[3]))
+
+=== tests/interfaces/cli/test_notify.py ===
+--- L182 full ---
+182:            # The clock jumps past the probe deadline after the first poll.
+    (next: mock_time.perf_counter.side_effect = [0.0, 10.0])
+
+=== tests/interfaces/cli/test_printer.py ===
+--- L661 full ---
+661:        # The placeholder region is two lines (blank line + phrase line) and the
+    (next: # cursor sits on the phrase line after the last tick: clear just that)
+--- L662 full ---
+662:        # cursor sits on the phrase line after the last tick: clear just that
+    (next: # line and climb to the region's blank first line, so the prompt's own)
+--- L663 full ---
+663:        # line and climb to the region's blank first line, so the prompt's own
+    (next: # leading newline leaves one blank line of separation instead of the)
+--- L664 full ---
+664:        # leading newline leaves one blank line of separation instead of the
+    (next: # cleared animation lines piling up in the scrollback.)
+--- L665 full ---
+665:        # cleared animation lines piling up in the scrollback.
+    (next: self.assertEqual(pause, '\r\x1b[K\x1b[1A\r'))
+--- L697 full ---
+697:            # The next real beat settles the resumed placeholder and animates
+    (next: # the beat itself instead of the leftover phrase.)
+--- L698 full ---
+698:            # the beat itself instead of the leftover phrase.
+    (next: self.assertIn('src/a.py', frame))
+--- L707 full ---
+707:        # Nothing animated yet: nothing to clear.
+    (next: self.assertEqual(progress.settle_animation(), ''))
+--- L713 full ---
+713:        # The phrase line is cleared and the cursor climbs back to the
+    (next: # region's blank first line, like a pause.)
+--- L714 full ---
+714:        # region's blank first line, like a pause.
+    (next: self.assertEqual(settle, '\r\x1b[K\x1b[1A\r'))
+--- L717 full ---
+717:        # A resumed placeholder (the task ended right after a question) is
+    (next: # cleared the same way.)
+--- L718 full ---
+718:        # cleared the same way.
+    (next: progress.resume_animation())
+--- L734 full ---
+734:        # The beat region is settled by the caller's settled_frame pass, not
+    (next: # by settle_animation; it must not touch it.)
+--- L735 full ---
+735:        # by settle_animation; it must not touch it.
+    (next: self.assertEqual(progress.settle_animation(), ''))
+--- L742 full ---
+742:        # The resumed animation must write its phrase line once the answer is
+    (next: # delivered; the worker only ends after that, exactly when the cleared)
+--- L743 full ---
+743:        # delivered; the worker only ends after that, exactly when the cleared
+    (next: # phrase the test asserts on has been produced.)
+--- L744 full ---
+744:        # phrase the test asserts on has been produced.
+    (next: phrase_written = self._release_when_written('✦', after=answered))
+--- L753 full ---
+753:            # Arm the watcher before the loop resumes animating after delivery.
+    (next: answered.set())
+--- L763 full ---
+763:        # The thinking-phrase line that animated while the model worked on the
+    (next: # answer must be cleared before the completion line prints, so it does)
+--- L764 full ---
+764:        # answer must be cleared before the completion line prints, so it does
+    (next: # not survive as an orphan in the scrollback.)
+--- L765 full ---
+765:        # not survive as an orphan in the scrollback.
+    (next: self.assertIn(f'{self.printer.term.clear_eol()}\x1b[1A\r', written))
+--- L772 full ---
+772:        # One animation tick after the answer is the window in which a reprinted
+    (next: # beat would show up; the worker ends as soon as that window has passed.)
+--- L773 full ---
+773:        # beat would show up; the worker ends as soon as that window has passed.
+    (next: phrase_written = self._release_when_written('✦', after=answered))
+--- L785 full ---
+785:            # Arm the watcher before the loop resumes animating after delivery.
+    (next: answered.set())
+--- L795 full ---
+795:        # After the question is answered the animation must not re-emit the
+    (next: # beat that was settled above the prompt.)
+--- L796 full ---
+796:        # beat that was settled above the prompt.
+    (next: self.assertNotIn('src/a.py', ''.join(written)))
+--- L811 full ---
+811:            # Arm the watcher before the loop resumes animating after delivery.
+    (next: answered.set())
+--- L828 full ---
+828:        # After the answer is delivered the thinking-phrase animation restarts
+    (next: # (the placeholder region resuming) while the model works.)
+--- L829 full ---
+829:        # (the placeholder region resuming) while the model works.
+    (next: self.assertIn('✦ Polishing a Cufflink', written))
+--- L957 full ---
+957:        # blessed may deliver two quick escapes as one keystroke.
+    (next: queued = [Keystroke('\x1b\x1b')])
+--- L1052 full ---
+1052:        # The beat's animating frame must be on screen before the question
+    (next: # pauses the animation; waiting for the write replaces the old sleep.)
+--- L1053 full ---
+1053:        # pauses the animation; waiting for the write replaces the old sleep.
+    (next: beat_written = self._release_when_written('src/a.py'))
+--- L1106 full ---
+1106:        # blessed holds a bare escape for ESCDELAY (350ms) to look for an
+    (next: # escape sequence; the story loop parses none, and that hold would)
+--- L1107 full ---
+1107:        # escape sequence; the story loop parses none, and that hold would
+    (next: # stretch a deliberate two-press gesture past the stop window.)
+--- L1108 full ---
+1108:        # stretch a deliberate two-press gesture past the stop window.
+    (next: self._fast_render_loop())
+--- L1155 full ---
+1155:        # The clock advances two seconds per escape press: every escape lands
+    (next: # well outside the window of the one before it, so they are single)
+--- L1156 full ---
+1156:        # well outside the window of the one before it, so they are single
+    (next: # escapes rather than the stop gesture.)
+--- L1157 full ---
+1157:        # escapes rather than the stop gesture.
+    (next: with mock.patch()
+--- L1184 full ---
+1184:        # A user hammering escape: the gesture completes on the second press and
+    (next: # every further press is silent.)
+--- L1185 full ---
+1185:        # every further press is silent.
+    (next: queued = [Keystroke('\x1b')] * 8)
+--- L1211 full ---
+1211:        # Escapes pressed while stopping stay in the terminal buffer; the next
+    (next: # prompt would read them as its own input (including toward its own)
+--- L1212 full ---
+1212:        # prompt would read them as its own input (including toward its own
+    (next: # double-escape exit), so the run drops them on the way out.)
+--- L1213 full ---
+1213:        # double-escape exit), so the run drops them on the way out.
+    (next: def work(update: Callable[[StoryBeat], None]) -> object:)
+
+=== tests/interfaces/cli/test_tui.py ===
+--- L58 full ---
+58:            # 'a' resets the escape count, so the trailing text is returned.
+    (next: tui._escape_exit = False)
+--- L66 full ---
+66:        # The clock advances two seconds per escape press, so the two escapes
+    (next: # are unrelated single presses, not the exit gesture.)
+--- L67 full ---
+67:        # are unrelated single presses, not the exit gesture.
+    (next: with ()
+--- L86 full ---
+86:        # blessed delivers two very quick presses as one '\x1b\x1b' keystroke.
+    (next: with mock.patch.object()
+--- L330 full ---
+330:        # The suggestion is suppressed when it does not fit, so pin a width
+    (next: # wide enough to hold the full command list.)
+--- L331 full ---
+331:        # wide enough to hold the full command list.
+    (next: self.width_patch = mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=100)))
+--- L765 full ---
+765:        # The Tui measures wraps against term.width, so the emulated screen
+    (next: # must be exactly as wide as the terminal it is told it is.)
+--- L766 full ---
+766:        # must be exactly as wide as the terminal it is told it is.
+    (next: self.width_patch = mock.patch.object()
+--- L800 full ---
+800:        # The prompt bullet takes two cells, so the row fills at ten buffer
+    (next: # characters.)
+--- L801 full ---
+801:        # characters.
+    (next: keys = [*self._keys('abcdefghij'), *self._keys('kl'), BACKSPACE_KEY, ENTER_KEY])
+--- L808 full ---
+808:        # The snapshot taken while inkey returns a key shows the screen as
+    (next: # the keys before it rendered it.)
+--- L809 full ---
+809:        # the keys before it rendered it.
+    (next: expected = '')
+--- L815 full ---
+815:            # After wrapping, every keystroke must leave each typed character
+    (next: # exactly once on screen: the old bug re-typed the whole line from)
+--- L816 full ---
+816:            # exactly once on screen: the old bug re-typed the whole line from
+    (next: # the wrapped row and left the row above behind as a duplicate.)
+--- L817 full ---
+817:            # the wrapped row and left the row above behind as a duplicate.
+    (next: for char in set(expected):)
+--- L841 full ---
+841:        # The snapshot taken while inkey returns a key shows the screen as
+    (next: # the keys before it rendered it.)
+--- L842 full ---
+842:        # the keys before it rendered it.
+    (next: expected = '')
+--- L851 full ---
+851:            # The divider above the prompt is the only non-input row (the
+    (next: # closing one prints after the loop ends); the block itself)
+--- L852 full ---
+852:            # closing one prints after the loop ends); the block itself
+    (next: # takes one row per twelve cells, the prompt bullet costing two)
+--- L853 full ---
+853:            # takes one row per twelve cells, the prompt bullet costing two
+    (next: # of them.)
+--- L854 full ---
+854:            # of them.
+    (next: rows = [line for line in snapshot.splitlines() if line])
+--- L884 full ---
+884:        # The moment the buffer falls back to one row, the second row must
+    (next: # be cleared in the same redraw (only the closing divider may sit)
+--- L885 full ---
+885:        # be cleared in the same redraw (only the closing divider may sit
+    (next: # below the block).)
+--- L886 full ---
+886:        # below the block).
+    (next: self.assertEqual(screen.line(1), '❯ abcdefghi'))
+--- L990 full ---
+990:        # 12-cell width with 2-cell prefix: 'abcdefghijkl' wraps across 2 rows.
+    (next: # Pressing Home puts the cursor back on row 0; pressing Enter must move)
+--- L991 full ---
+991:        # Pressing Home puts the cursor back on row 0; pressing Enter must move
+    (next: # below row 1 before printing the closing divider so row 1 is untouched.)
+--- L992 full ---
+992:        # below row 1 before printing the closing divider so row 1 is untouched.
+    (next: result, screen = self._run()
+
+=== tests/interfaces/cli/test_tui_paste.py ===
+--- L91 full ---
+91:        # The terminal sends the marker as two bursts: a bare ESC, then the
+    (next: # CSI tail that blessed resolves as a lone CSI sequence.)
+--- L92 full ---
+92:        # CSI tail that blessed resolves as a lone CSI sequence.
+    (next: keys = [)
+--- L115 full ---
+115:        # A typed newline while the held escape is pending flushes the escape
+    (next: # (swallowed) and then submits the input.)
+--- L116 full ---
+116:        # (swallowed) and then submits the input.
+    (next: keys = [*_chars('hello'), ESCAPE_KEY, ENTER_KEY])
+--- L124 full ---
+124:        # The user presses escape, then types a character that is not part of
+    (next: # a paste marker: the held escape is flushed (the ESC is swallowed,)
+--- L125 full ---
+125:        # a paste marker: the held escape is flushed (the ESC is swallowed,
+    (next: # like a stray escape) and the character lands in the input.)
+--- L126 full ---
+126:        # like a stray escape) and the character lands in the input.
+    (next: keys = [ESCAPE_KEY, *_chars('z'), ENTER_KEY])
+--- L134 full ---
+134:        # If the typed bytes really do spell the start marker, they are
+    (next: # treated as a paste boundary (the content comes after the marker).)
+--- L135 full ---
+135:        # treated as a paste boundary (the content comes after the marker).
+    (next: keys = [)
+--- L174 full ---
+174:        # One backspace after the paste wipes the entire block, leaving an
+    (next: # empty input; a second backspace on the empty input is a no-op and)
+--- L175 full ---
+175:        # empty input; a second backspace on the empty input is a no-op and
+    (next: # double-escape exits (an empty line is never submitted).)
+--- L176 full ---
+176:        # double-escape exits (an empty line is never submitted).
+    (next: keys = [)
+
+=== tests/interfaces/cli/test_webview.py ===
+--- L94 full ---
+94:        # The remembered folder handle is keyed by this page's own .dandy path,
+    (next: # so loading a project's page can never reopen another project's folder.)
+--- L95 full ---
+95:        # so loading a project's page can never reopen another project's folder.
+    (next: self.assertIn("const IDB_ROOT_KEY = DANDY_FOLDER_PATH || 'root';", template))
+--- L101 full ---
+101:        # Only a folder verified to belong to this project is ever remembered.
+    (next: self.assertIn('async function rememberIfThisProject(handle)', template))
+--- L246 full ---
+246:            # Calling index a second time hits the session summary cache cleanly.
+    (next: status, _content_type, body = _http_get(server.url, '/api/index'))
+
+=== tests/shared/test_hashing.py ===
+--- L222 full ---
+222:        # deep_hash equality must imply shallow_hash equality across >1024-char whitespace drift.
+    (next: spaced = _LocationIntel(location='  ' + ('word   \t\n' * 300) + 'end  '))
+
+=== tests/shared/test_media.py ===
+--- L45 full ---
+45:        # The provider's `input_audio.format` vocabulary, not the MIME subtype.
+    (next: self.assertEqual(get_audio_format_from_base64_string('SUQzAAB'), 'mp3'))
+
+=== tests/shared/test_subprocess.py ===
+--- L153 full ---
+153:        # Total output is OUTPUT_CHARACTER_LIMIT * 15 + 1 chars and kept output is
+    (next: # OUTPUT_CHARACTER_LIMIT chars, so nearly all of it is reported as omitted.)
+--- L154 full ---
+154:        # OUTPUT_CHARACTER_LIMIT chars, so nearly all of it is reported as omitted.
+    (next: self.assertGreaterEqual(omitted_count, OUTPUT_CHARACTER_LIMIT * 13))
+

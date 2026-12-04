@@ -98,6 +98,11 @@ class TestCodingBotToolLoop(TestCase):
         self.assertIn('listen_audio', audio_prompt)
         self.assertNotIn('view_image', audio_prompt)
 
+    def test_coding_bot_guidelines_recommend_smoke_testing(self) -> None:
+        system_prompt = CodingBot().llm.build_system_prompt()
+
+        self.assertIn('Smoke test whenever it is accessible', system_prompt)
+
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_coding_bot_reads_then_edits_a_file(self, mock_post_request: mock.MagicMock) -> None:
         target_path = Path(self.temp_directory_path, 'sample.txt')

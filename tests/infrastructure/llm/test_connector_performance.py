@@ -64,7 +64,6 @@ class TestLlmConnectorMemoryAndPerf(TestCase):
         self, mock_post_request: mock.MagicMock
     ) -> None:
         mock_post_request.return_value = _content_response('{"text": "Hello"}')
-        # Warm the tool's own cached parameter schema so only connector schema work is measured.
         _EchoTool().to_function_dict()
 
         connector = self._make_connector()

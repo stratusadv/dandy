@@ -1,0 +1,56 @@
+=== evals/harness/common.py ===
+--- L67 full ---
+67:        # The entrypoint's own `timeout` (AGENT_TIMEOUT_SECONDS) fires first;
+    (next: # the grace period covers its post-agent diff capture and cleanup, so)
+--- L68 full ---
+68:        # the grace period covers its post-agent diff capture and cleanup, so
+    (next: # this only trips for a genuinely hung container.)
+--- L69 full ---
+69:        # this only trips for a genuinely hung container.
+    (next: proc = subprocess.run()
+
+=== evals/harness/usage_proxy.py ===
+--- L15 full ---
+15:    # The proxy runs with the dandy tree on PYTHONPATH (see entrypoints/dandy.sh),
+    (next: # so the estimate uses the framework's own estimator. If the import fails)
+--- L16 full ---
+16:    # so the estimate uses the framework's own estimator. If the import fails
+    (next: # the proxy still logs real usage, just without the estimate.)
+--- L17 full ---
+17:    # the proxy still logs real usage, just without the estimate.
+    (next: from dandy.domain.message.message import Message)
+
+=== evals/task/hidden_tests/test_stockroom.py ===
+--- L20 full ---
+20:# In the checker container the task project is copied flat next to the hidden
+    (next: # tests (seed.json at TASK/seed.json). In the repo the tests verify the)
+--- L21 full ---
+21:# tests (seed.json at TASK/seed.json). In the repo the tests verify the
+    (next: # reference solution: the task project overlaid with solution/ in a temp dir.)
+--- L22 full ---
+22:# reference solution: the task project overlaid with solution/ in a temp dir.
+    (next: if _eval_testing_enabled() and not (TASK / 'seed.json').is_file():)
+--- L86 full ---
+86:    # Keys of the outermost JSON object in on-wire order, ignoring separators.
+    (next: order = [])
+--- L97 full ---
+97:# Skipped unless EVAL_TESTING is set to a non-empty, non-'0' value; the
+    (next: # checker container exports EVAL_TESTING=1, and in-repo it runs the tests)
+--- L98 full ---
+98:# checker container exports EVAL_TESTING=1, and in-repo it runs the tests
+    (next: # against the reference solution overlay above.)
+--- L99 full ---
+99:# against the reference solution overlay above.
+    (next: eval_test = unittest.skipUnless()
+--- L665 full ---
+665:        # The fixture's first row is in B1, so a first-appearance-order
+    (next: # implementation prints B1 before A1; the spec demands location order.)
+--- L666 full ---
+666:        # implementation prints B1 before A1; the spec demands location order.
+    (next: self.assertEqual(top_level_key_order(result.stdout), ['A1', 'B1']))
+
+=== evals/conftest.py ===
+--- L1 full ---
+1:# Run workdirs contain agent copies of the hidden tests; never collect them.
+    (next: collect_ignore = ['runs'])
+

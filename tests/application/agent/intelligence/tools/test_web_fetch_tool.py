@@ -296,7 +296,6 @@ class TestFetchUrl(TestCase):
         ):
             fetch_url('http://rebind.example.com/')
 
-        # Explicit opt-in allows private hosts when callers need localhost.
         with mock.patch(_FETCH, return_value=make_response('<p>ok</p>', url='http://127.0.0.1/')):
             content = fetch_url('http://127.0.0.1/', allow_private_hosts=True)
         self.assertEqual(content.status_code, 200)

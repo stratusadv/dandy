@@ -1,0 +1,137 @@
+=== dandy/infrastructure/cache/decorators.py ===
+--- L17 full ---
+17:    # `is not None` because a cached falsy value ('', 0, False, an empty
+    (next: # Intel) is still a hit and must be served, not recomputed.)
+--- L18 full ---
+18:    # Intel) is still a hit and must be served, not recomputed.
+    (next: if cached_value is not None:)
+
+=== dandy/infrastructure/cache/sqlite/cache.py ===
+--- L43 full ---
+43:        # Migrate any legacy single-column PRIMARY KEY (key) cache table to the
+    (next: # composite (key, cache_name) key so namespaces never overwrite each other.)
+--- L44 full ---
+44:        # composite (key, cache_name) key so namespaces never overwrite each other.
+    (next: cursor.execute(f'PRAGMA table_info({SQLITE_CACHE_TABLE_NAME})'))
+--- L52 full ---
+52:        # The value column is BLOB because entries are pickled bytes.
+    (next: cursor.execute(f""")
+--- L105 full ---
+105:                # Re-create the table if destroy_all() removed the DB after init.
+    (next: self._ensure_table(connection))
+--- L113 full ---
+113:        # INSERT OR REPLACE deletes and re-inserts on conflict so both the
+    (next: # sub-second timestamp and SQLite rowid advance, refreshing eviction)
+--- L114 full ---
+114:        # sub-second timestamp and SQLite rowid advance, refreshing eviction
+    (next: # recency even when multiple writes land within the same millisecond.)
+--- L115 full ---
+115:        # recency even when multiple writes land within the same millisecond.
+    (next: cursor.execute()
+
+=== dandy/infrastructure/future/future.py ===
+--- L14 full ---
+14:# max_workers must be set before the first submit: the pool starts lazily and
+    (next: # the size is fixed for the executor's lifetime, so reading the setting once)
+--- L15 full ---
+15:# the size is fixed for the executor's lifetime, so reading the setting once
+    (next: # here (instead of per future) is what actually takes effect.)
+--- L16 full ---
+16:# here (instead of per future) is what actually takes effect.
+    (next: thread_pool_executor = concurrent.futures.ThreadPoolExecutor()
+
+=== dandy/infrastructure/http/connector.py ===
+--- L21 full ---
+21:# Statuses worth sending the same request again for: no response at all (the
+    (next: # placeholder zero), the rate-limit/conflict family, and anything the endpoint itself)
+--- L22 full ---
+22:# placeholder zero), the rate-limit/conflict family, and anything the endpoint itself
+    (next: # did. Every other 4xx is the endpoint rejecting this request as written.)
+--- L23 full ---
+23:# did. Every other 4xx is the endpoint rejecting this request as written.
+    (next: RETRYABLE_STATUS_CODES = frozenset({0, 408, 409, 425, 429}) | set(range(500, 600)))
+--- L78 full ---
+78:            # The pause wakes on a stop request, so a double-escape ends a retry
+    (next: # wait immediately instead of sitting out the rest of the backoff.)
+--- L79 full ---
+79:            # wait immediately instead of sitting out the rest of the backoff.
+    (next: if stop_signal.wait(retry_backoff_seconds(attempt)):)
+
+=== dandy/infrastructure/http/intel.py ===
+--- L41 full ---
+41:    # Reuse TCP/TLS pools without persisting Set-Cookie headers across unrelated requests.
+    (next: session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[])))
+
+=== dandy/infrastructure/http/streaming.py ===
+--- L12 full ---
+12:# Cap accumulated streamed content/arguments so a runaway stream cannot OOM
+    (next: # the process (32 MB of text is well beyond any real completion window).)
+--- L13 full ---
+13:# the process (32 MB of text is well beyond any real completion window).
+    (next: MAX_STREAMED_CHARACTERS = 32 * 1024 * 1024)
+
+=== dandy/infrastructure/llm/config.py ===
+--- L101 full ---
+101:        # The api key is deliberately left out: it is a secret, and hashing
+    (next: # secrets into keys or digests lets them leak into caches and logs.)
+--- L102 full ---
+102:        # secrets into keys or digests lets them leak into caches and logs.
+    (next: return {)
+
+=== dandy/infrastructure/recorder/bot_events.py ===
+--- L16 full ---
+16:# Track active Bot.process() invocations per execution context (thread/task)
+    (next: # rather than mutating attributes on `self`, so super().process() avoids)
+--- L17 full ---
+17:# rather than mutating attributes on `self`, so super().process() avoids
+    (next: # double-recording without concurrent calls on the same bot racing each other.)
+--- L18 full ---
+18:# double-recording without concurrent calls on the same bot racing each other.
+    (next: _active_bot_calls: ContextVar[frozenset[int]] = ContextVar('_active_bot_calls', default=frozenset()))
+
+=== dandy/infrastructure/recorder/decorators.py ===
+--- L18 trail(col36) ---
+18:            str(func.__qualname__)  # ty:ignore[unresolved-attribute]
+    (trail of: str(func.__qualname__))
+
+=== dandy/infrastructure/recorder/events.py ===
+--- L44 full ---
+44:            # DEBUG is an opt-in tracing mode with no logging hierarchy.
+    (next: logging.debug(str(self))  # noqa: LOG015)
+
+=== dandy/infrastructure/recorder/llm_events.py ===
+--- L14 full ---
+14:# Avoid retaining megabytes of redundant full history inside every flight event.
+    (next: _RECORDED_MESSAGE_CHARACTER_LIMIT = 4000)
+
+=== dandy/infrastructure/recorder/recorder.py ===
+--- L20 full ---
+20:# The flight recorder keeps the newest events in memory even when no
+    (next: # recording is running, so a failed CLI turn can dump the recent)
+--- L21 full ---
+21:# recording is running, so a failed CLI turn can dump the recent
+    (next: # request/response/retry/failure trail to disk for debugging.)
+--- L22 full ---
+22:# request/response/retry/failure trail to disk for debugging.
+    (next: FLIGHT_RECORDER_EVENT_LIMIT = 500)
+--- L30 full ---
+30:    # Set by hosts that want the bounded flight buffer filled even while no formal
+    (next: # recording runs (the CLI does), so a failed turn can be diagnosed afterwards.)
+--- L31 full ---
+31:    # recording runs (the CLI does), so a failed turn can be diagnosed afterwards.
+    (next: capture_flight_events: bool = False)
+--- L57 full ---
+57:                    # Copy per recording so overlapping recordings keep independent
+    (next: # incremental run_time_seconds / complete_run_time_seconds.)
+--- L58 full ---
+58:                    # incremental run_time_seconds / complete_run_time_seconds.
+    (next: recording.event_store.add_event(event.model_copy()))
+
+=== dandy/infrastructure/recorder/renderer/html.py ===
+--- L25 full ---
+25:            # Replace small template placeholders before injecting the large JSON
+    (next: # payload so we avoid scanning/copying multi-MB JSON 4 extra times.)
+--- L26 full ---
+26:            # payload so we avoid scanning/copying multi-MB JSON 4 extra times.
+    (next: return ()
+

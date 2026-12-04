@@ -26,4 +26,4 @@ class BaseServiceMixin(ABC):
 
     @abstractmethod
     def reset(self) -> None:
-        """Cannot use NotImplementedError do to call chain"""
+        """Abstract rather than raising: subclasses chain ``super().reset()``."""

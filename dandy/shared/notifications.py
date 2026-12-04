@@ -13,8 +13,6 @@ import threading
 
 _POPEN_CLASS = subprocess.Popen
 
-# Process-lifetime flags: 'missing' is set once the first spawn found no
-# notification binary (or the platform has no known form).
 _flags: dict[str, bool] = {}
 _reap_lock = threading.Lock()
 _pending_processes: list[subprocess.Popen[bytes]] = []

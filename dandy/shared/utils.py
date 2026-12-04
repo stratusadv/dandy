@@ -5,19 +5,10 @@ from typing import Any, Iterable
 
 from pydantic import ValidationError
 
-# Cap in characters for external output fed back into the model's
-# conversation: command output, tool results, and large file, search, and
-# listing results are all limited to this length so one oversized result can
-# never blow past the context window.
-#
-# This is the framework's context-budget constant. Raising it lets the agent
-# see more of a file or command per call (far fewer paging calls) at the cost of
-# a heavier conversation: every round's result stays verbatim in the history
-# until compaction, and compaction triggers at COMPACTION_TRIGGER_RATIO (0.80)
-# of CONTEXT_SIZE. Keep this comfortably under that budget (about 52000 tokens
-# for the 65536-token DEFAULT_CONTEXT_WINDOW, and code estimates at roughly
-# 0.25 tokens per character) or one result alone will trip compaction every
-# round.
+# Cap on characters of external output (command, tool, file, search results) entering the
+# conversation. Compaction triggers at COMPACTION_TRIGGER_RATIO of CONTEXT_SIZE (~52000
+# tokens at the default 65536 window, ~0.25 tokens per code character): raising this
+# constant past that budget makes any single result trip compaction every round.
 OUTPUT_CHARACTER_LIMIT = 20_000
 
 

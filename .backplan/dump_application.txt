@@ -1,0 +1,352 @@
+=== dandy/application/agent/agent.py ===
+--- L52 full ---
+52:# A turn runs unlimited tool rounds by default: the guard chain (the RepeatGuard
+    (next: # and the ContextPressureGuard) is what bounds a model stuck in a degenerate)
+--- L53 full ---
+53:# and the ContextPressureGuard) is what bounds a model stuck in a degenerate
+    (next: # tool-call loop or growing past the provider's window, so no fixed round count)
+--- L54 full ---
+54:# tool-call loop or growing past the provider's window, so no fixed round count
+    (next: # is needed to protect the API budget. Pass a finite max_tool_rounds to a)
+--- L55 full ---
+55:# is needed to protect the API budget. Pass a finite max_tool_rounds to a
+    (next: # specific Agent to cap its turns anyway.)
+--- L56 full ---
+56:# specific Agent to cap its turns anyway.
+    (next: AGENT_MAX_TOOL_ROUNDS_DEFAULT = None)
+--- L467 full ---
+467:        # The reset below clears the skill load bookkeeping, but the restored
+    (next: # history already tells the model which skill prompts it has read and)
+--- L468 full ---
+468:        # history already tells the model which skill prompts it has read and
+    (next: # which gated skill tools are live, so the registry state is rebuilt)
+--- L469 full ---
+469:        # which gated skill tools are live, so the registry state is rebuilt
+    (next: # from the saved snapshot.)
+--- L470 full ---
+470:        # from the saved snapshot.
+    (next: self.bot.reset())
+
+=== dandy/application/agent/attachments.py ===
+--- L29 full ---
+29:# The largest file the CLI will put on the wire for a turn. `view_image` and
+    (next: # `listen_audio` already cap the files the *model* asks for at 20 MB and 25 MB;)
+--- L30 full ---
+30:# `listen_audio` already cap the files the *model* asks for at 20 MB and 25 MB;
+    (next: # a file named in the user's own message gets the same treatment, because the)
+--- L31 full ---
+31:# a file named in the user's own message gets the same treatment, because the
+    (next: # image and audio paths base64 the whole file into the request body and the)
+--- L32 full ---
+32:# image and audio paths base64 the whole file into the request body and the
+    (next: # project-file path copies it into the project with no cap at all.)
+--- L33 full ---
+33:# project-file path copies it into the project with no cap at all.
+    (next: ATTACHMENT_MAX_FILE_BYTES = 25 * 1024 * 1024)
+--- L36 full ---
+36:# A run of characters that can be part of a path. Only whitespace, the quote
+    (next: # characters the tokenizer cannot tell from prose, and the shell/markdown)
+--- L37 full ---
+37:# characters the tokenizer cannot tell from prose, and the shell/markdown
+    (next: # globbing characters break a word — so `a/b.txt`, `C:\x`, `a(b).py`,)
+--- L38 full ---
+38:# globbing characters break a word — so `a/b.txt`, `C:\x`, `a(b).py`,
+    (next: # `list[a.py]` and `http://x/y.png` all stay whole for the forms below to judge.)
+--- L39 full ---
+39:# `list[a.py]` and `http://x/y.png` all stay whole for the forms below to judge.
+    (next: _WORD_RE = re.compile(r"[^\s'\"`|*?]+"))
+--- L42 full ---
+42:# Punctuation stripped from the edges of a word: commas (a batch typed as
+    (next: # `src/a.py,src/b.py`) and the sentence/markdown punctuation that clings to a)
+--- L43 full ---
+43:# `src/a.py,src/b.py`) and the sentence/markdown punctuation that clings to a
+    (next: # real path (`files.py.`, `see (src/a.py)`). A path's own characters (slashes,)
+--- L44 full ---
+44:# real path (`files.py.`, `see (src/a.py)`). A path's own characters (slashes,
+    (next: # dots, colons, tildes, backslashes) are only ever stripped when they sit on the)
+--- L45 full ---
+45:# dots, colons, tildes, backslashes) are only ever stripped when they sit on the
+    (next: # very edge, so `~/notes.txt`, `C:\x` and `a~/b` resolve exactly as typed.)
+--- L46 full ---
+46:# very edge, so `~/notes.txt`, `C:\x` and `a~/b` resolve exactly as typed.
+    (next: _EDGE_CHARACTERS = ' \t\n\r,.;:!?"\'`()[]{}<>~')
+--- L49 full ---
+49:# A project-root-relative path needs this much structural evidence before it is
+    (next: # even checked against the filesystem: a slash or backslash somewhere inside it,)
+--- L50 full ---
+50:# even checked against the filesystem: a slash or backslash somewhere inside it,
+    (next: # or a leading `~`. A bare `word.ext` is deliberately not evidence — 'update)
+--- L51 full ---
+51:# or a leading `~`. A bare `word.ext` is deliberately not evidence — 'update
+    (next: # README.md please' and '3.0.0a10' are prose, and attaching them silently)
+--- L52 full ---
+52:# README.md please' and '3.0.0a10' are prose, and attaching them silently
+    (next: # rewrites the user's own message.)
+--- L53 full ---
+53:# rewrites the user's own message.
+    (next: _RELATIVE_PATH_RE = re.compile(r'(^~[/\\])|([/\\])'))
+--- L151 full ---
+151:                # The separator between batched paths is not prose either.
+    (next: replacements.append((piece_start - 1, piece_start)))
+--- L158 full ---
+158:    # Removal is positional, so only the words that actually became attachments
+    (next: # disappear from the message. Overlapping mentions (the same path named twice,)
+--- L159 full ---
+159:    # disappear from the message. Overlapping mentions (the same path named twice,
+    (next: # or a path and the comma that batched it) collapse to one space.)
+--- L160 full ---
+160:    # or a path and the comma that batched it) collapse to one space.
+    (next: for start, end in _without_overlap(replacements):)
+
+=== dandy/application/agent/compaction.py ===
+--- L73 full ---
+73:    # Walk newest-to-oldest so any compaction-budget truncation drops the oldest
+    (next: # middle messages rather than the most recent work right before the verbatim tail.)
+--- L74 full ---
+74:    # middle messages rather than the most recent work right before the verbatim tail.
+    (next: kept_reversed: list[str] = [])
+
+=== dandy/application/agent/intelligence/tools/browser/browser_tool.py ===
+--- L36 full ---
+36:# Actions that work without a real browser through the HTTP text fallback.
+    (next: _FALLBACK_ACTIONS = frozenset({'open', 'get_text', 'snapshot', 'close'}))
+--- L99 full ---
+99:            # A stop request is flow control, not a tool failure: it must reach
+    (next: # the tool loop instead of being reported to the model as output.)
+--- L100 full ---
+100:            # the tool loop instead of being reported to the model as output.
+    (next: raise)
+
+=== dandy/application/agent/intelligence/tools/browser/cdp.py ===
+--- L15 full ---
+15:# How long the DevTools HTTP endpoints may take to answer.
+    (next: _DEVTOOLS_HTTP_TIMEOUT_SECONDS = 5)
+--- L18 full ---
+18:# Slice socket waits so a user stop interrupts a quiet wait promptly.
+    (next: _STOP_POLL_INTERVAL_SECONDS = 0.25)
+
+=== dandy/application/agent/intelligence/tools/browser/discovery.py ===
+--- L10 full ---
+10:# Well-known executable names searched on PATH, most preferred first. The
+    (next: # Brave/Edge branded builds speak the same DevTools protocol as Chrome.)
+--- L11 full ---
+11:# Brave/Edge branded builds speak the same DevTools protocol as Chrome.
+    (next: _PATH_COMMAND_NAMES: tuple[str, ...] = ()
+
+=== dandy/application/agent/intelligence/tools/browser/fetch_fallback.py ===
+--- L22 full ---
+22:# The longest extraction the fallback returns before truncating.
+    (next: _FALLBACK_CHARACTER_LIMIT = 6000)
+
+=== dandy/application/agent/intelligence/tools/browser/page.py ===
+--- L17 full ---
+17:# How many interactive elements a snapshot lists before it stops.
+    (next: _ELEMENT_LIMIT = 200)
+--- L20 full ---
+20:# Cap visible body text transferred across DevTools during a snapshot.
+    (next: _MAX_SNAPSHOT_TEXT_CHARACTERS = 50_000)
+--- L23 full ---
+23:# Pixels a bare scroll moves when the model does not name an amount.
+    (next: _SCROLL_DEFAULT_PIXELS = 600)
+--- L26 full ---
+26:# A short settle after `load` so single-page apps have painted something.
+    (next: _NAVIGATION_SETTLE_SECONDS = 0.5)
+--- L30 full ---
+30:# The JS every action evaluates first; it defines the helpers the action
+    (next: # bodies use. Each navigation gives the page a fresh context, so the guard)
+--- L31 full ---
+31:# bodies use. Each navigation gives the page a fresh context, so the guard
+    (next: # only matters for repeated calls on the same page.)
+--- L32 full ---
+32:# only matters for repeated calls on the same page.
+    (next: _JS_LIBRARY = """)
+--- L223 full ---
+223:# Keys the press_key action knows by name, mapped to the DevTools key event
+    (next: # fields. Keys outside this table are rejected so the model gets guidance)
+--- L224 full ---
+224:# fields. Keys outside this table are rejected so the model gets guidance
+    (next: # instead of a silent no-op.)
+--- L225 full ---
+225:# instead of a silent no-op.
+    (next: _KEY_DEFINITIONS: dict[str, dict[str, Any]] = {)
+
+=== dandy/application/agent/intelligence/tools/browser/session.py ===
+--- L34 full ---
+34:# Flags every launched browser gets: an isolated profile, no first-run noise,
+    (next: # and DevTools on an ephemeral port announced through the profile directory.)
+--- L35 full ---
+35:# and DevTools on an ephemeral port announced through the profile directory.
+    (next: _BASE_FLAGS: tuple[str, ...] = ()
+--- L343 full ---
+343:# Module-level singleton, mirroring the `session` and `stop_signal` pattern:
+    (next: # the whole process shares one browser, and `Agent.clear()` closes it between)
+--- L344 full ---
+344:# the whole process shares one browser, and `Agent.clear()` closes it between
+    (next: # conversations.)
+--- L345 full ---
+345:# conversations.
+    (next: browser_session = BrowserSession())
+
+=== dandy/application/agent/intelligence/tools/browser/websocket.py ===
+--- L12 full ---
+12:# The RFC 6455 magic GUID every handshake hashes with the client key.
+    (next: _WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+--- L176 full ---
+176:        # SHA-1 here is the fixed RFC 6455 handshake digest, not a security hash.
+    (next: expected_accept = base64.b64encode()
+--- L316 full ---
+316:        # Keep all bytes in self._buffer until the entire frame has arrived so
+    (next: # a WebSocketTimeoutError mid-frame never desynchronizes the stream.)
+--- L317 full ---
+317:        # a WebSocketTimeoutError mid-frame never desynchronizes the stream.
+    (next: self._ensure_buffered(2, deadline))
+
+=== dandy/application/agent/intelligence/tools/file/edit_file_tool.py ===
+--- L72 full ---
+72:        # Every edit is validated against the running content before anything is
+    (next: # written, so a bad edit late in the list can never leave the file half)
+--- L73 full ---
+73:        # written, so a bad edit late in the list can never leave the file half
+    (next: # applied (which a separate call per edit never could).)
+--- L74 full ---
+74:        # applied (which a separate call per edit never could).
+    (next: pending_content = content)
+
+=== dandy/application/agent/intelligence/tools/web/extract.py ===
+--- L7 full ---
+7:# Content types a fetch may turn into page text; anything else is reported to
+    (next: # the model as a type the extractor cannot read.)
+--- L8 full ---
+8:# the model as a type the extractor cannot read.
+    (next: TEXT_CONTENT_TYPES = ('text/', 'application/json', 'application/xml', 'application/xhtml'))
+--- L13 full ---
+13:# Tags whose whole subtree is markup payload or embedded media, never prose.
+    (next: # `head` is not skipped because its `title` names the page.)
+--- L14 full ---
+14:# `head` is not skipped because its `title` names the page.
+    (next: _PAYLOAD_TAGS = frozenset({'iframe', 'noscript', 'script', 'style', 'svg', 'template'}))
+--- L17 full ---
+17:# Tags whose whole subtree is page chrome rather than the content the reader
+    (next: # came for: scrubbing them is what keeps navigation, cookie banners and)
+--- L18 full ---
+18:# came for: scrubbing them is what keeps navigation, cookie banners and
+    (next: # copyright footers out of the extraction.)
+--- L19 full ---
+19:# copyright footers out of the extraction.
+    (next: _CHROME_TAGS = frozenset({'aside', 'button', 'footer', 'form', 'header', 'input', 'nav'}))
+--- L24 full ---
+24:# Landmarks that name themselves through ARIA rather than a semantic tag.
+    (next: _CHROME_ROLES = frozenset({'banner', 'complementary', 'contentinfo', 'navigation', 'search'}))
+--- L27 full ---
+27:# Class or id words that name page chrome. Deliberately narrow: `nav`, `menu`,
+    (next: # `sidebar` and friends are almost never the content a reader asked for, while)
+--- L28 full ---
+28:# `sidebar` and friends are almost never the content a reader asked for, while
+    (next: # an ambiguous word like `header` is left to the tag and role rules so a)
+--- L29 full ---
+29:# an ambiguous word like `header` is left to the tag and role rules so a
+    (next: # section named "header" keeps its text.)
+--- L30 full ---
+30:# section named "header" keeps its text.
+    (next: _CHROME_NAME_WORDS = frozenset()
+--- L64 full ---
+64:# Tags that never take an end tag. Counting them as open elements would strand
+    (next: # the skip and selection depths on real pages, silencing everything that)
+--- L65 full ---
+65:# the skip and selection depths on real pages, silencing everything that
+    (next: # followed the first `<input>` or `<br>`.)
+--- L66 full ---
+66:# followed the first `<input>` or `<br>`.
+    (next: _VOID_TAGS = frozenset()
+--- L86 full ---
+86:# Inline tags that map to markdown emphasis, rendered on the same line.
+    (next: _EMPHASIS_MARKERS = {'b': '**', 'code': '`', 'em': '*', 'i': '*', 'strong': '**'})
+--- L197 full ---
+197:    # -- parser callbacks --------------------------------------------------
+--- L215 full ---
+215:        # A void element never sends an end tag, so skipping "below" it would
+    (next: # never end; an `<input>` is chrome by itself and needs no subtree skip.)
+--- L216 full ---
+216:        # never end; an `<input>` is chrome by itself and needs no subtree skip.
+    (next: chrome = tag not in _VOID_TAGS and _is_chrome(tag, attributes))
+--- L287 full ---
+287:    # -- tag handling ------------------------------------------------------
+
+=== dandy/application/agent/intelligence/tools/web/fetch.py ===
+--- L37 full ---
+37:# A scheme cannot contain a colon, so a dotted prefix before the colon is a
+    (next: # host with a port (`example.com:8080`), not a scheme.)
+--- L38 full ---
+38:# host with a port (`example.com:8080`), not a scheme.
+    (next: _DECLARED_SCHEME = re.compile(r'^([A-Za-z][A-Za-z0-9+-]*):'))
+--- L136 full ---
+136:        # DNS resolution failure will be surfaced by the HTTP client as a
+    (next: # RequestException; there is no resolved IP to connect to here.)
+--- L137 full ---
+137:        # RequestException; there is no resolved IP to connect to here.
+    (next: return)
+
+=== dandy/application/diligence/diligence.py ===
+--- L26 full ---
+26:        # Some OpenAI-compatible endpoints reject more than one system message
+    (next: # (vLLM raises "System message must be at the beginning."), so merge into)
+--- L27 full ---
+27:        # (vLLM raises "System message must be at the beginning."), so merge into
+    (next: # the leading system message instead of adding a second one.)
+--- L28 full ---
+28:        # the leading system message instead of adding a second one.
+    (next: messages = llm_connector.request_body.messages)
+
+=== dandy/application/tool/service.py ===
+--- L61 full ---
+61:        # The guards watch the model's behavior live: by default the repeat
+    (next: # guard steers the model out of degenerate repeat loops, and the)
+--- L62 full ---
+62:        # guard steers the model out of degenerate repeat loops, and the
+    (next: # context-pressure guard keeps the conversation inside the window,)
+--- L63 full ---
+63:        # context-pressure guard keeps the conversation inside the window,
+    (next: # failing the loop fast when a correction stops working instead of)
+--- L64 full ---
+64:        # failing the loop fast when a correction stops working instead of
+    (next: # letting the provider reject the request. An explicit guards list)
+--- L65 full ---
+65:        # letting the provider reject the request. An explicit guards list
+    (next: # replaces the defaults; an empty list disables guarding.)
+--- L66 full ---
+66:        # replaces the defaults; an empty list disables guarding.
+    (next: guard_chain = GuardChain(guards) if guards is not None else GuardChain(default_guards()))
+--- L228 full ---
+228:            # A hallucinated tool name is a model mistake, not a wiring bug, so
+    (next: # it is corrected the same way invalid arguments are: report it back)
+--- L229 full ---
+229:            # it is corrected the same way invalid arguments are: report it back
+    (next: # as the tool result (listing the real tools) and let the next round)
+--- L230 full ---
+230:            # as the tool result (listing the real tools) and let the next round
+    (next: # recover, instead of raising and aborting the whole turn. The call)
+--- L231 full ---
+231:            # recover, instead of raising and aborting the whole turn. The call
+    (next: # still goes through the guard chain (keyed on the name alone, since)
+--- L232 full ---
+232:            # still goes through the guard chain (keyed on the name alone, since
+    (next: # its arguments never validated), so a model that keeps inventing)
+--- L233 full ---
+233:            # its arguments never validated), so a model that keeps inventing
+    (next: # the same tool gets steered and eventually fails the loop fast.)
+--- L234 full ---
+234:            # the same tool gets steered and eventually fails the loop fast.
+    (next: available = ', '.join(sorted(tools_by_name)) or '(none)')
+--- L289 full ---
+289:            # The call still goes through the guard chain (keyed on the name
+    (next: # alone, since its arguments never validated), so a model that)
+--- L290 full ---
+290:            # alone, since its arguments never validated), so a model that
+    (next: # keeps re-issuing the same malformed call gets steered and)
+--- L291 full ---
+291:            # keeps re-issuing the same malformed call gets steered and
+    (next: # eventually fails the loop instead of looping forever.)
+--- L292 full ---
+292:            # eventually fails the loop instead of looping forever.
+    (next: feedback_text = guard_chain.on_tool_call()
+

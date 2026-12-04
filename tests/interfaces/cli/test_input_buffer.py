@@ -316,9 +316,6 @@ class TestInputBufferGeometry(TestCase):
         for _ in range(8):
             self.buffer.move_right()
 
-        # eight cells in from column 2 is cell 10: mid-text, so the eager
-        # per-row paint has already started the next row — the caret sits on
-        # the first cell of row 1.
         self.assertEqual(self.buffer.cursor_position(2, self.WIDTH), (1, 1))
 
         self.buffer.move_right()
@@ -328,9 +325,6 @@ class TestInputBufferGeometry(TestCase):
     def test_a_full_row_cursor_at_the_end_of_the_text_rests_on_that_row(self) -> None:
         self.buffer.replace('abcdefgh')
 
-        # 2 prefix cells plus 8 characters is exactly one row wide: with the
-        # caret at the very end of the text it rests on row 0's last cell,
-        # like a real terminal's pending wrap.
         self.assertEqual(self.buffer.cursor_position(2, self.WIDTH), (0, 10))
 
     def test_visual_line_count_counts_the_wrapped_rows(self) -> None:

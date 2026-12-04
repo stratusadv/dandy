@@ -26,24 +26,10 @@ ATTACHMENT_KIND_PROJECT_FILE = 'project_file'
 _IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
 _AUDIO_EXTENSIONS = {'.mp3', '.wav', '.ogg', '.m4a', '.flac'}
 
-# The largest file the CLI will put on the wire for a turn. `view_image` and
-# `listen_audio` already cap the files the *model* asks for at 20 MB and 25 MB;
-# a file named in the user's own message gets the same treatment, because the
-# image and audio paths base64 the whole file into the request body and the
-# project-file path copies it into the project with no cap at all.
 ATTACHMENT_MAX_FILE_BYTES = 25 * 1024 * 1024
 
-# A run of characters that can be part of a path. Only whitespace, the quote
-# characters the tokenizer cannot tell from prose, and the shell/markdown
-# globbing characters break a word — so `a/b.txt`, `C:\x`, `a(b).py`,
-# `list[a.py]` and `http://x/y.png` all stay whole for the forms below to judge.
 _WORD_RE = re.compile(r"[^\s'\"`|*?]+")
 
-# Punctuation stripped from the edges of a word: commas (a batch typed as
-# `src/a.py,src/b.py`) and the sentence/markdown punctuation that clings to a
-# real path (`files.py.`, `see (src/a.py)`). A path's own characters (slashes,
-# dots, colons, tildes, backslashes) are only ever stripped when they sit on the
-# very edge, so `~/notes.txt`, `C:\x` and `a~/b` resolve exactly as typed.
 _EDGE_CHARACTERS = ' \t\n\r,.;:!?"\'`()[]{}<>~'
 
 # A project-root-relative path needs this much structural evidence before it is
@@ -148,16 +134,12 @@ def detect_attachment_paths(text: str, base_path: Path) -> tuple[str, list[Path]
             _attach_word_piece(piece, piece_start, base_path, found, replacements)
 
             if piece_index > 0:
-                # The separator between batched paths is not prose either.
                 replacements.append((piece_start - 1, piece_start))
 
             piece_start += len(piece) + 1
 
     remaining = text
 
-    # Removal is positional, so only the words that actually became attachments
-    # disappear from the message. Overlapping mentions (the same path named twice,
-    # or a path and the comma that batched it) collapse to one space.
     for start, end in _without_overlap(replacements):
         remaining = f'{remaining[:start]} {remaining[end:]}'
 

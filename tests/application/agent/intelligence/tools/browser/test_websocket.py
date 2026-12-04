@@ -130,8 +130,6 @@ class TestWebSocketTransport(TestCase):
     def test_fragmented_server_message_is_reassembled(self) -> None:
         def handler(connection) -> None:
             connection.read_request()
-            # The continuation frames carry FIN=False until the last one, the
-            # way a real fragmented message looks on the wire.
             connection.send_fragments(['part one ', 'part two ', 'part three'])
 
         server = self.start_server(handler)
@@ -259,7 +257,6 @@ class TestWebSocketTransport(TestCase):
 
         self.assertFalse(started_sending)
 
-        # The abandoned read resumes exactly where it stopped.
         self.assertEqual(connection.receive_text(), 'late')
 
     def test_bad_scheme_is_rejected_before_any_socket(self) -> None:

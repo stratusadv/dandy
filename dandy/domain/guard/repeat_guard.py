@@ -13,9 +13,6 @@ from dandy.shared.hashing import canonicalize
 REPEATED_CALL_WARNING_THRESHOLD = 3
 REPEATED_CALL_STOP_THRESHOLD = 10
 
-# Steering note appended to the tool result fed back to the model once a
-# repeated call crosses the warning threshold. It tells the model that the
-# repetition is not producing new information and to change approach or stop.
 
 _SIGNATURE_STEERING_NOTE = (
     '\n\n[Note: you have now run this exact same call '

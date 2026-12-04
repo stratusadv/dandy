@@ -12,7 +12,6 @@ from dandy.shared.cancellation import stop_signal
 from dandy.shared.constants import BROWSER_COMMAND_TIMEOUT_SECONDS
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, DandyExternalError, RunStoppedError
 
-# How long the DevTools HTTP endpoints may take to answer.
 _DEVTOOLS_HTTP_TIMEOUT_SECONDS = 5
 
 # Slice socket waits so a user stop interrupts a quiet wait promptly.

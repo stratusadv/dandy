@@ -9,10 +9,8 @@ from dandy.application.agent.session import session
 from dandy.shared.notifications import os_desktop_notify
 from dandy.shared.settings import settings
 
-# The longest message a desktop notification carries before it is cut off.
 NOTIFICATION_MAX_LENGTH = 100
 
-# How long the support probe waits for the terminal's answer before giving up.
 PROBE_TIMEOUT_SECONDS = 0.25
 _PROBE_POLL_SECONDS = 0.02
 _MAX_EMPTY_PROBE_POLLS = int(PROBE_TIMEOUT_SECONDS / _PROBE_POLL_SECONDS) + 2

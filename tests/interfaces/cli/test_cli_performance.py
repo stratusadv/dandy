@@ -199,7 +199,6 @@ class TestTuiRuntimePerformance(TestCase):
             self.assertTrue(progress._needs_heading(beat))
         self.assertLess(time.perf_counter() - start, 0.5)
 
-        # Pushing the same StoryBeat instance twice preserves its first index.
         dup_progress = StoryProgress(term)
         first_beat = StoryBeat(label='Reading', description='same.py')
         dup_progress.update(first_beat)
@@ -292,7 +291,6 @@ class TestTuiRuntimePerformance(TestCase):
         self.assertTrue(buf.kill_to_end())
         self.assertLess(time.perf_counter() - start, 0.5)
 
-        # Verify paste-block tracking survives range deletions cleanly.
         buf.clear()
         for ch in 'ab ':
             buf.insert(ch)
@@ -369,7 +367,6 @@ class TestTuiRuntimePerformance(TestCase):
         self.assertEqual(buf.text, 'x' * 500)
         self.assertEqual(buf.block_count, 1)
 
-        # Nested PASTE_START_MARKER must flush existing buffered paste chunks rather than drop them.
         buf.clear()
         router.feed(_Seq('\x1b', 'KEY_ESCAPE'))
         router.feed(_Seq('[200~', 'CSI'))

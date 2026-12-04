@@ -1,0 +1,316 @@
+=== dandy/interfaces/cli/cli.py ===
+--- L29 full ---
+29:# Tool name to (path argument, action) for the tools whose calls show up in the
+    (next: # file sections the CLI prints below the final answer.)
+--- L30 full ---
+30:# file sections the CLI prints below the final answer.
+    (next: # How many of the most recent sessions /sessions shows before suggesting)
+--- L31 full ---
+31:# How many of the most recent sessions /sessions shows before suggesting
+    (next: # /session-all.)
+--- L32 full ---
+32:# /session-all.
+    (next: SESSION_TABLE_ROW_LIMIT = 30)
+
+=== dandy/interfaces/cli/thinking_phrases.py ===
+--- L3 full ---
+3:# The thinking phrase generator builds one phrase at a time by combining an
+    (next: # action, a pocket-watch-era object, and an optional instrument (or folding)
+--- L4 full ---
+4:# action, a pocket-watch-era object, and an optional instrument (or folding
+    (next: # shape / finishing quirk). The fragment lists below stay small on purpose:)
+--- L5 full ---
+5:# shape / finishing quirk). The fragment lists below stay small on purpose:
+    (next: # their cross product is what multiplies the number of possible phrases far)
+--- L6 full ---
+6:# their cross product is what multiplies the number of possible phrases far
+    (next: # beyond any static list. Object families keep the pairings from sounding)
+--- L7 full ---
+7:# beyond any static list. Object families keep the pairings from sounding
+    (next: # absurd (no 'Polishing a Silk Cravat with a Tachyon Ruler'); an action that)
+--- L8 full ---
+8:# absurd (no 'Polishing a Silk Cravat with a Tachyon Ruler'); an action that
+    (next: # fits several families lists them all.)
+--- L9 full ---
+9:# fits several families lists them all.
+--- L11 full ---
+11:# Leading words that take 'an' by sound; the object names above are all
+    (next: # article-free, so this list and `_article` keep the grammar right.)
+--- L12 full ---
+12:# article-free, so this list and `_article` keep the grammar right.
+    (next: _AN_WORDS = ('opal', 'amber', 'ambergris', 'amethyst'))
+
+=== dandy/interfaces/cli/tui/input_buffer.py ===
+--- L401 full ---
+401:            # Binary search preserves exact grapheme-cluster widths via
+    (next: # `term.length` (e.g. ZWJ emoji and variation selectors) in O(log N))
+--- L402 full ---
+402:            # `term.length` (e.g. ZWJ emoji and variation selectors) in O(log N)
+    (next: # measurements instead of O(N) per-block scans.)
+--- L403 full ---
+403:            # measurements instead of O(N) per-block scans.
+    (next: lo = 0)
+
+=== dandy/interfaces/cli/tui/input_keys.py ===
+--- L10 full ---
+10:# The bytes of a bracketed-paste marker that may arrive fragmented: a bare ESC
+    (next: # (or a lone CSI) whose tail completes ESC[200~ / ESC[201~.)
+--- L11 full ---
+11:# (or a lone CSI) whose tail completes ESC[200~ / ESC[201~.
+    (next: PASTE_START_MARKER = '\x1b[200~')
+--- L15 full ---
+15:# How long a held marker tail waits for the rest of the marker before it is
+    (next: # flushed back as ordinary keys. Real paste markers complete within the same)
+--- L16 full ---
+16:# flushed back as ordinary keys. Real paste markers complete within the same
+    (next: # burst, so anything slower was typed by hand.)
+--- L17 full ---
+17:# burst, so anything slower was typed by hand.
+    (next: MARKER_HOLD_TIMEOUT = 0.05)
+--- L20 full ---
+20:# The blessed keystroke names that move the cursor inside the input line.
+    (next: _LEFT_KEYS = {'KEY_LEFT', 'KEY_SLEFT'})
+--- L129 full ---
+129:            # blessed parsed a complete bracketed paste as one keystroke; the
+    (next: # .text property is the pasted content.)
+--- L130 full ---
+130:            # .text property is the pasted content.
+    (next: self.buffer.insert_paste(getattr(key, 'text', None) or ''))
+--- L140 full ---
+140:            # A quick double press arrives from blessed as one combined
+    (next: # '\x1b\x1b' keystroke (name KEY_ALT_ESCAPE), so every escape byte of)
+--- L141 full ---
+141:            # '\x1b\x1b' keystroke (name KEY_ALT_ESCAPE), so every escape byte of
+    (next: # the keystroke is fed to the tracker rather than just a bare ESC.)
+--- L142 full ---
+142:            # the keystroke is fed to the tracker rather than just a bare ESC.
+    (next: return self._on_escape_key(text))
+--- L149 full ---
+149:                # A held escape or CSI may still be the start of a
+    (next: # bracketed-paste marker (the terminal did not confirm bracketed)
+--- L150 full ---
+150:                # bracketed-paste marker (the terminal did not confirm bracketed
+    (next: # paste mode, so blessed fragments the marker: a bare ESC or a)
+--- L151 full ---
+151:                # paste mode, so blessed fragments the marker: a bare ESC or a
+    (next: # lone CSI, then the '[200~'/'200~' or '[201~'/'201~' tail —)
+--- L152 full ---
+152:                # lone CSI, then the '[200~'/'200~' or '[201~'/'201~' tail —
+    (next: # sometimes delivered as a CSI keystroke). Keep collecting until)
+--- L153 full ---
+153:                # sometimes delivered as a CSI keystroke). Keep collecting until
+    (next: # the marker completes or a timeout flushes it as ordinary keys.)
+--- L154 full ---
+154:                # the marker completes or a timeout flushes it as ordinary keys.
+    (next: return self._on_pending_marker_char(text))
+--- L157 full ---
+157:            # A named or sequence keystroke (arrows, Enter, Backspace, etc.)
+    (next: # that does not continue a paste marker should flush the held bytes)
+--- L158 full ---
+158:            # that does not continue a paste marker should flush the held bytes
+    (next: # first and dispatch normally instead of splitting its ANSI)
+--- L159 full ---
+159:            # first and dispatch normally instead of splitting its ANSI
+    (next: # sequence into literal text.)
+--- L160 full ---
+160:            # sequence into literal text.
+    (next: if getattr(key, 'is_sequence', False) or name is not None:)
+--- L170 full ---
+170:            # A bare CSI (ESC + '[') is what blessed resolves a paste marker
+    (next: # to when the terminal did not confirm bracketed-paste mode: the)
+--- L171 full ---
+171:            # to when the terminal did not confirm bracketed-paste mode: the
+    (next: # ESC is already inside the sequence, and the '200~' / '201~')
+--- L172 full ---
+172:            # ESC is already inside the sequence, and the '200~' / '201~'
+    (next: # tail may follow as ordinary keys.)
+--- L173 full ---
+173:            # tail may follow as ordinary keys.
+    (next: self.escape_tracker.reset())
+--- L319 full ---
+319:        # The escape may open a bracketed-paste marker (the terminal sends
+    (next: # ESC[200~ / ESC[201~). Hold it: if the marker tail completes it is a)
+--- L320 full ---
+320:        # ESC[200~ / ESC[201~). Hold it: if the marker tail completes it is a
+    (next: # paste boundary, and if it does not (the user just pressed escape))
+--- L321 full ---
+321:        # paste boundary, and if it does not (the user just pressed escape)
+    (next: # the double-escape press above still counts. A bare ESC never)
+--- L322 full ---
+322:        # the double-escape press above still counts. A bare ESC never
+    (next: # completes either marker, so holding it can never swallow a)
+--- L323 full ---
+323:        # completes either marker, so holding it can never swallow a
+    (next: # double-escape exit.)
+--- L324 full ---
+324:        # double-escape exit.
+    (next: exited = self.escape_tracker.press(text))
+--- L347 full ---
+347:            # Flush the batched paste chunks into one paste block and trigger
+    (next: # a single redraw instead of redrawing on every pasted character.)
+--- L348 full ---
+348:            # a single redraw instead of redrawing on every pasted character.
+    (next: self.pending_marker = '')
+
+=== dandy/interfaces/cli/tui/notify.py ===
+--- L12 full ---
+12:# The longest message a desktop notification carries before it is cut off.
+    (next: NOTIFICATION_MAX_LENGTH = 100)
+--- L15 full ---
+15:# How long the support probe waits for the terminal's answer before giving up.
+    (next: PROBE_TIMEOUT_SECONDS = 0.25)
+--- L20 full ---
+20:# The standard OSC 633 (`xterm-kitty`) query asking the terminal whether it
+    (next: # implements shell-integration notification support; the terminal answers with)
+--- L21 full ---
+21:# implements shell-integration notification support; the terminal answers with
+    (next: # an ESC[?633;1C (yes) or ESC[?633;0C (no) DSR reply.)
+--- L22 full ---
+22:# an ESC[?633;1C (yes) or ESC[?633;0C (no) DSR reply.
+    (next: PROBE_QUERY = '\x1b]633;P;notify=?\x1b\\')
+
+=== dandy/interfaces/cli/tui/story_progress.py ===
+--- L13 full ---
+13:# The beat that stands in for the live region while a task has not pushed a
+    (next: # story beat yet, so the thinking-phrase animation starts the moment a request)
+--- L14 full ---
+14:# story beat yet, so the thinking-phrase animation starts the moment a request
+    (next: # is submitted.)
+--- L15 full ---
+15:# is submitted.
+    (next: _PLACEHOLDER_BEAT = StoryBeat(description=''))
+--- L72 full ---
+72:        # The beat count the placeholder region was armed for at
+    (next: # resume_animation time: the placeholder keeps animating until a beat)
+--- L73 full ---
+73:        # resume_animation time: the placeholder keeps animating until a beat
+    (next: # beyond this count arrives. None while the placeholder is not in a)
+--- L74 full ---
+74:        # beyond this count arrives. None while the placeholder is not in a
+    (next: # resumed state (the request-start case).)
+--- L75 full ---
+75:        # resumed state (the request-start case).
+    (next: self._animation_base_beat_count: int | None = None)
+--- L149 full ---
+149:        # A bare LF keeps the cursor's column, so the description line below
+    (next: # the heading gets an explicit CR back to column zero.)
+--- L150 full ---
+150:        # the heading gets an explicit CR back to column zero.
+    (next: return f'{self.term.normal}{self._styled_label(beat)}{self.term.clear_eol()}\n\r')
+--- L209 full ---
+209:            # The region restarts after an answered question: the placeholder
+    (next: # animates on the fresh line below the prompt, and the next real)
+--- L210 full ---
+210:            # animates on the fresh line below the prompt, and the next real
+    (next: # beat settles it through the normal path.)
+--- L211 full ---
+211:            # beat settles it through the normal path.
+    (next: self._pending_animation = False)
+--- L230 full ---
+230:                # A resumed placeholder: no new beat has arrived yet, so the
+    (next: # phrase keeps animating instead of redrawing an old beat.)
+--- L231 full ---
+231:                # phrase keeps animating instead of redrawing an old beat.
+    (next: return self._maybe_frame()
+--- L397 full ---
+397:        # A bare LF keeps the cursor's column, so every line of a multi-line
+    (next: # description gets an explicit CR back to column zero.)
+--- L398 full ---
+398:        # description gets an explicit CR back to column zero.
+    (next: line = line.replace('\n', '\n\r'))
+--- L415 full ---
+415:            # A narration region starts with a blank line; settle from the
+    (next: # region start so the content's leading newline lands the text)
+--- L416 full ---
+416:            # region start so the content's leading newline lands the text
+    (next: # on its own line, and clear the stale start line.)
+--- L417 full ---
+417:            # on its own line, and clear the stale start line.
+    (next: move_up = f'\x1b[{live_lines - 1}A\r{self.term.clear_eol()}')
+--- L460 full ---
+460:            # A narration region's own text begins with a leading newline,
+    (next: # so a redraw must return to the region's start line; every)
+--- L461 full ---
+461:            # so a redraw must return to the region's start line; every
+    (next: # other region is re-drawn from its description line.)
+--- L462 full ---
+462:            # other region is re-drawn from its description line.
+    (next: up_lines = ()
+--- L471 full ---
+471:            # Redraws keep the region's layout; only a fresh frame can add a
+    (next: # heading line or a leading blank line (narration) above the)
+--- L472 full ---
+472:            # heading line or a leading blank line (narration) above the
+    (next: # description line. A carry line only moves where the region)
+--- L473 full ---
+473:            # description line. A carry line only moves where the region
+    (next: # starts, not how tall it is.)
+--- L474 full ---
+474:            # starts, not how tall it is.
+    (next: self._live_desc_index = ()
+
+=== dandy/interfaces/cli/tui/tui.py ===
+--- L45 full ---
+45:        # True once bracketed paste is enabled for this input: blessed's
+    (next: # DEC-mode cache marks 2004 SET, so blessed parses a whole paste as a)
+--- L46 full ---
+46:        # DEC-mode cache marks 2004 SET, so blessed parses a whole paste as a
+    (next: # single BRACKETED_PASTE key. When the terminal ignored the enable)
+--- L47 full ---
+47:        # single BRACKETED_PASTE key. When the terminal ignored the enable
+    (next: # anyway, KeyRouter's character-level marker fallback still covers the)
+--- L48 full ---
+48:        # anyway, KeyRouter's character-level marker fallback still covers the
+    (next: # paste bytes arriving as ordinary keys.)
+--- L49 full ---
+49:        # paste bytes arriving as ordinary keys.
+    (next: self._bracketed_paste_native = False)
+--- L75 full ---
+75:            # NB: the heavy-right-quot glyph is the intended question prompt mark.
+    (next: self._input_prefix = self.term.blue('❯ '))
+--- L108 full ---
+108:            # blessed's bracketed_paste() only sends the DECSET enable when the
+    (next: # terminal *answers* the DECRQM probe; a terminal that does not)
+--- L109 full ---
+109:            # terminal *answers* the DECRQM probe; a terminal that does not
+    (next: # answer (many do) is left with the mode OFF, so it pastes raw)
+--- L110 full ---
+110:            # answer (many do) is left with the mode OFF, so it pastes raw
+    (next: # newlines and every line submits. Mark the mode SET in blessed's)
+--- L111 full ---
+111:            # newlines and every line submits. Mark the mode SET in blessed's
+    (next: # DEC-mode cache and emit the enable ourselves: then blessed)
+--- L112 full ---
+112:            # DEC-mode cache and emit the enable ourselves: then blessed
+    (next: # parses a whole paste as one BRACKETED_PASTE key no matter what,)
+--- L113 full ---
+113:            # parses a whole paste as one BRACKETED_PASTE key no matter what,
+    (next: # and the character-level marker fallback still covers the case)
+--- L114 full ---
+114:            # and the character-level marker fallback still covers the case
+    (next: # where the terminal ignored the enable.)
+--- L115 full ---
+115:            # where the terminal ignored the enable.
+    (next: self._bracketed_paste_native = self._arm_bracketed_paste())
+--- L153 full ---
+153:            # While a marker tail is pending, wait with a short timeout: a
+    (next: # real marker completes in the same burst, so a timeout means the)
+--- L154 full ---
+154:            # real marker completes in the same burst, so a timeout means the
+    (next: # user typed the escape by hand and the held bytes must come back)
+--- L155 full ---
+155:            # user typed the escape by hand and the held bytes must come back
+    (next: # as ordinary keys.)
+--- L156 full ---
+156:            # as ordinary keys.
+    (next: timeout = self._router.pending_timeout)
+--- L290 full ---
+290:        # Move down to the last row the previous render occupied (never
+    (next: # scrolling), then clear that row and climb one row at a time clearing)
+--- L291 full ---
+291:        # scrolling), then clear that row and climb one row at a time clearing
+    (next: # every row up to the block's first row, ready for the rewrite.)
+--- L292 full ---
+292:        # every row up to the block's first row, ready for the rewrite.
+    (next: down_rows = max(0, (self._rendered_lines - 1) - self._cursor_row))
+

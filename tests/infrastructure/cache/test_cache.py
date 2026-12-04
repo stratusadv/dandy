@@ -197,7 +197,6 @@ class TestCache(TestCase):
         cache.set('a', 1)
         cache.set('b', 2)
         cache.set('c', 3)
-        # Access 'a' so 'b' becomes least-recently used.
         self.assertEqual(cache.get('a'), 1)
         cache.set('d', 4)
 
@@ -205,7 +204,6 @@ class TestCache(TestCase):
         self.assertIsNone(cache.get('b'))
         self.assertEqual(len(cache), 3)
 
-        # Lowering limit evicts all excess entries in one clean() call.
         smaller = MemoryCache(cache_name='lru_test', limit=1)
         smaller.clean()
         self.assertEqual(len(smaller), 1)

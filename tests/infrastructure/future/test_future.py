@@ -37,8 +37,6 @@ class TestFuture(TestCase):
         squared_future = AsyncFuture(square_number, 5)
         another_squared_future = AsyncFuture(square_number, 10)
 
-        # Reading `.result` blocks until each future finishes; the two overlap
-        # on the pool, so the wall time proves they ran concurrently.
         self.assertEqual(squared_future.result, 25)
         self.assertEqual(another_squared_future.result, 100)
 

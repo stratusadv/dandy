@@ -58,12 +58,6 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         tool_functions = tool_functions or {}
 
         iteration_count = 0
-        # The guards watch the model's behavior live: by default the repeat
-        # guard steers the model out of degenerate repeat loops, and the
-        # context-pressure guard keeps the conversation inside the window,
-        # failing the loop fast when a correction stops working instead of
-        # letting the provider reject the request. An explicit guards list
-        # replaces the defaults; an empty list disables guarding.
         guard_chain = GuardChain(guards) if guards is not None else GuardChain(default_guards())
         cached_skill_tools_version: int | None = None
         has_skill_tools = False
@@ -286,10 +280,6 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 tool_name=tool_call.name, result=invalid_result, event_id=self.recorder_event_id
             )
 
-            # The call still goes through the guard chain (keyed on the name
-            # alone, since its arguments never validated), so a model that
-            # keeps re-issuing the same malformed call gets steered and
-            # eventually fails the loop instead of looping forever.
             feedback_text = guard_chain.on_tool_call(
                 GuardEvent(
                     tool_name=tool_call.name,

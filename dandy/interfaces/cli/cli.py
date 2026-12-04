@@ -26,10 +26,6 @@ from dandy.shared.exceptions import RunStoppedError
 from dandy.shared.interaction import question_gate
 from dandy.shared.settings import settings
 
-# Tool name to (path argument, action) for the tools whose calls show up in the
-# file sections the CLI prints below the final answer.
-# How many of the most recent sessions /sessions shows before suggesting
-# /session-all.
 SESSION_TABLE_ROW_LIMIT = 30
 
 FILE_TOOL_ACTIONS = {

@@ -19,14 +19,12 @@ class TestHttpService(TestCase):
         )
 
         def assert_request_and_return(request_intel: HttpRequestIntel):
-            # Verify the HttpRequestIntel passed into connector
             self.assertIsInstance(request_intel, HttpRequestIntel)
             self.assertEqual(request_intel.method, 'GET')
             self.assertEqual(request_intel.url, 'https://api.example.com/resource')
             self.assertEqual(request_intel.params, {'q': 'search'})
             self.assertEqual(request_intel.headers, {'X-Test': 'yes'})
             self.assertEqual(request_intel.cookies, {'session': 'abc'})
-            # Body-related fields should be None for GET
             self.assertIsNone(request_intel.data)
             self.assertIsNone(request_intel.files)
             self.assertIsNone(request_intel.json_data)

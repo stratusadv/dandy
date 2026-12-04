@@ -31,7 +31,4 @@ class StopSignal:
         return self._event.wait(timeout_seconds)
 
 
-# Module-level singleton, mirroring the `session` singleton pattern. The CLI
-# clears it before each turn and sets it on double-escape; every layer that
-# needs to react to a stop imports and checks the same instance.
 stop_signal = StopSignal()

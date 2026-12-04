@@ -207,8 +207,6 @@ class TestHttpConnector(TestCase):
         with self.assertRaises(RunStoppedError):
             HttpConnector.request_to_response(self.make_request_intel())
 
-        # The first attempt ran and failed; the stop was noticed before the
-        # second attempt was issued.
         self.assertEqual(mock_to_response.call_count, 1)
 
     @mock.patch('dandy.infrastructure.http.intel.HttpRequestIntel.to_http_response_intel')

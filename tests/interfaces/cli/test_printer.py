@@ -658,11 +658,6 @@ class TestPrinterStory(TestCase):
         progress.tick_frame()
         pause = progress.pause_at_fresh_line()
 
-        # The placeholder region is two lines (blank line + phrase line) and the
-        # cursor sits on the phrase line after the last tick: clear just that
-        # line and climb to the region's blank first line, so the prompt's own
-        # leading newline leaves one blank line of separation instead of the
-        # cleared animation lines piling up in the scrollback.
         self.assertEqual(pause, '\r\x1b[K\x1b[1A\r')
 
         progress.resume_animation()
@@ -694,8 +689,6 @@ class TestPrinterStory(TestCase):
             progress.update(beat)
             frame = progress.tick_frame()
 
-            # The next real beat settles the resumed placeholder and animates
-            # the beat itself instead of the leftover phrase.
             self.assertIn('src/a.py', frame)
             self.assertFalse(progress.is_animating)
 
@@ -704,18 +697,13 @@ class TestPrinterStory(TestCase):
             Terminal(kind='xterm-256color', force_styling=True, stream=io.StringIO())
         )
 
-        # Nothing animated yet: nothing to clear.
         self.assertEqual(progress.settle_animation(), '')
 
         progress.tick_frame()
         settle = progress.settle_animation()
 
-        # The phrase line is cleared and the cursor climbs back to the
-        # region's blank first line, like a pause.
         self.assertEqual(settle, '\r\x1b[K\x1b[1A\r')
 
-        # A resumed placeholder (the task ended right after a question) is
-        # cleared the same way.
         progress.resume_animation()
         progress.tick_frame()
         self.assertEqual(progress.settle_animation(), '\r\x1b[K\x1b[1A\r')
@@ -731,17 +719,12 @@ class TestPrinterStory(TestCase):
         progress.update(beat)
         progress.frame(beat)
 
-        # The beat region is settled by the caller's settled_frame pass, not
-        # by settle_animation; it must not touch it.
         self.assertEqual(progress.settle_animation(), '')
         self.assertFalse(progress.is_animating)
 
     def test_run_timed_task_clears_the_phrase_when_the_task_ends_after_a_question(self) -> None:
         gate = QuestionGate()
         answered = threading.Event()
-        # The resumed animation must write its phrase line once the answer is
-        # delivered; the worker only ends after that, exactly when the cleared
-        # phrase the test asserts on has been produced.
         phrase_written = self._release_when_written('✦', after=answered)
 
         def work(update: Callable[[StoryBeat], None]) -> object:
@@ -750,7 +733,6 @@ class TestPrinterStory(TestCase):
             return 'done'
 
         def question_handler(question: str, choices: list[str]) -> str | None:
-            # Arm the watcher before the loop resumes animating after delivery.
             answered.set()
             return 'blue'
 
@@ -760,17 +742,12 @@ class TestPrinterStory(TestCase):
 
         written = ''.join(str(call.args[0]) for call in self.mock_write.call_args_list if call.args)
 
-        # The thinking-phrase line that animated while the model worked on the
-        # answer must be cleared before the completion line prints, so it does
-        # not survive as an orphan in the scrollback.
         self.assertIn(f'{self.printer.term.clear_eol()}\x1b[1A\r', written)
 
     def test_run_timed_task_does_not_reprint_the_settled_beat_after_the_question(self) -> None:
         gate = QuestionGate()
         beat_written = self._release_when_written('src/a.py')
         answered = threading.Event()
-        # One animation tick after the answer is the window in which a reprinted
-        # beat would show up; the worker ends as soon as that window has passed.
         phrase_written = self._release_when_written('✦', after=answered)
 
         def work(update: Callable[[StoryBeat], None]) -> object:
@@ -782,7 +759,6 @@ class TestPrinterStory(TestCase):
 
         def question_handler(question: str, choices: list[str]) -> str | None:
             self.mock_write.reset_mock()
-            # Arm the watcher before the loop resumes animating after delivery.
             answered.set()
             return 'blue'
 
@@ -792,8 +768,6 @@ class TestPrinterStory(TestCase):
 
         written = [str(call.args[0]) for call in self.mock_write.call_args_list if call.args]
 
-        # After the question is answered the animation must not re-emit the
-        # beat that was settled above the prompt.
         self.assertNotIn('src/a.py', ''.join(written))
 
     def test_run_timed_task_resumes_the_thinking_animation_after_a_question(self) -> None:
@@ -808,7 +782,6 @@ class TestPrinterStory(TestCase):
 
         def question_handler(question: str, choices: list[str]) -> str | None:
             self.mock_write.reset_mock()
-            # Arm the watcher before the loop resumes animating after delivery.
             answered.set()
             return 'blue'
 
@@ -825,8 +798,6 @@ class TestPrinterStory(TestCase):
 
         written = ''.join(str(call.args[0]) for call in self.mock_write.call_args_list if call.args)
 
-        # After the answer is delivered the thinking-phrase animation restarts
-        # (the placeholder region resuming) while the model works.
         self.assertIn('✦ Polishing a Cufflink', written)
 
     def test_event_prints_text_without_prefix(self) -> None:
@@ -1152,9 +1123,6 @@ class TestPrinterStory(TestCase):
 
         mock_inkey.side_effect = inkey_side_effect
 
-        # The clock advances two seconds per escape press: every escape lands
-        # well outside the window of the one before it, so they are single
-        # escapes rather than the stop gesture.
         with mock.patch(
             'dandy.interfaces.cli.tui.escape_tracker.perf_counter',
             side_effect=stepping_clock(step_seconds=2.0),
@@ -1181,8 +1149,6 @@ class TestPrinterStory(TestCase):
             release.wait(5)
             return 'done'
 
-        # A user hammering escape: the gesture completes on the second press and
-        # every further press is silent.
         queued = [Keystroke('\x1b')] * 8
 
         def inkey_side_effect(timeout: float = 0, esc_delay: float = 0) -> Keystroke:

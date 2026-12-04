@@ -83,7 +83,6 @@ def run_nightly(file_arg):
 
 
 def top_level_key_order(text):
-    # Keys of the outermost JSON object in on-wire order, ignoring separators.
     order = []
 
     def _hook(pairs):

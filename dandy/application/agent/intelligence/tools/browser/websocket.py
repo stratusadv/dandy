@@ -9,7 +9,6 @@ from urllib.parse import urlparse
 
 from dandy.shared.exceptions import DandyExternalError
 
-# The RFC 6455 magic GUID every handshake hashes with the client key.
 _WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 _HTTP_HANDSHAKE_END = b'\r\n\r\n'

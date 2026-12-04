@@ -1,0 +1,152 @@
+=== dandy/domain/guard/guard.py ===
+--- L12 full ---
+12:# Cap per-guard signature tables so long-lived agents do not accumulate
+    (next: # unbounded tracking dicts across thousands of distinct tool calls.)
+--- L13 full ---
+13:# unbounded tracking dicts across thousands of distinct tool calls.
+    (next: MAX_TRACKED_SIGNATURES = 10_000)
+
+=== dandy/domain/guard/repeat_guard.py ===
+--- L9 full ---
+9:# From the warning threshold on, the tool result fed back to the model carries
+    (next: # a steering note; at the stop threshold the loop fails fast, so a degenerate)
+--- L10 full ---
+10:# a steering note; at the stop threshold the loop fails fast, so a degenerate
+    (next: # run costs a bounded number of rounds instead of burning the whole)
+--- L11 full ---
+11:# run costs a bounded number of rounds instead of burning the whole
+    (next: # tool-iteration cap.)
+--- L12 full ---
+12:# tool-iteration cap.
+    (next: REPEATED_CALL_WARNING_THRESHOLD = 3)
+--- L16 full ---
+16:# Steering note appended to the tool result fed back to the model once a
+    (next: # repeated call crosses the warning threshold. It tells the model that the)
+--- L17 full ---
+17:# repeated call crosses the warning threshold. It tells the model that the
+    (next: # repetition is not producing new information and to change approach or stop.)
+--- L18 full ---
+18:# repetition is not producing new information and to change approach or stop.
+
+=== dandy/domain/message/compaction.py ===
+--- L4 full ---
+4:# Fallback context window in tokens when the LLM config has no CONTEXT_SIZE.
+    (next: DEFAULT_CONTEXT_WINDOW = 65536)
+--- L7 full ---
+7:# Compaction trims the history down to this share of the context window,
+    (next: # leaving the rest as headroom for the completion.)
+--- L8 full ---
+8:# leaving the rest as headroom for the completion.
+    (next: COMPACTION_TARGET_RATIO = 0.70)
+--- L11 full ---
+11:# Compaction triggers at this higher share of the window and compacts back
+    (next: # down to the target, so a loop whose rounds keep re-adding about what)
+--- L12 full ---
+12:# down to the target, so a loop whose rounds keep re-adding about what
+    (next: # compaction just dropped does not re-compact on every round.)
+--- L13 full ---
+13:# compaction just dropped does not re-compact on every round.
+    (next: COMPACTION_TRIGGER_RATIO = 0.80)
+--- L16 full ---
+16:# When summarizing, the newest rounds up to this many tokens are kept verbatim
+    (next: # so the model continues seamlessly; everything older folds into the summary.)
+--- L17 full ---
+17:# so the model continues seamlessly; everything older folds into the summary.
+    (next: COMPACTION_RECENT_TAIL_TOKENS = 16384)
+
+=== dandy/domain/skill/skill.py ===
+--- L35 full ---
+35:    # Deprecated as a prompt-inlining switch: it only gates tool exposure now.
+    (next: active: bool = True)
+
+=== dandy/domain/tokens/estimate.py ===
+--- L3 full ---
+3:# Per-character token costs fitted against a BPE tokenizer over representative
+    (next: # Python code, JSON, prose, and markdown. Letters tokenize at roughly 4.5)
+--- L4 full ---
+4:# Python code, JSON, prose, and markdown. Letters tokenize at roughly 4.5
+    (next: # characters per token, digits and symbols at 2-1.5 per token, and whitespace)
+--- L5 full ---
+5:# characters per token, digits and symbols at 2-1.5 per token, and whitespace
+    (next: # costs almost nothing. The previous flat character-per-token rate ignored)
+--- L6 full ---
+6:# costs almost nothing. The previous flat character-per-token rate ignored
+    (next: # content type, which under-counted symbol-heavy payloads and over-counted prose.)
+--- L7 full ---
+7:# content type, which under-counted symbol-heavy payloads and over-counted prose.
+    (next: #)
+--- L8 full ---
+8:#
+    (next: # The character-class model below is then run through two calibration terms)
+--- L9 full ---
+9:# The character-class model below is then run through two calibration terms
+    (next: # (see TOKEN_COUNT_CALIBRATION_SCALE and TOKEN_COUNT_REQUEST_OVERHEAD) fitted)
+--- L10 full ---
+10:# (see TOKEN_COUNT_CALIBRATION_SCALE and TOKEN_COUNT_REQUEST_OVERHEAD) fitted
+    (next: # against real API prompt-token counts, so the estimate tracks what the provider)
+--- L11 full ---
+11:# against real API prompt-token counts, so the estimate tracks what the provider
+    (next: # actually bills.)
+--- L12 full ---
+12:# actually bills.
+--- L22 full ---
+22:# Expected per-character token cost for a uniform base64 alphabet:
+    (next: # 52 letters, 10 digits, and 2 symbols (+ and /). Used to estimate multi-MB)
+--- L23 full ---
+23:# 52 letters, 10 digits, and 2 symbols (+ and /). Used to estimate multi-MB
+    (next: # audio base64 payloads in O(1) without scanning every character.)
+--- L24 full ---
+24:# audio base64 payloads in O(1) without scanning every character.
+    (next: _TOKEN_COUNT_BASE64_CHAR_COST = ()
+--- L31 full ---
+31:# Calibration against real provider prompt-token counts (stratus.turbo, via the
+    (next: # eval usage proxy, 251 requests across two agentic coding sessions): the)
+--- L32 full ---
+32:# eval usage proxy, 251 requests across two agentic coding sessions): the
+    (next: # character-class model above under-counts the wire token count by about 5.5%.)
+--- L33 full ---
+33:# character-class model above under-counts the wire token count by about 5.5%.
+    (next: # Applied to every string estimate so all content (message text, tool-call)
+--- L34 full ---
+34:# Applied to every string estimate so all content (message text, tool-call
+    (next: # ids/names/arguments, prompts, response schemas) is scaled consistently.)
+--- L35 full ---
+35:# ids/names/arguments, prompts, response schemas) is scaled consistently.
+--- L39 full ---
+39:# Per-request framing the per-message sum never sees, chiefly the tool function
+    (next: # definitions sent alongside the messages. Fitted on the size range where)
+--- L40 full ---
+40:# definitions sent alongside the messages. Fitted on the size range where
+    (next: # compaction actually decides (16k-40k estimated tokens), where)
+--- L41 full ---
+41:# compaction actually decides (16k-40k estimated tokens), where
+    (next: # real ~= 1.0547 * per-message-estimate + 2632 to within a 5-token mean error.)
+--- L42 full ---
+42:# real ~= 1.0547 * per-message-estimate + 2632 to within a 5-token mean error.
+--- L46 full ---
+46:# Chat-template framing: every message carries role markers around its content.
+--- L50 full ---
+50:# Tool use framing: an assistant tool-call declaration and the reference back to
+    (next: # it on the matching tool result.)
+--- L51 full ---
+51:# it on the matching tool result.
+--- L56 full ---
+56:# Image tokens as documented for the OpenAI vision API: low detail is a fixed
+    (next: # cost, high detail is a base cost plus a per-tile cost. With no dimensions)
+--- L57 full ---
+57:# cost, high detail is a base cost plus a per-tile cost. With no dimensions
+    (next: # available the tile count defaults to a 1024x1024 equivalent, and 'auto' is)
+--- L58 full ---
+58:# available the tile count defaults to a 1024x1024 equivalent, and 'auto' is
+    (next: # treated as high to stay conservative.)
+--- L59 full ---
+59:# treated as high to stay conservative.
+
+=== dandy/domain/tool/arguments.py ===
+--- L26 full ---
+26:# Phrasings providers use to reject a stored tool call; matched
+    (next: # case-insensitively against the response body.)
+--- L27 full ---
+27:# case-insensitively against the response body.
+    (next: _TOOL_CALL_REJECTIONS = ()
+

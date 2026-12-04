@@ -199,7 +199,6 @@ class BackgroundJob:
                 position = file_size
                 newlines_found = 0
 
-                # Read backwards in fixed chunks until we have enough lines.
                 while position > 0 and newlines_found <= tail_lines:
                     read_size = min(_TAIL_READ_CHUNK_BYTES, position)
                     position -= read_size

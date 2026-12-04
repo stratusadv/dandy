@@ -95,7 +95,6 @@ class TestBrowserPerformanceAndReliability(TestCase):
                     'Connection: Upgrade\r\n'
                     f'Sec-WebSocket-Accept: {accept}\r\n\r\n'
                 ).encode('ascii')
-                # Send HTTP 101 + first WebSocket frame in one TCP write.
                 conn.sendall(handshake + frame)
             finally:
                 conn.close()
@@ -124,7 +123,6 @@ class TestBrowserPerformanceAndReliability(TestCase):
     def test_websocket_preserves_partial_frame_across_timeout_without_desync(self) -> None:
         payload = b'hello-world'
         frame = bytes([0x81, len(payload)]) + payload
-        # Split the frame across a socket timeout between header and body.
         fake_sock = _FakeSocket([frame[:4], TimeoutError('timed out'), frame[4:]])
         ws = WebSocketConnection(fake_sock)
 
@@ -199,7 +197,6 @@ class TestBrowserPerformanceAndReliability(TestCase):
         ) as mock_sleep:
             page.navigate('https://example.com')
 
-        # Must have slept at least once between 'loading' and 'complete', plus settle sleep.
         self.assertGreaterEqual(mock_sleep.call_count, 2)
 
         ready_state_expressions = [

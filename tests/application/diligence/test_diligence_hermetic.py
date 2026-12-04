@@ -64,7 +64,6 @@ class TestDiligenceApply(TestCase):
         self.assertEqual(len(messages), 2)
         self.assertEqual(messages[0].role, 'system')
         self.assertEqual(messages[1].text_content, 'big moon orbits earth.')
-        # remove_stop_words lowercases the text it strips
         self.assertTrue(messages[0].text_content.startswith('system prompt.'))
         self.assertTrue(messages[0].text_content.endswith('Assume Stop Words'))
 
@@ -213,9 +212,6 @@ class TestDiligenceService(TestCase):
         self.assertEqual(result.text, 'moon')
         self.assertEqual(mock_post_request.call_count, 1)
 
-        # Pre-diligence runs before the outgoing request, so this request
-        # already carries the stripped text, and the same stripped messages
-        # persist into the history for the next request.
         first_request_messages = (
             mock_post_request.call_args_list[0].kwargs['request_intel'].json_data['messages']
         )

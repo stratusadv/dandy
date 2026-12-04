@@ -1,0 +1,752 @@
+===FILE=== dandy/application/agent/agent.py
+L52KF: A turn runs unlimited tool rounds by default: the guard chain (the RepeatGuard
+L53KF: and the ContextPressureGuard) is what bounds a model stuck in a degenerate
+L54KF: tool-call loop or growing past the provider's window, so no fixed round count
+L55KF: is needed to protect the API budget. Pass a finite max_tool_rounds to a
+L56KF: specific Agent to cap its turns anyway.
+L467KF: The reset below clears the skill load bookkeeping, but the restored
+L468KF: history already tells the model which skill prompts it has read and
+L469KF: which gated skill tools are live, so the registry state is rebuilt
+L470KF: from the saved snapshot.
+===FILE=== dandy/application/agent/attachments.py
+L29KF: The largest file the CLI will put on the wire for a turn. `view_image` and
+L30KF: `listen_audio` already cap the files the *model* asks for at 20 MB and 25 MB;
+L31KF: a file named in the user's own message gets the same treatment, because the
+L32KF: image and audio paths base64 the whole file into the request body and the
+L33KF: project-file path copies it into the project with no cap at all.
+L36KF: A run of characters that can be part of a path. Only whitespace, the quote
+L37KF: characters the tokenizer cannot tell from prose, and the shell/markdown
+L38KF: globbing characters break a word — so `a/b.txt`, `C:\x`, `a(b).py`,
+L39KF: `list[a.py]` and `http://x/y.png` all stay whole for the forms below to judge.
+L42KF: Punctuation stripped from the edges of a word: commas (a batch typed as
+L43KF: `src/a.py,src/b.py`) and the sentence/markdown punctuation that clings to a
+L44KF: real path (`files.py.`, `see (src/a.py)`). A path's own characters (slashes,
+L45KF: dots, colons, tildes, backslashes) are only ever stripped when they sit on the
+L46KF: very edge, so `~/notes.txt`, `C:\x` and `a~/b` resolve exactly as typed.
+L49KF: A project-root-relative path needs this much structural evidence before it is
+L50KF: even checked against the filesystem: a slash or backslash somewhere inside it,
+L51KF: or a leading `~`. A bare `word.ext` is deliberately not evidence — 'update
+L52KF: README.md please' and '3.0.0a10' are prose, and attaching them silently
+L53KF: rewrites the user's own message.
+L151KF: The separator between batched paths is not prose either.
+L158KF: Removal is positional, so only the words that actually became attachments
+L159KF: disappear from the message. Overlapping mentions (the same path named twice,
+L160KF: or a path and the comma that batched it) collapse to one space.
+===FILE=== dandy/application/agent/compaction.py
+L73KF: Walk newest-to-oldest so any compaction-budget truncation drops the oldest
+L74KF: middle messages rather than the most recent work right before the verbatim tail.
+===FILE=== dandy/application/agent/intelligence/tools/browser/browser_tool.py
+L36KF: Actions that work without a real browser through the HTTP text fallback.
+L99KF: A stop request is flow control, not a tool failure: it must reach
+L100KF: the tool loop instead of being reported to the model as output.
+===FILE=== dandy/application/agent/intelligence/tools/browser/cdp.py
+L15KF: How long the DevTools HTTP endpoints may take to answer.
+L18KF: Slice socket waits so a user stop interrupts a quiet wait promptly.
+===FILE=== dandy/application/agent/intelligence/tools/browser/discovery.py
+L10KF: Well-known executable names searched on PATH, most preferred first. The
+L11KF: Brave/Edge branded builds speak the same DevTools protocol as Chrome.
+===FILE=== dandy/application/agent/intelligence/tools/browser/fetch_fallback.py
+L22KF: The longest extraction the fallback returns before truncating.
+===FILE=== dandy/application/agent/intelligence/tools/browser/page.py
+L17KF: How many interactive elements a snapshot lists before it stops.
+L20KF: Cap visible body text transferred across DevTools during a snapshot.
+L23KF: Pixels a bare scroll moves when the model does not name an amount.
+L26KF: A short settle after `load` so single-page apps have painted something.
+L30KF: The JS every action evaluates first; it defines the helpers the action
+L31KF: bodies use. Each navigation gives the page a fresh context, so the guard
+L32KF: only matters for repeated calls on the same page.
+L223KF: Keys the press_key action knows by name, mapped to the DevTools key event
+L224KF: fields. Keys outside this table are rejected so the model gets guidance
+L225KF: instead of a silent no-op.
+===FILE=== dandy/application/agent/intelligence/tools/browser/session.py
+L34KF: Flags every launched browser gets: an isolated profile, no first-run noise,
+L35KF: and DevTools on an ephemeral port announced through the profile directory.
+L343KF: Module-level singleton, mirroring the `session` and `stop_signal` pattern:
+L344KF: the whole process shares one browser, and `Agent.clear()` closes it between
+L345KF: conversations.
+===FILE=== dandy/application/agent/intelligence/tools/browser/websocket.py
+L12KF: The RFC 6455 magic GUID every handshake hashes with the client key.
+L176KF: SHA-1 here is the fixed RFC 6455 handshake digest, not a security hash.
+L316KF: Keep all bytes in self._buffer until the entire frame has arrived so
+L317KF: a WebSocketTimeoutError mid-frame never desynchronizes the stream.
+===FILE=== dandy/application/agent/intelligence/tools/file/edit_file_tool.py
+L72KF: Every edit is validated against the running content before anything is
+L73KF: written, so a bad edit late in the list can never leave the file half
+L74KF: applied (which a separate call per edit never could).
+===FILE=== dandy/application/agent/intelligence/tools/web/extract.py
+L7KF: Content types a fetch may turn into page text; anything else is reported to
+L8KF: the model as a type the extractor cannot read.
+L13KF: Tags whose whole subtree is markup payload or embedded media, never prose.
+L14KF: `head` is not skipped because its `title` names the page.
+L17KF: Tags whose whole subtree is page chrome rather than the content the reader
+L18KF: came for: scrubbing them is what keeps navigation, cookie banners and
+L19KF: copyright footers out of the extraction.
+L24KF: Landmarks that name themselves through ARIA rather than a semantic tag.
+L27KF: Class or id words that name page chrome. Deliberately narrow: `nav`, `menu`,
+L28KF: `sidebar` and friends are almost never the content a reader asked for, while
+L29KF: an ambiguous word like `header` is left to the tag and role rules so a
+L30KF: section named "header" keeps its text.
+L64KF: Tags that never take an end tag. Counting them as open elements would strand
+L65KF: the skip and selection depths on real pages, silencing everything that
+L66KF: followed the first `<input>` or `<br>`.
+L86KF: Inline tags that map to markdown emphasis, rendered on the same line.
+L197KF: -- parser callbacks --------------------------------------------------
+L215KF: A void element never sends an end tag, so skipping "below" it would
+L216KF: never end; an `<input>` is chrome by itself and needs no subtree skip.
+L287KF: -- tag handling ------------------------------------------------------
+===FILE=== dandy/application/agent/intelligence/tools/web/fetch.py
+L37KF: A scheme cannot contain a colon, so a dotted prefix before the colon is a
+L38KF: host with a port (`example.com:8080`), not a scheme.
+L136KF: DNS resolution failure will be surfaced by the HTTP client as a
+L137KF: RequestException; there is no resolved IP to connect to here.
+===FILE=== dandy/application/diligence/diligence.py
+L26KF: Some OpenAI-compatible endpoints reject more than one system message
+L27KF: (vLLM raises "System message must be at the beginning."), so merge into
+L28KF: the leading system message instead of adding a second one.
+===FILE=== dandy/application/tool/service.py
+L61KF: The guards watch the model's behavior live: by default the repeat
+L62KF: guard steers the model out of degenerate repeat loops, and the
+L63KF: context-pressure guard keeps the conversation inside the window,
+L64KF: failing the loop fast when a correction stops working instead of
+L65KF: letting the provider reject the request. An explicit guards list
+L66KF: replaces the defaults; an empty list disables guarding.
+L228KF: A hallucinated tool name is a model mistake, not a wiring bug, so
+L229KF: it is corrected the same way invalid arguments are: report it back
+L230KF: as the tool result (listing the real tools) and let the next round
+L231KF: recover, instead of raising and aborting the whole turn. The call
+L232KF: still goes through the guard chain (keyed on the name alone, since
+L233KF: its arguments never validated), so a model that keeps inventing
+L234KF: the same tool gets steered and eventually fails the loop fast.
+L289KF: The call still goes through the guard chain (keyed on the name
+L290KF: alone, since its arguments never validated), so a model that
+L291KF: keeps re-issuing the same malformed call gets steered and
+L292KF: eventually fails the loop instead of looping forever.
+===FILE=== dandy/domain/guard/guard.py
+L12KF: Cap per-guard signature tables so long-lived agents do not accumulate
+L13KF: unbounded tracking dicts across thousands of distinct tool calls.
+===FILE=== dandy/domain/guard/repeat_guard.py
+L9KF: From the warning threshold on, the tool result fed back to the model carries
+L10KF: a steering note; at the stop threshold the loop fails fast, so a degenerate
+L11KF: run costs a bounded number of rounds instead of burning the whole
+L12KF: tool-iteration cap.
+L16KF: Steering note appended to the tool result fed back to the model once a
+L17KF: repeated call crosses the warning threshold. It tells the model that the
+L18KF: repetition is not producing new information and to change approach or stop.
+===FILE=== dandy/domain/message/compaction.py
+L4KF: Fallback context window in tokens when the LLM config has no CONTEXT_SIZE.
+L7KF: Compaction trims the history down to this share of the context window,
+L8KF: leaving the rest as headroom for the completion.
+L11KF: Compaction triggers at this higher share of the window and compacts back
+L12KF: down to the target, so a loop whose rounds keep re-adding about what
+L13KF: compaction just dropped does not re-compact on every round.
+L16KF: When summarizing, the newest rounds up to this many tokens are kept verbatim
+L17KF: so the model continues seamlessly; everything older folds into the summary.
+===FILE=== dandy/domain/skill/skill.py
+L35KF: Deprecated as a prompt-inlining switch: it only gates tool exposure now.
+===FILE=== dandy/domain/tokens/estimate.py
+L3KF: Per-character token costs fitted against a BPE tokenizer over representative
+L4KF: Python code, JSON, prose, and markdown. Letters tokenize at roughly 4.5
+L5KF: characters per token, digits and symbols at 2-1.5 per token, and whitespace
+L6KF: costs almost nothing. The previous flat character-per-token rate ignored
+L7KF: content type, which under-counted symbol-heavy payloads and over-counted prose.
+L8KF: 
+L9KF: The character-class model below is then run through two calibration terms
+L10KF: (see TOKEN_COUNT_CALIBRATION_SCALE and TOKEN_COUNT_REQUEST_OVERHEAD) fitted
+L11KF: against real API prompt-token counts, so the estimate tracks what the provider
+L12KF: actually bills.
+L22KF: Expected per-character token cost for a uniform base64 alphabet:
+L23KF: 52 letters, 10 digits, and 2 symbols (+ and /). Used to estimate multi-MB
+L24KF: audio base64 payloads in O(1) without scanning every character.
+L31KF: Calibration against real provider prompt-token counts (stratus.turbo, via the
+L32KF: eval usage proxy, 251 requests across two agentic coding sessions): the
+L33KF: character-class model above under-counts the wire token count by about 5.5%.
+L34KF: Applied to every string estimate so all content (message text, tool-call
+L35KF: ids/names/arguments, prompts, response schemas) is scaled consistently.
+L39KF: Per-request framing the per-message sum never sees, chiefly the tool function
+L40KF: definitions sent alongside the messages. Fitted on the size range where
+L41KF: compaction actually decides (16k-40k estimated tokens), where
+L42KF: real ~= 1.0547 * per-message-estimate + 2632 to within a 5-token mean error.
+L46KF: Chat-template framing: every message carries role markers around its content.
+L50KF: Tool use framing: an assistant tool-call declaration and the reference back to
+L51KF: it on the matching tool result.
+L56KF: Image tokens as documented for the OpenAI vision API: low detail is a fixed
+L57KF: cost, high detail is a base cost plus a per-tile cost. With no dimensions
+L58KF: available the tile count defaults to a 1024x1024 equivalent, and 'auto' is
+L59KF: treated as high to stay conservative.
+===FILE=== dandy/domain/tool/arguments.py
+L26KF: Phrasings providers use to reject a stored tool call; matched
+L27KF: case-insensitively against the response body.
+===FILE=== dandy/infrastructure/cache/decorators.py
+L17KF: `is not None` because a cached falsy value ('', 0, False, an empty
+L18KF: Intel) is still a hit and must be served, not recomputed.
+===FILE=== dandy/infrastructure/cache/sqlite/cache.py
+L43KF: Migrate any legacy single-column PRIMARY KEY (key) cache table to the
+L44KF: composite (key, cache_name) key so namespaces never overwrite each other.
+L52KF: The value column is BLOB because entries are pickled bytes.
+L105KF: Re-create the table if destroy_all() removed the DB after init.
+L113KF: INSERT OR REPLACE deletes and re-inserts on conflict so both the
+L114KF: sub-second timestamp and SQLite rowid advance, refreshing eviction
+L115KF: recency even when multiple writes land within the same millisecond.
+===FILE=== dandy/infrastructure/future/future.py
+L14KF: max_workers must be set before the first submit: the pool starts lazily and
+L15KF: the size is fixed for the executor's lifetime, so reading the setting once
+L16KF: here (instead of per future) is what actually takes effect.
+===FILE=== dandy/infrastructure/http/connector.py
+L21KF: Statuses worth sending the same request again for: no response at all (the
+L22KF: placeholder zero), the rate-limit/conflict family, and anything the endpoint itself
+L23KF: did. Every other 4xx is the endpoint rejecting this request as written.
+L78KF: The pause wakes on a stop request, so a double-escape ends a retry
+L79KF: wait immediately instead of sitting out the rest of the backoff.
+===FILE=== dandy/infrastructure/http/intel.py
+L41KF: Reuse TCP/TLS pools without persisting Set-Cookie headers across unrelated requests.
+===FILE=== dandy/infrastructure/http/streaming.py
+L12KF: Cap accumulated streamed content/arguments so a runaway stream cannot OOM
+L13KF: the process (32 MB of text is well beyond any real completion window).
+===FILE=== dandy/infrastructure/llm/config.py
+L101KF: The api key is deliberately left out: it is a secret, and hashing
+L102KF: secrets into keys or digests lets them leak into caches and logs.
+===FILE=== dandy/infrastructure/recorder/bot_events.py
+L16KF: Track active Bot.process() invocations per execution context (thread/task)
+L17KF: rather than mutating attributes on `self`, so super().process() avoids
+L18KF: double-recording without concurrent calls on the same bot racing each other.
+===FILE=== dandy/infrastructure/recorder/events.py
+L44KF: DEBUG is an opt-in tracing mode with no logging hierarchy.
+===FILE=== dandy/infrastructure/recorder/llm_events.py
+L14KF: Avoid retaining megabytes of redundant full history inside every flight event.
+===FILE=== dandy/infrastructure/recorder/recorder.py
+L20KF: The flight recorder keeps the newest events in memory even when no
+L21KF: recording is running, so a failed CLI turn can dump the recent
+L22KF: request/response/retry/failure trail to disk for debugging.
+L30KF: Set by hosts that want the bounded flight buffer filled even while no formal
+L31KF: recording runs (the CLI does), so a failed turn can be diagnosed afterwards.
+L57KF: Copy per recording so overlapping recordings keep independent
+L58KF: incremental run_time_seconds / complete_run_time_seconds.
+===FILE=== dandy/infrastructure/recorder/renderer/html.py
+L25KF: Replace small template placeholders before injecting the large JSON
+L26KF: payload so we avoid scanning/copying multi-MB JSON 4 extra times.
+===FILE=== dandy/interfaces/cli/cli.py
+L29KF: Tool name to (path argument, action) for the tools whose calls show up in the
+L30KF: file sections the CLI prints below the final answer.
+L31KF: How many of the most recent sessions /sessions shows before suggesting
+L32KF: /session-all.
+===FILE=== dandy/interfaces/cli/thinking_phrases.py
+L3KF: The thinking phrase generator builds one phrase at a time by combining an
+L4KF: action, a pocket-watch-era object, and an optional instrument (or folding
+L5KF: shape / finishing quirk). The fragment lists below stay small on purpose:
+L6KF: their cross product is what multiplies the number of possible phrases far
+L7KF: beyond any static list. Object families keep the pairings from sounding
+L8KF: absurd (no 'Polishing a Silk Cravat with a Tachyon Ruler'); an action that
+L9KF: fits several families lists them all.
+L11KF: Leading words that take 'an' by sound; the object names above are all
+L12KF: article-free, so this list and `_article` keep the grammar right.
+===FILE=== dandy/interfaces/cli/tui/input_buffer.py
+L401KF: Binary search preserves exact grapheme-cluster widths via
+L402KF: `term.length` (e.g. ZWJ emoji and variation selectors) in O(log N)
+L403KF: measurements instead of O(N) per-block scans.
+===FILE=== dandy/interfaces/cli/tui/input_keys.py
+L10KF: The bytes of a bracketed-paste marker that may arrive fragmented: a bare ESC
+L11KF: (or a lone CSI) whose tail completes ESC[200~ / ESC[201~.
+L15KF: How long a held marker tail waits for the rest of the marker before it is
+L16KF: flushed back as ordinary keys. Real paste markers complete within the same
+L17KF: burst, so anything slower was typed by hand.
+L20KF: The blessed keystroke names that move the cursor inside the input line.
+L129KF: blessed parsed a complete bracketed paste as one keystroke; the
+L130KF: .text property is the pasted content.
+L140KF: A quick double press arrives from blessed as one combined
+L141KF: '\x1b\x1b' keystroke (name KEY_ALT_ESCAPE), so every escape byte of
+L142KF: the keystroke is fed to the tracker rather than just a bare ESC.
+L149KF: A held escape or CSI may still be the start of a
+L150KF: bracketed-paste marker (the terminal did not confirm bracketed
+L151KF: paste mode, so blessed fragments the marker: a bare ESC or a
+L152KF: lone CSI, then the '[200~'/'200~' or '[201~'/'201~' tail —
+L153KF: sometimes delivered as a CSI keystroke). Keep collecting until
+L154KF: the marker completes or a timeout flushes it as ordinary keys.
+L157KF: A named or sequence keystroke (arrows, Enter, Backspace, etc.)
+L158KF: that does not continue a paste marker should flush the held bytes
+L159KF: first and dispatch normally instead of splitting its ANSI
+L160KF: sequence into literal text.
+L170KF: A bare CSI (ESC + '[') is what blessed resolves a paste marker
+L171KF: to when the terminal did not confirm bracketed-paste mode: the
+L172KF: ESC is already inside the sequence, and the '200~' / '201~'
+L173KF: tail may follow as ordinary keys.
+L319KF: The escape may open a bracketed-paste marker (the terminal sends
+L320KF: ESC[200~ / ESC[201~). Hold it: if the marker tail completes it is a
+L321KF: paste boundary, and if it does not (the user just pressed escape)
+L322KF: the double-escape press above still counts. A bare ESC never
+L323KF: completes either marker, so holding it can never swallow a
+L324KF: double-escape exit.
+L347KF: Flush the batched paste chunks into one paste block and trigger
+L348KF: a single redraw instead of redrawing on every pasted character.
+===FILE=== dandy/interfaces/cli/tui/notify.py
+L12KF: The longest message a desktop notification carries before it is cut off.
+L15KF: How long the support probe waits for the terminal's answer before giving up.
+L20KF: The standard OSC 633 (`xterm-kitty`) query asking the terminal whether it
+L21KF: implements shell-integration notification support; the terminal answers with
+L22KF: an ESC[?633;1C (yes) or ESC[?633;0C (no) DSR reply.
+===FILE=== dandy/interfaces/cli/tui/story_progress.py
+L13KF: The beat that stands in for the live region while a task has not pushed a
+L14KF: story beat yet, so the thinking-phrase animation starts the moment a request
+L15KF: is submitted.
+L72KF: The beat count the placeholder region was armed for at
+L73KF: resume_animation time: the placeholder keeps animating until a beat
+L74KF: beyond this count arrives. None while the placeholder is not in a
+L75KF: resumed state (the request-start case).
+L149KF: A bare LF keeps the cursor's column, so the description line below
+L150KF: the heading gets an explicit CR back to column zero.
+L209KF: The region restarts after an answered question: the placeholder
+L210KF: animates on the fresh line below the prompt, and the next real
+L211KF: beat settles it through the normal path.
+L230KF: A resumed placeholder: no new beat has arrived yet, so the
+L231KF: phrase keeps animating instead of redrawing an old beat.
+L397KF: A bare LF keeps the cursor's column, so every line of a multi-line
+L398KF: description gets an explicit CR back to column zero.
+L415KF: A narration region starts with a blank line; settle from the
+L416KF: region start so the content's leading newline lands the text
+L417KF: on its own line, and clear the stale start line.
+L460KF: A narration region's own text begins with a leading newline,
+L461KF: so a redraw must return to the region's start line; every
+L462KF: other region is re-drawn from its description line.
+L471KF: Redraws keep the region's layout; only a fresh frame can add a
+L472KF: heading line or a leading blank line (narration) above the
+L473KF: description line. A carry line only moves where the region
+L474KF: starts, not how tall it is.
+===FILE=== dandy/interfaces/cli/tui/tui.py
+L45KF: True once bracketed paste is enabled for this input: blessed's
+L46KF: DEC-mode cache marks 2004 SET, so blessed parses a whole paste as a
+L47KF: single BRACKETED_PASTE key. When the terminal ignored the enable
+L48KF: anyway, KeyRouter's character-level marker fallback still covers the
+L49KF: paste bytes arriving as ordinary keys.
+L75KF: NB: the heavy-right-quot glyph is the intended question prompt mark.
+L108KF: blessed's bracketed_paste() only sends the DECSET enable when the
+L109KF: terminal *answers* the DECRQM probe; a terminal that does not
+L110KF: answer (many do) is left with the mode OFF, so it pastes raw
+L111KF: newlines and every line submits. Mark the mode SET in blessed's
+L112KF: DEC-mode cache and emit the enable ourselves: then blessed
+L113KF: parses a whole paste as one BRACKETED_PASTE key no matter what,
+L114KF: and the character-level marker fallback still covers the case
+L115KF: where the terminal ignored the enable.
+L153KF: While a marker tail is pending, wait with a short timeout: a
+L154KF: real marker completes in the same burst, so a timeout means the
+L155KF: user typed the escape by hand and the held bytes must come back
+L156KF: as ordinary keys.
+L290KF: Move down to the last row the previous render occupied (never
+L291KF: scrolling), then clear that row and climb one row at a time clearing
+L292KF: every row up to the block's first row, ready for the rewrite.
+===FILE=== dandy/shared/cancellation.py
+L34KF: Module-level singleton, mirroring the `session` singleton pattern. The CLI
+L35KF: clears it before each turn and sets it on double-escape; every layer that
+L36KF: needs to react to a stop imports and checks the same instance.
+===FILE=== dandy/shared/constants.py
+L3KF: Cache
+L9KT: 3  # This should be set to 3 as anything higher will pull in unwanted attributes for caching.
+L12KF: Recording
+L18KF: Settings
+L26KF: HTTP
+L28KT: HTTP_RETRY_BACKOFF_MAX_SECONDS = 30  # The longest a retry pause is allowed to run.
+L30KF: LLM
+L32KF: How many extra attempts a completion that came back with neither text nor a tool
+L33KF: call gets before the request gives up. An empty reply is a provider hiccup rather
+L34KF: than a formatting mistake, so it is retried apart from the validation budget.
+L37KF: CLI
+L43KF: Two escape presses inside this window stop a running turn, and exit the REPL at
+L44KF: the prompt; presses further apart are unrelated single escapes.
+L47KF: Agent
+L55KF: Browser
+L60KF: An idle browser session older than this is reaped before the next action,
+L61KF: so an abandoned browser never lingers past the conversation that started it.
+L64KF: How long to wait for a launched browser to announce its DevTools port.
+L67KF: How long a navigation waits for the page to finish loading.
+L70KF: How long a single DevTools command or WebSocket read may take.
+L73KF: Web
+L75KF: The largest fetched body the web tools will read; a bigger download is cut
+L76KF: here rather than parsed, so one huge page cannot exhaust memory or context.
+===FILE=== dandy/shared/exceptions.py
+L37KF: The message every stop checkpoint raises with, so a stopped run reads the
+L38KF: same way no matter which layer noticed the signal.
+===FILE=== dandy/shared/hashing.py
+L12KF: Head and tail characters kept when a long string is reduced in the shallow
+L13KF: level. Strings of twice this length or shorter pass through unchanged, so
+L14KF: small payloads keep a true fingerprint while large ones (base64 media, file
+L15KF: contents) fold down to their length plus their edges.
+L18KF: Above this raw length, shallow canonicalization avoids splitting the entire
+L19KF: multi-MB payload into one giant list of words in memory.
+L24KF: Digest length in hex characters for both hash levels.
+L47KF: Stream in fixed chunks so peak memory stays O(1) while matching
+L48KF: `' '.join(value.split())` character-for-character.
+===FILE=== dandy/shared/interaction.py
+L6KF: The answer a waiting worker sees when the run is stopped while a question is
+L7KF: on screen (or a stop is requested without one).
+L10KF: How often a blocked ask polls for an externally set stop signal.
+L81KF: Module-level singleton, mirroring the `stop_signal` pattern: the CLI's
+L82KF: render loop and the agent's question tool both import and share this gate.
+===FILE=== dandy/shared/jobs.py
+L80KF: One final zero-timeout check so bytes written right before
+L81KF: process exit are drained instead of dropped.
+L202KF: Read backwards in fixed chunks until we have enough lines.
+===FILE=== dandy/shared/media.py
+L8KF: Ordered longest-prefix-first so shorter prefixes (e.g. '//') never shadow
+L9KF: longer ones (e.g. '//O').
+L39KF: The OpenAI chat-completions `input_audio.format` values the provider accepts.
+L40KF: A MIME type's subtype is usually one of them, but JPEG spells `jpeg` in the
+L41KF: wire vocabulary while the sniffed MIME is `jpg`, so the mapping names the
+L42KF: handful of exceptions rather than trusting the subtype.
+===FILE=== dandy/shared/notifications.py
+L16KF: Process-lifetime flags: 'missing' is set once the first spawn found no
+L17KF: notification binary (or the platform has no known form).
+L37KF: `--urgency=low` is the best-effort hint for desktops that suppress
+L38KF: low-urgency popups while the app's own window has focus; Plasma does
+L39KF: not implement it for foreign app names (verified live), so treat it
+L40KF: as a no-op elsewhere and never block on it.
+===FILE=== dandy/shared/settings/default_settings.py
+L10KF: Show the agent's browser window instead of running headless.
+L13KF: Absolute path to a Chrome/Chromium/Edge/Brave executable; when unset the
+L14KF: CLI searches PATH and the per-OS install locations (the DANDY_BROWSER_PATH
+L15KF: environment variable wins over this setting).
+L24KF: Ask the terminal for a desktop notification when a request completes or
+L25KF: the agent parks a question. Even when true, the sequences are only sent
+L26KF: after the terminal answers the OSC 633 support probe, so a terminal that
+L27KF: breaks on them (e.g. Konsole) never receives them; set False to disable.
+L34KF: The first retry pause, doubling with each attempt up to the
+L35KF: HTTP_RETRY_BACKOFF_MAX_SECONDS cap. Set to 0 to retry immediately again.
+L38KF: The read gap: seconds to wait for the next byte once the connection is open.
+L39KF: With a streamed completion this only has to cover the gap between chunks; a
+L40KF: provider that cannot stream spends its whole generation inside this number.
+L43KF: How long to wait for the connection to open. Kept short on purpose, so an
+L44KF: unreachable host fails in seconds instead of waiting out the read timeout.
+L47KF: Stream the chat completion so the read timeout covers the gap between chunks
+L48KF: instead of the whole generation. Set False for a provider whose chat
+L49KF: completions endpoint does not support `stream: true`.
+L77KF: Shell commands the run_tests tool runs per preset ('test', 'lint', 'docs'),
+L78KF: taking precedence over auto-discovery (justfile recipe, pytest, npm test).
+L79KF: Example: TEST_COMMANDS = {'test': 'just test', 'lint': 'just lint'}
+===FILE=== dandy/shared/settings/settings.py
+L69KF: A module that imports but cannot resolve a default LLM config
+L70KF: (e.g. MODEL read from an unset environment variable) is unusable,
+L71KF: so the dandy.json fallback gets a chance before the CLI scaffolds
+L72KF: a new .py on top of it.
+===FILE=== dandy/shared/subprocess.py
+L20KF: Keep enough head + tail characters per stream to support line-aligned end-keeping
+L21KF: truncation while preventing gigabyte-scale output from ever OOMing Python.
+===FILE=== dandy/shared/typing/signature.py
+L25KF: Pydantic ignores bare strings inside Annotated, so a string description is lifted
+L26KF: into a FieldInfo; FieldInfo metadata (constraints, an explicit Field description)
+L27KF: rides along, and an explicit Field(description=...) keeps priority over the string.
+===FILE=== dandy/shared/utils.py
+L8KF: Cap in characters for external output fed back into the model's
+L9KF: conversation: command output, tool results, and large file, search, and
+L10KF: listing results are all limited to this length so one oversized result can
+L11KF: never blow past the context window.
+L12KF: 
+L13KF: This is the framework's context-budget constant. Raising it lets the agent
+L14KF: see more of a file or command per call (far fewer paging calls) at the cost of
+L15KF: a heavier conversation: every round's result stays verbatim in the history
+L16KF: until compaction, and compaction triggers at COMPACTION_TRIGGER_RATIO (0.80)
+L17KF: of CONTEXT_SIZE. Keep this comfortably under that budget (about 52000 tokens
+L18KF: for the 65536-token DEFAULT_CONTEXT_WINDOW, and code estimates at roughly
+L19KF: 0.25 tokens per character) or one result alone will trip compaction every
+L20KF: round.
+===FILE=== tests/application/agent/cli/test_shell_ritual_smoke.py
+L53KF: 1. batched read_file replaces 'cat a.py b.py'
+L55KF: 2. search_files include mode replaces "grep -rn OldName --include='*.py'"
+L59KF: 3. search_and_replace apply replaces a sed -i loop
+L71KF: 4. run_tests replaces the env-export + pytest + tail pipeline
+L73KF: 5. git_log replaces 'git log --oneline -5'
+L75KF: 6. background run_command replaces nohup + polling sleep + tail
+===FILE=== tests/application/agent/intelligence/tools/browser/intelligence/websocket_server.py
+L12KF: How long a server-side read blocks before it re-checks whether the server or
+L13KF: connection was closed, so stop() never has to wait out a wedged handler
+L14KF: thread in an uninterruptible blocking recv.
+L205KF: The RFC 6455 handshake digest; SHA-1 is the protocol here.
+===FILE=== tests/application/agent/intelligence/tools/browser/test_browser_performance.py
+L98KF: Send HTTP 101 + first WebSocket frame in one TCP write.
+L127KF: Split the frame across a socket timeout between header and body.
+L202KF: Must have slept at least once between 'loading' and 'complete', plus settle sleep.
+===FILE=== tests/application/agent/intelligence/tools/browser/test_cdp.py
+L40KF: A stale response for an id this client never sent (or already
+L41KF: consumed) must not satisfy the pending command.
+L127KF: Hold the request open until the test releases it, so the server
+L128KF: thread never outlives the cleanup join.
+L132KF: Registered last so cleanup releases the handler before stopping the server.
+===FILE=== tests/application/agent/intelligence/tools/browser/test_page.py
+L142KF: Remaining deadline is passed to ready_state's Runtime.evaluate call.
+===FILE=== tests/application/agent/intelligence/tools/browser/test_session.py
+L162KT: manager.close()  # closing twice is harmless
+L229KT: first.page_target_ids = []  # triggers reattach
+L290KT: client.page_target_ids = []  # the model closed the tab
+===FILE=== tests/application/agent/intelligence/tools/browser/test_websocket.py
+L133KF: The continuation frames carry FIN=False until the last one, the
+L134KF: way a real fragmented message looks on the wire.
+L262KF: The abandoned read resumes exactly where it stopped.
+===FILE=== tests/application/agent/intelligence/tools/test_agent_tools.py
+L145KF: windows for lines 1,2 and 4 all overlap or touch -> one block, no separator
+L386KF: The naive datetime is the case under test: ClockTool localizes it.
+===FILE=== tests/application/agent/intelligence/tools/test_file_tools.py
+L105KF: Simulate a multi-GB file: count_lines and read must not scan past cap.
+===FILE=== tests/application/agent/intelligence/tools/test_web_fetch_tool.py
+L299KF: Explicit opt-in allows private hosts when callers need localhost.
+===FILE=== tests/application/agent/test_agent.py
+L41KF: A minimal PNG whose base64 starts with 'iVBORw0KGgo' so the shared
+L42KF: base64-to-mime signature check recognizes it as an image.
+L796KF: The connector mutates one shared request body, so every captured
+L797KF: request shows the final conversation; the final state carries all
+L798KF: four executions in order, and the note appears only from the third
+L799KF: (the first turn's executions stay note-free, proving the guard
+L800KF: instance's count carried across the turns rather than a fresh
+L801KF: default guard per turn).
+L817KF: Two identical calls per turn: without the clear() reset, the second
+L818KF: turn's second call would hit the stop threshold on the persisted
+L819KF: count and fail the loop.
+===FILE=== tests/application/agent/test_session_store.py
+L95KF: Replace with an equal-size file on a fresh inode while preserving mtime.
+===FILE=== tests/application/bot/test_bot.py
+L60KF: One process start event + one result event (super().process() not double-recorded).
+L95KF: 1 start event on failure + 2 events (start + result) on subsequent success.
+L116KF: This commented prompt freezes or locks the llm in indefinite inference !!!
+L117KF: user_input='Please give me 22 coins and 17 gems.',
+===FILE=== tests/application/bot/test_bot_vision.py
+L39KF: @run_llm_configs(['GEMMA_3_12B_VISION', 'GPT_4o'])
+L40KF: def test_llm_bot_intel_class_include(self, llm_config: str):
+L41KF: ImageBreakdownLlmBot.config = llm_config
+L42KF: 
+L43KF: image_breakdown_intel = ImageBreakdownLlmBot.process(
+L44KF: prompt=(
+L45KF: Prompt()
+L46KF: .text('Please describe the following image and count the objects in the image?')
+L47KF: .text('Count all the vehicles even if they are partially visible.')
+L48KF: .text('How many buildings are there in the image?')
+L49KF: .text('Respond with a description for each person in the image.')
+L50KF: ),
+L51KF: intel_class=ImageBreakdownIntel,
+L52KF: image_files=[
+L53KF: Path(settings.BASE_PATH, 'assets', 'images', 'vision_test_image.jpg'),
+L54KF: ],
+L55KF: )
+L56KF: 
+L57KF: self.assertEqual(image_breakdown_intel.elk, 1)
+L58KF: self.assertEqual(image_breakdown_intel.buildings, 2)
+===FILE=== tests/application/diligence/test_diligence_hermetic.py
+L67KF: remove_stop_words lowercases the text it strips
+L216KF: Pre-diligence runs before the outgoing request, so this request
+L217KF: already carries the stripped text, and the same stripped messages
+L218KF: persist into the history for the next request.
+===FILE=== tests/application/skill/test_service.py
+L207KF: Mutating the returned list must not corrupt the cached tuple.
+===FILE=== tests/application/tool/test_service.py
+L455KF: The window is derived from the result cap so the geometry holds at any
+L456KF: OUTPUT_CHARACTER_LIMIT: one capped result alone must stay under the 80%
+L457KF: compaction trigger (otherwise every round would compact), while a
+L458KF: pre-grown conversation plus one capped result must cross it. Padding is
+L459KF: sized to land just past the trigger but inside the 16384-token kept tail,
+L460KF: so there is nothing to summarize and the drop-only compactor runs.
+L856KF: The first round ran; the second round's checkpoint raised before any
+L857KF: further LLM request.
+L952KF: Oslo and Tromso alternate, so no two identical calls are consecutive,
+L953KF: but the Oslo call still accumulates toward the stop threshold.
+L980KF: The model re-types the same call with different key order and JSON
+L981KF: spacing; the canonical arguments keep one signature.
+L1021KF: The model re-words the command every round and the tool returns the
+L1022KF: same output for every one; different arguments are different calls,
+L1023KF: so the repeat guard must not accumulate them.
+L1053KF: The headline bug: a model that keeps re-wording a command used to
+L1054KF: fail fast once its repeated results hit the stop threshold, even
+L1055KF: though every call was a different one; the loop must run on and finish.
+L1085KF: Two tools return the same output for different arguments; every
+L1086KF: signature is distinct either way, so nothing accumulates at all.
+L1120KF: Distinct edits in one round used to share one generic success string,
+L1121KF: so result-based counting false-positived from the third call on.
+L1204KF: The request framing alone exceeds the deliberately tiny context
+L1205KF: window, so compaction cannot relieve the pressure; the guard fails
+L1206KF: the loop before the second LLM request.
+===FILE=== tests/dandy_settings.py
+L10KF: Each test process (every pytest-xdist worker is one) gets its own SQLite
+L11KF: cache directory, so a worker's clear()/destroy_all() can never delete the
+L12KF: database file another worker is mid-test using. Still inside the project's
+L13KF: .dandy directory, so the cache-path test keeps proving that behavior.
+L16KF: The per-process cache directory is transient; sweep it (with the database
+L17KF: inside) when the test process exits, only ever touching this process's own
+L18KF: directory so a still-running xdist worker never loses its database.
+L26KF: DEBUG mode installs the stack-trace warning handler; the star import is
+L27KF: deliberate and module-level by design (see dandy/shared/debug.py).
+L30KF: These defaults keep the test suite hermetic: hermetic (mocked) tests can build
+L31KF: LLM configs without a live endpoint, while live-LLM tests still skip unless a
+L32KF: real AI_API_KEY is exported (see tests/consts.py). Real env vars override them.
+===FILE=== tests/domain/request/test_request.py
+L97KF: In-place mutation must invalidate the cached token count.
+===FILE=== tests/infrastructure/cache/test_cache.py
+L200KF: Access 'a' so 'b' becomes least-recently used.
+L208KF: Lowering limit evicts all excess entries in one clean() call.
+===FILE=== tests/infrastructure/cache/test_cache_hashing.py
+L104KF: The concatenation mirrors the API call under test.
+===FILE=== tests/infrastructure/future/test_future.py
+L40KF: Reading `.result` blocks until each future finishes; the two overlap
+L41KF: on the pool, so the wall time proves they ran concurrently.
+L83KF: Lock must not be held by `long_waiter` while it blocks on future.result().
+===FILE=== tests/infrastructure/http/test_http_connector.py
+L210KF: The first attempt ran and failed; the stop was noticed before the
+L211KF: second attempt was issued.
+===FILE=== tests/infrastructure/http/test_http_service.py
+L22KF: Verify the HttpRequestIntel passed into connector
+L29KF: Body-related fields should be None for GET
+===FILE=== tests/infrastructure/llm/test_connector.py
+L102KF: Empty-response retries pause; the suite never really sleeps.
+L305KF: The connector reuses one request intel, so each round's messages are
+L306KF: snapshotted as they go past.
+===FILE=== tests/infrastructure/llm/test_connector_performance.py
+L67KF: Warm the tool's own cached parameter schema so only connector schema work is measured.
+===FILE=== tests/infrastructure/recorder/test_event_gating.py
+L16KF: The CLI arms flight capture as a process-wide flag, so gating tests pin it
+L17KF: off rather than trusting whatever an earlier test left behind.
+===FILE=== tests/infrastructure/recorder/test_recorder.py
+L118KF: This another prompt that seems to freeze the LLM indefinitely !!!
+L119KF: prompt='How many countries are in the 🌎? please respond with emojis!',
+===FILE=== tests/interfaces/cli/intelligence/screen.py
+L32KF: The DECSTBM scroll region, 0-based and inclusive; a normal screen
+L33KF: scrolls as a whole, so the region starts as the full screen.
+L126KF: Setting a region homes the cursor, like a real terminal does.
+L143KF: the line is full and the wrap is pending: real terminals move
+L144KF: down only once, whether the next event is a character or a
+L145KF: line break
+L160KF: Below the region (the pinned zone rows): a line feed or a wrap
+L161KF: just moves down, never scrolling the region above.
+L173KF: At the region's bottom row the screen scrolls the region by one line
+L174KF: (the row above the region, if any, is never touched) and the cursor
+L175KF: stays on the region's bottom row.
+L180KF: A one-line region just erases it, like a real terminal.
+===FILE=== tests/interfaces/cli/test_cli_performance.py
+L202KF: Pushing the same StoryBeat instance twice preserves its first index.
+L295KF: Verify paste-block tracking survives range deletions cleanly.
+L372KF: Nested PASTE_START_MARKER must flush existing buffered paste chunks rather than drop them.
+===FILE=== tests/interfaces/cli/test_highlight.py
+L43KF: Multi-line docstring re-applies green per line and keeps blank lines empty.
+===FILE=== tests/interfaces/cli/test_input_buffer.py
+L319KF: eight cells in from column 2 is cell 10: mid-text, so the eager
+L320KF: per-row paint has already started the next row — the caret sits on
+L321KF: the first cell of row 1.
+L331KF: 2 prefix cells plus 8 characters is exactly one row wide: with the
+L332KF: caret at the very end of the text it rests on row 0's last cell,
+L333KF: like a real terminal's pending wrap.
+===FILE=== tests/interfaces/cli/test_input_keys.py
+L143KF: Cursor is on row 1 (past the 12-cell first row); first UP moves to row 0.
+L149KF: DOWN moves back to row 1 instead of recalling history.
+L155KF: Two UPs: row 1 -> row 0 -> history recall.
+===FILE=== tests/interfaces/cli/test_markdown.py
+L204KF: Compact left/right columns while the middle Session column absorbs extra width.
+===FILE=== tests/interfaces/cli/test_notify.py
+L182KF: The clock jumps past the probe deadline after the first poll.
+===FILE=== tests/interfaces/cli/test_printer.py
+L661KF: The placeholder region is two lines (blank line + phrase line) and the
+L662KF: cursor sits on the phrase line after the last tick: clear just that
+L663KF: line and climb to the region's blank first line, so the prompt's own
+L664KF: leading newline leaves one blank line of separation instead of the
+L665KF: cleared animation lines piling up in the scrollback.
+L697KF: The next real beat settles the resumed placeholder and animates
+L698KF: the beat itself instead of the leftover phrase.
+L707KF: Nothing animated yet: nothing to clear.
+L713KF: The phrase line is cleared and the cursor climbs back to the
+L714KF: region's blank first line, like a pause.
+L717KF: A resumed placeholder (the task ended right after a question) is
+L718KF: cleared the same way.
+L734KF: The beat region is settled by the caller's settled_frame pass, not
+L735KF: by settle_animation; it must not touch it.
+L742KF: The resumed animation must write its phrase line once the answer is
+L743KF: delivered; the worker only ends after that, exactly when the cleared
+L744KF: phrase the test asserts on has been produced.
+L753KF: Arm the watcher before the loop resumes animating after delivery.
+L763KF: The thinking-phrase line that animated while the model worked on the
+L764KF: answer must be cleared before the completion line prints, so it does
+L765KF: not survive as an orphan in the scrollback.
+L772KF: One animation tick after the answer is the window in which a reprinted
+L773KF: beat would show up; the worker ends as soon as that window has passed.
+L785KF: Arm the watcher before the loop resumes animating after delivery.
+L795KF: After the question is answered the animation must not re-emit the
+L796KF: beat that was settled above the prompt.
+L811KF: Arm the watcher before the loop resumes animating after delivery.
+L828KF: After the answer is delivered the thinking-phrase animation restarts
+L829KF: (the placeholder region resuming) while the model works.
+L957KF: blessed may deliver two quick escapes as one keystroke.
+L1052KF: The beat's animating frame must be on screen before the question
+L1053KF: pauses the animation; waiting for the write replaces the old sleep.
+L1106KF: blessed holds a bare escape for ESCDELAY (350ms) to look for an
+L1107KF: escape sequence; the story loop parses none, and that hold would
+L1108KF: stretch a deliberate two-press gesture past the stop window.
+L1155KF: The clock advances two seconds per escape press: every escape lands
+L1156KF: well outside the window of the one before it, so they are single
+L1157KF: escapes rather than the stop gesture.
+L1184KF: A user hammering escape: the gesture completes on the second press and
+L1185KF: every further press is silent.
+L1211KF: Escapes pressed while stopping stay in the terminal buffer; the next
+L1212KF: prompt would read them as its own input (including toward its own
+L1213KF: double-escape exit), so the run drops them on the way out.
+===FILE=== tests/interfaces/cli/test_tui.py
+L58KF: 'a' resets the escape count, so the trailing text is returned.
+L66KF: The clock advances two seconds per escape press, so the two escapes
+L67KF: are unrelated single presses, not the exit gesture.
+L86KF: blessed delivers two very quick presses as one '\x1b\x1b' keystroke.
+L330KF: The suggestion is suppressed when it does not fit, so pin a width
+L331KF: wide enough to hold the full command list.
+L765KF: The Tui measures wraps against term.width, so the emulated screen
+L766KF: must be exactly as wide as the terminal it is told it is.
+L800KF: The prompt bullet takes two cells, so the row fills at ten buffer
+L801KF: characters.
+L808KF: The snapshot taken while inkey returns a key shows the screen as
+L809KF: the keys before it rendered it.
+L815KF: After wrapping, every keystroke must leave each typed character
+L816KF: exactly once on screen: the old bug re-typed the whole line from
+L817KF: the wrapped row and left the row above behind as a duplicate.
+L841KF: The snapshot taken while inkey returns a key shows the screen as
+L842KF: the keys before it rendered it.
+L851KF: The divider above the prompt is the only non-input row (the
+L852KF: closing one prints after the loop ends); the block itself
+L853KF: takes one row per twelve cells, the prompt bullet costing two
+L854KF: of them.
+L884KF: The moment the buffer falls back to one row, the second row must
+L885KF: be cleared in the same redraw (only the closing divider may sit
+L886KF: below the block).
+L990KF: 12-cell width with 2-cell prefix: 'abcdefghijkl' wraps across 2 rows.
+L991KF: Pressing Home puts the cursor back on row 0; pressing Enter must move
+L992KF: below row 1 before printing the closing divider so row 1 is untouched.
+===FILE=== tests/interfaces/cli/test_tui_paste.py
+L91KF: The terminal sends the marker as two bursts: a bare ESC, then the
+L92KF: CSI tail that blessed resolves as a lone CSI sequence.
+L115KF: A typed newline while the held escape is pending flushes the escape
+L116KF: (swallowed) and then submits the input.
+L124KF: The user presses escape, then types a character that is not part of
+L125KF: a paste marker: the held escape is flushed (the ESC is swallowed,
+L126KF: like a stray escape) and the character lands in the input.
+L134KF: If the typed bytes really do spell the start marker, they are
+L135KF: treated as a paste boundary (the content comes after the marker).
+L174KF: One backspace after the paste wipes the entire block, leaving an
+L175KF: empty input; a second backspace on the empty input is a no-op and
+L176KF: double-escape exits (an empty line is never submitted).
+===FILE=== tests/interfaces/cli/test_webview.py
+L94KF: The remembered folder handle is keyed by this page's own .dandy path,
+L95KF: so loading a project's page can never reopen another project's folder.
+L101KF: Only a folder verified to belong to this project is ever remembered.
+L246KF: Calling index a second time hits the session summary cache cleanly.
+===FILE=== tests/shared/test_hashing.py
+L222KF: deep_hash equality must imply shallow_hash equality across >1024-char whitespace drift.
+===FILE=== tests/shared/test_media.py
+L45KF: The provider's `input_audio.format` vocabulary, not the MIME subtype.
+===FILE=== tests/shared/test_subprocess.py
+L153KF: Total output is OUTPUT_CHARACTER_LIMIT * 15 + 1 chars and kept output is
+L154KF: OUTPUT_CHARACTER_LIMIT chars, so nearly all of it is reported as omitted.
+===FILE=== evals/harness/common.py
+L67KF: The entrypoint's own `timeout` (AGENT_TIMEOUT_SECONDS) fires first;
+L68KF: the grace period covers its post-agent diff capture and cleanup, so
+L69KF: this only trips for a genuinely hung container.
+===FILE=== evals/harness/usage_proxy.py
+L15KF: The proxy runs with the dandy tree on PYTHONPATH (see entrypoints/dandy.sh),
+L16KF: so the estimate uses the framework's own estimator. If the import fails
+L17KF: the proxy still logs real usage, just without the estimate.
+===FILE=== evals/task/hidden_tests/test_stockroom.py
+L20KF: In the checker container the task project is copied flat next to the hidden
+L21KF: tests (seed.json at TASK/seed.json). In the repo the tests verify the
+L22KF: reference solution: the task project overlaid with solution/ in a temp dir.
+L86KF: Keys of the outermost JSON object in on-wire order, ignoring separators.
+L97KF: Skipped unless EVAL_TESTING is set to a non-empty, non-'0' value; the
+L98KF: checker container exports EVAL_TESTING=1, and in-repo it runs the tests
+L99KF: against the reference solution overlay above.
+L665KF: The fixture's first row is in B1, so a first-appearance-order
+L666KF: implementation prints B1 before A1; the spec demands location order.
+===FILE=== evals/conftest.py
+L1KF: Run workdirs contain agent copies of the hidden tests; never collect them.

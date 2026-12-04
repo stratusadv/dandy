@@ -206,9 +206,6 @@ class StoryProgress:
             latest_beat = self._beats[-1] if beat_count else None
 
         if self._pending_animation:
-            # The region restarts after an answered question: the placeholder
-            # animates on the fresh line below the prompt, and the next real
-            # beat settles it through the normal path.
             self._pending_animation = False
 
             return self._render_frame(
@@ -227,8 +224,6 @@ class StoryProgress:
                 and base_count is not None
                 and beat_count <= base_count
             ):
-                # A resumed placeholder: no new beat has arrived yet, so the
-                # phrase keeps animating instead of redrawing an old beat.
                 return self._maybe_frame(
                     _PLACEHOLDER_BEAT, beat_count=beat_count, skip_unchanged=skip_unchanged
                 )

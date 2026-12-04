@@ -142,7 +142,6 @@ class TestSearchFilesTool(TestCase):
 
         result = SearchFilesTool().handle(query='needle', context_lines=1)
 
-        # windows for lines 1,2 and 4 all overlap or touch -> one block, no separator
         self.assertNotIn('--', result)
 
     def test_search_invert_returns_non_matching_lines(self) -> None:

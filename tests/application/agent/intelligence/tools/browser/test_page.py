@@ -139,7 +139,6 @@ class TestPageActions(TestCase):
             if method == 'Runtime.evaluate'
         ]
         self.assertTrue(any('document.readyState' in expression for expression in expressions))
-        # Remaining deadline is passed to ready_state's Runtime.evaluate call.
         self.assertIsNotNone(client.timeouts[1])
         self.assertLessEqual(client.timeouts[1], 5.0)
 

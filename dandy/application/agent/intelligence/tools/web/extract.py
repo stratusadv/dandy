@@ -4,24 +4,16 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
-# Content types a fetch may turn into page text; anything else is reported to
-# the model as a type the extractor cannot read.
 TEXT_CONTENT_TYPES = ('text/', 'application/json', 'application/xml', 'application/xhtml')
 
 USER_AGENT = 'Mozilla/5.0 (compatible; DandyBot/1.0)'
 
-# Tags whose whole subtree is markup payload or embedded media, never prose.
-# `head` is not skipped because its `title` names the page.
 _PAYLOAD_TAGS = frozenset({'iframe', 'noscript', 'script', 'style', 'svg', 'template'})
 
-# Tags whose whole subtree is page chrome rather than the content the reader
-# came for: scrubbing them is what keeps navigation, cookie banners and
-# copyright footers out of the extraction.
 _CHROME_TAGS = frozenset({'aside', 'button', 'footer', 'form', 'header', 'input', 'nav'})
 
 _NEVER_RENDERED_TAGS = _PAYLOAD_TAGS | _CHROME_TAGS
 
-# Landmarks that name themselves through ARIA rather than a semantic tag.
 _CHROME_ROLES = frozenset({'banner', 'complementary', 'contentinfo', 'navigation', 'search'})
 
 # Class or id words that name page chrome. Deliberately narrow: `nav`, `menu`,
@@ -83,7 +75,6 @@ _VOID_TAGS = frozenset(
     }
 )
 
-# Inline tags that map to markdown emphasis, rendered on the same line.
 _EMPHASIS_MARKERS = {'b': '**', 'code': '`', 'em': '*', 'i': '*', 'strong': '**'}
 
 
@@ -194,8 +185,6 @@ class _ContentParser(HTMLParser):
         self._inline: list[str] = []
         self._link: tuple[str, int] | None = None
 
-    # -- parser callbacks --------------------------------------------------
-
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
 
@@ -283,8 +272,6 @@ class _ContentParser(HTMLParser):
         self._flush()
 
         return self.blocks
-
-    # -- tag handling ------------------------------------------------------
 
     def _enter(self, tag: str, attributes: dict[str, str | None]) -> None:
         if self._enter_block_boundary(tag):

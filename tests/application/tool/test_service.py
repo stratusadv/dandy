@@ -452,12 +452,8 @@ class TestToolService(TestCase):
 
         bot = ToolBot()
 
-        # The window is derived from the result cap so the geometry holds at any
-        # OUTPUT_CHARACTER_LIMIT: one capped result alone must stay under the 80%
-        # compaction trigger (otherwise every round would compact), while a
-        # pre-grown conversation plus one capped result must cross it. Padding is
-        # sized to land just past the trigger but inside the 16384-token kept tail,
-        # so there is nothing to summarize and the drop-only compactor runs.
+        # One capped result alone must stay under the 80% compaction trigger, while a
+        # pre-grown conversation plus one capped result must cross it.
         bot.llm.config.context_size = int(OUTPUT_CHARACTER_LIMIT * 1.5)
         padding = int(OUTPUT_CHARACTER_LIMIT * 1.4)
         bot.llm.messages.add_message(role='user', text='p' * padding)
@@ -853,8 +849,6 @@ class TestToolService(TestCase):
                 tool_functions={'get_weather': get_weather_handler},
             )
 
-        # The first round ran; the second round's checkpoint raised before any
-        # further LLM request.
         self.assertEqual(mock_post_request.call_count, 1)
 
 
@@ -949,8 +943,6 @@ class TestRepeatedCallGuard(TestCase):
     def test_oscillating_repeats_accumulate_across_other_calls(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # Oslo and Tromso alternate, so no two identical calls are consecutive,
-        # but the Oslo call still accumulates toward the stop threshold.
         mock_post_request.side_effect = [
             tool_call_response(
                 'get_weather',
@@ -977,8 +969,6 @@ class TestRepeatedCallGuard(TestCase):
     def test_retyped_calls_with_formatting_drift_share_a_signature(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # The model re-types the same call with different key order and JSON
-        # spacing; the canonical arguments keep one signature.
         mock_post_request.side_effect = [
             tool_call_response(
                 'get_weather', '{"location": "Oslo", "units": "celsius"}', tool_call_id='call_1'
@@ -1018,9 +1008,6 @@ class TestRepeatedCallGuard(TestCase):
     def test_retyped_calls_with_same_result_do_not_accumulate(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # The model re-words the command every round and the tool returns the
-        # same output for every one; different arguments are different calls,
-        # so the repeat guard must not accumulate them.
         mock_post_request.side_effect = [
             tool_call_response('echo', f'{{"command": "variant {i}"}}', tool_call_id=f'call_{i}')
             for i in range(1, 4)
@@ -1050,9 +1037,8 @@ class TestRepeatedCallGuard(TestCase):
     def test_retyped_calls_with_same_result_run_past_the_stop_threshold(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # The headline bug: a model that keeps re-wording a command used to
-        # fail fast once its repeated results hit the stop threshold, even
-        # though every call was a different one; the loop must run on and finish.
+        # Regression: re-worded commands must never fail the loop -- different
+        # arguments are different calls, however similar their results.
         mock_post_request.side_effect = [
             tool_call_response('echo', f'{{"command": "variant {i}"}}', tool_call_id=f'call_{i}')
             for i in range(1, 11)
@@ -1117,8 +1103,8 @@ class TestRepeatedCallGuard(TestCase):
     def test_parallel_edits_to_one_file_do_not_trip_the_repeat_guard(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # Distinct edits in one round used to share one generic success string,
-        # so result-based counting false-positived from the third call on.
+        # Regression: distinct edits once shared one generic success string, so
+        # result-based counting false-positived from the third call on.
         temp_directory_context = TemporaryDirectory()
         temp_directory_path = Path(temp_directory_context.name)
         (temp_directory_path / 'example.py').write_text('first = 1\nsecond = 2\nthird = 3\n')
