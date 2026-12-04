@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import OrderedDict
 
-from dandy.domain.guard.guard import MAX_TRACKED_SIGNATURES, Guard, GuardEvent, GuardOutcome
+from dandy.domain.guard.guard import Guard, GuardEvent, GuardOutcome, bump_signature_count
 from dandy.shared.hashing import canonicalize
 
 # From the warning threshold on, the tool result fed back to the model carries
@@ -38,15 +39,17 @@ def canonical_tool_arguments(kwargs: dict, shallow: bool = False) -> str:
 class RepeatGuard(Guard):
     """Steer a model out of degenerate repeat loops, or fail the loop fast.
 
-    Counts every executed call, per conversation, against a full signature
-    (tool name plus a digest of the exact canonical arguments): arguments are
-    canonicalized (whitespace runs folded, sorted-key compact JSON), so a
-    re-typed call that differs only in line wraps, indentation, or key order
-    shares one signature and accumulates, while different arguments are
-    different calls that never accumulate against each other no matter how
-    often they happen to produce the same result. A model that keeps
-    re-running the same call gets a steering note at the warning threshold
-    and stops the loop at the stop threshold.
+    Counts every executed call against a full signature (tool name plus a
+    digest of the exact canonical arguments): arguments are canonicalized
+    (whitespace runs folded, sorted-key compact JSON), so a re-typed call that
+    differs only in line wraps, indentation, or key order shares one signature
+    and accumulates, while different arguments are different calls that never
+    accumulate against each other no matter how often they happen to produce
+    the same result. A model that keeps re-running the same call gets a
+    steering note at the warning threshold and stops the loop at the stop
+    threshold. Given to an ``Agent`` (so it lives across turns), each turn
+    start halves the counts: repeats spread over a day-long conversation are
+    normal work, repeats within a turn are the degenerate loop.
     """
 
     name = 'repeated call'
@@ -55,15 +58,47 @@ class RepeatGuard(Guard):
         self,
         warning_threshold: int = REPEATED_CALL_WARNING_THRESHOLD,
         stop_threshold: int = REPEATED_CALL_STOP_THRESHOLD,
+        turn_decay: bool = True,
     ) -> None:
         super().__init__()
         self.warning_threshold = warning_threshold
         self.stop_threshold = stop_threshold
-        self._full_counts: dict[str, int] = {}
+        self.turn_decay = turn_decay
+        self._full_counts: OrderedDict[str, int] = OrderedDict()
+        self._decay_counts_at_turn = 0
 
     def reset(self) -> None:
         super().reset()
-        self._full_counts = {}
+        self._full_counts = OrderedDict()
+        self._decay_counts_at_turn = 0
+
+    def on_turn_start(
+        self,
+        turn_number: int,
+        message: object,  # noqa: ARG002
+        history_token_count: int,  # noqa: ARG002
+        context_window: int,  # noqa: ARG002
+    ) -> GuardOutcome:
+        """Cool the counts between turns of one long conversation.
+
+        A conversation that spans a day legitimately re-reads the same file or
+        re-runs the same command once per turn, and those repeats must not add
+        up toward failing the loop; a model stuck in a degenerate loop repeats
+        within a turn, and halving still lets those counts reach the stop
+        threshold. The correction note that already steered an earlier turn is
+        treated as spent, so a signature starts each turn from half its count.
+        The first turn of a conversation is left undecayed so the shipped
+        thresholds mean what they say for a run that never leaves turn one.
+        """
+        if self.turn_decay and turn_number > 1 and turn_number != self._decay_counts_at_turn:
+            self._decay_counts_at_turn = turn_number
+            self._decay_counts()
+
+        return GuardOutcome()
+
+    def _decay_counts(self) -> None:
+        decayed = {key: count // 2 for key, count in self._full_counts.items() if count // 2}
+        self._full_counts = OrderedDict(decayed)
 
     def observe(self, event: GuardEvent) -> GuardOutcome:
         """Count one executed call and return the correction to apply.
@@ -94,15 +129,7 @@ class RepeatGuard(Guard):
         return GuardOutcome()
 
     def _count_signature(self, signature: str) -> int:
-        if signature not in self._full_counts and len(self._full_counts) >= MAX_TRACKED_SIGNATURES:
-            del self._full_counts[next(iter(self._full_counts))]
-
-        count = self._full_counts.get(signature, 0) + 1
-        self._full_counts[signature] = count
-        return count
-
-    def _count_full(self, event: GuardEvent) -> int:
-        return self._count_signature(self._full_signature(event))
+        return bump_signature_count(self._full_counts, signature)
 
     @staticmethod
     def _full_signature(event: GuardEvent) -> str:

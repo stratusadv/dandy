@@ -405,6 +405,37 @@ class TestAgentSession(TestCase):
 
         self.assertEqual(len(second_session.interrupted_round), 2)
 
+    def test_quarantined_rounds_from_several_turns_all_reach_the_snapshot(self) -> None:
+        self.agent.history.add_message(role='system', text='You are a coding agent.')
+        self.agent.history.add_message(role='user', text='first')
+        self.agent.history.add_message(
+            role='assistant',
+            tool_calls=[
+                {
+                    'id': 'call_1',
+                    'type': 'function',
+                    'function': {'name': 'get_weather', 'arguments': '{}'},
+                }
+            ],
+        )
+        self.agent._quarantine_interrupted_round()
+
+        self.agent.history.add_message(role='user', text='second')
+        self.agent.history.add_message(
+            role='assistant',
+            tool_calls=[
+                {
+                    'id': 'call_2',
+                    'type': 'function',
+                    'function': {'name': 'get_time', 'arguments': '{}'},
+                }
+            ],
+        )
+
+        session = self.agent.save_session()
+
+        self.assertEqual([message.role for message in session.interrupted_round], ['assistant'] * 2)
+
     def test_load_session_restores_the_interrupted_round_and_turn_numbering(self) -> None:
         self.agent.history.add_message(role='user', text='hello')
         self.agent.history.add_message(
@@ -777,7 +808,7 @@ class TestAgentGuards(TestCase):
     def test_passed_tool_guards_replace_the_defaults_and_persist_across_turns(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        repeat_guard = RepeatGuard(warning_threshold=3, stop_threshold=10)
+        repeat_guard = RepeatGuard(warning_threshold=3, stop_threshold=10, turn_decay=False)
         agent = Agent(ToolBot(), tools=[WeatherTool()], guards=[repeat_guard])
         mock_post_request.side_effect = [
             tool_call_response('get_weather', '{"location": "Austin"}'),

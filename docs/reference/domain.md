@@ -178,6 +178,24 @@ trims it to fit a context window (see [Options and Context](../user_guide/option
             - summarizable_middle_range
             - replace_middle_with_summary
 
+Media parts carry a path, not a payload: `dandy.domain.message.media` encodes an
+image/audio file into its wire data URI when the request body is built (through
+a bounded LRU cache) and returns `None` for an unreadable file so the part
+degrades to a text placeholder.
+
+::: dandy.domain.message.media
+    options:
+        members:
+            - MEDIA_ENCODE_CACHE_ENTRY_LIMIT
+            - MEDIA_ENCODE_CACHE_BYTE_LIMIT
+            - base64_length_for_file_size
+            - encoded_media_file
+            - image_data_uri_from_path
+            - audio_data_from_path
+            - audio_payload_length_from_path
+            - path_size_or_zero
+            - media_placeholder_text
+
 ::: dandy.domain.request.request.LlmRequestBody
 
 ## Options

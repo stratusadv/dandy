@@ -14,6 +14,12 @@ _SKIP_REQUEST_ATTRIBUTES: set[str] = {'stream', 'response_format', 'messages'}
 # Avoid retaining megabytes of redundant full history inside every flight event.
 _RECORDED_MESSAGE_CHARACTER_LIMIT = 4000
 _RECORDED_TOOLS_CHARACTER_LIMIT = 2000
+# The flight buffer holds a fixed number of events, so the size of one request
+# event is what decides how much memory the whole buffer costs: one attribute
+# per message of the whole conversation made a single event hundreds of KB at
+# 1,500 messages and hundreds of MB across the buffer. Newest messages plus the
+# system slot are what a post-mortem needs.
+_RECORDED_MESSAGE_COUNT_LIMIT = 12
 
 
 def recorder_add_llm_failure_event(error: Exception, event_id: str) -> None:
@@ -70,6 +76,23 @@ def _clip_recorded_text(text: str, limit: int) -> str:
     return f'{text[:limit]}... ({len(text) - limit} chars omitted)'
 
 
+def _recorded_messages(messages: list) -> tuple[list, int]:
+    """The messages a request event names, and how many were left out.
+
+    The system slot and the newest `_RECORDED_MESSAGE_COUNT_LIMIT` messages are
+    kept: they are what a failed turn is diagnosed from, while the older middle
+    is already summarized evidence in the conversation itself.
+    """
+    if len(messages) <= _RECORDED_MESSAGE_COUNT_LIMIT:
+        return list(messages), 0
+
+    system_messages = [message for message in messages[:1] if message.role == 'system']
+    tail_count = _RECORDED_MESSAGE_COUNT_LIMIT - len(system_messages)
+    kept = [*system_messages, *messages[-tail_count:]]
+
+    return kept, len(messages) - len(kept)
+
+
 def recorder_add_llm_request_event(request_body: LlmRequestBody, event_id: str) -> None:
     if not Recorder.should_capture():
         return
@@ -111,7 +134,19 @@ def recorder_add_llm_request_event(request_body: LlmRequestBody, event_id: str) 
         ],
     )
 
-    for message in request_body.messages:
+    recorded_messages, omitted_message_count = _recorded_messages(list(request_body.messages))
+
+    if omitted_message_count:
+        llm_request_event.add_attribute(
+            key='Messages',
+            value=(
+                f'{omitted_message_count} earlier of {len(request_body.messages)} messages '
+                'are not shown.'
+            ),
+            is_card=True,
+        )
+
+    for message in recorded_messages:
         for message_content in message.content:
             llm_request_event.add_attribute(
                 key=message.role,

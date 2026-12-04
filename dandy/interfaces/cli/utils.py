@@ -1,8 +1,18 @@
 import importlib
+import shutil
 import sys
+import time
 from pathlib import Path
 
-from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME
+from dandy.shared.constants import (
+    ARTIFACT_MAX_AGE_DAYS,
+    ATTACHMENTS_DIRECTORY_NAME,
+    BROWSER_DIRECTORY_NAME,
+    BROWSER_SCREENSHOTS_DIRECTORY_NAME,
+    DANDY_LOCAL_DIRECTORY_NAME,
+    FLIGHT_DUMP_FILE_LIMIT,
+    LOGS_DIRECTORY_NAME,
+)
 
 
 def check_or_create_settings(cwd_path: Path, system_exit_on_import_error: bool = True) -> None:
@@ -90,3 +100,102 @@ def ensure_dandy_gitignore(project_base_path: Path) -> None:
             gitignore_file.write('\n')
 
         gitignore_file.write(f'{pattern}\n')
+
+
+def _max_age_seconds(days: float) -> float:
+    return days * 24 * 60 * 60
+
+
+def _is_older_than(path: Path, cutoff: float) -> bool:
+    try:
+        return path.stat().st_mtime < cutoff
+    except OSError:
+        return False
+
+
+def _prune_files(directory: Path, cutoff: float, pattern: str = '*') -> int:
+    if not directory.is_dir():
+        return 0
+
+    removed = 0
+
+    for candidate in directory.glob(pattern):
+        try:
+            if candidate.is_file() and _is_older_than(candidate, cutoff):
+                candidate.unlink()
+                removed += 1
+        except OSError:
+            continue
+
+    return removed
+
+
+def _prune_directories(directory: Path, cutoff: float, pattern: str) -> int:
+    if not directory.is_dir():
+        return 0
+
+    removed = 0
+
+    for candidate in directory.glob(pattern):
+        try:
+            if candidate.is_dir() and _is_older_than(candidate, cutoff):
+                shutil.rmtree(candidate, ignore_errors=True)
+                removed += 1
+        except OSError:
+            continue
+
+    return removed
+
+
+def _prune_flight_dumps(logs_directory: Path) -> int:
+    if not logs_directory.is_dir():
+        return 0
+
+    dumps = sorted(
+        (path for path in logs_directory.glob('flight-*.json') if path.is_file()),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    removed = 0
+
+    for stale_dump in dumps[FLIGHT_DUMP_FILE_LIMIT:]:
+        try:
+            stale_dump.unlink()
+            removed += 1
+        except OSError:
+            continue
+
+    return removed
+
+
+def prune_dandy_artifacts(project_base_path: Path) -> dict[str, int]:
+    """Drop the project's stale Dandy artifacts, best effort, never raising.
+
+    Attachments, browser profiles, screenshots, and flight dumps accumulate on
+    every turn and every failure, so a project driven for weeks would otherwise
+    keep every one of them forever. Anything newer than the age limit stays.
+    Returns per-kind counts of what was removed, for tests and debugging.
+    """
+    cutoff = time.time() - _max_age_seconds(ARTIFACT_MAX_AGE_DAYS)
+    dandy_directory = Path(project_base_path, DANDY_LOCAL_DIRECTORY_NAME)
+    browser_directory = Path(dandy_directory, BROWSER_DIRECTORY_NAME)
+    removed: dict[str, int] = {}
+
+    sweeps = {
+        'attachments': lambda: _prune_files(
+            Path(dandy_directory, ATTACHMENTS_DIRECTORY_NAME), cutoff
+        ),
+        'browser_profiles': lambda: _prune_directories(browser_directory, cutoff, 'profile-*'),
+        'screenshots': lambda: _prune_files(
+            Path(browser_directory, BROWSER_SCREENSHOTS_DIRECTORY_NAME), cutoff
+        ),
+        'flight_dumps': lambda: _prune_flight_dumps(Path(dandy_directory, LOGS_DIRECTORY_NAME)),
+    }
+
+    for kind, sweep in sweeps.items():
+        try:
+            removed[kind] = sweep()
+        except Exception:
+            removed[kind] = 0
+
+    return removed

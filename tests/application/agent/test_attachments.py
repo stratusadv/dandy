@@ -193,7 +193,7 @@ class TestPrepareTurnAttachments(TestCase):
     def tearDown(self) -> None:
         self.temp_directory_context.cleanup()
 
-    def test_image_is_classified_and_left_in_place(self) -> None:
+    def test_image_is_classified_and_copied_into_the_project(self) -> None:
         image_path = _write_bytes(self.base_path / 'shot.png', _PNG_BYTES)
 
         attachments, issues = prepare_turn_attachments([image_path], self.base_path)
@@ -201,7 +201,13 @@ class TestPrepareTurnAttachments(TestCase):
         self.assertEqual(issues, [])
         self.assertEqual(len(attachments), 1)
         self.assertEqual(attachments[0].kind, ATTACHMENT_KIND_IMAGE)
-        self.assertIsNone(attachments[0].delivery_path)
+        self.assertTrue(attachments[0].delivery_path.is_file())
+        self.assertTrue(
+            str(attachments[0].delivery_path).startswith(
+                str(self.base_path / '.dandy' / 'attachments')
+            )
+        )
+        self.assertEqual(attachments[0].delivery_path.read_bytes(), _PNG_BYTES)
 
     def test_webp_is_classified_as_an_image(self) -> None:
         image_path = _write_bytes(self.base_path / 'shot.webp', _WEBP_BYTES)
@@ -211,13 +217,15 @@ class TestPrepareTurnAttachments(TestCase):
         self.assertEqual(issues, [])
         self.assertEqual(attachments[0].kind, ATTACHMENT_KIND_IMAGE)
 
-    def test_audio_is_classified_and_left_in_place(self) -> None:
+    def test_audio_is_classified_and_copied_into_the_project(self) -> None:
         audio_path = _write_bytes(self.base_path / 'clip.wav', _WAV_BYTES)
 
         attachments, issues = prepare_turn_attachments([audio_path], self.base_path)
 
         self.assertEqual(issues, [])
         self.assertEqual(attachments[0].kind, ATTACHMENT_KIND_AUDIO)
+        self.assertTrue(attachments[0].delivery_path.is_file())
+        self.assertEqual(attachments[0].delivery_path.read_bytes(), _WAV_BYTES)
 
     def test_a_file_lying_about_its_extension_becomes_a_project_file(self) -> None:
         fake_image = _write(self.base_path / 'notes.png', 'this is prose, not a PNG')

@@ -233,6 +233,12 @@ it. What is attached:)
   timestamped copy) and the agent is handed the saved path to read with its own
   `read_file` tool.
 
+Media copies too: an attached image or audio file is copied into
+`attachments/` and the conversation stores that *path*, encoding the payload
+from disk when the request is built. A saved session therefore stays small no
+matter how many screenshots you attach, and deleting the file you pointed at
+never strands the conversation.
+
 Empty files and anything over 25 MB are reported as `Not attached:` and skipped rather
 than sent — the same limits the agent's own `view_image` and `listen_audio` tools
 enforce. Every attachment prints a quiet grey line about what it did.
@@ -248,12 +254,17 @@ HTML interface is served in memory by `WebviewServer`):
 ```text
 .dandy/
  ├── agent/sessions/<name>.json    one file per saved conversation
- ├── attachments/                  timestamped copies of non-media files pasted into a turn
+ ├── attachments/                  timestamped copies of files pasted into a turn
  ├── recordings/                   optional recording renders
  ├── logs/errors.log               failures as text entries with session/turn correlation (rotates at 1 MB)
- ├── logs/flight-*.json            recorder event dumps from failed turns
+ ├── logs/flight-*.json            recorder event dumps from failed turns (newest 20 kept)
  └── dandy.json                    optional project-scoped settings
 ```
+
+Anything in those directories older than `ARTIFACT_MAX_AGE_DAYS` (14 days) is
+pruned when the CLI starts, and the newest 20 flight dumps are the only ones
+kept, so a project you drive for months does not accumulate every attachment
+copy, browser profile, screenshot, and failure dump it ever made.
 
 The coding agent also reads **skills** from `<project>/.dandy/skills/<name>/SKILL.md`
 (project) and `~/.config/dandy/skills/<name>/SKILL.md` (global; project wins name

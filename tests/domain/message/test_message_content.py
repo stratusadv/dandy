@@ -99,9 +99,13 @@ class TestMessage(TestCase):
         message.add_content_from_image_file_path(IMAGE_FILE_PATH)
 
         expected_base64 = base64.b64encode(IMAGE_FILE_PATH.read_bytes()).decode('utf-8')
-        image_url = message.content[0].image_url.url
-        self.assertTrue(image_url.startswith('data:image/jpeg;base64,'))
-        self.assertEqual(image_url, f'data:image/jpeg;base64,{expected_base64}')
+
+        self.assertEqual(message.content[0].media_path, str(IMAGE_FILE_PATH))
+        self.assertEqual(message.content[0].image_url.url, '')
+
+        wire_part = message.model_dump()['content'][0]
+        self.assertEqual(wire_part['type'], 'image_url')
+        self.assertEqual(wire_part['image_url']['url'], f'data:image/jpeg;base64,{expected_base64}')
 
     def test_add_content_from_image_base64_string(self) -> None:
         message = Message(role='user')
@@ -121,8 +125,14 @@ class TestMessage(TestCase):
         message.add_content_from_input_audio_file_path(AUDIO_FILE_PATH)
 
         expected_base64 = base64.b64encode(AUDIO_FILE_PATH.read_bytes()).decode('utf-8')
-        self.assertEqual(message.content[0].input_audio.data, expected_base64)
-        self.assertIn(message.content[0].input_audio.format, ('mp3', 'ogg', 'wav', 'mp4'))
+
+        self.assertEqual(message.content[0].media_path, str(AUDIO_FILE_PATH))
+        self.assertEqual(message.content[0].input_audio.data, '')
+
+        wire_part = message.model_dump()['content'][0]
+        self.assertEqual(wire_part['type'], 'input_audio')
+        self.assertEqual(wire_part['input_audio']['data'], expected_base64)
+        self.assertIn(wire_part['input_audio']['format'], ('mp3', 'ogg', 'wav', 'mp4'))
 
     def test_add_content_from_input_audio_base64_string(self) -> None:
         message = Message(role='user')

@@ -69,8 +69,17 @@ class Event(BaseModel):
         return self
 
 
+# A recording is an unbounded list by nature, so a long-lived process holding a
+# running recording would grow one event at a time for its whole lifetime. The
+# store keeps the newest events only; run times stay exact because they are
+# computed against the previously stored event, and the renderer's totals then
+# cover the retained window.
+EVENT_STORE_LIMIT = 5_000
+
+
 class EventStore(BaseModel):
     events: list[Event] = Field(default_factory=list)
+    event_limit: int = EVENT_STORE_LIMIT
 
     def add_event(self, event: Event) -> Event:
         if not self.events:
@@ -80,6 +89,9 @@ class EventStore(BaseModel):
             event.calculate_run_time(self.events[-1])
 
         self.events.append(event)
+
+        while self.event_limit > 0 and len(self.events) > self.event_limit:
+            self.events.pop(0)
 
         return event
 

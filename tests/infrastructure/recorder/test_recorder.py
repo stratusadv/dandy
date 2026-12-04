@@ -286,6 +286,21 @@ class TestRecorderHermetic(TestCase):
         self.assertAlmostEqual(event_store.events_total_run_time, 0.5)
         self.assertEqual(event_store.events_total_token_usage, 7)
 
+    def test_event_store_keeps_only_the_newest_events(self) -> None:
+        event_store = EventStore(event_limit=3)
+
+        for index in range(6):
+            event = self.make_event(f'evt-{index}')
+            event.token_usage = index
+            event_store.add_event(event)
+
+        self.assertEqual(event_store.event_count, 3)
+        self.assertEqual(event_store.events_total_token_usage, 3 + 4 + 5)
+        self.assertTrue(all(event.run_time_seconds >= 0.0 for event in event_store.events))
+
+    def test_event_store_limit_is_bounded_by_default(self) -> None:
+        self.assertLessEqual(EventStore().event_limit, 10_000)
+
     def test_event_add_attribute_is_chainable(self) -> None:
         event = self.make_event('evt-1')
 
@@ -382,6 +397,31 @@ class TestRecorderHermetic(TestCase):
         self.assertEqual(len(model_attrs), 1)
         self.assertIn('chars omitted', user_attrs[0].value)
         self.assertLess(len(user_attrs[0].value), 5000)
+
+    def test_llm_request_event_names_only_the_newest_messages(self) -> None:
+        history = MessageHistory()
+        history.add_message(role='system', text='sys')
+        for index in range(40):
+            history.add_message(role='user', text=f'message {index}')
+        request_body = LlmRequestBody(model='probe', messages=history)
+        request_body.response_format = None
+
+        Recorder.start_recording(self.recording_name)
+        recorder_add_llm_request_event(request_body, 'evt-many')
+        Recorder.stop_recording(self.recording_name)
+
+        recording = Recorder.get_recording(self.recording_name)
+        attributes = recording.event_store.events[0].attributes
+        user_attrs = [attribute for attribute in attributes if attribute.key == 'user']
+        notice_attrs = [attribute for attribute in attributes if attribute.key == 'Messages']
+
+        self.assertLessEqual(len(user_attrs), 12)
+        self.assertIn('message 39', [attribute.value for attribute in user_attrs])
+        self.assertNotIn('message 0', [attribute.value for attribute in user_attrs])
+        self.assertIn('message 29', [attribute.value for attribute in user_attrs])
+        self.assertEqual(len(notice_attrs), 1)
+        self.assertIn('earlier', notice_attrs[0].value)
+        self.assertIn('are not shown', notice_attrs[0].value)
 
     def test_overlapping_recordings_keep_independent_event_timings(self) -> None:
         first_name = f'{self.recording_name}_a'

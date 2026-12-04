@@ -24,6 +24,7 @@ from dandy.application.agent.intel import (
     TurnOutcomeIntel,
 )
 from dandy.application.agent.prompts import continuation_prompt
+from dandy.domain.guard.defaults import default_guards
 from dandy.domain.guard.guard import GuardChain
 from dandy.domain.message.compaction import (
     COMPACTION_TARGET_RATIO,
@@ -82,11 +83,15 @@ class Agent:
         self.max_turns = max_turns
         self.max_tool_rounds = max_tool_rounds
         self.intel_class = intel_class or AgentTurnIntel
-        self.guards = list(guards) if guards is not None else None
+        # Guards live for the conversation, not for one tool loop: without a
+        # persistent set the repeat guard restarts its counts every turn and the
+        # turn boundaries have no watcher at all, so a model stuck across turns
+        # in a day-long session never trips it.
+        self.guards = list(guards) if guards is not None else default_guards()
         self.history = MessageHistory()
         self.max_context_tokens = self._resolve_context_size()
         self.last_request: str | None = None
-        self._guard_chain = GuardChain(self.guards or [])
+        self._guard_chain = GuardChain(self.guards)
         self._turn_count = 0
         self._pending_turn_note: str | None = None
         self.last_turn_outcome: str | None = None
@@ -262,12 +267,12 @@ class Agent:
         """
         text = self._message_as_str(message) or ''
         image_file_paths = [
-            attachment.source_path
+            attachment.delivery_path or attachment.source_path
             for attachment in attachments
             if attachment.kind == ATTACHMENT_KIND_IMAGE
         ]
         audio_file_paths = [
-            attachment.source_path
+            attachment.delivery_path or attachment.source_path
             for attachment in attachments
             if attachment.kind == ATTACHMENT_KIND_AUDIO
         ]
@@ -423,7 +428,7 @@ class Agent:
         self.turn_log = []
         self.interrupted_round = []
 
-        for guard in self.guards or []:
+        for guard in self.guards:
             guard.reset()
 
     def save_session(self) -> AgentSession:
@@ -433,13 +438,14 @@ class Agent:
         declaration whose results never arrived; that round is invalid on
         the wire, so it is dropped from the live history before the snapshot
         and the next turn continues from a well-formed conversation. The
-        dropped round is preserved in the snapshot's ``interrupted_round``
-        as evidence of the interrupted attempt.
+        dropped round joins the snapshot's ``interrupted_round`` alongside any
+        round an earlier failed turn already quarantined, so the evidence for a
+        conversation that failed repeatedly is not silently replaced.
         """
         dropped_messages = drop_incomplete_tool_round(self.history)
 
         if dropped_messages:
-            self.interrupted_round = dropped_messages
+            self.interrupted_round = [*self.interrupted_round, *dropped_messages]
 
         return AgentSession(
             messages=list(self.history.messages),

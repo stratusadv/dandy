@@ -312,3 +312,17 @@ class TestSessionStore(TestCase):
             name=name, created_at=updated_at, updated_at=updated_at, session=_make_session()
         )
         write_to_file(self.store._record_path(name), record.model_dump_json())
+
+    def test_record_cache_stays_bounded_as_sessions_accumulate(self) -> None:
+        from dandy.application.agent.session_store import SESSION_RECORD_CACHE_LIMIT
+
+        for index in range(SESSION_RECORD_CACHE_LIMIT + 5):
+            self._write_record(
+                f'session-{index}', updated_at=datetime(2026, 1, 1, 0, 0, index, tzinfo=UTC)
+            )
+
+        records = self.store.list_sessions()
+
+        self.assertEqual(len(records), SESSION_RECORD_CACHE_LIMIT + 5)
+        self.assertLessEqual(len(self.store._record_cache), SESSION_RECORD_CACHE_LIMIT)
+        self.assertEqual(records[0].name, f'session-{SESSION_RECORD_CACHE_LIMIT + 4}')

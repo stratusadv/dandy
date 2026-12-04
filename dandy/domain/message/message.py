@@ -2,18 +2,27 @@ from pathlib import Path
 from typing import Any, Iterator, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
-
 from dandy.domain.tokens.estimate import (
     TOKEN_COUNT_REQUEST_OVERHEAD,
     TOKEN_COUNT_ROLE_OVERHEAD,
     TOKEN_COUNT_TOOL_CALL_ID_OVERHEAD,
     get_estimated_token_count_for_audio,
+    get_estimated_token_count_for_audio_length,
     get_estimated_token_count_for_image,
     get_estimated_token_count_for_string,
     get_estimated_token_count_for_tool_calls,
 )
+from dandy.domain.message.media import (
+    MEDIA_KIND_AUDIO,
+    MEDIA_KIND_IMAGE,
+    audio_data_from_path,
+    audio_payload_length_from_path,
+    image_data_uri_from_path,
+    media_placeholder_text,
+    path_size_or_zero,
+)
 from dandy.domain.tool.arguments import canonical_tool_calls
-from dandy.shared.files import encode_file_to_base64, get_file_extension_from_url_string
+from dandy.shared.files import get_file_extension_from_url_string
 from dandy.shared.hashing import HashMixin, dump_model
 from dandy.shared.media import (
     get_audio_format_from_base64_string,
@@ -26,13 +35,13 @@ TypeLiteralStr = Literal['text', 'image_url', 'input_audio']
 
 
 class ImageUrl(BaseModel):
-    url: str
+    url: str = ''
     detail: DetailLiteralStr = 'auto'
 
 
 class InputAudio(BaseModel):
-    data: str
-    format: str
+    data: str = ''
+    format: str = ''
 
     def as_data_encoded_base64(self) -> str:
         return f'data:audio/{self.format};base64,{self.data}'
@@ -43,10 +52,26 @@ class MessageContent(BaseModel):
     text: str | None = None
     image_url: ImageUrl | None = None
     input_audio: InputAudio | None = None
+    media_path: str | None = None
+
+    """A media part with `media_path` carries no payload of its own.
+
+    The payload lives on disk and is encoded into the request body when the
+    request is built, so the conversation, its token estimate, its hash, and a
+    saved session never hold megabytes of base64. A part whose file cannot be
+    read reaches the model as a text placeholder instead of failing the turn.
+    """
+
+    @property
+    def is_path_media(self) -> bool:
+        return self.media_path is not None and self.type in {'image_url', 'input_audio'}
 
     def as_str(self) -> str:
         if self.type == 'text' and self.text:
             return self.text
+
+        if self.is_path_media:
+            return str(self.media_path)
 
         if self.type == 'image_url' and self.image_url:
             return self.image_url.__str__()
@@ -55,6 +80,56 @@ class MessageContent(BaseModel):
             return self.input_audio.as_data_encoded_base64()
 
         return self.__str__()
+
+    def wire_part(self) -> dict:
+        """The OpenAI wire shape of this part, reading path media from disk."""
+        if not self.is_path_media:
+            return self.model_dump(exclude_none=True)
+
+        if self.type == 'image_url':
+            data_uri = image_data_uri_from_path(self.media_path or '')
+
+            if data_uri is None:
+                return {
+                    'type': 'text',
+                    'text': media_placeholder_text(MEDIA_KIND_IMAGE, self.media_path or ''),
+                }
+
+            detail = self.image_url.detail if self.image_url is not None else 'auto'
+
+            return {'type': 'image_url', 'image_url': {'url': data_uri, 'detail': detail}}
+
+        encoded = audio_data_from_path(self.media_path or '')
+
+        if encoded is None:
+            return {
+                'type': 'text',
+                'text': media_placeholder_text(MEDIA_KIND_AUDIO, self.media_path or ''),
+            }
+
+        audio_format, payload = encoded
+
+        return {'type': 'input_audio', 'input_audio': {'data': payload, 'format': audio_format}}
+
+    def estimated_token_count(self) -> int:
+        if self.type == 'text' and self.text:
+            return get_estimated_token_count_for_string(self.text)
+
+        if self.type == 'image_url':
+            detail = self.image_url.detail if self.image_url is not None else 'auto'
+
+            return get_estimated_token_count_for_image(detail)
+
+        if self.type == 'input_audio':
+            if self.is_path_media:
+                return get_estimated_token_count_for_audio_length(
+                    audio_payload_length_from_path(self.media_path or '')
+                )
+
+            if self.input_audio is not None:
+                return get_estimated_token_count_for_audio(self.input_audio.data)
+
+        return 0
 
 
 class Message(HashMixin, BaseModel):
@@ -116,6 +191,8 @@ class Message(HashMixin, BaseModel):
                 len(message_content.input_audio.data)
                 if message_content.input_audio is not None
                 else 0,
+                hash(message_content.media_path) if message_content.media_path is not None else 0,
+                path_size_or_zero(message_content.media_path),
             )
             for message_content in self.content
         )
@@ -154,16 +231,7 @@ class Message(HashMixin, BaseModel):
             token_count += get_estimated_token_count_for_tool_calls(self.tool_calls)
         else:
             for message_content in self.content:
-                if message_content.type == 'text' and message_content.text:
-                    token_count += get_estimated_token_count_for_string(message_content.text)
-                elif message_content.type == 'image_url' and message_content.image_url:
-                    token_count += get_estimated_token_count_for_image(
-                        message_content.image_url.detail
-                    )
-                elif message_content.type == 'input_audio' and message_content.input_audio:
-                    token_count += get_estimated_token_count_for_audio(
-                        message_content.input_audio.data
-                    )
+                token_count += message_content.estimated_token_count()
 
         self._token_count_cache = (fingerprint, token_count)
 
@@ -189,6 +257,10 @@ class Message(HashMixin, BaseModel):
             model_dict['content'] = self.text_content
         elif self.tool_calls:
             model_dict['content'] = None
+        elif 'content' in model_dict:
+            model_dict['content'] = [
+                message_content.wire_part() for message_content in self.content
+            ]
 
         return model_dict
 
@@ -199,8 +271,10 @@ class Message(HashMixin, BaseModel):
         self.content.append(MessageContent(type='image_url', image_url=ImageUrl(url=image_url)))
 
     def add_content_from_image_file_path(self, image_file_path: Path | str) -> None:
-        self.add_content_from_image_base64_string(
-            image_base64_string=encode_file_to_base64(image_file_path)
+        self.content.append(
+            MessageContent(
+                type='image_url', image_url=ImageUrl(detail='auto'), media_path=str(image_file_path)
+            )
         )
 
     def add_content_from_image_base64_string(self, image_base64_string: str) -> None:
@@ -224,8 +298,10 @@ class Message(HashMixin, BaseModel):
         )
 
     def add_content_from_input_audio_file_path(self, input_audio_file_path: Path | str) -> None:
-        self.add_content_from_input_audio_base64_string(
-            input_audio_base64_string=encode_file_to_base64(input_audio_file_path)
+        self.content.append(
+            MessageContent(
+                type='input_audio', input_audio=InputAudio(), media_path=str(input_audio_file_path)
+            )
         )
 
     def add_content_from_input_audio_base64_string(self, input_audio_base64_string: str) -> None:

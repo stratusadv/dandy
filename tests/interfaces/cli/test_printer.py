@@ -809,6 +809,33 @@ class TestPrinterStory(TestCase):
 
         self.assertEqual(self.mock_print.call_args_list[1].kwargs['end'], '')
 
+    def test_wait_for_previous_run_reports_a_worker_that_is_still_running(self) -> None:
+        release = threading.Event()
+        started = threading.Event()
+
+        def work(update: Callable[[StoryBeat], None]) -> object:
+            started.set()
+            release.wait()
+
+            return 'done'
+
+        runner = threading.Thread(
+            target=lambda: self.printer.run_timed_task(task='slow', work=work), daemon=True
+        )
+        runner.start()
+        self.addCleanup(release.set)
+        self.assertTrue(started.wait(2))
+
+        self.assertFalse(self.printer.wait_for_previous_run(grace_seconds=0.05))
+
+        release.set()
+        runner.join(timeout=5)
+
+        self.assertTrue(self.printer.wait_for_previous_run(grace_seconds=0.05))
+
+    def test_wait_for_previous_run_is_true_before_any_run(self) -> None:
+        self.assertTrue(Printer(Terminal(stream=io.StringIO())).wait_for_previous_run())
+
     def test_run_timed_task_prints_story_and_completion_sentence(self) -> None:
         release = threading.Event()
 

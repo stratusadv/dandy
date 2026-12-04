@@ -42,6 +42,7 @@ SESSIONS_DIRECTORY_NAME = 'sessions'
 SKILLS_DIRECTORY_NAME = 'skills'
 AGENTS_MD_FILE_NAME = 'AGENTS.md'
 SKILL_FILE_NAME = 'SKILL.md'
+ATTACHMENTS_DIRECTORY_NAME = 'attachments'
 
 
 BROWSER_DIRECTORY_NAME = 'browser'
@@ -57,3 +58,14 @@ BROWSER_COMMAND_TIMEOUT_SECONDS = 15
 
 
 WEB_FETCH_MAX_BYTES = 2_000_000
+
+
+# Project artifacts the CLI writes every turn or on every failure. Nothing ever
+# deleted them, so a project driven for weeks accumulated every attachment copy,
+# browser profile, screenshot, and flight dump it ever produced.
+ARTIFACT_MAX_AGE_DAYS = 14
+FLIGHT_DUMP_FILE_LIMIT = 20
+
+# Background job logs live in the shared temp directory, where one killed
+# process cannot reap another's leftovers.
+JOB_LOG_MAX_AGE_HOURS = 24

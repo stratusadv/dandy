@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from dandy.domain.message.media import base64_length_for_file_size
 from dandy.domain.tokens.estimate import (
     get_estimated_token_count_for_audio_length,
     get_estimated_token_count_for_image,
@@ -44,9 +45,11 @@ _RELATIVE_PATH_RE = re.compile(r'(^~[/\\])|([/\\])')
 class TurnAttachment:
     """One file attached to a turn, classified for how it reaches the model.
 
-    `image` and `audio` attachments go to the LLM as native content parts;
-    `project_file` attachments are copied under `<project>/.dandy/attachments/`
-    and the agent is told to read `delivery_path` with its own tools.
+    Every attachment is copied under `<project>/.dandy/attachments/` as
+    `delivery_path` so the turn does not depend on the user's original file
+    surviving; `image` and `audio` attachments reach the LLM as native content
+    parts read from that copy, and a `project_file` attachment is named in the
+    message text so the agent reads it with its own tools.
     """
 
     source_path: Path
@@ -293,13 +296,14 @@ def _unique_delivery_path(directory: Path, name: str) -> Path:
 def prepare_turn_attachments(
     paths: list[Path], base_path: Path
 ) -> tuple[list[TurnAttachment], list[str]]:
-    """Classify the detected paths and copy project files into the project.
+    """Classify the detected paths and copy them into the project.
 
-    Images and audio stay where they are (the connector base64-encodes them);
-    every other file is copied into `<base>/.dandy/attachments/` so the agent
-    can read it with its read_file tool. Empty, unreadable and oversized files
-    become issue strings and never raise, so a mis-detected token costs the
-    user a notice rather than their message.
+    Every file is copied into `<base>/.dandy/attachments/`: media parts store
+    that path (the payload is read from disk per request), and a project file
+    is named in the message text so the agent reads it with its read_file tool.
+    The conversation therefore never depends on the user's original file.
+    Empty, unreadable and oversized files become issue strings and never raise,
+    so a mis-detected token costs the user a notice rather than their message.
     """
     attachments: list[TurnAttachment] = []
     issues: list[str] = []
@@ -313,17 +317,13 @@ def prepare_turn_attachments(
                 continue
 
             kind = _attachment_kind(source_path)
-
-            if kind == ATTACHMENT_KIND_PROJECT_FILE:
-                directory = base_path / DANDY_LOCAL_DIRECTORY_NAME / 'attachments'
-                directory.mkdir(parents=True, exist_ok=True)
-                delivery_path = _unique_delivery_path(directory, _delivery_name(source_path))
-                shutil.copyfile(source_path, delivery_path)
-                attachments.append(
-                    TurnAttachment(source_path=source_path, kind=kind, delivery_path=delivery_path)
-                )
-            else:
-                attachments.append(TurnAttachment(source_path=source_path, kind=kind))
+            directory = base_path / DANDY_LOCAL_DIRECTORY_NAME / 'attachments'
+            directory.mkdir(parents=True, exist_ok=True)
+            delivery_path = _unique_delivery_path(directory, _delivery_name(source_path))
+            shutil.copyfile(source_path, delivery_path)
+            attachments.append(
+                TurnAttachment(source_path=source_path, kind=kind, delivery_path=delivery_path)
+            )
         except Exception as error:
             issues.append(f'Could not attach "{source_path.name}": {error}')
 
@@ -335,7 +335,7 @@ def attachments_token_count(attachments: list[TurnAttachment]) -> int:
 
     Images are priced at the high-detail default (they are attached at the
     wire default `auto`, which the estimator treats as high); audio is priced
-    on its base64 payload size computed directly from the file size on disk.
+    on its base64 payload size computed from the file size on disk.
     """
     token_count = 0
 
@@ -343,9 +343,11 @@ def attachments_token_count(attachments: list[TurnAttachment]) -> int:
         if attachment.kind == ATTACHMENT_KIND_IMAGE:
             token_count += get_estimated_token_count_for_image(detail='auto')
         elif attachment.kind == ATTACHMENT_KIND_AUDIO:
+            priced_path = attachment.delivery_path or attachment.source_path
             with contextlib.suppress(OSError):
-                file_size = attachment.source_path.stat().st_size
-                base64_length = ((file_size + 2) // 3) * 4 if file_size > 0 else 0
-                token_count += get_estimated_token_count_for_audio_length(base64_length)
+                file_size = priced_path.stat().st_size
+                token_count += get_estimated_token_count_for_audio_length(
+                    base64_length_for_file_size(file_size)
+                )
 
     return token_count

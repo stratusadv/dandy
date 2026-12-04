@@ -22,6 +22,7 @@ from tempfile import gettempdir
 from typing import IO
 
 from dandy.shared.cancellation import stop_signal
+from dandy.shared.constants import JOB_LOG_MAX_AGE_HOURS
 
 JOB_REGISTRY_LIMIT = 20
 _TAIL_READ_CHUNK_BYTES = 8192
@@ -222,13 +223,33 @@ class JobRegistry:
         self._lock = threading.Lock()
         self._counter = 0
         self._generation = 0
+        self._swept = False
         self._log_prefix = f'{os.getpid()}-{id(self)}-{next(_REGISTRY_SEQUENCE)}'
 
     def _directory(self) -> Path:
         directory = Path(gettempdir()) / 'dandy-jobs'
         directory.mkdir(parents=True, exist_ok=True)
+        self._sweep_stale_logs_once(directory)
 
         return directory
+
+    def _sweep_stale_logs_once(self, directory: Path) -> None:
+        """Drop logs left by processes that died before their own cleanup.
+
+        The registry's atexit hook only reaps this process's jobs, so a killed
+        process leaves its logs behind in the shared temp directory forever.
+        """
+        if self._swept:
+            return
+
+        self._swept = True
+        cutoff = time.time() - JOB_LOG_MAX_AGE_HOURS * 60 * 60
+
+        with contextlib.suppress(OSError):
+            for stale_log in directory.glob('*.log'):
+                with contextlib.suppress(OSError):
+                    if stale_log.is_file() and stale_log.stat().st_mtime < cutoff:
+                        stale_log.unlink()
 
     def start(self, command: str, cwd: Path) -> BackgroundJob:
         with self._lock:

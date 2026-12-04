@@ -436,8 +436,23 @@ class DandyCli:
 
         return True
 
+    def _reset_stop_signal(self) -> None:
+        """Clear the shared stop signal unless a previous turn is still running.
+
+        The render loop joins its worker only briefly, so a stopped turn can
+        still be alive writing into this agent's history. Clearing the signal
+        would un-stop it and let two turns share one conversation, so the
+        signal stays set and the new turn stops at its first checkpoint.
+        """
+        if tui.printer.wait_for_previous_run():
+            stop_signal.clear()
+        else:
+            tui.printer.output(
+                'The previous run is still finishing; this turn cannot start until it stops.'
+            )
+
     def process_agent_input(self, user_input: str) -> bool:
-        stop_signal.clear()
+        self._reset_stop_signal()
 
         succeeded = True
         file_actions: dict[str, str] = {}
@@ -531,7 +546,7 @@ class DandyCli:
         Used by the /init command and by one-shot mode; the outcome doubles as
         the one-shot process exit code.
         """
-        stop_signal.clear()
+        self._reset_stop_signal()
 
         try:
             summary = tui.printer.run_timed_task(

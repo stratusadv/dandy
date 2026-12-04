@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 import json
 import re
 import tempfile
@@ -28,6 +29,10 @@ _SESSION_DATE_PREFIX_PATTERN = re.compile(
 )
 _CREATED_AT_HEAD_READ_BYTES = 1024
 _CREATED_AT_JSON_PATTERN = re.compile(r'"created_at"\s*:\s*"([^"]+)"')
+# A long-lived process accumulating sessions would otherwise hold a full deep
+# copy of every session snapshot (each one a whole conversation) for its
+# lifetime; the cache only has to cover the sessions in play.
+SESSION_RECORD_CACHE_LIMIT = 16
 _StatSignature = tuple[int, int, int, int]
 
 
@@ -40,7 +45,7 @@ class SessionStore:
 
     def __init__(self, sessions_path: Path) -> None:
         self.sessions_path = sessions_path
-        self._record_cache: dict[Path, tuple[_StatSignature, SessionRecord]] = {}
+        self._record_cache: OrderedDict[Path, tuple[_StatSignature, SessionRecord]] = OrderedDict()
 
     @classmethod
     def for_project(cls, project_base_path: Path) -> SessionStore:
@@ -79,7 +84,7 @@ class SessionStore:
 
         try:
             stat = record_path.stat()
-            self._record_cache[record_path] = (_stat_signature(stat), record.model_copy(deep=True))
+            self._remember_record(record_path, _stat_signature(stat), record)
         except OSError:
             self._record_cache.pop(record_path, None)
 
@@ -175,13 +180,13 @@ class SessionStore:
             seen_paths.add(record_path)
             try:
                 signature = _stat_signature(record_path.stat())
-                cached = self._record_cache.get(record_path)
-                if cached is not None and cached[0] == signature:
-                    records.append(cached[1].model_copy(deep=True))
+                cached = self._cached_record(record_path, signature)
+                if cached is not None:
+                    records.append(cached.model_copy(deep=True))
                     continue
 
                 record = SessionRecord.model_validate_json(read_from_file(record_path))
-                self._record_cache[record_path] = (signature, record.model_copy(deep=True))
+                self._remember_record(record_path, signature, record)
                 records.append(record)
             except (OSError, UnicodeDecodeError, ValidationError):
                 self._record_cache.pop(record_path, None)
@@ -218,18 +223,37 @@ class SessionStore:
 
         try:
             signature = _stat_signature(record_path.stat())
-            cached = self._record_cache.get(record_path)
-            if cached is not None and cached[0] == signature:
-                return cached[1].model_copy(deep=True)
+            cached = self._cached_record(record_path, signature)
+            if cached is not None:
+                return cached.model_copy(deep=True)
 
             record = SessionRecord.model_validate_json(read_from_file(record_path))
-            self._record_cache[record_path] = (signature, record.model_copy(deep=True))
+            self._remember_record(record_path, signature, record)
         except (OSError, UnicodeDecodeError, ValidationError):
             self._record_cache.pop(record_path, None)
             message = f'Session "{name}" could not be read from {record_path}.'
             raise AgentExternalError(message) from None
         else:
             return record
+
+    def _cached_record(self, record_path: Path, signature: _StatSignature) -> SessionRecord | None:
+        cached = self._record_cache.get(record_path)
+
+        if cached is None or cached[0] != signature:
+            return None
+
+        self._record_cache.move_to_end(record_path)
+
+        return cached[1]
+
+    def _remember_record(
+        self, record_path: Path, signature: _StatSignature, record: SessionRecord
+    ) -> None:
+        self._record_cache[record_path] = (signature, record.model_copy(deep=True))
+        self._record_cache.move_to_end(record_path)
+
+        while len(self._record_cache) > SESSION_RECORD_CACHE_LIMIT:
+            self._record_cache.popitem(last=False)
 
     def _existing_created_at(self, record_path: Path, fallback: datetime) -> datetime:
         try:

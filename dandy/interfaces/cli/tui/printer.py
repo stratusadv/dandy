@@ -34,6 +34,7 @@ T = TypeVar('T')
 _OUTPUT_LINE_DELAY_SECONDS = 0.02
 _OUTPUT_MAX_TOTAL_DELAY_SECONDS = 0.5
 _WORKER_JOIN_TIMEOUT_SECONDS = 1.0
+_PREVIOUS_RUN_GRACE_SECONDS = 5.0
 
 
 class Printer:
@@ -43,6 +44,7 @@ class Printer:
         self.term = terminal
         self.markdown_renderer = MarkdownRenderer(terminal)
         self._cached_skills: tuple[Path, tuple[BaseSkill, ...]] | None = None
+        self._worker_thread: threading.Thread | None = None
 
     def set_loaded_skills(self, project_base_path: Path, skills: Sequence[BaseSkill]) -> None:
         """Cache startup skills so `welcome()` avoids re-scanning disk."""
@@ -153,6 +155,7 @@ class Printer:
                 error_holder.append(error)
 
         thread = threading.Thread(target=runner, daemon=True)
+        self._worker_thread = thread
         thread.start()
 
         settled_count = 0
@@ -253,6 +256,23 @@ class Printer:
         """
         with contextlib.suppress(OSError):
             self.term.flushinp()
+
+    def wait_for_previous_run(self, grace_seconds: float = _PREVIOUS_RUN_GRACE_SECONDS) -> bool:
+        """Whether the last ``run_timed_task`` worker has finished.
+
+        The render loop joins its worker only briefly, so a turn stopped mid
+        tool call can still be alive when the next turn is submitted: it holds
+        the same conversation history and request body. Callers that reset the
+        shared stop signal must not do that while this returns False.
+        """
+        worker = self._worker_thread
+
+        if worker is None:
+            return True
+
+        worker.join(timeout=grace_seconds)
+
+        return not worker.is_alive()
 
     def _poll_for_stop(self, stop_signal: StopSignal, escape_tracker: EscapeTracker) -> bool:
         """Poll one keystroke for the double-escape stop gesture.

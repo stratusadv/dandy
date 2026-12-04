@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, ClassVar, Sequence
 
@@ -14,15 +15,38 @@ if TYPE_CHECKING:
 MAX_TRACKED_SIGNATURES = 10_000
 
 
+def bump_signature_count(counts: dict[str, int], signature: str) -> int:
+    """Count one sighting of a signature, keeping the table bounded.
+
+    A signature seen again is moved to the end, so eviction drops the least
+    recently sighted entry rather than the oldest one ever recorded: a hot
+    signature that had already accumulated corrections must not age out of the
+    table and silently restart its count.
+    """
+    if signature in counts:
+        counts[signature] += 1
+        counts.move_to_end(signature)
+        return counts[signature]
+
+    if len(counts) >= MAX_TRACKED_SIGNATURES:
+        counts.popitem(last=False)
+
+    counts[signature] = 1
+
+    return 1
+
+
 @dataclass(frozen=True)
 class GuardEvent:
     """One observed moment in a tool loop, everything a guard may need.
 
     Tool call events carry the executed call (name, validated arguments,
     result text, round number) plus the loop's context pressure (the
-    conversation's estimated token count against the resolved context
-    window), so guards that watch the conversation shape can run off the
-    same event stream as guards that watch the calls themselves.
+    conversation's estimated token count for that round, measured once before
+    its first request and refreshed if the round compacts, against the resolved
+    context window), so guards that watch the conversation shape can run off the
+    same event stream as guards that watch the calls themselves and every guard
+    in a round sees one agreed conversation size.
     """
 
     tool_name: str
@@ -70,7 +94,7 @@ class Guard:
     name: ClassVar[str] = 'guard'
 
     def __init__(self) -> None:
-        self._corrections_issued: dict[str, int] = {}
+        self._corrections_issued: OrderedDict[str, int] = OrderedDict()
 
     def observe(self, event: GuardEvent) -> GuardOutcome:  # noqa: ARG002
         """Watch one executed tool call and return the correction to apply."""
@@ -111,7 +135,7 @@ class Guard:
         conversation starts from clean guard state. Subclasses clear their
         own state and call ``super().reset()``.
         """
-        self._corrections_issued = {}
+        self._corrections_issued = OrderedDict()
 
     def record_correction(self, signature: str) -> int:
         """Count a correction issued for a signature and return the new count.
@@ -120,14 +144,7 @@ class Guard:
         issued for it is an identical failure: the correction did not change
         the behavior, and repeated identical failures are what fail the loop.
         """
-        if signature not in self._corrections_issued and (
-            len(self._corrections_issued) >= MAX_TRACKED_SIGNATURES
-        ):
-            del self._corrections_issued[next(iter(self._corrections_issued))]
-
-        count = self._corrections_issued.get(signature, 0) + 1
-        self._corrections_issued[signature] = count
-        return count
+        return bump_signature_count(self._corrections_issued, signature)
 
 
 class GuardChain:

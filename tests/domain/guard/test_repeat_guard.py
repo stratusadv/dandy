@@ -104,6 +104,42 @@ class TestRepeatGuard(TestCase):
         outcome = guard.observe(_event(arguments))
         self.assertIn('repeated the identical tool call', outcome.failure_message)
 
+    def test_turn_start_halves_the_counts(self) -> None:
+        guard = RepeatGuard(warning_threshold=4, stop_threshold=100)
+        event = _event({'path': 'src/a.py'})
+        guard.observe(event)
+        guard.observe(event)
+        guard.observe(event)
+
+        guard.on_turn_start(2, None, 100, 65536)
+
+        self.assertEqual(len(guard._full_counts), 1)
+        self.assertEqual(guard._full_counts[RepeatGuard._full_signature(event)], 1)
+        guard.on_turn_start(2, None, 100, 65536)
+        self.assertEqual(guard._full_counts[RepeatGuard._full_signature(event)], 1)
+        guard.on_turn_start(3, None, 100, 65536)
+        self.assertEqual(len(guard._full_counts), 0)
+
+    def test_first_turn_does_not_decay(self) -> None:
+        guard = RepeatGuard(warning_threshold=4, stop_threshold=100)
+        event = _event({'path': 'src/a.py'})
+        guard.observe(event)
+        guard.observe(event)
+
+        guard.on_turn_start(1, None, 100, 65536)
+
+        self.assertEqual(guard._full_counts[RepeatGuard._full_signature(event)], 2)
+
+    def test_turn_decay_can_be_disabled(self) -> None:
+        guard = RepeatGuard(warning_threshold=4, stop_threshold=100, turn_decay=False)
+        event = _event({'path': 'src/a.py'})
+        guard.observe(event)
+        guard.observe(event)
+
+        guard.on_turn_start(2, None, 100, 65536)
+
+        self.assertEqual(guard._full_counts[RepeatGuard._full_signature(event)], 2)
+
     def test_reset_clears_the_call_counts(self) -> None:
         guard = RepeatGuard(warning_threshold=2, stop_threshold=4)
         arguments = {'path': 'src/foo.py'}
@@ -131,8 +167,25 @@ class TestRepeatGuard(TestCase):
     def test_full_counts_table_is_bounded(self) -> None:
         guard = RepeatGuard()
 
-        with patch('dandy.domain.guard.repeat_guard.MAX_TRACKED_SIGNATURES', 3):
+        with patch('dandy.domain.guard.guard.MAX_TRACKED_SIGNATURES', 3):
             for index in range(5):
                 guard.observe(_event({'path': f'src/file_{index}.py'}))
 
         self.assertEqual(len(guard._full_counts), 3)
+
+    def test_hot_signature_survives_eviction(self) -> None:
+        guard = RepeatGuard(warning_threshold=3, stop_threshold=100)
+
+        with patch('dandy.domain.guard.guard.MAX_TRACKED_SIGNATURES', 3):
+            hot = _event({'path': 'src/hot.py'})
+            guard.observe(hot)
+            guard.observe(_event({'path': 'src/cold_0.py'}))
+            guard.observe(_event({'path': 'src/cold_1.py'}))
+            guard.observe(hot)
+            guard.observe(_event({'path': 'src/cold_2.py'}))
+            outcome = guard.observe(hot)
+
+        self.assertIn('3 times in this conversation', outcome.note or '')
+        hot_signature = RepeatGuard._full_signature(hot)
+        self.assertEqual(guard._full_counts[hot_signature], 3)
+        self.assertNotIn('cold', str(guard._full_counts))

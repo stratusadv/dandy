@@ -69,13 +69,17 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
             context_size = getattr(self.obj.config, 'context_size', 0) or DEFAULT_CONTEXT_WINDOW
+            # One conversation walk per round, shared by the round-start guards and
+            # every tool-call event in the round: re-walking per call costs a full
+            # message sweep each time and lets guards in one round disagree about
+            # the size of the conversation they are watching.
+            history_token_count = self.obj.messages.estimated_token_count
 
-            round_outcome = guard_chain.on_round_start(
-                self.obj.messages.estimated_token_count, context_size
-            )
+            round_outcome = guard_chain.on_round_start(history_token_count, context_size)
 
             if round_outcome.compact:
                 self._compact_history(progress_callback=progress_callback)
+                history_token_count = self.obj.messages.estimated_token_count
 
             current_version = getattr(skill_service, 'active_tools_version', None)
             if current_version is None or current_version != cached_skill_tools_version:
@@ -130,6 +134,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                     guard_chain=guard_chain,
                     round_number=round_number,
                     context_size=context_size,
+                    history_token_count=history_token_count,
                     progress_callback=progress_callback,
                     verbose_callback=verbose_callback,
                     tool_call_callback=tool_call_callback,
@@ -212,6 +217,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         guard_chain: GuardChain,
         round_number: int,
         context_size: int,
+        history_token_count: int,
         progress_callback: Callable[[StoryBeat], None] | None = None,
         verbose_callback: Callable[[str], None] | None = None,
         tool_call_callback: Callable[[str, dict[str, object]], None] | None = None,
@@ -245,7 +251,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                     arguments={},
                     result_text=unknown_result,
                     round_number=round_number,
-                    history_token_count=self.obj.messages.estimated_token_count,
+                    history_token_count=history_token_count,
                     context_window=context_size,
                 ),
                 verbose_callback=verbose_callback,
@@ -286,7 +292,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                     arguments={},
                     result_text=invalid_result,
                     round_number=round_number,
-                    history_token_count=self.obj.messages.estimated_token_count,
+                    history_token_count=history_token_count,
                     context_window=context_size,
                 ),
                 verbose_callback=verbose_callback,
@@ -347,7 +353,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 arguments=arguments_kwargs,
                 result_text=result_text,
                 round_number=round_number,
-                history_token_count=self.obj.messages.estimated_token_count,
+                history_token_count=history_token_count,
                 context_window=context_size,
             ),
             verbose_callback=verbose_callback,

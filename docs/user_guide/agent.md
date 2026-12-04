@@ -54,9 +54,10 @@ answer = agent.turn('And in Dallas?')  # same conversation
 - `max_turns` — the `run` budget; `None` (the default) means unbounded.
 - `max_tool_rounds` — the tool-round budget per turn (default 200); `None`
   disables the cap, at the cost of unbounded API spend.
-- `guards` — the guard set (see [Guards](#guards)) that replaces the tool
-  loop's shipped defaults for every turn and watches the turn boundaries;
-  `None` (the default) keeps the shipped guards.
+- `guards` — the guard set (see [Guards](#guards)) that replaces the guards the
+  agent runs by default; `None` (the default) builds the shipped `RepeatGuard` +
+  `ContextPressureGuard` pair once per conversation, so even the default agent
+  watches its turn boundaries.
 
 ## `turn` — one exchange
 
@@ -99,9 +100,9 @@ print(final.text)
 
 ## Guards
 
-An agent can run its own [guards](tool_calling.md) — the middleware-style
-`Guard` watchers — instead of the tool loop's shipped defaults, and the same
-guards watch the turn boundaries:
+An agent runs its own [guards](tool_calling.md) — the middleware-style
+`Guard` watchers — instead of the shipped defaults, and the same guards watch
+the turn boundaries:
 
 ```python
 from dandy import Agent
@@ -121,12 +122,15 @@ class BigTurnGuard(Guard):
 agent = Agent(MyBot(), tools=[...], guards=[BigTurnGuard()])
 ```
 
-- **Tool loop.** With `guards=` given, the tool loop runs your chain instead
-  of the shipped `RepeatGuard` + `ContextPressureGuard` pair, and the same
-  instances are reused for every turn, so a guard's state (for example the
-  repeat guard's per-signature counts) accumulates across the conversation.
+- **Tool loop.** The agent's guard set (your `guards=`, or the shipped pair it
+  builds itself) runs in the tool loop instead of the loop's own defaults, and
+  the same instances are reused for every turn, so a guard's state (for example
+  the repeat guard's per-signature counts) accumulates across the conversation.
   `clear()` resets each guard through `Guard.reset()`, so a fresh conversation
-  starts from clean guard state.
+  starts from clean guard state. The shipped `RepeatGuard` halves its counts at
+  each turn past the first, so a call legitimately repeated once per turn over
+  a day-long conversation never accumulates toward failing the loop, while a
+  model stuck inside one turn still trips it.
 - **Turn boundaries.** Each `turn` fans the guards out at `on_turn_start`
   (after the message is prepared, before any LLM spend) and `on_turn_end`
   (with the turn's final result); each hook sees the conversation turn number

@@ -93,10 +93,13 @@ types (booleans and integers parsed, not left as JSON text), feeds the result ba
   the loop if the pressure re-asserts after a compaction while the conversation
   still exceeds the whole window. The chain is injectable: `prompt_to_intel`
   accepts `guards=` (a list replaces the shipped defaults, an empty list
-  disables guarding), and `Agent` / `CliAgent` accept `guards=` and pass the
-  same instances through every turn, so a guard's state (for example the
+  disables guarding), and `Agent` builds its guard set once per conversation
+  (`guards=`, or the shipped pair) and passes the same instances through every
+  turn, so a guard's state (for example the
   repeat guard's counts) accumulates across the conversation until
-  `Agent.clear()` resets it through `Guard.reset()`. The same guards can also
+  `Agent.clear()` resets it through `Guard.reset()` (the shipped `RepeatGuard`
+  halves its counts at each turn past the first, so repeats spread across a
+  long conversation cool instead of accumulating). The same guards can also
   watch the turn boundaries (`Guard.on_turn_start` / `Guard.on_turn_end`) —
   see [Agent](agent.md#guards).
 - Invalid arguments are fed back to the model as a tool message so it can self-correct.
