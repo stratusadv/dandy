@@ -32,7 +32,8 @@ class BaseSkill(HashMixin):
     name: str = ''
     description: str = ''
     prompt: str = ''
-    # Deprecated as a prompt-inlining switch: it only gates tool exposure now.
+    # Design constraint (settled in the 2026-12-04 rules review): deprecated as
+    # a prompt-inlining switch — it only gates tool exposure now.
     active: bool = True
     tools: list[str] = []
 

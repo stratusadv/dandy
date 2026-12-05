@@ -20,8 +20,8 @@ class OneShotPlan:
     repl: bool = False
 
 
-def _is_known_flag(arg: str) -> bool:
-    return flag_lookup(arg) is not None
+def _is_known_flag(token: str) -> bool:
+    return flag_lookup(token) is not None
 
 
 def _scan_flags(tokens: list[str]) -> tuple[CliCommand | None, str | None, list[str]] | None:
@@ -40,12 +40,12 @@ def _scan_flags(tokens: list[str]) -> tuple[CliCommand | None, str | None, list[
     index = 0
 
     while index < len(tokens):
-        arg = tokens[index]
+        token = tokens[index]
 
-        matched = flag_lookup(arg)
+        matched = flag_lookup(token)
 
         if matched is None:
-            rest.append(arg)
+            rest.append(token)
             index += 1
             continue
 

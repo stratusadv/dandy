@@ -41,6 +41,8 @@ def session_name_for_request(naming_bot: SessionNamingBot, request_text: str) ->
         naming_bot.reset()
         intel = naming_bot.process(request_text)
     except Exception as error:
+        # Declared best-effort path: session naming is cosmetic, so any failure
+        # falls back to the request text instead of losing the turn.
         log_cli_error(session.project_base_path, 'session naming', error)
         return request_text
 
@@ -505,6 +507,9 @@ class DandyCli:
             tui.printer.output('Run stopped.')
             succeeded = False
         except Exception as error:
+            # Declared CLI crash boundary for a failed turn: the agent turn
+            # raises across every layer, so the turn logs, dumps the flight
+            # recorder, and reports instead of dropping the REPL loop.
             log_cli_error(
                 session.project_base_path,
                 'agent turn',
@@ -529,6 +534,9 @@ class DandyCli:
             try:
                 self._save_session_after_turn(user_input)
             except Exception as error:
+                # Declared best-effort path inside the turn's finally: a failed
+                # save must never replace the turn's own outcome (success or
+                # failure) with a save error, so it logs and reports only.
                 log_cli_error(
                     session.project_base_path,
                     'session save',
@@ -560,6 +568,8 @@ class DandyCli:
             tui.printer.output('Run stopped.')
             return False
         except Exception as error:
+            # Declared CLI crash boundary for the init pass: any failure logs,
+            # dumps the flight recorder, reports, and returns False (exit 1).
             log_cli_error(session.project_base_path, 'init', error, session_name=self.active_name)
             save_flight_recording(session.project_base_path, self.active_name, 'init')
             tui.printer.error(error='Init failed', description=str(error))

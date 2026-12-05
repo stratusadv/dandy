@@ -15,7 +15,6 @@ from dandy.application.agent.intelligence.tools.paths import to_display_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.application.agent.intelligence.tools.web.fetch import normalize_url
 from dandy.domain.tool.tool import BaseTool, ToolResult
-from dandy.shared.exceptions import RunStoppedError
 
 BrowserAction = Literal[
     'open',
@@ -62,6 +61,8 @@ class BrowserTool(BaseTool):
     can_affect_system = True
 
     def __init__(self, session: Any | None = None) -> None:
+        # Dynamic seam: an injected stand-in for the BrowserSession singleton; the
+        # test fakes deliberately do not share its type.
         self.session = session if session is not None else browser_session
         super().__init__()
 
@@ -89,20 +90,7 @@ class BrowserTool(BaseTool):
         amount: int = 0,
         full_page: bool = False,
     ) -> str | ToolResult:
-        try:
-            result = self._run(
-                action, url, target, text, key, code, value, direction, amount, full_page
-            )
-
-        except RunStoppedError:
-            # A stop request is flow control, not a tool failure: it must reach
-            # the tool loop instead of being reported to the model as output.
-            raise
-
-        except Exception as error:
-            return f'Error browsing: {error}'
-
-        return result
+        return self._run(action, url, target, text, key, code, value, direction, amount, full_page)
 
     @tool_error('browsing')
     def _run(
@@ -227,10 +215,10 @@ class BrowserTool(BaseTool):
         try:
             page = fetch_page(self._normalize_url(url))
 
-        except RunStoppedError:
-            raise
-
-        except Exception as error:
+        except (ValueError, OSError) as error:
+            # stdlib-documented: requests errors subclass OSError and
+            # RunStoppedError is neither, so a stop aborts the turn instead of
+            # becoming tool output.
             return f'Error fetching {url}: {error}'
 
         notice = '[no browser installed: static HTTP text extraction, no JavaScript executed]\n'
@@ -243,6 +231,7 @@ class BrowserTool(BaseTool):
 
     @staticmethod
     def _render_page_info(info: dict[str, Any]) -> str:
+        # Dynamic seam: the DevTools/snapshot JSON payload rendered for the model.
         if not info:
             return 'Error: the page returned no information.'
 
@@ -262,11 +251,13 @@ class BrowserTool(BaseTool):
 
     @staticmethod
     def _render_page_text(info: dict[str, Any]) -> str:
+        # Dynamic seam: the DevTools/snapshot JSON payload rendered for the model.
         body = (info.get('text') or '').strip() or '(no visible text)'
         return f'URL: {info.get("url", "")}\nTitle: {info.get("title", "")}\n\n{body}'
 
     @staticmethod
     def _render_action_result(action: str, target: str, result: dict[str, Any]) -> str:
+        # Dynamic seam: the injected-JS result payload, error key or all.
         if isinstance(result, dict) and result.get('error'):
             return f'Error in {action}: {result["error"]}'
 
@@ -276,6 +267,7 @@ class BrowserTool(BaseTool):
 
     @staticmethod
     def _render_evaluation(result: Any) -> str:
+        # Dynamic seam: whatever value the page script returned, any JSON type.
         if result is None:
             return 'evaluated: (undefined/null)'
 
@@ -286,6 +278,7 @@ class BrowserTool(BaseTool):
 
 
 def _render_element(element: dict[str, Any]) -> str:
+    # Dynamic seam: one element record from the injected snapshot script.
     role = element.get('role', 'generic')
     name = element.get('name') or ''
     parts = [f'[{element.get("handle", "?")}]', role, f'"{name}"' if name else '']

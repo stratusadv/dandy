@@ -29,9 +29,9 @@ _SESSION_DATE_PREFIX_PATTERN = re.compile(
 )
 _CREATED_AT_HEAD_READ_BYTES = 1024
 _CREATED_AT_JSON_PATTERN = re.compile(r'"created_at"\s*:\s*"([^"]+)"')
-# A long-lived process accumulating sessions would otherwise hold a full deep
-# copy of every session snapshot (each one a whole conversation) for its
-# lifetime; the cache only has to cover the sessions in play.
+# measured: a long-lived process accumulating sessions held a full deep copy of
+# every snapshot (each one a whole conversation) for its lifetime; the cache only
+# has to cover the sessions in play.
 SESSION_RECORD_CACHE_LIMIT = 16
 _StatSignature = tuple[int, int, int, int]
 

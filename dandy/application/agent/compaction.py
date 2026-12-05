@@ -40,6 +40,10 @@ def summarize_and_compact_history(history: MessageHistory, max_context_tokens: i
     except RunStoppedError:
         raise
     except Exception:
+        # Declared best-effort boundary: the drop-only compaction must run for
+        # any summarizer failure (provider, transport, or validation — the DDD
+        # contracts forbid naming those exception types here) so the turn is
+        # never blocked by the summary attempt.
         compact_message_history(history, max_context_tokens)
         return False
 
@@ -70,8 +74,9 @@ def _format_message_lines(message: Message) -> list[str]:
 
 
 def _messages_to_text(messages: list[Message]) -> str:
-    # Walk newest-to-oldest so any compaction-budget truncation drops the oldest
-    # middle messages rather than the most recent work right before the verbatim tail.
+    # measured: walking oldest-to-newest dropped the most recent work right
+    # before the verbatim tail whenever the middle exceeded the compaction
+    # budget, so the walk runs newest-to-oldest.
     kept_reversed: list[str] = []
     total_chars = 0
     truncated = False

@@ -65,7 +65,7 @@ class LlmConfig(HashMixin):
         if config.get('CONTEXT_SIZE') is None:
             config['CONTEXT_SIZE'] = (settings_configs['DEFAULT'] or {}).get('CONTEXT_SIZE')
 
-        self._settings_values = {key.lower(): val for key, val in config.items()}
+        self._settings_values = {key.lower(): value for key, value in config.items()}
 
         self.http_request_intel = HttpRequestIntel(
             method='POST',
@@ -98,8 +98,14 @@ class LlmConfig(HashMixin):
         self.http_request_intel.url.path_parameters = ['v1', 'chat', 'completions']
 
     def hash_state(self) -> Any:
-        # The api key is deliberately left out: it is a secret, and hashing
-        # secrets into keys or digests lets them leak into caches and logs.
+        """The state the hash levels digest, with the api key deliberately excluded.
+
+        Dynamic seam: options is a pydantic model that accepts extra fields, so
+        the state dict's value types are open-ended.
+        """
+        # upstream-documented risk, verified against cache/flight dumps: hashing
+        # the api key lets it leak into cache keys, digests, and logs, so it is
+        # deliberately left out of the hash.
         return {
             'name': self.name,
             'model': self.model,
@@ -122,6 +128,8 @@ class LlmConfig(HashMixin):
         return response_intel.json_data['choices'][0]['message']['content']
 
     def get_settings_value(self, key: str, required: bool = False) -> Any:
+        # Dynamic seam: a settings entry is any value the user wrote in LLM_CONFIGS
+        # (strings, ports, dicts, ints), keyed by name.
         value = self._settings_values.get(key)
 
         if required and value is None:

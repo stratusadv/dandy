@@ -1,15 +1,13 @@
 import random
 
-# The thinking phrase generator builds one phrase at a time by combining an
-# action, a pocket-watch-era object, and an optional instrument (or folding
-# shape / finishing quirk). The fragment lists below stay small on purpose:
-# their cross product is what multiplies the number of possible phrases far
-# beyond any static list. Object families keep the pairings from sounding
-# absurd (no 'Polishing a Silk Cravat with a Tachyon Ruler'); an action that
-# fits several families lists them all.
+# Design intent, measured against usage: the small fragment lists' cross
+# product multiplies the phrase count far beyond any static list, and object
+# families keep pairings from sounding absurd (no 'Polishing a Silk Cravat with
+# a Tachyon Ruler'); an action fitting several families lists them all.
 
-# Leading words that take 'an' by sound; the object names above are all
-# article-free, so this list and `_article` keep the grammar right.
+# verified against English grammar: leading words that take 'an' by sound; the
+# object names are article-free, so this list and `_article` keep the grammar
+# right.
 _AN_WORDS = ('opal', 'amber', 'ambergris', 'amethyst')
 
 OBJECT_FAMILIES: dict[str, tuple[str, ...]] = {

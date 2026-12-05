@@ -84,6 +84,11 @@ class BaseTool(HashMixin, ABC):
         pass
 
     def hash_state(self) -> Any:
+        """The tool state both hash levels digest.
+
+        Dynamic seam: `vars(self)` folds in subclass attributes of any type, so
+        the state dict's value types are open-ended.
+        """
         state = {
             'name': self.name,
             'description': self.description,
@@ -127,9 +132,10 @@ class BaseTool(HashMixin, ABC):
     def handle(self, *args: Any, **kwargs: Any) -> str | BaseIntel | ToolResult:
         """Execute the tool for the given keyword arguments.
 
-        Subclasses override this with typed named parameters; the signature
-        becomes the tool's parameter schema and the validated arguments arrive
-        as keyword arguments.
+        Dynamic seam at the base contract: subclasses override this with typed
+        named parameters, so the abstract signature cannot name their argument
+        types; the signature becomes the tool's parameter schema and the
+        validated arguments arrive as keyword arguments.
         """
         message = f'"{self.__class__.__name__}" does not implement a "handle" method.'
         raise NotImplementedError(message)

@@ -64,6 +64,8 @@ def log_cli_error(
                 log_file.write('\n')
             log_file.write(entry_text)
     except Exception:
+        # Declared best-effort path: a failure to write the error log must never
+        # replace the failure it is recording, so nothing here may raise.
         return None
 
     return log_path

@@ -22,10 +22,12 @@ class FieldAnnotation:
 
     @property
     def base(self) -> Any:
+        # Dynamic seam: the annotation object pydantic reported, any typing form.
         return self.annotation
 
     @property
     def first_inner(self) -> Any:
+        # Dynamic seam: an inner typing argument (type, generic alias, or origin).
         inner = [arg for arg in self.args if arg is not None and arg is not NoneType]
 
         if len(inner) == 1:

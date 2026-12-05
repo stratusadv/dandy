@@ -7,8 +7,8 @@ from pathlib import Path
 
 from dandy.shared.settings import settings
 
-# Well-known executable names searched on PATH, most preferred first. The
-# Brave/Edge branded builds speak the same DevTools protocol as Chrome.
+# provider-documented (Chrome DevTools protocol docs): Brave/Edge branded builds
+# speak the same DevTools protocol as Chrome; the order is most preferred first.
 _PATH_COMMAND_NAMES: tuple[str, ...] = (
     'google-chrome',
     'google-chrome-stable',

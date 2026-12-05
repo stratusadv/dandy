@@ -17,7 +17,7 @@ class SqliteConnection:
         connection = sqlite3.connect(self.db_path, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
         try:
             connection.execute('PRAGMA journal_mode=WAL')
-        except Exception:
+        except sqlite3.Error:
             connection.close()
             raise
         self.connection = connection

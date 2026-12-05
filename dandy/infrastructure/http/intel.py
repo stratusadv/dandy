@@ -1,14 +1,10 @@
-import atexit
 import json
-import threading
-import weakref
-from http.cookiejar import DefaultCookiePolicy
 from typing import Any, Self
-from weakref import WeakSet
 
 import requests
 
 from dandy.domain.intel.intel import BaseIntel
+from dandy.infrastructure.http.session import _get_http_session
 from dandy.infrastructure.http.streaming import assemble_streamed_completion_body
 from dandy.infrastructure.http.timeout import get_connection_timeout
 from dandy.infrastructure.http.url import Url
@@ -16,52 +12,6 @@ from dandy.shared.cancellation import stop_signal
 from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 
 _STREAM_LINE_CHUNK_SIZE = 8192
-
-
-class _ThreadSessionHolder:
-    __slots__ = ('__weakref__', 'generation', 'session')
-
-    def __init__(self, session: requests.Session, generation: int) -> None:
-        self.session = session
-        self.generation = generation
-
-
-_thread_local = threading.local()
-_sessions_lock = threading.Lock()
-_active_sessions: WeakSet[requests.Session] = WeakSet()
-_session_state = {'generation': 0}
-
-
-def _get_http_session() -> requests.Session:
-    holder: _ThreadSessionHolder | None = getattr(_thread_local, 'holder', None)
-    if holder is not None and holder.generation == _session_state['generation']:
-        return holder.session
-
-    session = requests.Session()
-    # Reuse TCP/TLS pools without persisting Set-Cookie headers across unrelated requests.
-    session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
-    with _sessions_lock:
-        generation = _session_state['generation']
-        _active_sessions.add(session)
-
-    new_holder = _ThreadSessionHolder(session, generation)
-    finalizer = weakref.finalize(new_holder, session.close)
-    finalizer.atexit = False
-    _thread_local.holder = new_holder
-    return session
-
-
-def _close_all_http_sessions() -> None:
-    with _sessions_lock:
-        _session_state['generation'] += 1
-        sessions = list(_active_sessions)
-        _active_sessions.clear()
-
-    for session in sessions:
-        session.close()
-
-
-atexit.register(_close_all_http_sessions)
 
 
 class HttpResponseIntel(BaseIntel):

@@ -20,6 +20,8 @@ _active_bot_calls: ContextVar[frozenset[int]] = ContextVar('_active_bot_calls', 
 
 
 def _record_process_call(self: Bot, method: Callable, args: tuple, kwargs: dict) -> Any:
+    # Dynamic seam: the return value is whatever the wrapped bot's process
+    # produced, and the recorder passes it through untouched.
     bot_key = id(self)
     active_calls = _active_bot_calls.get()
     should_record = Recorder.should_capture() and bot_key not in active_calls
@@ -81,6 +83,7 @@ def _record_process_call(self: Bot, method: Callable, args: tuple, kwargs: dict)
 def record_process_wrapper(self: Bot, method: Callable) -> Callable:
     @functools.wraps(method)
     def wrapper(*args, **kwargs) -> Any:
+        # Dynamic seam: the wrapped bot's return type is only known per subclass.
         return _record_process_call(self, method, args, kwargs)
 
     return wrapper
@@ -89,7 +92,13 @@ def record_process_wrapper(self: Bot, method: Callable) -> Callable:
 def record_process_method(method: Callable) -> Callable:
     @functools.wraps(method)
     def wrapper(self: Bot, *args, **kwargs) -> Any:
-        return _record_process_call(self, lambda *a, **kw: method(self, *a, **kw), args, kwargs)
+        # Dynamic seam: the wrapped bot's return type is only known per subclass.
+        return _record_process_call(
+            self,
+            lambda *call_args, **call_kwargs: method(self, *call_args, **call_kwargs),
+            args,
+            kwargs,
+        )
 
     wrapper._wrapped = True  # type: ignore[attr-defined]
     return wrapper

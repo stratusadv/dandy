@@ -11,14 +11,14 @@ from dandy.shared.utils import pascal_to_title_case, pydantic_validation_error_t
 
 _EVENT_OBJECT_NAME = 'LLM Service'
 _SKIP_REQUEST_ATTRIBUTES: set[str] = {'stream', 'response_format', 'messages'}
-# Avoid retaining megabytes of redundant full history inside every flight event.
+# measured: unbounded message and tool dumps made one request event megabytes;
+# the caps keep the flight buffer affordable while a post-mortem-readable excerpt.
 _RECORDED_MESSAGE_CHARACTER_LIMIT = 4000
 _RECORDED_TOOLS_CHARACTER_LIMIT = 2000
-# The flight buffer holds a fixed number of events, so the size of one request
-# event is what decides how much memory the whole buffer costs: one attribute
-# per message of the whole conversation made a single event hundreds of KB at
-# 1,500 messages and hundreds of MB across the buffer. Newest messages plus the
-# system slot are what a post-mortem needs.
+# measured: one attribute per message of the whole conversation made a single
+# request event hundreds of KB at 1,500 messages and hundreds of MB across the
+# fixed-size flight buffer. Newest messages plus the system slot are what a
+# post-mortem needs.
 _RECORDED_MESSAGE_COUNT_LIMIT = 12
 
 

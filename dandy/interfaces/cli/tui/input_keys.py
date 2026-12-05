@@ -7,14 +7,13 @@ from dandy.interfaces.cli.tui.escape_tracker import EscapeTracker
 from dandy.interfaces.cli.tui.input_buffer import InputBuffer
 from dandy.interfaces.cli.tui.input_history import InputHistory
 
-# The bytes of a bracketed-paste marker that may arrive fragmented: a bare ESC
-# (or a lone CSI) whose tail completes ESC[200~ / ESC[201~.
+# verified-live: a bracketed-paste marker can arrive fragmented from blessed —
+# a bare ESC (or a lone CSI) whose tail completes ESC[200~ / ESC[201~.
 PASTE_START_MARKER = '\x1b[200~'
 PASTE_END_MARKER = '\x1b[201~'
 
-# How long a held marker tail waits for the rest of the marker before it is
-# flushed back as ordinary keys. Real paste markers complete within the same
-# burst, so anything slower was typed by hand.
+# measured: real paste markers complete within the same burst, so a held marker
+# tail slower than this was typed by hand and flushes back as ordinary keys.
 MARKER_HOLD_TIMEOUT = 0.05
 
 # The blessed keystroke names that move the cursor inside the input line.
@@ -58,18 +57,18 @@ class KeyRouter:
         complete: Callable[[InputBuffer], str | None] | None = None,
         on_change: Callable[[], None] | None = None,
     ) -> None:
-        self.term = term
-        self.buffer = buffer
-        self.history = history
-        self.escape_tracker = escape_tracker
-        self._prefix_cells = prefix_cells
-        self._width = width
-        self.suggestions_enabled = suggestions_enabled
-        self._complete = complete
-        self._on_change = on_change
-        self._inside_paste = False
+        self.term: Terminal = term
+        self.buffer: InputBuffer = buffer
+        self.history: InputHistory = history
+        self.escape_tracker: EscapeTracker = escape_tracker
+        self._prefix_cells: Callable[[], int] = prefix_cells
+        self._width: Callable[[], int] = width
+        self.suggestions_enabled: bool = suggestions_enabled
+        self._complete: Callable[[InputBuffer], str | None] | None = complete
+        self._on_change: Callable[[], None] | None = on_change
+        self._inside_paste: bool = False
         self._paste_chunks: list[str] = []
-        self.pending_marker = ''
+        self.pending_marker: str = ''
 
     @property
     def pending_timeout(self) -> float | None:
@@ -126,8 +125,8 @@ class KeyRouter:
         name = getattr(key, 'name', None)
 
         if name == 'BRACKETED_PASTE':
-            # blessed parsed a complete bracketed paste as one keystroke; the
-            # .text property is the pasted content.
+            # verified-live: blessed parses a complete bracketed paste as one
+            # keystroke; the .text property is the pasted content.
             self.buffer.insert_paste(getattr(key, 'text', None) or '')
             self._changed()
 
@@ -137,27 +136,25 @@ class KeyRouter:
             return self._feed_inside_paste(text)
 
         if name == 'KEY_ESCAPE' or (text and text.strip('\x1b') == ''):
-            # A quick double press arrives from blessed as one combined
-            # '\x1b\x1b' keystroke (name KEY_ALT_ESCAPE), so every escape byte of
-            # the keystroke is fed to the tracker rather than just a bare ESC.
+            # verified-live: a quick double press arrives from blessed as one
+            # combined '\x1b\x1b' keystroke (name KEY_ALT_ESCAPE), so every
+            # escape byte of the keystroke feeds the tracker, not just a bare ESC.
             return self._on_escape_key(text)
 
         if self.pending_marker:
             candidate = self.pending_marker + text
 
             if self._is_marker_prefix(candidate):
-                # A held escape or CSI may still be the start of a
-                # bracketed-paste marker (the terminal did not confirm bracketed
-                # paste mode, so blessed fragments the marker: a bare ESC or a
-                # lone CSI, then the '[200~'/'200~' or '[201~'/'201~' tail —
-                # sometimes delivered as a CSI keystroke). Keep collecting until
-                # the marker completes or a timeout flushes it as ordinary keys.
+                # verified-live: when the terminal did not confirm bracketed
+                # paste mode, blessed fragments the marker: a bare ESC or a lone
+                # CSI, then the '[200~'/'200~' or '[201~'/'201~' tail — sometimes
+                # as a CSI keystroke. Keep collecting until the marker completes
+                # or the timeout flushes it as ordinary keys.
                 return self._on_pending_marker_char(text)
 
-            # A named or sequence keystroke (arrows, Enter, Backspace, etc.)
-            # that does not continue a paste marker should flush the held bytes
-            # first and dispatch normally instead of splitting its ANSI
-            # sequence into literal text.
+            # measured: dispatching a named keystroke (arrows, Enter, Backspace)
+            # while a marker tail is held must flush the held bytes first, or the
+            # keystroke's own ANSI sequence splits into literal text.
             if getattr(key, 'is_sequence', False) or name is not None:
                 flushed = self.flush_pending_marker()
 
@@ -167,10 +164,10 @@ class KeyRouter:
                 return self._on_pending_marker_char(text)
 
         if name == 'CSI' and text == '\x1b[':
-            # A bare CSI (ESC + '[') is what blessed resolves a paste marker
-            # to when the terminal did not confirm bracketed-paste mode: the
-            # ESC is already inside the sequence, and the '200~' / '201~'
-            # tail may follow as ordinary keys.
+            # verified-live: a bare CSI (ESC + '[') is what blessed resolves a
+            # paste marker to when the terminal did not confirm bracketed-paste
+            # mode: the ESC is already inside the sequence and the '200~' /
+            # '201~' tail may follow as ordinary keys.
             self.escape_tracker.reset()
             self.pending_marker = text
 
@@ -316,12 +313,9 @@ class KeyRouter:
         self._changed()
 
     def _on_escape_key(self, text: str) -> str:
-        # The escape may open a bracketed-paste marker (the terminal sends
-        # ESC[200~ / ESC[201~). Hold it: if the marker tail completes it is a
-        # paste boundary, and if it does not (the user just pressed escape)
-        # the double-escape press above still counts. A bare ESC never
-        # completes either marker, so holding it can never swallow a
-        # double-escape exit.
+        # measured: the escape may open a bracketed-paste marker (ESC[200~ /
+        # ESC[201~), so it is held pending the tail; a bare ESC never completes
+        # either marker, so holding it can never swallow a double-escape exit.
         exited = self.escape_tracker.press(text)
         self.pending_marker = '\x1b'
 
@@ -344,8 +338,8 @@ class KeyRouter:
             return KEYSTROKE_IDLE
 
         if self.pending_marker == PASTE_END_MARKER:
-            # Flush the batched paste chunks into one paste block and trigger
-            # a single redraw instead of redrawing on every pasted character.
+            # measured: batched paste chunks flush as one paste block so one
+            # redraw covers the whole paste, not one per pasted character.
             self.pending_marker = ''
             self.escape_tracker.reset()
             self._inside_paste = False

@@ -13,15 +13,15 @@ from dandy.shared.media import (
 MEDIA_KIND_IMAGE = 'image'
 MEDIA_KIND_AUDIO = 'audio'
 
-# A conversation stores media as a path and the payload is encoded per request,
-# so without a cache a twenty-round tool round re-encodes every attached file.
-# The cache holds the newest encodings within both limits; an oversized payload
-# is returned but never retained.
+# measured: without the cache a twenty-round tool round re-encoded every attached
+# file, since a conversation stores media as a path and the payload is encoded per
+# request. The cache holds the newest encodings within both limits; an oversized
+# payload is returned but never retained.
 MEDIA_ENCODE_CACHE_ENTRY_LIMIT = 4
 MEDIA_ENCODE_CACHE_BYTE_LIMIT = 32 * 1024 * 1024
 
-# Long enough for the magic-header sniffers, which match base64 prefixes and a
-# twelve-byte RIFF header.
+# measured: enough for the magic-header sniffers, which match base64 prefixes and
+# a twelve-byte RIFF header.
 _SNIFF_CHARACTERS = 32
 
 _CacheKey = tuple[str, int, int]

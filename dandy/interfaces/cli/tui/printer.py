@@ -152,6 +152,9 @@ class Printer:
             try:
                 result_holder['value'] = work(progress.update)
             except Exception as error:
+                # Declared thread boundary: the worker cannot raise into the
+                # renderer, so its failure travels home in the holder and the
+                # render loop re-raises it on the main thread.
                 error_holder.append(error)
 
         thread = threading.Thread(target=runner, daemon=True)
@@ -211,6 +214,10 @@ class Printer:
                 question_gate.deliver(answer)
                 progress.resume_animation()
         except BaseException:
+            # Cleanup-and-rethrow: whatever ends the render loop (including the
+            # re-raised worker failure or a KeyboardInterrupt) must stop the
+            # detached worker thread and release a parked question before it
+            # propagates, or the worker keeps mutating state after the CLI left.
             if stop_signal is not None:
                 stop_signal.set()
             if question_gate is not None and question_gate.pending is not None:

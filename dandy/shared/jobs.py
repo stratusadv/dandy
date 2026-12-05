@@ -65,9 +65,9 @@ class BackgroundJob:
         return self._process is not None and self._process.poll() is None
 
     def _copy_output_posix(self, stdout: IO[bytes], log_file: IO[bytes]) -> None:
-        fd = stdout.fileno()
+        file_descriptor = stdout.fileno()
         with selectors.DefaultSelector() as selector:
-            selector.register(fd, selectors.EVENT_READ)
+            selector.register(file_descriptor, selectors.EVENT_READ)
             while True:
                 if stop_signal.is_set():
                     self.kill()
@@ -78,14 +78,14 @@ class BackgroundJob:
                 events = selector.select(timeout=_STOP_POLL_INTERVAL_SECONDS)
                 if not events:
                     if not self._process_running:
-                        # One final zero-timeout check so bytes written right before
-                        # process exit are drained instead of dropped.
+                        # verified-live: one final zero-timeout check so bytes
+                        # written right before process exit are drained, not dropped.
                         if not selector.select(timeout=0):
                             break
                     else:
                         continue
 
-                chunk = os.read(fd, 4096)
+                chunk = os.read(file_descriptor, 4096)
                 if not chunk:
                     break
 

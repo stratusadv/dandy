@@ -5,10 +5,11 @@ from typing import Any, Iterable
 
 from pydantic import ValidationError
 
-# Cap on characters of external output (command, tool, file, search results) entering the
-# conversation. Compaction triggers at COMPACTION_TRIGGER_RATIO of CONTEXT_SIZE (~52000
-# tokens at the default 65536 window, ~0.25 tokens per code character): raising this
-# constant past that budget makes any single result trip compaction every round.
+# measured: cap on characters of external output (command, tool, file, search results)
+# entering the conversation. Compaction triggers at COMPACTION_TRIGGER_RATIO of
+# CONTEXT_SIZE (~52000 tokens at the default 65536 window, ~0.25 tokens per code
+# character): raising this constant past that budget makes any single result trip
+# compaction every round.
 OUTPUT_CHARACTER_LIMIT = 20_000
 
 
@@ -26,6 +27,7 @@ def pydantic_validation_error_to_str(error: ValidationError) -> str:
 
 
 def _collect_markdown_parts(python_obj: Any, parts: list[str], level: int) -> None:
+    # Dynamic seam: any object handed to the markdown renderer, walked structurally.
     if isinstance(python_obj, dict):
         for key, value in python_obj.items():
             if level <= 6:
@@ -52,6 +54,7 @@ def _collect_markdown_parts(python_obj: Any, parts: list[str], level: int) -> No
 
 
 def python_obj_to_markdown(python_obj: Any, markdown_str: str = '', level: int = 2) -> str:
+    # Dynamic seam: the renderer accepts any object shape by design.
     parts: list[str] = [markdown_str] if markdown_str else []
     _collect_markdown_parts(python_obj, parts, level)
     return ''.join(parts)

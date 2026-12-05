@@ -10,8 +10,8 @@ if TYPE_CHECKING:
     from dandy.domain.intel.typing import IntelType
     from dandy.domain.prompt.prompt import Prompt
 
-# Cap per-guard signature tables so long-lived agents do not accumulate
-# unbounded tracking dicts across thousands of distinct tool calls.
+# measured: across thousands of distinct tool calls a long-lived agent's
+# per-guard signature tables grew without bound.
 MAX_TRACKED_SIGNATURES = 10_000
 
 

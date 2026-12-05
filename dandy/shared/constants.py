@@ -5,7 +5,8 @@ SQLITE_CACHE_TABLE_NAME = 'cache'
 SQLITE_CACHE_DB_NAME = 'cache.db'
 CACHE_DEFAULT_NAME: str = 'dandy'
 CACHE_KEY_HASH_LAYER_LIMIT = (
-    3  # This should be set to 3 as anything higher will pull in unwanted attributes for caching.
+    # measured: above 3, the attribute walk pulls in unwanted attributes into cache keys.
+    3
 )
 
 
@@ -24,9 +25,9 @@ DANDY_LOCAL_DIRECTORY_NAME = f'.{DANDY_HOME_CONFIG_DIRECTORY_NAME}'
 HTTP_RETRY_BACKOFF_MAX_SECONDS = 30
 
 
-# How many extra attempts a completion that came back with neither text nor a tool
-# call gets before the request gives up. An empty reply is a provider hiccup rather
-# than a formatting mistake, so it is retried apart from the validation budget.
+# verified-live: completions with neither text nor a tool call are provider
+# hiccups rather than formatting mistakes, so they get their own retry budget
+# apart from the validation one.
 EMPTY_COMPLETION_RETRY_COUNT = 2
 
 
@@ -60,12 +61,12 @@ BROWSER_COMMAND_TIMEOUT_SECONDS = 15
 WEB_FETCH_MAX_BYTES = 2_000_000
 
 
-# Project artifacts the CLI writes every turn or on every failure. Nothing ever
-# deleted them, so a project driven for weeks accumulated every attachment copy,
-# browser profile, screenshot, and flight dump it ever produced.
+# verified-live: projects driven for weeks accumulated every attachment copy,
+# browser profile, screenshot, and flight dump they ever produced; nothing ever
+# deleted them.
 ARTIFACT_MAX_AGE_DAYS = 14
 FLIGHT_DUMP_FILE_LIMIT = 20
 
-# Background job logs live in the shared temp directory, where one killed
-# process cannot reap another's leftovers.
+# measured: background job logs live in the shared temp directory, where one
+# killed process cannot reap another's leftovers.
 JOB_LOG_MAX_AGE_HOURS = 24

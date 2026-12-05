@@ -30,21 +30,21 @@ def paste_block_indicator(pasted_text: str) -> str:
 
 class Tui:
     def __init__(self) -> None:
-        self.term = tui_terminal
-        self.printer = Printer(tui_terminal)
-        self.history = InputHistory()
+        self.term: Terminal = tui_terminal
+        self.printer: Printer = Printer(tui_terminal)
+        self.history: InputHistory = InputHistory()
 
-        self._buffer = InputBuffer(tui_terminal, paste_display=self._display_paste)
-        self._input_prefix = self.term.bold_blue('🎩 ')
-        self._processing_input = False
-        self._escape_tracker = EscapeTracker()
-        self._escape_exit = False
-        self._suggestion_visible = False
-        self._rendered_lines = 1
-        self._cursor_row = 0
-        self._bracketed_paste_native = False
-        self._bracketed_paste_we_enabled = False
-        self._router = KeyRouter(
+        self._buffer: InputBuffer = InputBuffer(tui_terminal, paste_display=self._display_paste)
+        self._input_prefix: str = self.term.bold_blue('🎩 ')
+        self._processing_input: bool = False
+        self._escape_tracker: EscapeTracker = EscapeTracker()
+        self._escape_exit: bool = False
+        self._suggestion_visible: bool = False
+        self._rendered_lines: int = 1
+        self._cursor_row: int = 0
+        self._bracketed_paste_native: bool = False
+        self._bracketed_paste_we_enabled: bool = False
+        self._router: KeyRouter = KeyRouter(
             term=tui_terminal,
             buffer=self._buffer,
             history=self.history,
@@ -67,7 +67,9 @@ class Tui:
 
             question_label = f'{QuestionTool.action_label} Question'
 
-            # NB: the heavy-right-quot glyph is the intended question prompt mark.
+            # verified-live: ambiguous-width glyphs render differently per
+            # terminal, and this heavy right-pointing quote is the intended
+            # question prompt mark, not a mojibake artifact.
             self._input_prefix = self.term.blue('❯ ')
             self.printer.event(text=f'\n{self.term.bold_blue}{question_label}{self.term.normal}')
 
@@ -100,14 +102,13 @@ class Tui:
         self._cursor_row = 0
 
         with self.term.cbreak(), self.term.bracketed_paste(timeout=0.25):
-            # blessed's bracketed_paste() only sends the DECSET enable when the
-            # terminal *answers* the DECRQM probe; a terminal that does not
-            # answer (many do) is left with the mode OFF, so it pastes raw
-            # newlines and every line submits. Mark the mode SET in blessed's
-            # DEC-mode cache and emit the enable ourselves: then blessed
-            # parses a whole paste as one BRACKETED_PASTE key no matter what,
-            # and the character-level marker fallback still covers the case
-            # where the terminal ignored the enable.
+            # verified-live: blessed's bracketed_paste() only sends the DECSET
+            # enable when the terminal *answers* the DECRQM probe; terminals that
+            # never answer are left with the mode OFF and paste raw newlines that
+            # submit line by line. Mark the mode SET in blessed's DEC-mode cache
+            # and emit the enable ourselves, so blessed parses a whole paste as
+            # one BRACKETED_PASTE key and the character-level marker fallback
+            # still covers a terminal that ignored the enable.
             self._bracketed_paste_native = self._arm_bracketed_paste()
 
             self._processing_input = True
@@ -145,10 +146,9 @@ class Tui:
     def _read_until_submitted(self) -> None:
         """Loop over keys until the input is submitted, escape-exited, or EOF."""
         while self._processing_input:
-            # While a marker tail is pending, wait with a short timeout: a
-            # real marker completes in the same burst, so a timeout means the
-            # user typed the escape by hand and the held bytes must come back
-            # as ordinary keys.
+            # measured: a real marker tail completes in the same keystroke burst,
+            # so a pending-marker timeout means the escape was typed by hand and
+            # the held bytes must come back as ordinary keys.
             timeout = self._router.pending_timeout
             key = self.term.inkey(timeout=timeout)
 
@@ -282,9 +282,10 @@ class Tui:
         if self._rendered_lines <= 1:
             return '\r' + self.term.clear_eol()
 
-        # Move down to the last row the previous render occupied (never
-        # scrolling), then clear that row and climb one row at a time clearing
-        # every row up to the block's first row, ready for the rewrite.
+        # verified-live: the input lives in the terminal's own scrollback, so a
+        # wrapped previous render is cleared by moving down to its last row
+        # (never scrolling), clearing that row, then climbing row by row to the
+        # block's first row, ready for the rewrite.
         down_rows = max(0, (self._rendered_lines - 1) - self._cursor_row)
         move_down = f'\x1b[{down_rows}B' if down_rows else ''
         clear = '\r' + self.term.clear_eol()

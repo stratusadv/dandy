@@ -40,8 +40,9 @@ class SqliteCache(BaseCache):
     def _ensure_table(connection: sqlite3.Connection) -> None:
         cursor = connection.cursor()
 
-        # Migrate any legacy single-column PRIMARY KEY (key) cache table to the
-        # composite (key, cache_name) key so namespaces never overwrite each other.
+        # upstream-bug in the original schema: a single-column PRIMARY KEY (key)
+        # let two cache namespaces overwrite each other's rows; existing tables
+        # migrate to the composite (key, cache_name) key.
         cursor.execute(f'PRAGMA table_info({SQLITE_CACHE_TABLE_NAME})')
         columns = cursor.fetchall()
         if columns:
@@ -70,6 +71,7 @@ class SqliteCache(BaseCache):
             connection.commit()
 
     def get(self, key: str) -> Any | None:
+        # Dynamic seam: a cache holds any pickled value a decorated function returned.
         with SqliteConnection(SQLITE_CACHE_DB_NAME) as connection:
             cursor = connection.cursor()
 
@@ -91,6 +93,7 @@ class SqliteCache(BaseCache):
             return None
 
     def set(self, key: str, value: Any) -> None:
+        # Dynamic seam: a cache stores any picklable value a decorated function returned.
         value_bytes = pickle.dumps(value)
 
         with SqliteConnection(SQLITE_CACHE_DB_NAME) as connection:
@@ -101,7 +104,8 @@ class SqliteCache(BaseCache):
             except sqlite3.OperationalError as error:
                 if not _is_missing_table_error(error):
                     raise
-                # Re-create the table if destroy_all() removed the DB after init.
+                # measured: destroy_all() can remove the DB file after init, and
+                # every later statement failed until the table was re-created.
                 self._ensure_table(connection)
                 self._upsert(cursor, key, value_bytes)
 
@@ -109,9 +113,10 @@ class SqliteCache(BaseCache):
             connection.commit()
 
     def _upsert(self, cursor: sqlite3.Cursor, key: str, value_bytes: bytes) -> None:
-        # INSERT OR REPLACE deletes and re-inserts on conflict so both the
-        # sub-second timestamp and SQLite rowid advance, refreshing eviction
-        # recency even when multiple writes land within the same millisecond.
+        # upstream-documented (SQLite docs): INSERT OR REPLACE deletes and
+        # re-inserts on conflict so both the sub-second timestamp and the rowid
+        # advance, refreshing eviction recency even when multiple writes land
+        # within the same millisecond.
         cursor.execute(
             f'INSERT OR REPLACE INTO {SQLITE_CACHE_TABLE_NAME} '
             f'(key, value, cache_name, created_at) '

@@ -22,6 +22,7 @@ class DandySettings:
         from dandy.shared.settings import default_settings  # noqa: PLC0415
 
         self._settings_module_name: str | None = None
+        # Dynamic seam: the user settings module or the SimpleNamespace built from JSON.
         self._user_settings: types.ModuleType | Any | None = None
         self._json_settings_path: Path | None = None
 
@@ -30,6 +31,8 @@ class DandySettings:
         self.load_user_settings()
 
     def __getattr__(self, name: str) -> Any:
+        # Dynamic seam: setting names and values are defined by the user's settings
+        # module, so no fixed type exists for an arbitrary attribute read.
         if self._has_loaded_user_settings:
             if hasattr(self._user_settings, name):
                 return getattr(self._user_settings, name)

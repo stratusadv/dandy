@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 
-from dandy.infrastructure.recorder.events import EventStore
+from dandy.infrastructure.recorder.store import EventStore
 
 
 class Recording(BaseModel):

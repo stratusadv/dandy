@@ -1,4 +1,5 @@
-from typing import Annotated, Any
+from pathlib import Path
+from typing import IO, Annotated, Any
 
 from dandy.application.agent.intelligence.tools.paths import resolve_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
@@ -211,14 +212,14 @@ class ReadFileTool(BaseTool):
         return truncate_output(numbered_output, marker=marker)
 
     @staticmethod
-    def _drain_line(file_handle: Any) -> None:
+    def _drain_line(file_handle: IO[str]) -> None:
         while True:
             piece = file_handle.readline(_MAX_SINGLE_LINE_READ_CHARS)
             if not piece or piece.endswith('\n'):
                 return
 
     @staticmethod
-    def _count_lines_bounded(file_path: Any) -> int:
+    def _count_lines_bounded(file_path: Path) -> int:
         line_count = 0
         bytes_read = 0
         with open(file_path, 'rb') as binary_handle:

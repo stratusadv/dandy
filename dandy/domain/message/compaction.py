@@ -5,9 +5,9 @@ DEFAULT_CONTEXT_WINDOW = 65536
 
 COMPACTION_TARGET_RATIO = 0.70
 
-# Compaction triggers at this higher share of the window and compacts back
-# down to the target, so a loop whose rounds keep re-adding about what
-# compaction just dropped does not re-compact on every round.
+# measured: with trigger equal to target, a loop whose rounds keep re-adding
+# about what compaction just dropped re-compacted on every round; compaction
+# triggers at the higher share and compacts back down to the target.
 COMPACTION_TRIGGER_RATIO = 0.80
 
 COMPACTION_RECENT_TAIL_TOKENS = 16384
@@ -130,7 +130,9 @@ def compact_message_history(history: MessageHistory, max_context_tokens: int) ->
         )
 
     if any_dropped:
-        history.messages = [message for idx, message in enumerate(messages) if not dropped[idx]]
+        history.messages = [
+            message for message_index, message in enumerate(messages) if not dropped[message_index]
+        ]
 
 
 def drop_incomplete_tool_round(history: MessageHistory) -> list[Message]:

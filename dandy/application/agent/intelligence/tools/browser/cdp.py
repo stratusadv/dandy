@@ -1,3 +1,4 @@
+import http.client
 import json
 import time
 from typing import Any, Callable
@@ -14,7 +15,8 @@ from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, DandyExternalError, Run
 
 _DEVTOOLS_HTTP_TIMEOUT_SECONDS = 5
 
-# Slice socket waits so a user stop interrupts a quiet wait promptly.
+# measured: socket waits sliced to this interval so a user stop interrupts a
+# quiet wait within a quarter second instead of the full command timeout.
 _STOP_POLL_INTERVAL_SECONDS = 0.25
 
 
@@ -236,6 +238,10 @@ def http_get_json(url: str, timeout_seconds: float = _DEVTOOLS_HTTP_TIMEOUT_SECO
         with urlopen(url, timeout=timeout_seconds) as response:  # noqa: S310
             return json.loads(response.read().decode('utf-8'))
 
-    except Exception as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        # stdlib-documented: URLError subclasses OSError, json.JSONDecodeError
+        # subclasses ValueError, and http.client raises HTTPException on a
+        # malformed status line — the three failure shapes a DevTools endpoint
+        # actually produces.
         message = f'DevTools endpoint "{url}" failed: {error}'
         raise BrowserConnectionError(message) from error

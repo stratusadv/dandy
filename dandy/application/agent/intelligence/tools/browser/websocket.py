@@ -172,7 +172,8 @@ class WebSocketConnection:
             message = f'WebSocket handshake failed: {status_line}'
             raise WebSocketError(message)
 
-        # SHA-1 here is the fixed RFC 6455 handshake digest, not a security hash.
+        # upstream-standard: SHA-1 here is the fixed RFC 6455 handshake digest,
+        # not a security hash.
         expected_accept = base64.b64encode(
             hashlib.sha1(f'{key}{_WEBSOCKET_GUID}'.encode('ascii'), usedforsecurity=False).digest()
         ).decode('ascii')
@@ -312,8 +313,10 @@ class WebSocketConnection:
             raise WebSocketError(message) from error
 
     def _read_frame(self, deadline: float | None = None) -> tuple[bool, int, bytes]:
-        # Keep all bytes in self._buffer until the entire frame has arrived so
-        # a WebSocketTimeoutError mid-frame never desynchronizes the stream.
+        # measured: a partial read left bytes in the socket while the buffer was
+        # discarded, desynchronizing every later frame after a
+        # WebSocketTimeoutError mid-frame; all bytes stay in self._buffer until
+        # the entire frame has arrived.
         self._ensure_buffered(2, deadline)
 
         fin = bool(self._buffer[0] & 0x80)

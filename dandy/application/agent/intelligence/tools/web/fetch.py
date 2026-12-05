@@ -61,27 +61,27 @@ def normalize_url(url: str) -> str:
     candidate = url.strip()
 
     if not candidate:
-        msg = 'no URL was given'
-        raise ValueError(msg)
+        error_message = 'no URL was given'
+        raise ValueError(error_message)
 
     if '://' not in candidate:
         declared = _DECLARED_SCHEME.match(candidate)
 
         if declared and declared.group(1).lower() not in ('http', 'https'):
-            msg = f'{declared.group(1)}: URLs cannot be fetched, only http and https'
-            raise ValueError(msg)
+            error_message = f'{declared.group(1)}: URLs cannot be fetched, only http and https'
+            raise ValueError(error_message)
 
         candidate = f'https://{candidate}'
 
     parsed = urlparse(candidate)
 
     if parsed.scheme not in ('http', 'https'):
-        msg = f'{parsed.scheme}:// URLs cannot be fetched, only http and https'
-        raise ValueError(msg)
+        error_message = f'{parsed.scheme}:// URLs cannot be fetched, only http and https'
+        raise ValueError(error_message)
 
     if not parsed.netloc:
-        msg = f'"{url}" is missing a host name'
-        raise ValueError(msg)
+        error_message = f'"{url}" is missing a host name'
+        raise ValueError(error_message)
 
     return candidate
 
@@ -109,13 +109,13 @@ def _validate_url_host(url: str, *, allow_private_hosts: bool = False) -> None:
     hostname = (parsed.hostname or '').strip()
 
     if not hostname:
-        msg = f'"{url}" is missing a host name'
-        raise ValueError(msg)
+        error_message = f'"{url}" is missing a host name'
+        raise ValueError(error_message)
 
     lowered = hostname.lower().rstrip('.')
     if lowered == 'localhost' or lowered.endswith('.localhost'):
-        msg = f'Refusing to fetch private or local host "{hostname}"'
-        raise ValueError(msg)
+        error_message = f'Refusing to fetch private or local host "{hostname}"'
+        raise ValueError(error_message)
 
     try:
         literal_ip = ipaddress.ip_address(hostname.split('%')[0])
@@ -124,8 +124,8 @@ def _validate_url_host(url: str, *, allow_private_hosts: bool = False) -> None:
 
     if literal_ip is not None:
         if _is_blocked_ip(literal_ip):
-            msg = f'Refusing to fetch private or non-public IP address "{hostname}"'
-            raise ValueError(msg)
+            error_message = f'Refusing to fetch private or non-public IP address "{hostname}"'
+            raise ValueError(error_message)
         return
 
     port = parsed.port or (443 if parsed.scheme == 'https' else 80)
@@ -145,8 +145,10 @@ def _validate_url_host(url: str, *, allow_private_hosts: bool = False) -> None:
             continue
 
         if _is_blocked_ip(resolved_ip):
-            msg = f'Refusing to fetch "{hostname}" resolving to private or non-public IP "{raw_ip}"'
-            raise ValueError(msg)
+            error_message = (
+                f'Refusing to fetch "{hostname}" resolving to private or non-public IP "{raw_ip}"'
+            )
+            raise ValueError(error_message)
 
 
 def _looks_like_html(content_type: str, body: str) -> bool:
@@ -202,8 +204,8 @@ def _check_stream_limits(url: str, deadline: float | None) -> None:
         raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
     if deadline is not None and time.monotonic() > deadline:
-        msg = f'Timed out reading response from {url}'
-        raise requests.Timeout(msg)
+        error_message = f'Timed out reading response from {url}'
+        raise requests.Timeout(error_message)
 
 
 def _read_bounded_compressed_body(
@@ -311,8 +313,8 @@ def fetch_url(
 
         remaining_timeout = deadline - time.monotonic()
         if remaining_timeout <= 0:
-            msg = f'Timed out fetching {current_url}'
-            raise requests.Timeout(msg)
+            error_message = f'Timed out fetching {current_url}'
+            raise requests.Timeout(error_message)
 
         response = requests.get(
             current_url,
@@ -326,8 +328,8 @@ def fetch_url(
         if response.status_code in _REDIRECT_STATUS_CODES and location:
             response.close()
             if redirects >= _MAX_REDIRECTS:
-                msg = f'Exceeded {_MAX_REDIRECTS} redirects fetching {url}'
-                raise requests.TooManyRedirects(msg)
+                error_message = f'Exceeded {_MAX_REDIRECTS} redirects fetching {url}'
+                raise requests.TooManyRedirects(error_message)
 
             current_url = normalize_url(urljoin(current_url, location))
             redirects += 1
@@ -337,8 +339,10 @@ def fetch_url(
             content_type = response.headers.get('content-type', '').lower().split(';')[0].strip()
 
             if content_type and not _is_readable(content_type):
-                msg = f'{current_url} returned {content_type}, which cannot be read as text'
-                raise requests.RequestException(msg)
+                error_message = (
+                    f'{current_url} returned {content_type}, which cannot be read as text'
+                )
+                raise requests.RequestException(error_message)
 
             body = _read_bounded_body(response, deadline=deadline)
 

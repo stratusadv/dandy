@@ -10,6 +10,7 @@ from dandy.shared.typing.typed_kwargs import TypedKwargs
 
 
 def _annotated_string_description(annotation: Any) -> str | None:
+    # Dynamic seam: an annotation is any object inspect reports, before typing reads it.
     if get_origin(annotation) is not Annotated:
         return None
 
@@ -17,6 +18,8 @@ def _annotated_string_description(annotation: Any) -> str | None:
 
 
 def _typed_kwarg_pair(annotation: Any, default: Any) -> tuple[Any, Any]:
+    # Dynamic seam: annotation and default are raw signature objects (types,
+    # FieldInfo, Ellipsis, or arbitrary default values) before pydantic parses them.
     description = _annotated_string_description(annotation)
 
     if description is None:

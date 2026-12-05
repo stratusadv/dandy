@@ -129,6 +129,8 @@ def main() -> int:
     except KeyboardInterrupt:
         return 130
     except Exception as error:
+        # Declared CLI crash boundary: the last catch before the process, so any
+        # unhandled failure still logs, prints one line, and exits 1.
         log_cli_error(CWD_PATH, 'cli', error)
         print()
         print(tui.term.red(f'Dandy failed: {error}'))

@@ -347,17 +347,19 @@ class MarkdownRenderer:
         excess = total - available
 
         if excess > 0 and widths:
-            order = sorted(range(len(widths)), key=lambda idx: (-widths[idx], idx))
+            order = sorted(
+                range(len(widths)), key=lambda column_index: (-widths[column_index], column_index)
+            )
             top_count = 0
             target_height = 1
             remainder = 0
 
-            for idx_pos, col_idx in enumerate(order):
-                current = widths[col_idx]
+            for rank_position, column_index in enumerate(order):
+                current = widths[column_index]
                 if current <= 1:
                     break
 
-                count = idx_pos + 1
+                count = rank_position + 1
                 next_height = max(1, widths[order[count]]) if count < len(order) else 1
                 step_reduction = count * (current - next_height)
 
@@ -377,8 +379,10 @@ class MarkdownRenderer:
 
             if top_count > 0:
                 affected = sorted(order[:top_count])
-                for pos, col_idx in enumerate(affected):
-                    widths[col_idx] = target_height - (1 if pos < remainder else 0)
+                for affected_position, column_index in enumerate(affected):
+                    widths[column_index] = target_height - (
+                        1 if affected_position < remainder else 0
+                    )
 
             total = sum(widths)
 

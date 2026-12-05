@@ -25,6 +25,8 @@ def _cached_model_schema_str(model_class: type[BaseModel]) -> str:
 
 
 def _update_length_prefixed(hasher: Any, value: str) -> None:
+    # Dynamic seam: any hashlib hash object (shake_128 vs sha256 expose different
+    # digests), so only the shared update() contract is named here.
     encoded = value.encode('utf-8')
     hasher.update(struct.pack('>Q', len(encoded)))
     hasher.update(encoded)
@@ -47,52 +49,56 @@ def generate_cache_key(func: object, *args, **kwargs) -> str:
     return hasher.hexdigest(16)
 
 
-def convert_to_hashable_str(obj: Any, hash_layer: int = 1) -> str:  # noqa: PLR0912
+def convert_to_hashable_str(hashable_value: Any, hash_layer: int = 1) -> str:  # noqa: PLR0912
+    # Dynamic seam: the cache-hashable universe is any object a call site passes,
+    # walked structurally rather than typed.
     hashable_string = str(None)
 
     if hash_layer <= CACHE_KEY_HASH_LAYER_LIMIT:
         try:
-            if isinstance(obj, type):
-                if issubclass(obj, BaseModel):
-                    hashable_string = _cached_model_schema_str(obj)
+            if isinstance(hashable_value, type):
+                if issubclass(hashable_value, BaseModel):
+                    hashable_string = _cached_model_schema_str(hashable_value)
                 else:
-                    hashable_string = str(obj.__qualname__)
+                    hashable_string = str(hashable_value.__qualname__)
 
-            elif hasattr(obj, 'deep_hash'):
-                hashable_string = obj.deep_hash()
+            elif hasattr(hashable_value, 'deep_hash'):
+                hashable_string = hashable_value.deep_hash()
 
-            elif isinstance(obj, BaseModel):
-                hashable_string = str(obj.model_dump())
+            elif isinstance(hashable_value, BaseModel):
+                hashable_string = str(hashable_value.model_dump())
 
-            elif isinstance(obj, dict):
+            elif isinstance(hashable_value, dict):
                 sorted_items = sorted(
                     (
                         (key, convert_to_hashable_str(value, hash_layer + 1))
-                        for key, value in obj.items()
+                        for key, value in hashable_value.items()
                     ),
                     key=lambda item: (type(item[0]).__qualname__, str(item[0])),
                 )
                 hashable_string = str(dict(sorted_items))
 
-            elif isinstance(obj, (list, tuple)):
-                hashable_string = str([convert_to_hashable_str(x, hash_layer + 1) for x in obj])
-
-            elif isinstance(obj, (set, frozenset)):
+            elif isinstance(hashable_value, (list, tuple)):
                 hashable_string = str(
-                    sorted(convert_to_hashable_str(x, hash_layer + 1) for x in obj)
+                    [convert_to_hashable_str(item, hash_layer + 1) for item in hashable_value]
                 )
 
-            elif hasattr(obj, 'recorder_event_id'):
-                hashable_string = str(obj.__class__.__qualname__)
+            elif isinstance(hashable_value, (set, frozenset)):
+                hashable_string = str(
+                    sorted(convert_to_hashable_str(item, hash_layer + 1) for item in hashable_value)
+                )
 
-            elif hasattr(obj, '__dict__'):
-                hashable_string = convert_to_hashable_str(obj.__dict__, hash_layer + 1)
+            elif hasattr(hashable_value, 'recorder_event_id'):
+                hashable_string = str(hashable_value.__class__.__qualname__)
+
+            elif hasattr(hashable_value, '__dict__'):
+                hashable_string = convert_to_hashable_str(hashable_value.__dict__, hash_layer + 1)
 
             else:
-                hashable_string = str(obj)
+                hashable_string = str(hashable_value)
 
         except TypeError as error:
-            message = f'Object "{obj}" is not hashable'
+            message = f'Object "{hashable_value}" is not hashable'
             raise CacheUsageError(message) from error
 
     return hashable_string

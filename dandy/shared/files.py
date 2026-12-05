@@ -11,15 +11,17 @@ from dandy.shared.settings import settings
 
 def append_to_file(file_path: Path | str, content: str) -> None:
     if file_exists(file_path):
-        with open(file_path, 'a', encoding='utf-8') as f:
-            f.write(content)
+        with open(file_path, 'a', encoding='utf-8') as output_file:
+            output_file.write(content)
 
     else:
         write_to_file(file_path, content)
 
 
 def clean_file_extensions(file_extensions: Sequence[str]) -> Sequence[str]:
-    return [ext if ext[0:1] == '.' else f'.{ext}' for ext in file_extensions]
+    return [
+        extension if extension[0:1] == '.' else f'.{extension}' for extension in file_extensions
+    ]
 
 
 def encode_file_to_base64(file_path: str | Path) -> str:
@@ -27,8 +29,8 @@ def encode_file_to_base64(file_path: str | Path) -> str:
         message = f'File "{file_path}" does not exist'
         raise FileUsageError(message)
 
-    with open(file_path, 'rb') as f:
-        return base64.b64encode(f.read()).decode('utf-8')
+    with open(file_path, 'rb') as input_file:
+        return base64.b64encode(input_file.read()).decode('utf-8')
 
 
 def encode_file_header_to_base64(file_path: str | Path, num_bytes: int = 18) -> str:
@@ -37,8 +39,8 @@ def encode_file_header_to_base64(file_path: str | Path, num_bytes: int = 18) -> 
         message = f'File "{file_path}" does not exist'
         raise FileUsageError(message)
 
-    with open(file_path, 'rb') as f:
-        return base64.b64encode(f.read(num_bytes)).decode('utf-8')
+    with open(file_path, 'rb') as input_file:
+        return base64.b64encode(input_file.read(num_bytes)).decode('utf-8')
 
 
 def expand_user_path(file_path: str | Path) -> Path:
@@ -190,8 +192,8 @@ def make_directory(directory_path: Path | str) -> None:
 def read_from_file(file_path: Path | str, encoding: str = 'utf-8') -> str:
     resolved_path = get_file_path_or_exception(file_path=file_path)
 
-    with open(resolved_path, encoding=encoding) as f:
-        return f.read()
+    with open(resolved_path, encoding=encoding) as input_file:
+        return input_file.read()
 
 
 def remove_directory(directory_path: Path | str) -> None:
@@ -217,5 +219,5 @@ def write_to_file(file_path: Path | str, content: str) -> None:
 
     make_directory(file_path.parent)
 
-    with open(file_path, 'w', encoding='utf-8') as f:
-        f.write(content)
+    with open(file_path, 'w', encoding='utf-8') as output_file:
+        output_file.write(content)

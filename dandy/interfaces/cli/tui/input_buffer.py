@@ -22,11 +22,11 @@ class InputBuffer:
     """
 
     def __init__(self, term: Terminal, paste_display: PasteDisplay | None = None) -> None:
-        self.term = term
-        self._paste_display = paste_display or (lambda text: text)
+        self.term: Terminal = term
+        self._paste_display: PasteDisplay = paste_display or (lambda text: text)
         self._blocks: list[str] = []
         self._paste_blocks: set[int] = set()
-        self._cursor = 0
+        self._cursor: int = 0
 
     @property
     def text(self) -> str:
@@ -368,20 +368,20 @@ class InputBuffer:
             if current_row == row:
                 return False
 
-            lo = 0
-            hi = len(self._blocks)
+            low_index = 0
+            high_index = len(self._blocks)
 
-            while lo < hi:
-                mid = (lo + hi + 1) // 2
+            while low_index < high_index:
+                mid_index = (low_index + high_index + 1) // 2
                 mid_row, _ = self._cursor_position_at(
-                    mid, prefix_cells, width, full_segments=full_segments
+                    mid_index, prefix_cells, width, full_segments=full_segments
                 )
                 if mid_row <= row:
-                    lo = mid
+                    low_index = mid_index
                 else:
-                    hi = mid - 1
+                    high_index = mid_index - 1
 
-            self._cursor = lo
+            self._cursor = low_index
 
             return True
 
@@ -398,20 +398,20 @@ class InputBuffer:
         ):
             chosen = min(len(self._blocks), target_column - prefix_cells)
         else:
-            # Binary search preserves exact grapheme-cluster widths via
-            # `term.length` (e.g. ZWJ emoji and variation selectors) in O(log N)
+            # measured: binary search keeps exact grapheme-cluster widths via
+            # `term.length` (ZWJ emoji, variation selectors) at O(log N)
             # measurements instead of O(N) per-block scans.
-            lo = 0
-            hi = len(self._blocks)
+            low_index = 0
+            high_index = len(self._blocks)
 
-            while lo < hi:
-                mid = (lo + hi + 1) // 2
-                if self._column_at(prefix_cells, mid) <= target_column:
-                    lo = mid
+            while low_index < high_index:
+                mid_index = (low_index + high_index + 1) // 2
+                if self._column_at(prefix_cells, mid_index) <= target_column:
+                    low_index = mid_index
                 else:
-                    hi = mid - 1
+                    high_index = mid_index - 1
 
-            chosen = lo
+            chosen = low_index
 
         self._cursor = chosen
 

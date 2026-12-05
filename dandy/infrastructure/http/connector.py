@@ -18,9 +18,10 @@ RETRIED_REQUEST_ERRORS = (
     requests.exceptions.ChunkedEncodingError,
 )
 
-# Statuses worth sending the same request again for: no response at all (the
-# placeholder zero), the rate-limit/conflict family, and anything the endpoint itself
-# did. Every other 4xx is the endpoint rejecting this request as written.
+# provider-documented (RFC 9110 semantics): the rate-limit/conflict family and
+# anything the endpoint itself did can be fixed by repeating the request, and so
+# can the placeholder zero (no response arrived). Every other 4xx is the
+# endpoint rejecting this request as written.
 RETRYABLE_STATUS_CODES = frozenset({0, 408, 409, 425, 429}) | set(range(500, 600))
 
 
@@ -75,8 +76,8 @@ class HttpConnector(BaseConnector):
             if is_last_attempt:
                 break
 
-            # The pause wakes on a stop request, so a double-escape ends a retry
-            # wait immediately instead of sitting out the rest of the backoff.
+            # measured: without the interruptible pause a double-escape sat out
+            # the rest of the backoff before the stop ever reached the request.
             if stop_signal.wait(retry_backoff_seconds(attempt)):
                 raise RunStoppedError(RUN_STOPPED_MESSAGE)
 

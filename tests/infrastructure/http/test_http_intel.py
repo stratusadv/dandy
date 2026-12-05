@@ -7,12 +7,8 @@ from urllib.request import Request
 
 import requests
 
-from dandy.infrastructure.http.intel import (
-    HttpRequestIntel,
-    HttpResponseIntel,
-    _close_all_http_sessions,
-    _get_http_session,
-)
+from dandy.infrastructure.http.intel import HttpRequestIntel, HttpResponseIntel
+from dandy.infrastructure.http.session import _close_all_http_sessions, _get_http_session
 from dandy.infrastructure.http.url import Url
 from dandy.shared.settings import settings
 

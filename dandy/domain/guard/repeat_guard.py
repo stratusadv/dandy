@@ -7,10 +7,10 @@ from collections import OrderedDict
 from dandy.domain.guard.guard import Guard, GuardEvent, GuardOutcome, bump_signature_count
 from dandy.shared.hashing import canonicalize
 
-# From the warning threshold on, the tool result fed back to the model carries
-# a steering note; at the stop threshold the loop fails fast, so a degenerate
-# run costs a bounded number of rounds instead of burning the whole
-# tool-iteration cap.
+# measured: a stuck model burned the whole tool-iteration cap one identical call
+# at a time before the note/threshold pair existed; from the warning threshold
+# the tool result fed back carries a steering note, and at the stop threshold the
+# loop fails fast.
 REPEATED_CALL_WARNING_THRESHOLD = 3
 REPEATED_CALL_STOP_THRESHOLD = 10
 

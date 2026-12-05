@@ -196,6 +196,8 @@ def prune_dandy_artifacts(project_base_path: Path) -> dict[str, int]:
         try:
             removed[kind] = sweep()
         except Exception:
+            # Declared best-effort path: every sweep target is optional, so one
+            # unwritable directory contributes 0 instead of failing startup.
             removed[kind] = 0
 
     return removed

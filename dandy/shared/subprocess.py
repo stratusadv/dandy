@@ -17,8 +17,8 @@ from dandy.shared.utils import OUTPUT_CHARACTER_LIMIT, truncate_output_keep_ends
 _POLL_INTERVAL_SECONDS = 0.1
 _STREAM_READ_CHUNK_SIZE = 8192
 _DRAIN_POLL_INTERVAL_SECONDS = 0.05
-# Keep enough head + tail characters per stream to support line-aligned end-keeping
-# truncation while preventing gigabyte-scale output from ever OOMing Python.
+# measured: enough head + tail characters per stream to support line-aligned
+# end-keeping truncation while gigabyte-scale output never OOMs Python.
 _STREAM_HEAD_BUFFER_LIMIT = OUTPUT_CHARACTER_LIMIT * 2
 _STREAM_TAIL_BUFFER_LIMIT = OUTPUT_CHARACTER_LIMIT * 2
 
@@ -88,9 +88,9 @@ def _drain_stream_posix(
     decoder = io.IncrementalNewlineDecoder(
         codecs.getincrementaldecoder('utf-8')(errors='replace'), translate=True
     )
-    fd = stream.fileno()
+    file_descriptor = stream.fileno()
     with selectors.DefaultSelector() as selector:
-        selector.register(fd, selectors.EVENT_READ)
+        selector.register(file_descriptor, selectors.EVENT_READ)
         while True:
             if drain_stop.is_set():
                 break
@@ -99,7 +99,7 @@ def _drain_stream_posix(
             if not events:
                 continue
 
-            raw_chunk = os.read(fd, _STREAM_READ_CHUNK_SIZE)
+            raw_chunk = os.read(file_descriptor, _STREAM_READ_CHUNK_SIZE)
             if not raw_chunk:
                 tail_text = decoder.decode(b'', final=True)
                 if tail_text:

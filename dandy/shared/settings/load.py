@@ -67,6 +67,9 @@ _REQUIRED_DEFAULT_CONFIG_KEYS = ('HOST', 'PORT', 'API_KEY', 'MODEL')
 def check_default_llm_config(settings_namespace: Any) -> str | None:
     """A reason the loaded settings namespace lacks a usable default LLM config.
 
+    Dynamic seam: the namespace is a user-written module or a SimpleNamespace
+    built from JSON, so its attributes are whatever the user defined.
+
     Returns ``None`` when ``LLM_CONFIGS`` holds a ``DEFAULT`` entry with
     non-empty ``HOST``, ``PORT``, ``API_KEY``, and ``MODEL`` values, otherwise
     a short description of what is missing. A module that imports cleanly but
@@ -164,6 +167,7 @@ def _normalize_json_settings_keys(json_data: dict) -> dict:
 
 
 def _normalize_llm_config_settings(config: Any) -> Any:
+    # Dynamic seam: one raw LLM_CONFIGS entry as the user or the JSON file wrote it.
     if not isinstance(config, dict):
         return config
 

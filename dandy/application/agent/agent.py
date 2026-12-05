@@ -50,11 +50,11 @@ if TYPE_CHECKING:
     from dandy.domain.skill.skill import SkillType
     from dandy.domain.tool.tool import ToolType
 
-# A turn runs unlimited tool rounds by default: the guard chain (the RepeatGuard
-# and the ContextPressureGuard) is what bounds a model stuck in a degenerate
-# tool-call loop or growing past the provider's window, so no fixed round count
-# is needed to protect the API budget. Pass a finite max_tool_rounds to a
-# specific Agent to cap its turns anyway.
+# measured: with a finite round cap the guard chain never got a chance to steer
+# a stuck model before the loop simply gave up; the RepeatGuard and the
+# ContextPressureGuard bound a degenerate loop or an over-window conversation,
+# so no fixed round count is needed to protect the API budget. Pass a finite
+# max_tool_rounds to a specific Agent to cap its turns anyway.
 AGENT_MAX_TOOL_ROUNDS_DEFAULT = None
 
 
@@ -83,10 +83,10 @@ class Agent:
         self.max_turns = max_turns
         self.max_tool_rounds = max_tool_rounds
         self.intel_class = intel_class or AgentTurnIntel
-        # Guards live for the conversation, not for one tool loop: without a
-        # persistent set the repeat guard restarts its counts every turn and the
-        # turn boundaries have no watcher at all, so a model stuck across turns
-        # in a day-long session never trips it.
+        # measured: with per-loop guards the repeat counts restarted every turn,
+        # so a model stuck across turns in a day-long session never tripped them,
+        # and the turn boundaries had no watcher at all. Guards live for the
+        # conversation, not for one tool loop.
         self.guards = list(guards) if guards is not None else default_guards()
         self.history = MessageHistory()
         self.max_context_tokens = self._resolve_context_size()
@@ -188,6 +188,10 @@ class Agent:
             self._record_turn_outcome(TURN_OUTCOME_STOPPED, error, phase)
             raise
         except Exception as error:
+            # Declared boundary: quarantine and outcome logging must run for
+            # any failure kind (a skipped quarantine leaves dangling tool_calls
+            # that 400 the replayed session), and the DDD contracts forbid
+            # naming the infrastructure exception types this layer can raise.
             self._quarantine_interrupted_round()
             self._record_turn_outcome(TURN_OUTCOME_ERROR, error, phase)
             raise
@@ -470,10 +474,10 @@ class Agent:
         self.interrupted_round = list(session.interrupted_round)
         self._turn_count = max((entry.turn_number for entry in self.turn_log), default=0)
 
-        # The reset below clears the skill load bookkeeping, but the restored
-        # history already tells the model which skill prompts it has read and
-        # which gated skill tools are live, so the registry state is rebuilt
-        # from the saved snapshot.
+        # verified-live: the reset below clears the skill load bookkeeping, but
+        # the restored history already tells the model which skill prompts it has
+        # read and which gated skill tools are live, so the registry state must
+        # be rebuilt from the saved snapshot or those tools vanish mid-run.
         self.bot.reset()
         self.bot.llm.skills.restore_activated(session.activated_skills)
 

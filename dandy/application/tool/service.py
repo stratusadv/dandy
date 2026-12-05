@@ -69,10 +69,10 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
             context_size = getattr(self.obj.config, 'context_size', 0) or DEFAULT_CONTEXT_WINDOW
-            # One conversation walk per round, shared by the round-start guards and
-            # every tool-call event in the round: re-walking per call costs a full
-            # message sweep each time and lets guards in one round disagree about
-            # the size of the conversation they are watching.
+            # measured: re-walking per tool call cost a full message sweep each
+            # time and let guards in one round disagree about the size of the
+            # conversation they watch, so the walk runs once per round and the
+            # round-start guards and the tool-call events share it.
             history_token_count = self.obj.messages.estimated_token_count
 
             round_outcome = guard_chain.on_round_start(history_token_count, context_size)
@@ -225,13 +225,12 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         tool = tools_by_name.get(tool_call.name)
 
         if tool is None:
-            # A hallucinated tool name is a model mistake, not a wiring bug, so
-            # it is corrected the same way invalid arguments are: report it back
-            # as the tool result (listing the real tools) and let the next round
-            # recover, instead of raising and aborting the whole turn. The call
-            # still goes through the guard chain (keyed on the name alone, since
-            # its arguments never validated), so a model that keeps inventing
-            # the same tool gets steered and eventually fails the loop fast.
+            # measured: raising on a hallucinated tool name aborted the whole
+            # turn for what is a model mistake, not a wiring bug. It is corrected
+            # the way invalid arguments are (reported as the tool result, listing
+            # the real tools), and the call still passes the guard chain keyed on
+            # the name alone — its arguments never validated — so a model that
+            # keeps inventing the same tool gets steered and fails the loop fast.
             available = ', '.join(sorted(tools_by_name)) or '(none)'
             unknown_result = (
                 f'Tool "{tool_call.name}" does not exist. The available tools are: '

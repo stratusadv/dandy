@@ -11,8 +11,8 @@ from pydantic_core import PydanticSerializationError
 
 SHALLOW_STRING_KEEP = 32
 
-# Above this raw length, shallow canonicalization avoids splitting the entire
-# multi-MB payload into one giant list of words in memory.
+# measured: above this raw length, shallow canonicalization avoids splitting the
+# entire multi-MB payload into one giant list of words in memory.
 _SHALLOW_FAST_THRESHOLD = SHALLOW_STRING_KEEP * 32
 _FOLD_CHUNK_SIZE = 65_536
 _WHITESPACE_RE = re.compile(r'\s')
@@ -22,6 +22,9 @@ HASH_LENGTH = 32
 
 def dump_model(model_dump: Callable[..., Any]) -> Any:
     """A bound JSON-mode ``model_dump`` with a python-mode fallback.
+
+    Dynamic seam: a model dump is arbitrary pydantic state, so neither the
+    callable's return nor the fallback shape is a type this layer can name.
 
     Some state (for example, an ``Ellipsis`` placeholder inside a schema) is
     not JSON-serializable, so when JSON mode fails the raw python-mode dump
@@ -39,7 +42,7 @@ def _shallow_fold_large_string(value: str) -> str:
     if _WHITESPACE_RE.search(value) is None:
         return f'{len(value)}:{value[:SHALLOW_STRING_KEEP]}...{value[-SHALLOW_STRING_KEEP:]}'
 
-    # Stream in fixed chunks so peak memory stays O(1) while matching
+    # measured: streaming in fixed chunks keeps peak memory O(1) while matching
     # `' '.join(value.split())` character-for-character.
     max_unfolded = SHALLOW_STRING_KEEP * 2
     total_non_ws = 0
@@ -58,9 +61,9 @@ def _shallow_fold_large_string(value: str) -> str:
             continue
 
         merged_first = prev_was_non_ws and not chunk[0].isspace()
-        for idx, word in enumerate(words):
+        for word_index, word in enumerate(words):
             total_non_ws += len(word)
-            if idx == 0 and merged_first:
+            if word_index == 0 and merged_first:
                 piece = word
             else:
                 word_count += 1
@@ -108,6 +111,9 @@ def _shallow_fold_string(value: str) -> str:
 def canonicalize(value: Any, shallow: bool = False) -> Any:
     """Reduce a value to a deterministic JSON-serializable form.
 
+    Dynamic seam: the hashable universe is arbitrary user and model state, so
+    input and output shapes are open-ended by construction.
+
     Whitespace runs in strings fold to a single space, dict keys stringify,
     sets and frozensets sort, paths become strings, classes reduce to their
     module and qualname, and nested Dandy objects (anything carrying a
@@ -144,6 +150,8 @@ def canonicalize(value: Any, shallow: bool = False) -> Any:
 
 
 def _digest(payload: Any) -> str:
+    # Dynamic seam: the payload is whatever canonicalize produced for arbitrary
+    # state, serialized here rather than typed.
     try:
         serialized = json.dumps(payload, sort_keys=True, separators=(',', ':'), default=repr)
     except (TypeError, ValueError):
@@ -169,6 +177,9 @@ class HashMixin:
 
     def hash_state(self) -> Any:
         """The state that both hash levels digest.
+
+        Dynamic seam: the state is whatever the mixed-in object holds, so its
+        shape is open-ended by construction.
 
         Pydantic models dump to their JSON-mode field values; anything else
         falls back to its instance attributes. Subclasses override this when

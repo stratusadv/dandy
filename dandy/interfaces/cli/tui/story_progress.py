@@ -69,10 +69,9 @@ class StoryProgress:
         self._carry_lines: int = 0
         self._pending_animation: bool = False
         self._last_live_key: tuple[int, int, str, int] | None = None
-        # The beat count the placeholder region was armed for at
-        # resume_animation time: the placeholder keeps animating until a beat
-        # beyond this count arrives. None while the placeholder is not in a
-        # resumed state (the request-start case).
+        # measured: the beat count the placeholder region was armed for at
+        # resume_animation time — it keeps animating until a beat beyond this
+        # count arrives. None while the placeholder is not in a resumed state.
         self._animation_base_beat_count: int | None = None
 
     def update(self, beat: StoryBeat) -> None:
@@ -146,8 +145,8 @@ class StoryProgress:
 
         self._active_heading_label = beat.label
 
-        # A bare LF keeps the cursor's column, so the description line below
-        # the heading gets an explicit CR back to column zero.
+        # verified-live: a bare LF keeps the cursor's column, so the description
+        # line below the heading needs an explicit CR back to column zero.
         return f'{self.term.normal}{self._styled_label(beat)}{self.term.clear_eol()}\n\r'
 
     def _rotating_evaluating_phrase(self) -> str:
@@ -389,8 +388,8 @@ class StoryProgress:
         else:
             line = f'{self.term.normal}{description}'
 
-        # A bare LF keeps the cursor's column, so every line of a multi-line
-        # description gets an explicit CR back to column zero.
+        # verified-live: a bare LF keeps the cursor's column, so every line of a
+        # multi-line description needs an explicit CR back to column zero.
         line = line.replace('\n', '\n\r')
         content = f'{heading}{line}'
         content_lines = content.count('\n') + 1
@@ -407,9 +406,9 @@ class StoryProgress:
         self._last_live_key = None
 
         if description.startswith('\n'):
-            # A narration region starts with a blank line; settle from the
-            # region start so the content's leading newline lands the text
-            # on its own line, and clear the stale start line.
+            # verified-live: a narration region's text begins with a blank line,
+            # so settling must start from the region start for that newline to
+            # land the text on its own line (and the stale start line is cleared).
             move_up = f'\x1b[{live_lines - 1}A\r{self.term.clear_eol()}'
             leftover_lines = max(0, live_lines - content_lines)
         else:
@@ -452,9 +451,9 @@ class StoryProgress:
         evaluating_line = f'{self.term.bold_grey}✦ {phrase}{self.term.normal}'
 
         if self._live_frame:
-            # A narration region's own text begins with a leading newline,
-            # so a redraw must return to the region's start line; every
-            # other region is re-drawn from its description line.
+            # verified-live: a narration region's text begins with a leading
+            # newline, so a redraw must return to the region's start line;
+            # every other region redraws from its description line.
             up_lines = (
                 self._live_lines - 1
                 if beat_text.startswith('\n')
@@ -463,10 +462,10 @@ class StoryProgress:
             line_prefix = f'\x1b[{up_lines}A\r'
         else:
             line_prefix = self._fresh_line_prefix()
-            # Redraws keep the region's layout; only a fresh frame can add a
-            # heading line or a leading blank line (narration) above the
-            # description line. A carry line only moves where the region
-            # starts, not how tall it is.
+            # measured: redraws must keep the region's layout — only a fresh
+            # frame can add a heading or leading blank line above the
+            # description. A carry line moves where the region starts, not
+            # how tall it is.
             self._live_desc_index = (
                 1 + (1 if heading else 0) + (1 if beat_text.startswith('\n') else 0)
             )

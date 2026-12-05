@@ -13,7 +13,7 @@ from dandy.domain.tokens.estimate import (
     get_estimated_token_count_for_image,
 )
 from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME
-from dandy.shared.exceptions import FileUsageError
+from dandy.shared.exceptions import FileExternalError, FileUsageError
 from dandy.shared.files import encode_file_header_to_base64, expand_user_path
 from dandy.shared.media import (
     get_audio_mime_type_from_base64_string,
@@ -33,11 +33,10 @@ _WORD_RE = re.compile(r"[^\s'\"`|*?]+")
 
 _EDGE_CHARACTERS = ' \t\n\r,.;:!?"\'`()[]{}<>~'
 
-# A project-root-relative path needs this much structural evidence before it is
-# even checked against the filesystem: a slash or backslash somewhere inside it,
-# or a leading `~`. A bare `word.ext` is deliberately not evidence — 'update
-# README.md please' and '3.0.0a10' are prose, and attaching them silently
-# rewrites the user's own message.
+# measured: 'update README.md please' and '3.0.0a10' attached as files, silently
+# rewriting the user's own message. A relative path therefore needs structural
+# evidence (a slash or backslash inside it, or a leading `~`) before it is even
+# checked against the filesystem; a bare `word.ext` is deliberately not evidence.
 _RELATIVE_PATH_RE = re.compile(r'(^~[/\\])|([/\\])')
 
 
@@ -324,7 +323,7 @@ def prepare_turn_attachments(
             attachments.append(
                 TurnAttachment(source_path=source_path, kind=kind, delivery_path=delivery_path)
             )
-        except Exception as error:
+        except (FileUsageError, FileExternalError, OSError) as error:
             issues.append(f'Could not attach "{source_path.name}": {error}')
 
     return attachments, issues

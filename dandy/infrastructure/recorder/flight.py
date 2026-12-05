@@ -52,6 +52,8 @@ def save_flight_recording(
 
         file_path.write_text(json.dumps(payload, indent=2, default=str), encoding='utf-8')
     except Exception:
+        # Declared best-effort path: a failed dump must never replace the
+        # failure it documents, so nothing here may raise into the caller.
         return None
 
     return file_path

@@ -13,7 +13,8 @@ from dandy.infrastructure.recorder.decorators import (
     recorder_to_markdown_file,
 )
 from dandy.infrastructure.recorder.diligence_events import recorder_add_llm_diligence_event
-from dandy.infrastructure.recorder.events import Event, EventAttribute, EventStore, EventType
+from dandy.infrastructure.recorder.events import Event, EventAttribute, EventType
+from dandy.infrastructure.recorder.store import EventStore
 from dandy.infrastructure.recorder.exceptions import RecorderUsageError
 from dandy.infrastructure.recorder.flight import arm_flight_recording, save_flight_recording
 from dandy.infrastructure.recorder.llm_events import recorder_add_llm_request_event

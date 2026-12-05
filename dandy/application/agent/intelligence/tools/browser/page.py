@@ -1,7 +1,6 @@
 import base64
 import json
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +8,12 @@ from dandy.application.agent.intelligence.tools.browser.cdp import (
     BrowserConnectionError,
     BrowserError,
     DevToolsClient,
+)
+from dandy.application.agent.intelligence.tools.browser.page_helpers import (
+    KEY_DEFINITIONS,
+    exception_text,
+    key_event_fields,
+    next_screenshot_path,
 )
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.constants import BROWSER_PAGE_LOAD_TIMEOUT_SECONDS
@@ -20,7 +25,8 @@ _MAX_SNAPSHOT_TEXT_CHARACTERS = 50_000
 
 _SCROLL_DEFAULT_PIXELS = 600
 
-# A short settle after `load` so single-page apps have painted something.
+# measured: `load` fires before a single-page app has painted, so a short settle
+# follows it before the first read.
 _NAVIGATION_SETTLE_SECONDS = 0.5
 _READY_STATE_POLL_SECONDS = 0.05
 
@@ -214,29 +220,14 @@ __CODE__
 })();
 """
 
-# Keys the press_key action knows by name, mapped to the DevTools key event
-# fields. Keys outside this table are rejected so the model gets guidance
-# instead of a silent no-op.
-_KEY_DEFINITIONS: dict[str, dict[str, Any]] = {
-    'Enter': {'key': 'Enter', 'code': 'Enter', 'windowsVirtualKeyCode': 13, 'text': '\r'},
-    'Tab': {'key': 'Tab', 'code': 'Tab', 'windowsVirtualKeyCode': 9},
-    'Escape': {'key': 'Escape', 'code': 'Escape', 'windowsVirtualKeyCode': 27},
-    'Backspace': {'key': 'Backspace', 'code': 'Backspace', 'windowsVirtualKeyCode': 8},
-    'Delete': {'key': 'Delete', 'code': 'Delete', 'windowsVirtualKeyCode': 46},
-    'ArrowUp': {'key': 'ArrowUp', 'code': 'ArrowUp', 'windowsVirtualKeyCode': 38},
-    'ArrowDown': {'key': 'ArrowDown', 'code': 'ArrowDown', 'windowsVirtualKeyCode': 40},
-    'ArrowLeft': {'key': 'ArrowLeft', 'code': 'ArrowLeft', 'windowsVirtualKeyCode': 37},
-    'ArrowRight': {'key': 'ArrowRight', 'code': 'ArrowRight', 'windowsVirtualKeyCode': 39},
-    'Home': {'key': 'Home', 'code': 'Home', 'windowsVirtualKeyCode': 36},
-    'End': {'key': 'End', 'code': 'End', 'windowsVirtualKeyCode': 35},
-    'PageUp': {'key': 'PageUp', 'code': 'PageUp', 'windowsVirtualKeyCode': 33},
-    'PageDown': {'key': 'PageDown', 'code': 'PageDown', 'windowsVirtualKeyCode': 34},
-    'Space': {'key': ' ', 'code': 'Space', 'windowsVirtualKeyCode': 32, 'text': ' '},
-}
-
 
 class PageActions:
-    """The browser actions a live page answers, on top of one DevTools session."""
+    """The browser actions a live page answers, on top of one DevTools session.
+
+    Dynamic seam: every `dict[str, Any]` / `Any` return below is a DevTools or
+    injected-JS JSON payload whose keys are decided by the remote protocol and
+    the page scripts, not by this module.
+    """
 
     def __init__(self, client: DevToolsClient) -> None:
         self._client = client
@@ -258,7 +249,7 @@ class PageActions:
         exception_details = result.get('exceptionDetails')
 
         if exception_details:
-            detail = _exception_text(exception_details)
+            detail = exception_text(exception_details)
             message = f'Page script failed: {json.dumps(body)[:200]} ({detail})'
             raise BrowserError(message)
 
@@ -356,10 +347,10 @@ class PageActions:
         )
 
     def press_key(self, key: str, target: str) -> dict[str, Any]:
-        definition = _KEY_DEFINITIONS.get(key)
+        definition = KEY_DEFINITIONS.get(key)
 
         if definition is None:
-            known = ', '.join(_KEY_DEFINITIONS)
+            known = ', '.join(KEY_DEFINITIONS)
             return {'error': f'unknown key "{key}"; known keys: {known}'}
 
         if target:
@@ -368,14 +359,14 @@ class PageActions:
             if isinstance(focus_result, dict) and focus_result.get('error'):
                 return focus_result
 
-        key_down: dict[str, Any] = {'type': 'keyDown', **_key_event_fields(definition)}
+        key_down: dict[str, Any] = {'type': 'keyDown', **key_event_fields(definition)}
 
         if 'text' in definition:
             key_down['text'] = definition['text']
 
         self._client.send_command('Input.dispatchKeyEvent', key_down)
         self._client.send_command(
-            'Input.dispatchKeyEvent', {'type': 'keyUp', **_key_event_fields(definition)}
+            'Input.dispatchKeyEvent', {'type': 'keyUp', **key_event_fields(definition)}
         )
 
         return {'pressed': key}
@@ -395,39 +386,10 @@ class PageActions:
             raise BrowserError(message)
 
         screenshots_directory.mkdir(parents=True, exist_ok=True)
-        path = _next_screenshot_path(screenshots_directory)
+        path = next_screenshot_path(screenshots_directory)
         path.write_bytes(base64.b64decode(data))
 
         return path
-
-
-def _key_event_fields(definition: dict[str, Any]) -> dict[str, Any]:
-    return {
-        'key': definition['key'],
-        'code': definition['code'],
-        'windowsVirtualKeyCode': definition['windowsVirtualKeyCode'],
-        'nativeVirtualKeyCode': definition['windowsVirtualKeyCode'],
-    }
-
-
-def _exception_text(exception_details: dict[str, Any]) -> str:
-    exception = exception_details.get('exception') or {}
-    text = exception.get('description') or exception.get('value')
-    if text:
-        return str(text).splitlines()[0]
-    return str(exception_details.get('text', 'script error'))
-
-
-def _next_screenshot_path(screenshots_directory: Path) -> Path:
-    stem = datetime.now(UTC).astimezone().strftime('%Y-%m-%d-%H-%M-%S')
-    candidate = screenshots_directory / f'{stem}.png'
-    counter = 2
-
-    while candidate.exists():
-        candidate = screenshots_directory / f'{stem}-{counter}.png'
-        counter += 1
-
-    return candidate
 
 
 def _page_load_timeout() -> float:

@@ -22,6 +22,10 @@ def tool_error(operation: str) -> Callable[[Callable[_P, _ToolResult]], Callable
             except RunStoppedError:
                 raise
             except Exception as error:
+                # Declared boundary (the tool-error decorator): a tool failure is
+                # model-recoverable output, so it returns the error text to the
+                # tool loop instead of aborting the turn; RunStoppedError above
+                # stays flow control.
                 return f'Error {operation}: {error}'
 
         return wrapper

@@ -43,11 +43,14 @@ class Decision:
         self.keys_values = None
         self._keyed_mapping_cache: tuple[dict[str, Any], dict[str, tuple[str, Any]]] | None = None
 
+        # Dynamic seam: decision values are any type the caller maps a choice to.
+
     @property
     def llm_config(self) -> LlmConfig:
         return self._llm_service_mixin.llm.config
 
     def __getitem__(self, item: str) -> Any:
+        # Dynamic seam: the value behind a choice key is whatever the caller mapped.
         return self.keys_values[item]
 
     @property
@@ -61,8 +64,8 @@ class Decision:
             return cached[1]
 
         keyed_mapping = {
-            str(i): (choice, value)
-            for i, (choice, value) in enumerate(self.keys_values.items(), start=1)
+            str(key_number): (choice, value)
+            for key_number, (choice, value) in enumerate(self.keys_values.items(), start=1)
         }
         self._keyed_mapping_cache = (self.keys_values, keyed_mapping)
 
@@ -75,9 +78,11 @@ class Decision:
         )
 
     def _get_selected_key(self, choice_key: str) -> Any:
+        # Dynamic seam: selected values are any type the caller mapped a choice to.
         return self._keyed_mapping[choice_key][0]
 
     def _get_selected_value(self, choice_key: str) -> Any:
+        # Dynamic seam: selected values are any type the caller mapped a choice to.
         return self._keyed_mapping[choice_key][1]
 
     def process(
@@ -87,6 +92,7 @@ class Decision:
         keys_values: dict[str, Any],
         max_return_values: int | None = None,
     ) -> DecisionValuesIntel:
+        # Dynamic seam: each choice may map to any payload type the caller needs.
         for key in keys_values:
             if not isinstance(key, str):
                 message = (

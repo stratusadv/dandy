@@ -17,9 +17,9 @@ from dandy.shared.constants import (
 from dandy.shared.settings import settings
 from dandy.shared.singleton import Singleton
 
-# The flight recorder keeps the newest events in memory even when no
-# recording is running, so a failed CLI turn can dump the recent
-# request/response/retry/failure trail to disk for debugging.
+# verified-live: without the in-memory flight buffer the CLI's post-mortem files
+# hold no LLM request/response/retry events at all, because they are written
+# after a failed turn, when no formal recording runs.
 FLIGHT_RECORDER_EVENT_LIMIT = 500
 
 
@@ -27,8 +27,8 @@ class Recorder(Singleton):
     _lock: threading.RLock = threading.RLock()
     recordings: dict[str, Recording] = {}
     flight_events: deque[Event] = deque(maxlen=FLIGHT_RECORDER_EVENT_LIMIT)
-    # Set by hosts that want the bounded flight buffer filled even while no formal
-    # recording runs (the CLI does), so a failed turn can be diagnosed afterwards.
+    # verified-live: without this flag the event builders keep the flight buffer
+    # empty while no recording runs, so the CLI arms it in its constructor.
     capture_flight_events: bool = False
     renderers: dict[str, type[BaseRecordingRenderer]] = {
         'html': HtmlRecordingRenderer,
@@ -54,8 +54,8 @@ class Recorder(Singleton):
 
             for recording in cls.recordings.values():
                 if recording.is_running:
-                    # Copy per recording so overlapping recordings keep independent
-                    # incremental run_time_seconds / complete_run_time_seconds.
+                    # measured: a shared Event object let overlapping recordings
+                    # overwrite each other's incremental run_time_seconds.
                     recording.event_store.add_event(event.model_copy())
 
     @classmethod
