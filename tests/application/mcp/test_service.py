@@ -307,5 +307,44 @@ class TestMcpServerSummaries(McpTestCase):
         self.assertEqual(service.status_lines(), ['docs: configured, not activated'])
 
 
+class TestMcpOptionalDependency(McpTestCase):
+    def without_sdk(self) -> None:
+        import sys
+
+        patcher = mock.patch.dict(sys.modules, {'dandy.infrastructure.mcp.hub': None})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_get_mcp_hub_names_the_extra_when_the_sdk_cannot_import(self) -> None:
+        from dandy.application.mcp.service import get_mcp_hub
+        from dandy.shared.exceptions import DandyConfigurationError
+
+        self.without_sdk()
+
+        with self.assertRaises(DandyConfigurationError) as outcome:
+            get_mcp_hub()
+
+        self.assertIn('dandy[mcp]', str(outcome.exception))
+
+    def test_a_configured_registry_without_the_extra_reports_the_hint(self) -> None:
+        from dandy.application.mcp.service import McpService
+
+        self.without_sdk()
+        service = McpService(owner=object())
+        service.register(configured('docs'))
+
+        self.assertEqual(service.connected_names, [])
+        self.assertIn('dandy[mcp]', ' '.join(service.status_lines()))
+        self.assertIn('dandy[mcp]', service.activate('docs'))
+        service.close()
+
+    def test_the_registry_works_when_the_hub_factory_is_patched(self) -> None:
+        hub = FakeHub()
+        service = self.service_with(hub)
+
+        self.assertIs(service.hub, hub)
+        service.close()
+
+
 if __name__ == '__main__':
     unittest.main()

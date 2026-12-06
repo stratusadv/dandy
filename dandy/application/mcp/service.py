@@ -26,12 +26,28 @@ from dandy.domain.mcp.config import McpServerConfig, parse_mcp_server_config
 from dandy.domain.mcp.intel import McpServerIntel, McpServerSummaryIntel
 from dandy.domain.mcp.prompts import mcp_system_prompt_section
 from dandy.domain.tool.naming import qualified_tool_name
-from dandy.infrastructure.mcp.hub import mcp_hub
+from dandy.shared.exceptions import DandyConfigurationError
 from dandy.shared.service.service import BaseService
 
 if TYPE_CHECKING:
     from dandy.domain.tool.tool import BaseTool, ToolResult
     from dandy.infrastructure.mcp.hub import McpHub
+
+
+def get_mcp_hub() -> McpHub:
+    """The hub adapter, importing the MCP SDK stack only when an MCP server is used.
+
+    The SDK (and its asyncio/uvicorn/httpx subtree) is the `dandy[mcp]` extra, so
+    a plain install never loads it; the one edge into
+    `dandy.infrastructure.mcp.hub` stays inside this function.
+    """
+    try:
+        from dandy.infrastructure.mcp.hub import mcp_hub  # noqa: PLC0415
+    except ImportError as import_error:
+        message = 'The MCP client needs the optional dependency: pip install "dandy[mcp]"'
+        raise DandyConfigurationError(message) from import_error
+
+    return mcp_hub
 
 
 class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
@@ -45,7 +61,23 @@ class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
         self._descriptions: dict[str, str] = {}
         self._active_tools_cache: tuple[BaseTool, ...] | None = None
         self._active_tools_version: int = 0
-        self.hub: McpHub = mcp_hub
+
+    @property
+    def hub(self) -> McpHub:
+        """The hub adapter, resolved through `get_mcp_hub` on every use.
+
+        Patching `dandy.application.mcp.service.get_mcp_hub` replaces the adapter
+        for this registry (and a host with the extra installed never pays the
+        import cost until an MCP server is actually used).
+        """
+        return get_mcp_hub()
+
+    def _hub_if_available(self) -> McpHub | None:
+        """The hub adapter, or None when the `dandy[mcp]` extra is not installed."""
+        try:
+            return get_mcp_hub()
+        except DandyConfigurationError:
+            return None
 
     @property
     def active_tools_version(self) -> int:
@@ -65,7 +97,12 @@ class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
     @property
     def connected_names(self) -> list[str]:
         """The configured servers holding a live connection right now."""
-        return [name for name in sorted(self._configs) if self.hub.is_connected(name)]
+        hub = self._hub_if_available()
+
+        if hub is None:
+            return []
+
+        return [name for name in sorted(self._configs) if hub.is_connected(name)]
 
     @property
     def configured_names(self) -> list[str]:
@@ -142,9 +179,16 @@ class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
     def status_lines(self) -> list[str]:
         """One human-readable line per configured server, for the CLI's /mcp."""
         lines = []
+        hub = self._hub_if_available()
+
+        if hub is None:
+            return [
+                f'{name}: not available (the MCP client is an extra — pip install "dandy[mcp]")'
+                for name in sorted(self._configs)
+            ]
 
         for name in sorted(self._configs):
-            if self.hub.is_connected(name):
+            if hub.is_connected(name):
                 description = self.describe(name)
                 counts = (
                     f'{len(description.tools)} tools, {len(description.prompts)} prompts, '
@@ -179,7 +223,8 @@ class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
         self._invalidate_active_tools()
 
         try:
-            server = self.hub.connect(config)
+            hub = get_mcp_hub()
+            server = hub.connect(config)
         except Exception as error:
             # Declared boundary: an unreachable server is model-recoverable
             # information (it can retry later or answer without it), and the
@@ -201,28 +246,31 @@ class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
         again (or remember why it cannot) without re-emitting the results.
         """
         restored = False
+        hub = self._hub_if_available()
 
         for name in names:
             if name in self._configs:
                 self._activated.add(name)
                 restored = True
 
-                if not self.hub.is_connected(name):
+                if hub is not None and not hub.is_connected(name):
                     self._restore_server(name)
 
         if restored:
             self._invalidate_active_tools()
 
     def call_tool(self, server: str, tool: str, arguments: dict, name_hint: str = '') -> object:
-        return call_intel_to_result(self.hub.call_tool(server, tool, arguments), name_hint or tool)
+        return call_intel_to_result(
+            get_mcp_hub().call_tool(server, tool, arguments), name_hint or tool
+        )
 
     def get_prompt(self, server: str, name: str, arguments: dict[str, str]) -> str:
-        prompt = self.hub.get_prompt(server, name, _stringify_arguments(arguments))
+        prompt = get_mcp_hub().get_prompt(server, name, _stringify_arguments(arguments))
 
         return prompt.text or '(the server returned no prompt text)'
 
     def list_resources(self, server: str) -> str:
-        resources = self.hub.list_resources(server)
+        resources = get_mcp_hub().list_resources(server)
 
         if not resources:
             return f'The MCP server "{server}" exposes no resources.'
@@ -234,10 +282,10 @@ class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
         )
 
     def read_resource(self, server: str, uri: str) -> str | ToolResult:
-        return call_intel_to_result(self.hub.read_resource(server, uri), name_hint='resource')
+        return call_intel_to_result(get_mcp_hub().read_resource(server, uri), name_hint='resource')
 
     def describe(self, name: str) -> McpServerIntel:
-        return self.hub.describe(name)
+        return get_mcp_hub().describe(name)
 
     def reset(self) -> None:
         """Forget this conversation's activations, reaping the servers it opened."""
@@ -245,9 +293,12 @@ class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
 
     def close(self) -> None:
         """Disconnect every server this registry opened, leaving the hub usable."""
-        for name in list(self._configs):
-            if self.hub.is_connected(name):
-                self.hub.close(name)
+        hub = self._hub_if_available()
+
+        if hub is not None:
+            for name in list(self._configs):
+                if hub.is_connected(name):
+                    hub.close(name)
 
         self._activated.clear()
         self._server_tools.clear()
@@ -256,7 +307,7 @@ class McpService(BaseService['dandy.application.mcp.mixin.McpServiceMixin']):
 
     def _restore_server(self, name: str) -> None:
         try:
-            server = self.hub.connect(self._configs[name])
+            server = get_mcp_hub().connect(self._configs[name])
         except Exception as error:
             # Declared boundary: see activate — a server that will not answer on
             # resume is reported through /mcp, not raised out of a session load.

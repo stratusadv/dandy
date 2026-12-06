@@ -104,6 +104,8 @@ while any server is un-activated, and adds an activated server's tools to the ro
 A server connects only when it is activated, and an unreachable server answers with the
 reason instead of raising. Access via `bot.llm.mcp`.
 
+::: dandy.application.mcp.service.get_mcp_hub
+
 ::: dandy.application.mcp.service.McpService
     options:
         members:

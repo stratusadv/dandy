@@ -6,6 +6,7 @@ from dandy.infrastructure.cache.memory.decorators import cache_to_memory
 from dandy.infrastructure.cache.sqlite.cache import SqliteCache
 from dandy.infrastructure.cache.sqlite.decorators import cache_to_sqlite
 from dandy.infrastructure.cache.key import generate_cache_key
+from dandy.shared.constants import __VERSION__
 from dandy.shared.exceptions import (
     DandyConfigurationError,
     DandyError,
@@ -62,6 +63,8 @@ __all__ = [
     'recorder_to_json_file',
     'recorder_to_markdown_file',
 ]
+
+__version__ = __VERSION__
 
 
 class Dandy:

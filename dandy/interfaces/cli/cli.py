@@ -397,7 +397,7 @@ class DandyCli:
 
         activation = service.activate(name)
 
-        if not service.hub.is_connected(name):
+        if name not in service.connected_names:
             tui.printer.error(error='Could not connect MCP server', description=activation)
             return False
 

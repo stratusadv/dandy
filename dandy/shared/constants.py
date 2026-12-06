@@ -1,4 +1,4 @@
-__VERSION__ = '3.0.0a10'
+__VERSION__ = '3.0.0'
 
 
 SQLITE_CACHE_TABLE_NAME = 'cache'

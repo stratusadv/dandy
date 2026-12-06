@@ -584,10 +584,10 @@ name = "dandy"
 source = { editable = "." }
 dependencies = [
     { name = "blessed" },
-    { name = "mcp" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "requests" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -597,6 +597,7 @@ development = [
     { name = "faker" },
     { name = "hypothesis" },
     { name = "import-linter" },
+    { name = "mcp" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
@@ -611,32 +612,37 @@ documentation = [
     { name = "mkdocs-material" },
     { name = "mkdocstrings", extra = ["python"] },
 ]
+mcp = [
+    { name = "mcp" },
+]
 
 [package.metadata]
 requires-dist = [
-    { name = "blessed", specifier = ">=1.25.0" },
+    { name = "blessed", specifier = ">=1.40.0" },
     { name = "build", marker = "extra == 'development'" },
     { name = "coverage", marker = "extra == 'development'" },
     { name = "faker", marker = "extra == 'development'" },
     { name = "hypothesis", marker = "extra == 'development'" },
     { name = "import-linter", marker = "extra == 'development'" },
-    { name = "mcp", specifier = ">=2.3.0" },
+    { name = "mcp", marker = "extra == 'development'", specifier = ">=2.3.0" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3.0" },
     { name = "mkdocs", marker = "extra == 'documentation'" },
     { name = "mkdocs-material", marker = "extra == 'documentation'" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'documentation'" },
-    { name = "pydantic" },
+    { name = "pydantic", specifier = ">=2.12.3" },
     { name = "pytest", marker = "extra == 'development'" },
     { name = "pytest-cov", marker = "extra == 'development'" },
     { name = "pytest-xdist", marker = "extra == 'development'" },
-    { name = "python-dotenv" },
-    { name = "requests" },
+    { name = "python-dotenv", specifier = ">=1.0.0" },
+    { name = "requests", specifier = ">=2.32.3" },
     { name = "ruff", marker = "extra == 'development'" },
     { name = "setuptools", marker = "extra == 'development'" },
     { name = "twine", marker = "extra == 'development'" },
     { name = "ty", marker = "extra == 'development'" },
+    { name = "typing-extensions", specifier = ">=4.16.0" },
     { name = "wheel", marker = "extra == 'development'" },
 ]
-provides-extras = ["documentation", "development"]
+provides-extras = ["mcp", "documentation", "development"]
 
 [[package]]
 name = "docutils"

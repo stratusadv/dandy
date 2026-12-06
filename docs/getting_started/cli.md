@@ -21,7 +21,7 @@ right for a CLI you run from everywhere.
 ```bash
 uv tool upgrade dandy      # when a new version ships
 uv tool uninstall dandy    # remove it
-dandy -v                   # verify: prints "Dandy 3.0.0a10"
+dandy -v                   # verify: prints "Dandy 3.0.0"
 ```
 
 Prefer other installers? `pipx install dandy` or `pip install dandy` give you the
@@ -51,7 +51,7 @@ The banner shows what it resolved, so you always know which model you are talkin
 to:
 
 ```text
-Version      : 3.0.0a10 · Webview http://127.0.0.1:47200/?token=...
+Version      : 3.0.0 · Webview http://127.0.0.1:47200/?token=...
 Config       : gpt-6-luna (~/.config/dandy/dandy.json)
 Project Dir  : /home/nathanj/projects/api (AGENTS.md Found)
 Sessions     : 3 saved, latest: 2026-11-05-14-20-fix-auth - resume with /r

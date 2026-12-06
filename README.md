@@ -48,6 +48,7 @@ The same settings can be expressed as JSON when you don't want a Python module. 
   "llm_configs": {
     "default": {
       "host": "api.example.com",
+      "port": 443,
       "api_key": "your-key",
       "model": "your-model"
     }

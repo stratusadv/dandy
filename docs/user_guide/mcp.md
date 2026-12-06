@@ -10,6 +10,10 @@ MCP (Model Context Protocol) is how third-party systems publish tools, prompts, 
 resources to an agent. Dandy is a **client**: you point it at servers in your settings and
 the agent gains what those servers offer, one activation at a time.
 
+The client is an optional extra: `pip install "dandy[mcp]"`. A plain install never
+loads the SDK, and asking for a configured server without the extra answers with that
+install hint instead of failing the turn.
+
 ```python
 MCP_SERVERS = {
     'docs': {

@@ -27,7 +27,9 @@ class CliMcpTestCase(unittest.TestCase):
         session.project_base_path = self.project_path
 
         self.hub = FakeHub()
-        self.hub_patcher = mock.patch('dandy.application.mcp.service.mcp_hub', self.hub)
+        self.hub_patcher = mock.patch(
+            'dandy.application.mcp.service.get_mcp_hub', return_value=self.hub
+        )
         self.hub_patcher.start()
         self.addCleanup(self.hub_patcher.stop)
 

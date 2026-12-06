@@ -649,6 +649,14 @@ class TestTuiCommandCompletionScreen(TestCase):
         self.printer_term_patch.start()
         self.addCleanup(self.printer_term_patch.stop)
 
+        # The suggestion-suppression rule measures against term.width, so the
+        # emulated screen must be exactly as wide as the terminal it is told it
+        # is: the MiniScreen default of 80, not whatever COLUMNS the host or
+        # test-runner environment happens to carry.
+        self.width_patch = mock.patch.object(Terminal, 'width', mock.PropertyMock(return_value=80))
+        self.width_patch.start()
+        self.addCleanup(self.width_patch.stop)
+
         self.cbreak_patch = mock.patch.object(self.term, 'cbreak')
         self.cbreak_patch.start()
         self.addCleanup(self.cbreak_patch.stop)

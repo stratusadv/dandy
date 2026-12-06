@@ -7,11 +7,11 @@ Please make sure to check off the tasks as they are completed for tracking progr
 ### Architecture
 
 - [x] Project Architecture Review
-- [ ] Cache Compatible Prompting
+- [x] Cache Compatible Prompting
 
 ### Feature
 
-- [ ] MCP Support
+- [x] MCP Support
 
 ### Design
 

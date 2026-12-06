@@ -8,7 +8,7 @@ authors = [
 ]
 keywords = ["dandy", "ai", "cli", "llm", "agent", "prompt", "gpt", "bot", "workflow", "automation", "artificial intelligence"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -22,20 +22,34 @@ requires-python = ">=3.11"
 dynamic = ["version"]
 
 dependencies = [
-    # 1.25.0 is the floor because the TUI's bracketed-paste handling uses
-    # blessed.dec_modes.DecModeResponse and Terminal._dec_mode_cache, which
-    # do not exist in earlier releases.
-    "blessed>=1.25.0",
-    # The MCP client transport and protocol (the agent consumes external MCP
-    # servers); the floor is the first release whose `Client` speaks both the
-    # stdio and Streamable HTTP/SSE transports and snake-cases the wire types.
-    "mcp>=2.3.0",
-    "requests",
-    "pydantic",
-    "python-dotenv",
+    # measured (screen-level suite): 1.25–1.39 emit a character-set shift
+    # (ESC ( B) inside the TUI's per-keystroke full-line rewrites, which the
+    # inline editor cannot clear; the layout suite passes from 1.40.0. The
+    # bracketed-paste handling additionally needs blessed.dec_modes from 1.25.
+    "blessed>=1.40.0",
+    # 2.32.3 is the measured floor: HttpConnector's retry loop catches
+    # requests.exceptions.Retry and the streaming reader relies on the
+    # urllib3 2.x surface.
+    "requests>=2.32.3",
+    # 2.12.3 is the measured floor: pydantic through 2.12.2 drops the FieldInfo
+    # descriptions that Annotated tool-parameter and JSON-schema wiring depends
+    # on (fixed in 2.12.3), so wire schemas silently lose per-parameter prose.
+    "pydantic>=2.12.3",
+    # Imported directly for the TypedDict/NotRequired shape pydantic requires
+    # on Python < 3.12; the floor matches pydantic's own requirement.
+    "typing-extensions>=4.16.0",
+    "python-dotenv>=1.0.0",
 ]
 
 [project.optional-dependencies]
+mcp = [
+    # The MCP client transport and protocol (the agent consumes external MCP
+    # servers); the floor is the first release whose `Client` speaks both the
+    # stdio and Streamable HTTP/SSE transports and snake-cases the wire types.
+    # An extra, not a core dependency: without it `import dandy` never loads
+    # the SDK's asyncio/starlette/uvicorn subtree.
+    "mcp>=2.3.0",
+]
 documentation = [
     "mkdocs",
     "mkdocs-material",
@@ -44,6 +58,9 @@ documentation = [
 development = [
     "build",
     "coverage",
+    # The full suite exercises the MCP client, so the dev extra always
+    # installs the optional dependency.
+    "mcp>=2.3.0",
     "Faker",
     "hypothesis",
     "import-linter",
@@ -199,6 +216,7 @@ include = ["dandy*"]
 [tool.setuptools.package-data]
 dandy = [
     "**/*.html",
+    "py.typed",
 ]
 
 [tool.setuptools.dynamic]

@@ -20,7 +20,7 @@ def mcp_bot(test_case, hub: FakeHub, servers: dict | None = None) -> McpRegistry
         'dandy.application.llm.service.get_mcp_servers',
         return_value=configured() if servers is None else servers,
     )
-    hub_patcher = mock.patch('dandy.application.mcp.service.mcp_hub', hub)
+    hub_patcher = mock.patch('dandy.application.mcp.service.get_mcp_hub', return_value=hub)
 
     servers_patcher.start()
     hub_patcher.start()
