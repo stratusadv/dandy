@@ -84,6 +84,11 @@ def coding_guidelines_prompt(
             'Read web content with web_fetch, never with run_command and curl; reach '
             'for the browser tool only when a page needs scripting or interaction.'
         ),
+        (
+            'An MCP server contributes no tools until you activate it: call '
+            'activate_mcp_server for the server named in your system instructions '
+            'before looking for its tools.'
+        ),
         'Batch independent read-only tool calls in a single turn when possible.',
         (
             'Read a file before editing it, and prefer edit_file for targeted changes '

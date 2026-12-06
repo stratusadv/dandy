@@ -26,6 +26,10 @@ dependencies = [
     # blessed.dec_modes.DecModeResponse and Terminal._dec_mode_cache, which
     # do not exist in earlier releases.
     "blessed>=1.25.0",
+    # The MCP client transport and protocol (the agent consumes external MCP
+    # servers); the floor is the first release whose `Client` speaks both the
+    # stdio and Streamable HTTP/SSE transports and snake-cases the wire types.
+    "mcp>=2.3.0",
     "requests",
     "pydantic",
     "python-dotenv",
@@ -137,6 +141,8 @@ ignore_imports = [
     "dandy.application.llm.service -> dandy.infrastructure.future.process",
     "dandy.application.llm.service -> dandy.infrastructure.llm.config",
     "dandy.application.llm.service -> dandy.infrastructure.llm.connector",
+    # The MCP service wires the server registry to the protocol hub adapter.
+    "dandy.application.mcp.service -> dandy.infrastructure.mcp.hub",
     "dandy.application.tool.service -> dandy.infrastructure.recorder.tool_events",
     "dandy.application.decision.decision -> dandy.infrastructure.llm.config",
     "dandy.application.decision.decision -> dandy.infrastructure.llm.connector",
@@ -169,6 +175,10 @@ ignore_imports = [
     # A failed turn dumps the recorder's in-memory flight buffer to the
     # project's logs so the request/response trail survives for debugging.
     "dandy.interfaces.cli.cli -> dandy.infrastructure.recorder.flight",
+    # The banner and printer show the MCP server roster from the McpService,
+    # which reaches the hub adapter through the documented application seam.
+    "dandy.interfaces.cli.tui.banner -> dandy.application.mcp.service",
+    "dandy.interfaces.cli.tui.printer -> dandy.application.mcp.service",
 ]
 
 [tool.coverage.run]

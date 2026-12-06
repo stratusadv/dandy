@@ -11,6 +11,7 @@ from dandy.domain.intel.factory import IntelFactory
 from dandy.domain.message.compaction import COMPACTION_TARGET_RATIO, DEFAULT_CONTEXT_WINDOW
 from dandy.domain.request.exceptions import LlmExternalError, LlmUsageError
 from dandy.domain.tool.beat import StoryBeat
+from dandy.domain.tool.dynamic import DynamicToolSource
 from dandy.domain.tool.intel import ToolCallIntel, ToolCallsIntel
 from dandy.domain.tool.tool import BaseTool, ToolHandler, ToolResult, ToolType, to_tool_instances
 from dandy.infrastructure.recorder.tool_events import recorder_add_tool_result_event
@@ -26,7 +27,6 @@ from dandy.shared.utils import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from dandy.application.skill.service import SkillService
     from dandy.domain.intel.typing import IntelType
     from dandy.domain.prompt.prompt import Prompt
 
@@ -35,6 +35,21 @@ def _tool_preview(text: str, limit: int = 240) -> str:
     """One-line preview of tool arguments or results for verbose tracing."""
     text = text.replace('\n', '\\n')
     return f'{text[:limit]}{"..." if len(text) > limit else ""}'
+
+
+def _dynamic_tool_sources(*sources: DynamicToolSource | None) -> list[DynamicToolSource]:
+    """The registries whose tools join the round's array as the conversation proceeds."""
+    return [
+        source for source in sources if source is not None and isinstance(source, DynamicToolSource)
+    ]
+
+
+def _dynamic_tool_version(sources: list[DynamicToolSource]) -> int:
+    return sum(source.active_tools_version for source in sources)
+
+
+def _dynamic_tool_names(sources: list[DynamicToolSource]) -> set[str]:
+    return {name for source in sources for name in source.all_tool_names()}
 
 
 class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
@@ -53,14 +68,15 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         **kwargs,
     ) -> IntelType:
         skill_service = self.owner.skills
+        dynamic_sources = _dynamic_tool_sources(skill_service, getattr(self.owner, 'mcp', None))
         user_tools = to_tool_instances(tools)
-        self._validate_no_tool_name_collision(user_tools, skill_service)
+        self._validate_no_tool_name_collision(user_tools, dynamic_sources)
         tool_functions = tool_functions or {}
 
         iteration_count = 0
         guard_chain = GuardChain(guards) if guards is not None else GuardChain(default_guards())
-        cached_skill_tools_version: int | None = None
-        has_skill_tools = False
+        cached_dynamic_tools_version: int | None = None
+        has_dynamic_tools = False
         round_tools: list[BaseTool] = []
         tools_by_name: dict[str, BaseTool] = {}
 
@@ -81,19 +97,21 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 self._compact_history(progress_callback=progress_callback)
                 history_token_count = self.owner.messages.estimated_token_count
 
-            current_version = getattr(skill_service, 'active_tools_version', None)
-            if current_version is None or current_version != cached_skill_tools_version:
-                skill_tools = skill_service.active_tools()
-                cached_skill_tools_version = current_version
-                has_skill_tools = bool(skill_tools)
-                round_tools = [*user_tools, *skill_tools]
+            current_version = _dynamic_tool_version(dynamic_sources)
+            if current_version != cached_dynamic_tools_version:
+                dynamic_tools = [
+                    tool for source in dynamic_sources for tool in source.active_tools()
+                ]
+                cached_dynamic_tools_version = current_version
+                has_dynamic_tools = bool(dynamic_tools)
+                round_tools = [*user_tools, *dynamic_tools]
                 tools_by_name = {tool.name: tool for tool in round_tools}
 
             intel = self.owner.prompt_to_intel(
                 prompt=prompt if iteration_count == 0 else None,
                 intel_class=intel_class,
                 intel_object=intel_object,
-                tools=round_tools if (tools is not None or has_skill_tools) else None,
+                tools=round_tools if (tools is not None or has_dynamic_tools) else None,
                 **kwargs,
             )
 
@@ -157,14 +175,15 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
 
     @staticmethod
     def _validate_no_tool_name_collision(
-        user_tools: list[BaseTool], skill_service: SkillService
+        user_tools: list[BaseTool], dynamic_sources: list[DynamicToolSource]
     ) -> None:
-        colliding = sorted({tool.name for tool in user_tools} & skill_service.all_tool_names())
+        generated_names = _dynamic_tool_names(dynamic_sources)
+        colliding = sorted({tool.name for tool in user_tools} & generated_names)
 
         if colliding:
             message = (
-                f'The tool name(s) {colliding} collide with skill tool names; '
-                f'rename the tool or the skill method.'
+                f'The tool name(s) {colliding} collide with names generated by a skill '
+                f'or an MCP server; rename the tool, the skill method, or the server.'
             )
             raise LlmUsageError(message)
 

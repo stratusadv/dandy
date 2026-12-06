@@ -36,6 +36,8 @@ class CliAgent(Agent):
 
     bot: CodingBot
 
+    mcp_issues: list[str] = []
+
     def __init__(
         self,
         ask_user: QuestionHandler | None = None,
@@ -64,6 +66,20 @@ class CliAgent(Agent):
             intel_class=DefaultIntel,
             guards=guards,
         )
+
+        self.register_mcp_servers()
+
+    def register_mcp_servers(self) -> list[str]:
+        """Tell the model which configured MCP servers exist.
+
+        The bot's LLM service already registered `MCP_SERVERS` and folded the
+        servers into its system prompt; the servers' own tools join the tool
+        array only once the model activates one, so nothing here connects.
+        Returns the configuration issues found, so the CLI can print them.
+        """
+        self.mcp_issues = self.bot.llm.mcp.issues
+
+        return self.mcp_issues
 
     def _prepare_message(
         self,
@@ -174,10 +190,11 @@ class CliAgent(Agent):
         return result_intel.text
 
     def close(self) -> None:
-        """Release external resources (browser session and background jobs)."""
+        """Release external resources (MCP servers, browser session, background jobs)."""
         try:
-            browser_session.close()
+            self.bot.llm.mcp.close()
         finally:
+            browser_session.close()
             job_registry.kill_all()
 
     def clear(self) -> None:

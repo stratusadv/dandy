@@ -75,6 +75,12 @@ are framework-agnostic.
 
 ::: dandy.domain.tool.beat.StoryBeat
 
+::: dandy.domain.tool.naming
+    options:
+        members:
+            - sanitize_tool_name
+            - qualified_tool_name
+
 ::: dandy.domain.tool.exceptions.ToolUsageError
 
 ## Skills
@@ -101,6 +107,37 @@ result carries the instructions. Documented in [Skills](../user_guide/skill.md).
             - to_skill_instances
 
 ::: dandy.domain.skill.exceptions.SkillUsageError
+
+## MCP servers
+
+[MCP](../user_guide/mcp.md) is the protocol the agent consumes third-party tools,
+prompts, and resources over. The domain owns what a configured entry must look like, the
+Intel shapes a server's answers translate into, and the servers section of the system
+message; the SDK itself never appears here.
+
+::: dandy.domain.mcp.config
+    options:
+        members:
+            - McpServerConfig
+            - parse_mcp_server_config
+            - MCP_TRANSPORT_STDIO
+            - MCP_TRANSPORT_HTTP
+            - MCP_TRANSPORT_SSE
+
+::: dandy.domain.mcp.intel
+    options:
+        members:
+            - McpToolIntel
+            - McpPromptIntel
+            - McpPromptArgumentIntel
+            - McpResourceIntel
+            - McpContentIntel
+            - McpCallIntel
+            - McpPromptTextIntel
+            - McpServerIntel
+            - McpServerSummaryIntel
+
+::: dandy.domain.mcp.prompts.mcp_system_prompt_section
 
 ## Prompts
 

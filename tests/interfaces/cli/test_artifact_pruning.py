@@ -94,7 +94,14 @@ class TestPruneDandyArtifacts(TestCase):
         removed = prune_dandy_artifacts(self.project_path)
 
         self.assertEqual(
-            removed, {'attachments': 0, 'browser_profiles': 0, 'screenshots': 0, 'flight_dumps': 0}
+            removed,
+            {
+                'attachments': 0,
+                'mcp_resources': 0,
+                'browser_profiles': 0,
+                'screenshots': 0,
+                'flight_dumps': 0,
+            },
         )
 
     def test_a_failing_sweep_never_raises(self) -> None:

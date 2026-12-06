@@ -64,3 +64,10 @@ CLI_CONFIG = {
     'THINKING': 'THINKING',
     'VISION': 'VISION',
 }
+
+# measured: the MCP suite drives the hub against in-process and subprocess
+# fixture servers it builds itself, so no server is configured here and the
+# suite stays hermetic (no network, no third-party server to install).
+MCP_SERVERS: dict = {}
+
+MCP_STARTUP_TIMEOUT_SECONDS = 30

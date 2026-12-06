@@ -74,6 +74,22 @@ CLI_CONFIG = {
     'VISION': None,
 }
 
+# MCP servers the CLI agent can consume, keyed by server name. An entry with
+# "command" is a stdio server Dandy launches ("args", "env", "cwd" optional);
+# an entry with "url" is a remote server ("transport": "http" (default) or
+# "sse", "headers" optional). "description" tells the model what the server is
+# for, "active: true" connects it at startup instead of on activation, and
+# "disabled: true" keeps it unlisted. Values in "env" and "headers" expand
+# "{env:NAME}" from the process environment so tokens stay out of the file.
+# Example: MCP_SERVERS = {'docs': {'url': 'https://mcp.example.com/mcp',
+#                                  'headers': {'Authorization': 'Bearer {env:DOC_TOKEN}'}}}
+MCP_SERVERS: dict[str, dict] = {}
+
+# How long a server gets to answer the handshake and its capability lists
+# before Dandy gives up on it (a stdio server that never responds would
+# otherwise hold the turn open).
+MCP_STARTUP_TIMEOUT_SECONDS: int = 30
+
 # Shell commands the run_tests tool runs per preset ('test', 'lint', 'docs'),
 # taking precedence over auto-discovery (justfile recipe, pytest, npm test).
 # Example: TEST_COMMANDS = {'test': 'just test', 'lint': 'just lint'}

@@ -60,10 +60,13 @@ def _scan_flags(tokens: list[str]) -> tuple[CliCommand | None, str | None, list[
                 return None
             name = tokens[index]
             index += 1
-        elif matched.argument == 'optional':
-            if index < len(tokens) and not _is_known_flag(tokens[index]):
-                name = tokens[index]
-                index += 1
+        elif (
+            matched.argument == 'optional'
+            and index < len(tokens)
+            and not _is_known_flag(tokens[index])
+        ):
+            name = tokens[index]
+            index += 1
 
     return command, name, rest
 
@@ -82,8 +85,8 @@ def _plan_for(command: CliCommand | None, name: str | None, request: str) -> One
     if command.name == 'delete':
         return OneShotPlan(command='delete', name=name) if not request else None
 
-    if command.name == 'sessions' and name is None:
-        return OneShotPlan(command='sessions')
+    if command.name in {'sessions', 'mcp'} and name is None:
+        return OneShotPlan(command=command.name)
 
     return OneShotPlan(command=command.name, name=name, request=request, repl=not request)
 

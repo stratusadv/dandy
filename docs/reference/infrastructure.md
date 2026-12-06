@@ -171,3 +171,49 @@ that runs a callable on the pool.
 ::: dandy.infrastructure.future.process.process_to_future
 
 ::: dandy.infrastructure.future.exceptions
+
+## MCP
+
+The [Model Context Protocol](../user_guide/mcp.md) adapter: one private event-loop thread
+holding one connection per server, over stdio (a spawned process) or a remote Streamable
+HTTP/SSE transport. Synchronous callers submit coroutines to that loop and wait while
+polling `stop_signal`, so a hung server aborts on double-escape like any other tool. The
+SDK's pydantic results are translated into domain Intels here, so no SDK type escapes this
+layer.
+
+::: dandy.infrastructure.mcp.hub.McpHub
+    options:
+        members:
+            - connect
+            - describe
+            - tools
+            - prompts
+            - call_tool
+            - get_prompt
+            - list_resources
+            - read_resource
+            - close
+            - shutdown
+            - connected_names
+            - is_connected
+
+::: dandy.infrastructure.mcp.hub.mcp_hub
+
+::: dandy.infrastructure.mcp.transport
+    options:
+        members:
+            - stdio_parameters
+            - remote_transport
+
+::: dandy.infrastructure.mcp.translate
+    options:
+        members:
+            - server_info_text
+            - tools_to_intel
+            - prompts_to_intel
+            - resources_to_intel
+            - call_result_to_intel
+            - read_result_to_intel
+            - prompt_result_to_intel
+
+::: dandy.infrastructure.mcp.exceptions

@@ -62,6 +62,7 @@ for the full resolution order.
         members:
             - get_settings_module_name
             - get_cli_llm_config
+            - get_mcp_servers
             - find_settings_json_file
             - load_settings_from_json_file
 
@@ -123,6 +124,8 @@ this is what they call.
         members:
             - get_typed_kwargs_from_callable_signature
             - get_typed_kwargs_from_simple_json_schema
+
+::: dandy.shared.typing.schema.get_typed_kwargs_from_json_schema
 
 ::: dandy.shared.typing.registry
     options:

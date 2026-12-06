@@ -12,6 +12,8 @@ from dandy.shared.constants import (
     DANDY_LOCAL_DIRECTORY_NAME,
     FLIGHT_DUMP_FILE_LIMIT,
     LOGS_DIRECTORY_NAME,
+    MCP_DIRECTORY_NAME,
+    MCP_RESOURCES_DIRECTORY_NAME,
 )
 
 
@@ -133,6 +135,9 @@ def prune_dandy_artifacts(project_base_path: Path) -> dict[str, int]:
     sweeps = {
         'attachments': lambda: _prune_files(
             Path(dandy_directory, ATTACHMENTS_DIRECTORY_NAME), cutoff
+        ),
+        'mcp_resources': lambda: _prune_files(
+            Path(dandy_directory, MCP_DIRECTORY_NAME, MCP_RESOURCES_DIRECTORY_NAME), cutoff
         ),
         'browser_profiles': lambda: _prune_directories(browser_directory, cutoff, 'profile-*'),
         'screenshots': lambda: _prune_files(

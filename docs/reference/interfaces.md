@@ -32,13 +32,14 @@ sessions as a full-width numbered table with timestamps, `#1` (newest) on the bo
 number or name), `/session-all [row|name]` (list every saved session — or load
 one by row number or name, REPL-only),
 `/resume [row|name]` (load one by row number or name, or the most recently
-saved one if neither is given), `/delete <name>`, and `/quit` (or `/exit`),
-and every command also has a one-letter short (`/n`, `/s`, `/a`, `/r`, `/d`,
-`/q` — `/i` for `/init`); escape twice within one second stops a running turn and,
+saved one if neither is given), `/delete <name>`, `/mcp [name]` (list the configured MCP
+servers with their connection state, or activate one by name), and `/quit` (or `/exit`),
+and every command also has a one-letter short (`/n`, `/s`, `/a`, `/r`, `/d`, `/m`, `/q` —
+`/i` for `/init`); escape twice within one second stops a running turn and,
 at the prompt, exits the REPL.
 The welcome banner shows a `Config` line (the CLI's config name, its model,
 and the settings source file), a `Project Dir` line with the `AGENTS.md` status,
-and a session-status line.
+a session-status line, and an `MCP Servers` line whenever any server is configured.
 
 ::: dandy.interfaces.cli.cli.DandyCli
 
@@ -51,6 +52,8 @@ and a session-status line.
 ::: dandy.interfaces.cli.tui.banner.project_dir_banner_line
 
 ::: dandy.interfaces.cli.tui.banner.agents_md_status
+
+::: dandy.interfaces.cli.tui.banner.mcp_banner_line
 
 ::: dandy.interfaces.cli.settings_bootstrap.check_or_create_settings
 

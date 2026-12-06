@@ -8,11 +8,13 @@ from dandy.infrastructure.llm.connector import LlmConnector
 from dandy.infrastructure.llm.config import LlmConfig
 from dandy.application.decision.mixin import DecisionServiceMixin
 from dandy.application.diligence.mixin import DiligenceServiceMixin
+from dandy.application.mcp.mixin import McpServiceMixin
 from dandy.domain.request.exceptions import LlmUsageError
 from dandy.domain.request.options import LlmOptions
 from dandy.domain.request.prompts import service_system_prompt
 from dandy.application.tool.mixin import ToolServiceMixin
 from dandy.application.skill.mixin import SkillServiceMixin
+from dandy.shared.settings.load import get_mcp_servers
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,9 +44,11 @@ class LlmService(
     DiligenceServiceMixin,
     ToolServiceMixin,
     SkillServiceMixin,
+    McpServiceMixin,
 ):
     def __post_init__(self) -> None:
         self.skills.register(self.owner.skills)
+        self.mcp.register(get_mcp_servers())
 
         self._llm_connector: LlmConnector = LlmConnector(
             recorder_event_id=self.recorder_event_id,
@@ -67,6 +71,11 @@ class LlmService(
 
         if skill_section:
             system_prompt = f'{system_prompt}\n\n{skill_section}'
+
+        mcp_section = self.mcp.system_prompt_section()
+
+        if mcp_section:
+            system_prompt = f'{system_prompt}\n\n{mcp_section}'
 
         return system_prompt
 
@@ -209,6 +218,7 @@ class LlmService(
         self.reset_messages()
         self.skills.reset()
         self.diligence.reset()
+        self.mcp.reset()
 
     def reset_messages(self) -> None:
         self._llm_connector.request_body.reset_messages()

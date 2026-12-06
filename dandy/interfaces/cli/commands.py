@@ -54,6 +54,14 @@ CLI_COMMANDS = (
         'none',
         'Open the .dandy folder browser in your web browser',
     ),
+    CliCommand(
+        'mcp',
+        'm',
+        '--mcp',
+        '-m',
+        'optional',
+        'List the configured MCP servers, or activate one and run a request in it',
+    ),
     CliCommand('paste', 'p', None, None, 'none', 'Paste multi-line text from stdin until Ctrl-D'),
     CliCommand('quit', 'q', None, None, 'none', 'Exit the assistant'),
 )

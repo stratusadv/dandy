@@ -6,6 +6,7 @@ tests keep seeing one import path.
 """
 
 import os
+import re
 from typing import Any
 
 from dandy.shared.constants import DEFAULT_SETTINGS_MODULE
@@ -19,6 +20,7 @@ __all__ = [
     'check_default_llm_config',
     'find_settings_json_file',
     'get_cli_llm_config',
+    'get_mcp_servers',
     'get_settings_json_candidates',
     'get_settings_module_name',
     'has_cli_llm_config',
@@ -43,6 +45,61 @@ def get_cli_llm_config(task: str) -> str:
             return config_name
 
     return 'DEFAULT'
+
+
+_ENV_SUBSTITUTION_PATTERN = re.compile(r'\{env:([A-Za-z_][A-Za-z0-9_]*)\}')
+
+_ENV_SUBSTITUTION_ENTRY_KEYS = ('env', 'headers')
+
+
+def get_mcp_servers() -> dict[str, Any]:
+    """The configured MCP servers, keyed by name, with disabled entries dropped.
+
+    Dynamic seam: `MCP_SERVERS` is a user-written dict (a settings module or the
+    `dandy.json` fallback), so an entry's shape is whatever the user wrote and
+    validating it belongs to the layer that connects to it.
+
+    `{env:NAME}` inside an entry's `env` or `headers` values is replaced from the
+    process environment, so a token can travel in the environment instead of the
+    settings file.
+    """
+    from dandy.shared.settings.settings import settings  # noqa: PLC0415
+
+    mcp_servers = getattr(settings, 'MCP_SERVERS', None)
+
+    if not isinstance(mcp_servers, dict):
+        return {}
+
+    return {
+        name: _expand_mcp_entry(entry)
+        for name, entry in mcp_servers.items()
+        if isinstance(name, str) and isinstance(entry, dict) and not entry.get('disabled')
+    }
+
+
+def _expand_mcp_entry(entry: dict) -> dict:
+    expanded = dict(entry)
+
+    for key in _ENV_SUBSTITUTION_ENTRY_KEYS:
+        values = expanded.get(key)
+
+        if not isinstance(values, dict):
+            continue
+
+        expanded[key] = {
+            value_name: _expand_env_reference(value)
+            for value_name, value in values.items()
+            if isinstance(value_name, str)
+        }
+
+    return expanded
+
+
+def _expand_env_reference(value: Any) -> Any:
+    if not isinstance(value, str) or '{env:' not in value:
+        return value
+
+    return _ENV_SUBSTITUTION_PATTERN.sub(lambda match: os.environ.get(match.group(1), ''), value)
 
 
 def has_cli_llm_config(task: str) -> bool:

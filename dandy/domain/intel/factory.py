@@ -2,6 +2,7 @@ from typing import Any, Callable
 
 from pydantic.main import IncEx, create_model
 
+from dandy.shared.typing.schema import get_typed_kwargs_from_json_schema
 from dandy.shared.typing.signature import (
     get_typed_kwargs_from_callable_signature,
     get_typed_kwargs_from_simple_json_schema,
@@ -83,6 +84,20 @@ class IntelFactory:
         cls, simple_json_schema: dict | str, class_name: str = 'SimpleJsonSchemaIntel'
     ) -> type[BaseIntel]:
         typed_kwargs = get_typed_kwargs_from_simple_json_schema(simple_json_schema)
+
+        return cls.typed_kwargs_to_intel_class(class_name, typed_kwargs)
+
+    @classmethod
+    def json_schema_to_intel_class(
+        cls, json_schema: dict | str, class_name: str = 'JsonSchemaIntel'
+    ) -> type[BaseIntel]:
+        """A validator for a full JSON Schema (properties, required, defaults).
+
+        Where `simple_json_schema_to_intel_class` reads a `{'name': 'str'}`
+        shorthand, this reads the schema a tool provider publishes, so arguments
+        for an externally described tool validate before they are forwarded.
+        """
+        typed_kwargs = get_typed_kwargs_from_json_schema(json_schema)
 
         return cls.typed_kwargs_to_intel_class(class_name, typed_kwargs)
 

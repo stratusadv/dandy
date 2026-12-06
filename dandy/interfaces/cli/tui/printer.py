@@ -4,7 +4,7 @@ import threading
 from collections.abc import Sequence
 from pathlib import Path
 from time import perf_counter, sleep
-from typing import Callable, TypeVar
+from typing import TYPE_CHECKING, Callable, TypeVar
 
 from blessed import Terminal
 
@@ -16,6 +16,7 @@ from dandy.interfaces.cli.tui.ascii import DANDY_ASCII
 from dandy.interfaces.cli.tui.banner import (
     config_banner_line,
     format_verbose_duration,
+    mcp_banner_line,
     project_dir_banner_line,
     session_banner_line,
     skills_banner_line,
@@ -28,6 +29,9 @@ from dandy.interfaces.cli.tui.story_progress import StoryProgress
 from dandy.interfaces.cli.tui.text import linkify_file_paths
 from dandy.shared.cancellation import StopSignal
 from dandy.shared.interaction import QuestionGate
+
+if TYPE_CHECKING:
+    from dandy.application.mcp.service import McpService
 
 T = TypeVar('T')
 
@@ -44,11 +48,16 @@ class Printer:
         self.term: Terminal = terminal
         self.markdown_renderer: MarkdownRenderer = MarkdownRenderer(terminal)
         self._cached_skills: tuple[Path, tuple[BaseSkill, ...]] | None = None
+        self._mcp_service: McpService | None = None
         self._worker_thread: threading.Thread | None = None
 
     def set_loaded_skills(self, project_base_path: Path, skills: Sequence[BaseSkill]) -> None:
         """Cache startup skills so `welcome()` avoids re-scanning disk."""
         self._cached_skills = (project_base_path, tuple(skills))
+
+    def set_mcp_service(self, service: 'McpService | None') -> None:
+        """Point the welcome banner's MCP line at the agent's server registry."""
+        self._mcp_service = service
 
     def clear_loaded_skills(self) -> None:
         """Drop any cached startup skills so future banners scan fresh."""
@@ -98,6 +107,10 @@ class Printer:
             self.term.bold_blue('Skills       : ')
             + skills_banner_line(session.project_base_path, skills=loaded_skills)
         )
+        mcp_line = mcp_banner_line(self._mcp_service)
+
+        if mcp_line is not None:
+            print(self.term.bold_blue('MCP Servers  : ') + mcp_line)
 
     def run_timed_task(
         self,

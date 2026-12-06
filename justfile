@@ -38,6 +38,14 @@ cli *ARGS:
 # loaded context. Implementation: scripts/repl-smoke.sh
 repl-smoke:
     bash scripts/repl-smoke.sh
+# Live smoke test for the MCP client. Needs the real LLM credentials from
+# development.env (dotenv-load). Drives one scratch-project REPL session whose
+# settings configure the test fixture MCP server over stdio: /mcp must list it,
+# one turn must activate it, read its resource, call its tool, and the spawned
+# server process must be gone afterwards.
+# Implementation: scripts/mcp-smoke.sh
+mcp-smoke:
+    bash scripts/mcp-smoke.sh
 lint:
     {{ PYTHON }} -m ruff check .
     {{ PYTHON }} -m ruff format --check .

@@ -463,6 +463,7 @@ class Agent:
             turn_log=list(self.turn_log),
             interrupted_round=list(self.interrupted_round),
             activated_skills=self.bot.llm.skills.activated_names,
+            activated_mcp_servers=self.bot.llm.mcp.activated_names,
         )
 
     def load_session(self, session: AgentSession) -> None:
@@ -481,6 +482,7 @@ class Agent:
         # be rebuilt from the saved snapshot or those tools vanish mid-run.
         self.bot.reset()
         self.bot.llm.skills.restore_activated(session.activated_skills)
+        self.bot.llm.mcp.restore_activated(session.activated_mcp_servers)
 
     def save_session_json(self) -> str:
         """The conversation snapshot as a JSON string for external storage."""

@@ -162,7 +162,8 @@ that from looking like a hung CLI:
 One-shot modes exit with code `1` when the turn (or the resume) failed, so they
 script cleanly. The session commands have long and short one-shot flags
 (`--new`/`-n`, `--sessions`/`-s`, `--resume`/`-r`, `--delete`/`-d`,
-`--init`/`-i`, `--webview`/`-w` — `dandy -h` shows the full table).
+`--init`/`-i`, `--webview`/`-w`, `--mcp`/`-m` — `dandy -h` shows the full table;
+`dandy -m <name> "<request>"` runs one turn with that MCP server activated).
 In the REPL (every command has a one-letter short):
 
 - `/init` (or `/i`) — create or refresh `AGENTS.md` (folded into the agent's system prompt)
@@ -173,6 +174,7 @@ In the REPL (every command has a one-letter short):
 - `/delete <name>` (or `/d <name>`) — remove a saved conversation
 - `/paste` (or `/p`) — paste multi-line text from stdin until Ctrl-D (REPL-only; no one-shot flag)
 - `/webview` (or `/w`) — open the live local webview for `.dandy/` in your browser
+- `/mcp [name]` (or `/m [name]`) — list the configured MCP servers with their connection state, or activate one by name and print what it offers
 - `/quit` (or `/q`) — exit; **escape twice within one second** stops a running turn, or exits at the prompt
 
 ### Read the .dandy folder in your browser
@@ -255,6 +257,7 @@ HTML interface is served in memory by `WebviewServer`):
 .dandy/
  ├── agent/sessions/<name>.json    one file per saved conversation
  ├── attachments/                  timestamped copies of files pasted into a turn
+ ├── mcp/resources/                images, audio, and resource blobs a server returned
  ├── recordings/                   optional recording renders
  ├── logs/errors.log               failures as text entries with session/turn correlation (rotates at 1 MB)
  ├── logs/flight-*.json            recorder event dumps from failed turns (newest 20 kept)
@@ -269,4 +272,6 @@ copy, browser profile, screenshot, and failure dump it ever made.
 The coding agent also reads **skills** from `<project>/.dandy/skills/<name>/SKILL.md`
 (project) and `~/.config/dandy/skills/<name>/SKILL.md` (global; project wins name
 collisions) and folds them into its system prompt — see
-[The CLI Agent - Skills](../user_guide/cli_agent.md#skills).
+[The CLI Agent - Skills](../user_guide/cli_agent.md#skills). It also consumes **MCP
+servers** declared in the `MCP_SERVERS` setting, activating each one only when the model
+asks — see [MCP Servers](../user_guide/mcp.md).

@@ -5,8 +5,9 @@ When no usable Python settings module exists, settings come from a JSON file
 module turns that file into the same ``SimpleNamespace`` shape a settings
 module provides: top-level keys and config keys are upper-cased (``OPTIONS``
 sub-keys stay lowercase — they are ``LlmOptions`` field names), ``CLI_CONFIG``
-values are upper-cased because they reference ``LLM_CONFIGS`` names, and path
-settings become absolute ``Path`` objects.
+values are upper-cased because they reference ``LLM_CONFIGS`` names, path
+settings become absolute ``Path`` objects, and ``MCP_SERVERS`` keeps the exact
+shape the file wrote.
 """
 
 import json
@@ -23,6 +24,13 @@ from dandy.shared.constants import (
 from dandy.shared.exceptions import DandyConfigurationError
 
 _PATH_SETTINGS_KEYS = ('BASE_PATH', 'CACHE_SQLITE_DATABASE_PATH')
+
+# MCP_SERVERS is the entry shape every MCP client writes (command/args/url/
+# headers), so neither the server names nor the entry keys are upper-cased the
+# way the LLM config keys are; the ecosystem spells the key `mcpServers`.
+_CASE_PRESERVING_SETTINGS_KEYS = ('MCP_SERVERS',)
+
+_SETTINGS_KEY_ALIASES = {'MCPSERVERS': 'MCP_SERVERS'}
 
 
 def get_settings_json_candidates(dandy_directory: str = DANDY_LOCAL_DIRECTORY_NAME) -> list[Path]:
@@ -67,6 +75,11 @@ def _normalize_json_settings_keys(json_data: dict) -> dict:
 
     for key, value in json_data.items():
         normalized_key = key.upper()
+        normalized_key = _SETTINGS_KEY_ALIASES.get(normalized_key, normalized_key)
+
+        if normalized_key in _CASE_PRESERVING_SETTINGS_KEYS:
+            normalized[normalized_key] = value
+            continue
 
         if normalized_key in _PATH_SETTINGS_KEYS and isinstance(value, (str, os.PathLike)):
             value = Path(value).expanduser().absolute()

@@ -61,6 +61,14 @@ BROWSER_COMMAND_TIMEOUT_SECONDS = 15
 WEB_FETCH_MAX_BYTES = 2_000_000
 
 
+MCP_DIRECTORY_NAME = 'mcp'
+MCP_RESOURCES_DIRECTORY_NAME = 'resources'
+MCP_CLIENT_NAME = 'dandy'
+
+# How often a blocking MCP request checks for a user stop or its own deadline.
+MCP_POLL_SECONDS = 0.05
+
+
 # verified-live: projects driven for weeks accumulated every attachment copy,
 # browser profile, screenshot, and flight dump they ever produced; nothing ever
 # deleted them.

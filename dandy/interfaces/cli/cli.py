@@ -59,6 +59,7 @@ class DandyCli:
         skills, skill_issues = load_cli_skills(session.project_base_path)
         tui.printer.set_loaded_skills(session.project_base_path, skills)
         self.agent: CliAgent = CliAgent(ask_user=self._ask_user, skills=skills)
+        tui.printer.set_mcp_service(self.agent.bot.llm.mcp)
         self.session_naming_bot: SessionNamingBot = SessionNamingBot()
         self.verbose_callback: Callable[[str], None] | None = (
             DandyCli._emit_verbose if DandyCli._is_debug_enabled() else None
@@ -73,6 +74,9 @@ class DandyCli:
 
         for issue in skill_issues:
             tui.printer.error(error='Skill skipped', description=issue)
+
+        for issue in self.agent.mcp_issues:
+            tui.printer.error(error='MCP server skipped', description=issue)
 
     @staticmethod
     def _is_debug_enabled() -> bool:
@@ -103,6 +107,7 @@ class DandyCli:
                 self.agent.close()
             finally:
                 tui.printer.clear_loaded_skills()
+                tui.printer.set_mcp_service(None)
 
     def process_user_input(self, user_input: str, *, one_shot: bool = False) -> bool:
         """Process one user input, returning False to stop the loop.
@@ -155,6 +160,7 @@ class DandyCli:
             'session-all': (self._process_session_all, (argument,)),
             'resume': (self._process_resume, (argument,)),
             'delete': (self._process_delete, (argument,)),
+            'mcp': (self._process_mcp, (argument,)),
             'webview': (self._process_webview, ()),
         }
 
@@ -350,6 +356,59 @@ class DandyCli:
             return False
 
         return self.load_named_session(latest_name)
+
+    def _process_mcp(self, name: str) -> bool:
+        self.print_mcp_status(name)
+
+        return True
+
+    def print_mcp_status(self, name: str = '') -> None:
+        """Print the configured MCP servers, or activate one by name and report it."""
+        service = self.agent.bot.llm.mcp
+
+        if name:
+            tui.printer.output(service.activate(name))
+            return
+
+        lines = service.status_lines()
+
+        if not lines:
+            tui.printer.output(
+                'No MCP servers are configured. Add MCP_SERVERS to your settings file '
+                'with a "command" (stdio server) or a "url" (remote server) per entry.'
+            )
+            return
+
+        tui.printer.output('\n'.join(lines))
+
+    def run_mcp(self, name: str | None, request: str) -> bool:
+        """Activate one configured server, then run one turn with it when asked.
+
+        The activation text (the server's own instructions plus its tool list) is
+        prepended to the request so the model knows what it just gained; the
+        server's tools reach the request array through the registry.
+        """
+        service = self.agent.bot.llm.mcp
+
+        if name is None:
+            self.print_mcp_status()
+
+            return True
+
+        activation = service.activate(name)
+
+        if not service.hub.is_connected(name):
+            tui.printer.error(error='Could not connect MCP server', description=activation)
+            return False
+
+        tui.printer.output(activation)
+
+        if not request:
+            return True
+
+        self.process_user_input(f'{activation}\n\n{request}', one_shot=True)
+
+        return self.last_turn_succeeded
 
     def _process_delete(self, name: str) -> bool:
         if not name:

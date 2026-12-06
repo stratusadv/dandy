@@ -104,6 +104,11 @@ project-aware toolset (`dandy/application/agent/intelligence/tools/`):
   not ask): the model pauses the turn, shows you a question with
   optional numbered choices, and waits for your answer (a choice number or
   free text), which it receives as the tool result.
+- **MCP servers** — when the `MCP_SERVERS` setting is non-empty, four control tools
+  join the array (`activate_mcp_server`, `mcp_get_prompt`, `mcp_list_resources`,
+  `mcp_read_resource`) and nothing else: a configured server contributes only its name
+  and description to the system prompt until the model activates it, at which point the
+  server's own tools join from the next round — see [MCP Servers](mcp.md).
 
 Every path resolves against the session's `project_base_path` and refuses paths that
 escape it; every `handle()` returns a string and never raises, so the model can always

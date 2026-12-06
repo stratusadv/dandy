@@ -1,12 +1,12 @@
 # MCP client for the CLI agent
 
 - Developer: Nathan Johnson (nathanj@stratusadv.com)
-- Status: Planning
+- Status: Executed
 - Date: 2026-12-05-17-45
 
 ## End State
 
-`dandy` connects to MCP servers declared in an `MCP_SOURCES` setting: after the model
+`dandy` connects to MCP servers declared in an ~~`MCP_SOURCES`~~ `MCP_SERVERS` setting: after the model
 calls `activate_mcp_server` for a configured server, that server's tools appear in the
 next round's request `tools` array under `<server>_<tool>` names, a call to one round-trips
 through the server and comes back as a tool result, its prompts load through
@@ -108,7 +108,9 @@ abandoned server process linger.
 2. **Infrastructure adapter over the SDK** — `dandy/infrastructure/mcp/`
    - `exceptions.py`: `McpError(DandyExternalError)`, `McpUsageError(DandyUsageError)`,
      `McpConnectionError(McpError)` (naming after `BrowserConnectionError`).
-   - `config.py`: `McpServerConfig` — parses one `MCP_SOURCES` entry into a validated
+   - ~~`config.py`: `McpServerConfig` — parses one `MCP_SOURCES` entry into a validated
+      shape~~ → `dandy/domain/mcp/config.py` (deviation 2): parses one `MCP_SERVERS` entry
+      into a validated
      shape (`command`/`args`/`env`/`cwd` for stdio, `url`/`transport: 'http'|'sse'`/`headers`
      for remote, plus `description`, `active`, `disabled`, `timeout_seconds`), returning
      issues rather than raising, and builds the SDK's `StdioServerParameters` / transport.
@@ -262,6 +264,11 @@ Smoke (needs the real creds in `development.env`; reported honestly if skipped, 
 claimed as a pass unseen):
 
 ```bash
+just mcp-smoke   # scripts/mcp-smoke.sh — deviation 7 replaced the raw pipe below
+```
+
+~~~bash
+# superseded by `just mcp-smoke` (deviation 7); kept as the original intent:
 mkdir -p /tmp/mcp-smoke && cd /tmp/mcp-smoke && git init -q
 cp /home/nathanj/PycharmProjects/dandy/tests/infrastructure/mcp/intelligence/mcp_fixture_server.py .
 cat > dandy_settings.py <<'PY'
@@ -273,12 +280,85 @@ PY
 PYTHONPATH=/home/nathanj/PycharmProjects/dandy printf '/mcp\r\nread the fixture resource and tell me its text, then call the fixture tool with 20 and 22\r\n/quit\r\n' \
   | PYTHONPATH=/home/nathanj/PycharmProjects/dandy /home/nathanj/PycharmProjects/dandy/.venv/bin/python \
     /home/nathanj/PycharmProjects/dandy/dandy/interfaces/cli/main.py
-```
+~~~
 
-Expected in the smoke output: the `fixture` server reported connected by `/mcp`, a story beat
+Expected in the smoke output: the `fixture` server reported ~~connected~~ by `/mcp` (see
+deviation 8: `configured, not activated` before activation), a story beat
 whose label is the activation and then the tool call, the answer quoting `buy milk`, the number
 `42`, and no `fixture` process left alive afterwards (`pgrep -f mcp_fixture_server.py` empty).
 
+### Observed results (2026-12-06)
+
+- `just lint-imports` — `Contracts: 6 kept, 0 broken.` (23 + 6 documented ignored imports)
+- `just lint` — `All checks passed!` and `670 files already formatted`
+- targeted pytest (`tests/infrastructure/mcp tests/application/mcp tests/domain/mcp
+  tests/domain/tool/test_naming.py tests/application/agent/intelligence/tools
+  tests/interfaces/cli/test_cli_mcp.py tests/shared/settings tests/shared/typing/test_schema.py`)
+  — **441 passed, 41 subtests passed**
+- `pytest . -n auto -q` — **1937 passed, 110 skipped, 151 subtests passed** (coverage gate:
+  `Total coverage: 93.23%`, required 90%)
+- `python -m unittest discover -t . ./tests` — **Ran 1966 tests — OK (skipped=29)**
+- `just docs-tests` — `Documentation built in 4.41 seconds` (strict, no warnings)
+- `uvx codespell .` — clean
+- `just mcp-smoke` — `MCP SMOKE OK: server activated over stdio, resource text and tool
+  result answered, no server process left, session recorded the activation` (`session
+  records activated_mcp_servers: ['fixture']`; the live turn printed the `Using MCP Server` /
+  `Reading MCP Resource` / `Calling fixture` beats and answered `buy milk` and `42`)
+
 ## Deviations
 
-none yet
+1. **The setting is named `MCP_SERVERS`, not `MCP_SOURCES`**
+    - What: Every reference in this plan (`MCP_SOURCES`) is `MCP_SERVERS` in the code,
+      settings files, docs, and tests.
+    - Why: the entries are servers, not sources, and `sources` collides in meaning with the
+      tool loop's `DynamicToolSource` port (deviation 5) that the same work introduced.
+2. **`McpServerConfig`/`parse_mcp_server_config` live in `dandy/domain/mcp/config.py`, not
+   `dandy/infrastructure/mcp/config.py`** (step 2)
+    - What: the domain gained `mcp/config.py`, `mcp/intel.py`, and `mcp/prompts.py`; the
+      infrastructure package kept only `exceptions.py`, `transport.py`, `hub.py`,
+      `translate.py`.
+    - Why: entry validation is pure policy (returns an issue string, never raises, never
+      touches the SDK), and the system-message section is prompt policy — both belong in the
+      domain so the registry can use them without an infrastructure import.
+3. **The registry registers from settings inside `LlmService.__post_init__` (via
+   `McpServiceMixin` + `get_mcp_servers()`), not from `CliAgent.__init__`** (step 7)
+    - What: `MCP_SERVERS` reaches every `Bot` automatically; `CliAgent.register_mcp_servers`
+      only surfaces `service.issues` for the CLI to print.
+    - Why: MCP servers are a property of the LLM service (like `LLM_CONFIGS`), so a library
+      `Bot`/`Agent` gets the same behaviour the CLI has instead of CLI-only wiring.
+4. **Four control tools, exposed together while servers are configured** (step 4/5)
+    - What: `activate_mcp_server`, `mcp_get_prompt`, `mcp_list_resources`, and
+      `mcp_read_resource` are all wired from the first round (`MCP_CONTROL_TOOLS`), and they
+      drop off once `close()` leaves the registry empty.
+    - Why: prompts and resources have no schema worth hiding, and the model cannot read a
+      resource it has no tool for; gating them behind activation would cost a wasted round
+      per capability.
+5. **The tool-loop seam became a named port, as step 6 anticipated**
+    - What: `DynamicToolSource` (`dandy/domain/tool/dynamic.py`) —
+      `active_tools`/`active_tools_version`/`all_tool_names` — and `ToolService` takes
+      `dynamic_sources` instead of a second hardcoded sibling.
+    - Why: the plan flagged this as the deviation to record if the re-derivation showed a
+      cleaner shared port; it did, and the protocol documents the one rule both sources must
+      honour (never block on outside work when polled between rounds).
+6. **`mcpServers` is aliased to `MCP_SERVERS` in the JSON fallback** (step 1)
+    - What: `_SETTINGS_KEY_ALIASES` in `dandy/shared/settings/json_load.py` maps the
+      upper-cased `MCPSERVERS` back to `MCP_SERVERS`.
+    - Why: the ecosystem's own config files spell the key `mcpServers`, and the generic
+      upper-casing rule turns that into an attribute no one reads; the alias lets a block be
+      copied in as written.
+7. **The live smoke is a just recipe, `just mcp-smoke` → `scripts/mcp-smoke.sh`**
+   (completion test)
+    - What: the ad-hoc `printf | python main.py` pipe became a scripted driver (patching
+      `Tui.get_user_input`, as `scripts/repl-smoke.sh` already does) plus assertions on the
+      output, the surviving process list, and the saved session's `activated_mcp_servers`.
+    - Why: the raw pipe depends on how the terminal echoes `
+` and cannot assert anything;
+      the repo's existing smoke script already proved the patched-input approach.
+8. **`/mcp` before activation reports `configured, not activated` rather than `connected`**
+   (smoke expectation)
+    - What: the bare `/mcp` line was relaxed to accept either state; the smoke still requires
+      the resource text, the `42`, the activation beats, and no surviving server process.
+    - Why: the plan's own step 7 says the registry reports a server as configured and that
+      connections happen on activation — an `active: false` entry cannot read "connected"
+      before the model activates it. The script keeps `active: false` (deliberate: it is the
+      path the plan calls the whole design), so `/mcp` correctly reports it unactivated.

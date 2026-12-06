@@ -33,6 +33,9 @@ from dandy.interfaces.cli.settings_bootstrap import check_or_create_settings  # 
 
 
 def _dispatch_repl(cli: 'DandyCli', plan: OneShotPlan) -> int:
+    if plan.command == 'mcp' and not cli.run_mcp(plan.name, ''):
+        return 1
+
     if plan.command in {'sessions', 'resume'}:
         print_banner()
 
@@ -74,6 +77,8 @@ def _dispatch_one_shot(cli: 'DandyCli', plan: OneShotPlan) -> int:
         return 0
     elif plan.command == 'new':
         succeeded = cli.run_new_one_shot(name, plan.request)
+    elif plan.command == 'mcp':
+        succeeded = cli.run_mcp(name, plan.request)
     elif plan.command in {'sessions', 'resume'}:
         succeeded = cli.run_in_session(name, plan.request)
     elif name is None:

@@ -40,6 +40,8 @@ DEBUG = False
 | `LLM_CONFIGS` | yes (`DEFAULT` entry) | Named endpoint configs: `HOST`, `PORT`, `API_KEY`, `MODEL`, optional `CONTEXT_SIZE`, `OPTIONS` (the OpenAI chat-completion parameters), and `PROMPT_RETRY_COUNT`. Non-`DEFAULT` entries inherit missing credentials from `DEFAULT`. |
 | `CONTEXT_SIZE` | no | The model's context window in tokens. Drives agent history compaction (70% target). See [Options and Context](../user_guide/options_and_context.md). |
 | `CLI_CONFIG` | no | Maps CLI task names to `LLM_CONFIGS` entries (e.g. `CODING`). Used by the `dandy` console script. |
+| `MCP_SERVERS` | no | MCP servers the agent can consume, keyed by server name: a `command` entry is a stdio server Dandy spawns, a `url` entry is a remote one. See [MCP Servers](../user_guide/mcp.md). |
+| `MCP_STARTUP_TIMEOUT_SECONDS` | no (`30`) | How long an MCP server gets to answer the handshake and its capability lists. |
 | `ALLOW_RECORDING_TO_FILE` | no (`False`) | Persist recordings to `{BASE_PATH}/.dandy/recordings/`. |
 | `DEBUG` | no (`False`) | Installs a warning handler that prints full stack traces for LLM retry/validation issues. |
 | `CACHE_SQLITE_DATABASE_PATH` | no | Where `SqliteCache` stores its database. |

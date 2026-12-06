@@ -2,7 +2,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from dandy.application.agent.session_store import SessionStore
+from dandy.application.mcp.service import McpService
 from dandy.application.skill.loader import load_cli_skills
+from dandy.domain.mcp.intel import McpServerSummaryIntel
 from dandy.domain.skill.skill import BaseSkill
 from dandy.infrastructure.llm.config import LlmConfig
 from dandy.shared.constants import __VERSION__, AGENTS_MD_FILE_NAME
@@ -117,11 +119,21 @@ def session_banner_line(store: SessionStore) -> str:
 
 SKILL_BANNER_NAME_LIMIT = 20
 
+MCP_BANNER_NAME_LIMIT = 20
+
 
 def _skill_names(skills: list[BaseSkill]) -> str:
     """Up to 20 skill names, with `...` when the list is longer."""
     listed = [skill.name for skill in skills[:SKILL_BANNER_NAME_LIMIT]]
     extra = len(skills) - len(listed)
+    return ', '.join(listed) + ('...' if extra else '')
+
+
+def _server_names(summaries: list[McpServerSummaryIntel]) -> str:
+    """Up to 20 server names, with `...` when the list is longer."""
+    listed = [summary.name for summary in summaries[:MCP_BANNER_NAME_LIMIT]]
+    extra = len(summaries) - len(listed)
+
     return ', '.join(listed) + ('...' if extra else '')
 
 
@@ -136,3 +148,30 @@ def skills_banner_line(project_base_path: Path, skills: Sequence[BaseSkill] | No
         return 'none found - drop SKILL.md folders in .dandy/skills/'
 
     return f'{len(loaded_skills)} loaded ({_skill_names(loaded_skills)})'
+
+
+def mcp_banner_line(service: McpService | None) -> str | None:
+    """The welcome banner line summarizing the configured MCP servers.
+
+    Reads only the registry: what is configured is reportable without opening a
+    connection, and a server that failed to connect is not a welcome-screen error
+    (its reason surfaces from /mcp), so this never waits on a server.
+    """
+    if service is None:
+        return None
+
+    summaries = service.server_summaries()
+
+    if not summaries:
+        return None
+
+    line = (
+        f'{len(summaries)} configured ({_server_names(summaries)}) '
+        '- activate with /mcp or ask me to use them'
+    )
+    connected = service.connected_names
+
+    if connected:
+        line = f'{line} · {len(connected)} connected'
+
+    return line

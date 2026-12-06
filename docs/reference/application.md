@@ -96,6 +96,55 @@ Loads the built-in CLI skills plus prompt-only skills from `SKILL.md` files (the
     options:
         members: []
 
+## MCP service
+
+The [MCP](../user_guide/mcp.md) server registry on the LLM service, beside the skill
+service: it holds the configured servers, exposes `activate_mcp_server` and its companions
+while any server is un-activated, and adds an activated server's tools to the round array.
+A server connects only when it is activated, and an unreachable server answers with the
+reason instead of raising. Access via `bot.llm.mcp`.
+
+::: dandy.application.mcp.service.McpService
+    options:
+        members:
+            - register
+            - server_summaries
+            - system_prompt_section
+            - active_tools
+            - active_tools_version
+            - all_tool_names
+            - status_lines
+            - activate
+            - restore_activated
+            - activated_names
+            - connected_names
+            - configured_names
+            - issues
+            - reset
+            - close
+
+::: dandy.application.mcp.mixin.McpServiceMixin
+
+::: dandy.application.mcp.tools
+    options:
+        members:
+            - McpTool
+            - ActivateMcpServerTool
+            - McpGetPromptTool
+            - McpListResourcesTool
+            - McpReadResourceTool
+            - MCP_CONTROL_TOOLS
+            - MCP_CONTROL_TOOL_NAMES
+            - call_intel_to_result
+
+::: dandy.application.mcp.store
+    options:
+        members:
+            - mcp_resources_directory
+            - store_content_block
+            - block_is_image
+            - block_is_audio
+
 ## Decision
 
 The "pick one of these" use case, documented in [Decision](../user_guide/decision.md).
