@@ -7,12 +7,12 @@ from unittest import TestCase, mock
 from urllib.parse import parse_qs, urlparse
 
 from dandy.application.agent.session import session
+from dandy.shared.cancellation import stop_signal
 from dandy.interfaces.cli.cli import DandyCli
 from dandy.interfaces.cli.commands import CLI_COMMANDS, flag_lookup, resolve
 from dandy.interfaces.cli.one_shot import parse_one_shot
 from dandy.interfaces.cli.tui.tui import tui
 from dandy.interfaces.cli.webview import (
-    _TEMPLATE_PATH,
     WEBVIEW_HOST,
     WEBVIEW_PORT_MAX,
     WEBVIEW_PORT_MIN,
@@ -23,6 +23,7 @@ from dandy.interfaces.cli.webview import (
     webview_file_path,
     write_webview_file,
 )
+from dandy.interfaces.cli.webview.page import _TEMPLATE_PATH
 
 
 def _http_get(
@@ -169,7 +170,7 @@ class TestOpenWebview(TestCase):
     def tearDown(self) -> None:
         self.temp_directory_context.cleanup()
 
-    @mock.patch('dandy.interfaces.cli.webview.webbrowser.open')
+    @mock.patch('dandy.interfaces.cli.webview.page.webbrowser.open')
     def test_opens_the_written_file_in_the_browser(self, mock_open: mock.MagicMock) -> None:
         written_path = open_webview(self.project_path)
 
@@ -318,7 +319,7 @@ class TestWebviewServer(TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(body.decode('utf-8'))['files'], [])
 
-    @mock.patch('dandy.interfaces.cli.webview.open_webview_url')
+    @mock.patch('dandy.interfaces.cli.webview.server.open_webview_url')
     def test_serve_webview_opens_browser_and_stops_when_signaled(
         self, mock_open_url: mock.MagicMock
     ) -> None:
@@ -353,6 +354,11 @@ class TestWebviewCommandRegistry(TestCase):
 
 class TestDandyCliWebviewCommand(TestCase):
     def setUp(self) -> None:
+        # DandyCli.run() sets the process-wide stop_signal in its finally block;
+        # pin it clear before and after so a leaked signal cannot poison other suites.
+        stop_signal.clear()
+        self.addCleanup(stop_signal.clear)
+
         self.temp_directory_context = TemporaryDirectory()
         self.project_path = Path(self.temp_directory_context.name)
 

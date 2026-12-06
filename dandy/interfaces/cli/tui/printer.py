@@ -41,8 +41,8 @@ class Printer:
     """Everything the CLI prints, plus the render loop that drives a running task."""
 
     def __init__(self, terminal: Terminal) -> None:
-        self.term = terminal
-        self.markdown_renderer = MarkdownRenderer(terminal)
+        self.term: Terminal = terminal
+        self.markdown_renderer: MarkdownRenderer = MarkdownRenderer(terminal)
         self._cached_skills: tuple[Path, tuple[BaseSkill, ...]] | None = None
         self._worker_thread: threading.Thread | None = None
 

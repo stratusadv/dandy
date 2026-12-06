@@ -20,7 +20,7 @@ class BaseServiceMixin(ABC):
         service_instance_attr = f'_{service_class.__name__}_instance'
 
         if getattr(self, service_instance_attr, None) is None:
-            setattr(self, service_instance_attr, service_class(obj=self))
+            setattr(self, service_instance_attr, service_class(owner=self))
 
         return getattr(self, service_instance_attr)
 

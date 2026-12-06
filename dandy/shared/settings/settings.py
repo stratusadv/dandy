@@ -4,10 +4,9 @@ import importlib
 import types
 from typing import TYPE_CHECKING, Any
 
-from dandy.shared.settings.load import (
-    check_default_llm_config,
+from dandy.shared.settings.load import check_default_llm_config, get_settings_module_name
+from dandy.shared.settings.json_load import (
     get_settings_json_candidates,
-    get_settings_module_name,
     load_settings_from_json_file,
 )
 from dandy.shared.exceptions import DandyConfigurationError
@@ -18,7 +17,7 @@ if TYPE_CHECKING:
 
 class DandySettings:
     def __init__(self) -> None:
-        self._has_loaded_user_settings = False
+        self._has_loaded_user_settings: bool = False
         from dandy.shared.settings import default_settings  # noqa: PLC0415
 
         self._settings_module_name: str | None = None
@@ -26,7 +25,7 @@ class DandySettings:
         self._user_settings: types.ModuleType | Any | None = None
         self._json_settings_path: Path | None = None
 
-        self._default_settings = default_settings
+        self._default_settings: types.ModuleType = default_settings
 
         self.load_user_settings()
 

@@ -33,10 +33,10 @@ _REGISTRY_SEQUENCE = itertools.count(1)
 
 class BackgroundJob:
     def __init__(self, job_id: str, command: str, log_path: Path) -> None:
-        self.job_id = job_id
-        self.command = command
-        self.log_path = log_path
-        self.started_at = time.monotonic()
+        self.job_id: str = job_id
+        self.command: str = command
+        self.log_path: Path = log_path
+        self.started_at: float = time.monotonic()
         self._process: subprocess.Popen[bytes] | None = None
         self._pgid: int | None = None
         self._copier: threading.Thread | None = None
@@ -220,11 +220,11 @@ class BackgroundJob:
 class JobRegistry:
     def __init__(self) -> None:
         self._jobs: dict[str, BackgroundJob] = {}
-        self._lock = threading.Lock()
-        self._counter = 0
-        self._generation = 0
-        self._swept = False
-        self._log_prefix = f'{os.getpid()}-{id(self)}-{next(_REGISTRY_SEQUENCE)}'
+        self._lock: threading.Lock = threading.Lock()
+        self._counter: int = 0
+        self._generation: int = 0
+        self._swept: bool = False
+        self._log_prefix: str = f'{os.getpid()}-{id(self)}-{next(_REGISTRY_SEQUENCE)}'
 
     def _directory(self) -> Path:
         directory = Path(gettempdir()) / 'dandy-jobs'

@@ -31,7 +31,8 @@ from dandy.interfaces.cli.tui.printer import Printer
 from dandy.interfaces.cli.tui.story_progress import StoryProgress
 from dandy.interfaces.cli.tui.text import linkify_file_paths
 from dandy.interfaces.cli.tui.tui import tui
-from dandy.interfaces.cli.webview import _TEMPLATE_PATH, WEBVIEW_HOST, WebviewServer
+from dandy.interfaces.cli.webview import WEBVIEW_HOST, WebviewServer
+from dandy.interfaces.cli.webview.page import _TEMPLATE_PATH
 from dandy.shared.cancellation import StopSignal
 from dandy.shared.cancellation import stop_signal as global_stop_signal
 from dandy.shared.interaction import QuestionGate
@@ -414,7 +415,7 @@ class TestWebviewAndCliLifecyclePerformance(TestCase):
 
             with (
                 mock.patch(
-                    'dandy.interfaces.cli.webview.render_webview_html',
+                    'dandy.interfaces.cli.webview.server.render_webview_html',
                     return_value='<html>ok</html>',
                 ) as mock_render_html,
                 mock.patch.object(

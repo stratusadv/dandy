@@ -4,28 +4,22 @@ import time
 from typing import Any, Callable
 from urllib.request import urlopen
 
-from dandy.application.agent.intelligence.tools.browser.websocket import (
-    WebSocketConnection,
+from dandy.application.agent.intelligence.tools.browser.exceptions import (
+    BrowserConnectionError,
+    BrowserError,
     WebSocketError,
     WebSocketTimeoutError,
 )
+from dandy.application.agent.intelligence.tools.browser.websocket import WebSocketConnection
 from dandy.shared.cancellation import stop_signal
 from dandy.shared.constants import BROWSER_COMMAND_TIMEOUT_SECONDS
-from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, DandyExternalError, RunStoppedError
+from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 
 _DEVTOOLS_HTTP_TIMEOUT_SECONDS = 5
 
 # measured: socket waits sliced to this interval so a user stop interrupts a
 # quiet wait within a quarter second instead of the full command timeout.
 _STOP_POLL_INTERVAL_SECONDS = 0.25
-
-
-class BrowserError(DandyExternalError):
-    """Raised when the browser process, its DevTools endpoints, or a command fails."""
-
-
-class BrowserConnectionError(BrowserError):
-    """Raised when the DevTools connection died; the session must restart."""
 
 
 class DevToolsClient:
@@ -37,6 +31,10 @@ class DevToolsClient:
     `session_id` routes commands to an attached page target. Every wait ends
     the moment the user stop signal is set, and every read runs under a
     deadline, so a wedged browser fails the turn instead of hanging it.
+
+    Dynamic seam: every `dict[str, Any]` below is a DevTools JSON message --
+    the protocol's payloads are open-ended and versioned by the browser, not
+    by this client, so only the outer JSON shape can be named here.
     """
 
     def __init__(
@@ -45,10 +43,10 @@ class DevToolsClient:
         command_timeout_seconds: float | None = None,
         session_id: str | None = None,
     ) -> None:
-        self._connection = connection
-        self._command_timeout_seconds = command_timeout_seconds
-        self._session_id = session_id
-        self._next_id = 0
+        self._connection: WebSocketConnection = connection
+        self._command_timeout_seconds: float | None = command_timeout_seconds
+        self._session_id: str | None = session_id
+        self._next_id: int = 0
         self._pending_ids: set[int] = set()
         self._responses: dict[int, dict[str, Any]] = {}
         self._failures: dict[int, str] = {}
@@ -233,6 +231,7 @@ def _command_timeout_setting() -> float:
 
 
 def http_get_json(url: str, timeout_seconds: float = _DEVTOOLS_HTTP_TIMEOUT_SECONDS) -> Any:
+    # Dynamic seam: the DevTools HTTP endpoint's JSON payload, any shape.
     """GET a DevTools HTTP endpoint and parse its JSON body."""
     try:
         with urlopen(url, timeout=timeout_seconds) as response:  # noqa: S310

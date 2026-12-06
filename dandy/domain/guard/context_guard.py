@@ -20,8 +20,8 @@ class ContextPressureGuard(Guard):
 
     def __init__(self, trigger_ratio: float = COMPACTION_TRIGGER_RATIO) -> None:
         super().__init__()
-        self.trigger_ratio = trigger_ratio
-        self._compaction_issued = False
+        self.trigger_ratio: float = trigger_ratio
+        self._compaction_issued: bool = False
 
     def reset(self) -> None:
         super().reset()

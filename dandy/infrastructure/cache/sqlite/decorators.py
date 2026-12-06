@@ -9,7 +9,7 @@ from dandy.shared.settings import settings
 
 
 def cache_to_sqlite(cache_name: str = CACHE_DEFAULT_NAME, limit: int | None = None) -> Callable:
-    def decorator(func: Callable) -> Callable:
+    def decorator(decorated_function: Callable) -> Callable:
         cache: SqliteCache | None = None
         cache_lock = threading.Lock()
 
@@ -22,9 +22,9 @@ def cache_to_sqlite(cache_name: str = CACHE_DEFAULT_NAME, limit: int | None = No
                         cache = SqliteCache(cache_name=cache_name, limit=resolved_limit)
             return cache
 
-        @wraps(func)
+        @wraps(decorated_function)
         def wrapper(*args, **kwargs) -> Callable:
-            return cache_decorator_function(get_cache(), func, *args, **kwargs)
+            return cache_decorator_function(get_cache(), decorated_function, *args, **kwargs)
 
         return wrapper
 

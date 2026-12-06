@@ -1,39 +1,31 @@
-"""The in-browser .dandy/ folder browser (`dandy --webview` / `/webview` and REPL).
-
-The page itself is a self-contained HTML template shipped as package data
-beside this module. In the REPL (and in standalone ``dandy --webview`` mode),
-:class:`WebviewServer` serves the template and read-only ``/api/index`` +
-``/api/file`` endpoints over ``127.0.0.1`` on an obscure high port so any
-browser (Chrome, Edge, Firefox, Safari) autoloads the current project's
-``.dandy`` folder immediately with zero permission prompts and live refresh.
-The static file helpers (:func:`write_webview_file`, :func:`open_webview`)
-remain available for generating a standalone ``.dandy/dandy.html``.
-"""
+"""The loopback HTTP server: transport, authentication, and routing."""
 
 from __future__ import annotations
 
 import json
-import mimetypes
 import os
 import secrets
 import threading
-import webbrowser
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Self
 from urllib.parse import parse_qs, urlparse
 
+from dandy.interfaces.cli.webview.files import (
+    guess_content_type,
+    is_executable_media_type,
+    is_sensitive_filename,
+    resolve_dandy_file,
+)
+from dandy.interfaces.cli.webview.page import open_webview_url, render_webview_html
+from dandy.interfaces.cli.webview.summary import is_session_path, read_session_summary
 from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME, WEBVIEW_HTML_FILE_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from types import TracebackType
-
-_TEMPLATE_PATH = Path(Path(__file__).parent.resolve(), 'html_templates', WEBVIEW_HTML_FILE_NAME)
-
-_PAGE_PATH_PLACEHOLDER = '__dandy_page_path__'
 
 WEBVIEW_HOST = '127.0.0.1'
 WEBVIEW_PORT_MIN = 47200
@@ -43,161 +35,14 @@ _FILE_STREAM_CHUNK_BYTES = 65_536
 _TOKEN_COOKIE_NAME = 'dandy_webview_token'  # noqa: S105
 _TOKEN_HEADER_NAME = 'X-Dandy-Token'  # noqa: S105
 
-_EXECUTABLE_MEDIA_TYPES = frozenset(
-    {
-        'application/javascript',
-        'application/xhtml+xml',
-        'application/xml',
-        'image/svg+xml',
-        'text/html',
-        'text/javascript',
-        'text/xml',
-    }
-)
-
-_TEXT_MEDIA_TYPES: dict[str, str] = {
-    '.cfg': 'text/plain; charset=utf-8',
-    '.ini': 'text/plain; charset=utf-8',
-    '.json': 'application/json; charset=utf-8',
-    '.log': 'text/plain; charset=utf-8',
-    '.md': 'text/plain; charset=utf-8',
-    '.toml': 'text/plain; charset=utf-8',
-    '.yaml': 'text/plain; charset=utf-8',
-    '.yml': 'text/plain; charset=utf-8',
-}
-
-
-def _is_sensitive_filename(name: str) -> bool:
-    """Return True for config/secret files that must never be indexed or served."""
-    lower = name.lower()
-    return lower == 'dandy.json' or lower.endswith('.env') or lower.startswith('.env.')
-
-
-def webview_file_path(project_base_path: Path) -> Path:
-    """Where the webview page lives inside a project."""
-    return Path(project_base_path, DANDY_LOCAL_DIRECTORY_NAME, WEBVIEW_HTML_FILE_NAME)
-
-
-def _js_string_content(value: str) -> str:
-    """Escape a path so it survives being pasted inside a single-quoted JS string."""
-    escaped = value.replace('\\', '\\\\').replace("'", "\\'")
-    escaped = escaped.replace('\n', '\\n').replace('\r', '\\r')
-
-    return escaped.replace('<', '\\u003c')
-
-
-def render_webview_html(project_base_path: Path) -> str:
-    """Render the bundled template with this project's baked path."""
-    destination_path = webview_file_path(project_base_path)
-    template = _TEMPLATE_PATH.read_text(encoding='utf-8')
-    return template.replace(_PAGE_PATH_PLACEHOLDER, _js_string_content(str(destination_path)), 1)
-
-
-def write_webview_file(project_base_path: Path) -> Path:
-    """Refresh the project's dandy.html from the bundled template.
-
-    The template's path placeholder is replaced with the absolute path of the
-    page being written, so the browser can name the project it belongs to even
-    though a folder handle alone carries no path.
-    """
-    destination_path = webview_file_path(project_base_path)
-    destination_path.parent.mkdir(parents=True, exist_ok=True)
-    destination_path.write_text(render_webview_html(project_base_path), encoding='utf-8')
-
-    return destination_path
-
-
-def open_webview(project_base_path: Path) -> Path:
-    """Write dandy.html and open it in the default browser."""
-    destination_path = write_webview_file(project_base_path)
-    webbrowser.open(destination_path.as_uri())
-
-    return destination_path
-
-
-def open_webview_url(url: str) -> bool:
-    """Open a running webview server URL in the default browser."""
-    return bool(webbrowser.open(url))
-
-
-def resolve_dandy_file(dandy_root: Path, relative_path: str) -> Path | None:
-    """Resolve a POSIX relative path strictly inside ``dandy_root``."""
-    if not relative_path or '\x00' in relative_path or '\\' in relative_path:
-        return None
-
-    posix_path = PurePosixPath(relative_path)
-
-    if posix_path.is_absolute() or any(part in {'', '.', '..'} for part in posix_path.parts):
-        return None
-
-    if _is_sensitive_filename(posix_path.name):
-        return None
-
-    root = dandy_root.resolve()
-    candidate = (root / Path(*posix_path.parts)).resolve()
-
-    if not candidate.is_relative_to(root) or not candidate.is_file():
-        return None
-
-    if _is_sensitive_filename(candidate.name):
-        return None
-
-    return candidate
-
-
-def _guess_content_type(file_path: Path) -> str:
-    suffix = file_path.suffix.lower()
-
-    if suffix in _TEXT_MEDIA_TYPES:
-        return _TEXT_MEDIA_TYPES[suffix]
-
-    media_type, _encoding = mimetypes.guess_type(file_path.name)
-
-    if not media_type:
-        return 'application/octet-stream'
-
-    if media_type.startswith('text/') or media_type in {
-        'application/javascript',
-        'application/xml',
-    }:
-        return f'{media_type}; charset=utf-8'
-
-    return media_type
-
-
-def _is_session_path(relative_path: str) -> bool:
-    parts = relative_path.split('/')
-    return len(parts) >= 3 and parts[0] == 'agent' and parts[1] == 'sessions'
-
-
-def _read_session_summary(file_path: Path) -> dict[str, Any] | None:
-    try:
-        record = json.loads(file_path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-
-    if not isinstance(record, dict):
-        return None
-
-    session_data = record.get('session')
-    session_dict = session_data if isinstance(session_data, dict) else {}
-    messages = session_dict.get('messages')
-
-    return {
-        'name': record.get('name'),
-        'created_at': record.get('created_at'),
-        'updated_at': record.get('updated_at'),
-        'message_count': len(messages) if isinstance(messages, list) else 0,
-        'token_count': session_dict.get('token_count'),
-        'model': session_dict.get('model'),
-    }
-
 
 class _SilentThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
     def handle_error(self, request: Any, client_address: Any) -> None:
+        # Dynamic seam: socketserver hands the raw connection object and address
+        # tuple here; we only silence the traceback, never read either one.
         """Silence client-disconnect tracebacks so the REPL terminal stays clean."""
 
 
@@ -205,15 +50,16 @@ class WebviewServer:
     """Localhost read-only HTTP server for browsing a project's ``.dandy`` folder."""
 
     def __init__(self, project_base_path: Path, port: int | None = None) -> None:
-        self.project_base_path = Path(project_base_path).resolve()
-        self.dandy_root = Path(self.project_base_path, DANDY_LOCAL_DIRECTORY_NAME)
-        self._requested_port = port
-        self._token = secrets.token_urlsafe(24)
+        self.project_base_path: Path = Path(project_base_path).resolve()
+        self.dandy_root: Path = Path(self.project_base_path, DANDY_LOCAL_DIRECTORY_NAME)
+        self._requested_port: int = port
+        self._token: str = secrets.token_urlsafe(24)
         self._bound_port: int | None = None
         self._httpd: _SilentThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._url: str | None = None
-        self._summary_lock = threading.Lock()
+        self._summary_lock: threading.Lock = threading.Lock()
+        # Dynamic seam: the cached summaries are parsed session JSON, any shape.
         self._summary_cache: dict[str, tuple[int, int, dict[str, Any] | None]] = {}
         self._html_bytes: bytes | None = None
 
@@ -289,7 +135,10 @@ class WebviewServer:
         self.stop()
 
     def build_index_payload(self) -> dict[str, Any]:
-        """Build the JSON index of files currently inside ``.dandy``."""
+        """Build the JSON index of files currently inside ``.dandy``.
+
+        Dynamic seam: the payload is free-form JSON consumed by the browser page.
+        """
         files: list[dict[str, Any]] = []
         seen_session_paths: set[str] = set()
 
@@ -300,12 +149,12 @@ class WebviewServer:
                 if not entry.is_file():
                     continue
 
-                if _is_sensitive_filename(entry.name):
+                if is_sensitive_filename(entry.name):
                     continue
 
                 resolved = entry.resolve()
 
-                if not resolved.is_relative_to(root) or _is_sensitive_filename(resolved.name):
+                if not resolved.is_relative_to(root) or is_sensitive_filename(resolved.name):
                     continue
 
                 relative_path = entry.relative_to(root).as_posix()
@@ -321,7 +170,7 @@ class WebviewServer:
                     'size': stat_result.st_size,
                 }
 
-                if _is_session_path(relative_path):
+                if is_session_path(relative_path):
                     seen_session_paths.add(relative_path)
                     item['summary'] = self._cached_session_summary(
                         relative_path, entry, stat_result.st_mtime_ns, stat_result.st_size
@@ -350,7 +199,7 @@ class WebviewServer:
             if cached is not None and cached[0] == mtime_ns and cached[1] == size:
                 return cached[2]
 
-        summary = _read_session_summary(file_path)
+        summary = read_session_summary(file_path)
 
         with self._summary_lock:
             self._summary_cache[relative_path] = (mtime_ns, size, summary)
@@ -496,8 +345,7 @@ class WebviewServer:
                         )
                         return
 
-                    content_type = _guess_content_type(target)
-                    media_type = content_type.split(';', 1)[0].strip().lower()
+                    content_type = guess_content_type(target)
 
                     try:
                         self.send_response(HTTPStatus.OK)
@@ -506,7 +354,7 @@ class WebviewServer:
                         self.send_header('Cache-Control', 'no-store')
                         self.send_header('X-Content-Type-Options', 'nosniff')
                         self.send_header('Content-Security-Policy', "sandbox; default-src 'none'")
-                        if media_type in _EXECUTABLE_MEDIA_TYPES:
+                        if is_executable_media_type(content_type):
                             self.send_header('Content-Disposition', 'attachment')
                         self.end_headers()
 

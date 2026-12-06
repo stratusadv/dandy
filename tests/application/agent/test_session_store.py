@@ -7,7 +7,7 @@ from unittest import TestCase, mock
 from dandy.application.agent.exceptions import AgentExternalError, AgentUsageError
 from dandy.application.agent.intel import AgentSession, SessionRecord
 from dandy.application.agent.session_store import SessionStore
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.shared.files import write_to_file
 
 

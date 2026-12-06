@@ -47,6 +47,6 @@ class TestIntelService(TestCase):
             IntelService.json_str_to_intel_object(json_str='not json at all', intel=DefaultIntel)
 
     def test_reset_is_a_noop(self) -> None:
-        service = IntelService(obj=object())
+        service = IntelService(owner=object())
 
         service.reset()

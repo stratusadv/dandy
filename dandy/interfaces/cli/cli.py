@@ -1,4 +1,5 @@
 import sys
+from typing import Callable
 from pathlib import Path
 
 from dandy.application.agent.attachments import detect_attachment_paths, prepare_turn_attachments
@@ -57,10 +58,12 @@ class DandyCli:
 
         skills, skill_issues = load_cli_skills(session.project_base_path)
         tui.printer.set_loaded_skills(session.project_base_path, skills)
-        self.agent = CliAgent(ask_user=self._ask_user, skills=skills)
-        self.session_naming_bot = SessionNamingBot()
-        self.verbose_callback = DandyCli._emit_verbose if DandyCli._is_debug_enabled() else None
-        self.session_store = SessionStore.for_project(session.project_base_path)
+        self.agent: CliAgent = CliAgent(ask_user=self._ask_user, skills=skills)
+        self.session_naming_bot: SessionNamingBot = SessionNamingBot()
+        self.verbose_callback: Callable[[str], None] | None = (
+            DandyCli._emit_verbose if DandyCli._is_debug_enabled() else None
+        )
+        self.session_store: SessionStore = SessionStore.for_project(session.project_base_path)
         tui.history.attach_storage(
             Path(session.project_base_path, DANDY_LOCAL_DIRECTORY_NAME, INPUT_HISTORY_FILE_NAME)
         )

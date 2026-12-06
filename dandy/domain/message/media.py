@@ -37,8 +37,8 @@ class _EncodedFileCache:
         entry_limit: int = MEDIA_ENCODE_CACHE_ENTRY_LIMIT,
         byte_limit: int = MEDIA_ENCODE_CACHE_BYTE_LIMIT,
     ) -> None:
-        self.entry_limit = entry_limit
-        self.byte_limit = byte_limit
+        self.entry_limit: int = entry_limit
+        self.byte_limit: int = byte_limit
         self._entries: OrderedDict[_CacheKey, tuple[int, str]] = OrderedDict()
 
     def get(self, key: _CacheKey) -> str | None:

@@ -11,8 +11,8 @@ class _ThreadSessionHolder:
     __slots__ = ('__weakref__', 'generation', 'session')
 
     def __init__(self, session: requests.Session, generation: int) -> None:
-        self.session = session
-        self.generation = generation
+        self.session: requests.Session = session
+        self.generation: int = generation
 
 
 _thread_local = threading.local()

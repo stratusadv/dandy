@@ -4,7 +4,9 @@ from unittest.mock import patch
 from pydantic import BaseModel
 
 from dandy.domain.message.compaction import compact_message_history
-from dandy.domain.message.message import Message, MessageContent, MessageHistory
+from dandy.domain.message.message import Message
+from dandy.domain.message.content import MessageContent
+from dandy.domain.message.history import MessageHistory
 
 
 class TestMessageTokenCountCache(TestCase):

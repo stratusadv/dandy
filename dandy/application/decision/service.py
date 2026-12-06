@@ -11,13 +11,14 @@ from dandy.domain.request.options import LlmOptions
 
 class DecisionService(BaseService['dandy.application.decision.mixin.DecisionServiceMixin']):
     def __post_init__(self) -> None:
-        self.decision = Decision(
-            recorder_event_id=self.obj.recorder_event_id, llm_service_mixin=self.obj.obj
+        self.decision: Decision = Decision(
+            recorder_event_id=self.owner.recorder_event_id, llm_service_mixin=self.owner.owner
         )
 
     def prompt_to_value(
         self, prompt: Prompt | str, keys_description: Prompt | str, keys_values: dict[str, Any]
     ) -> Any:
+        # Dynamic seam: decision values are any type the caller maps a choice to.
         return self.prompt_to_values(prompt, keys_description, keys_values, max_return_values=1)[0]
 
     @property
@@ -34,6 +35,7 @@ class DecisionService(BaseService['dandy.application.decision.mixin.DecisionServ
         keys_values: dict[str, Any],
         max_return_values: int | None = None,
     ) -> DecisionValuesIntel:
+        # Dynamic seam: decision values are any type the caller maps a choice to.
         return self.decision.process(
             prompt=prompt,
             keys_description=keys_description,

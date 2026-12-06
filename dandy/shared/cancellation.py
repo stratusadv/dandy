@@ -11,7 +11,7 @@ class StopSignal:
     """
 
     def __init__(self) -> None:
-        self._event = threading.Event()
+        self._event: threading.Event = threading.Event()
 
     def is_set(self) -> bool:
         return self._event.is_set()

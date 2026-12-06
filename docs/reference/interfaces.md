@@ -52,7 +52,11 @@ and a session-status line.
 
 ::: dandy.interfaces.cli.tui.banner.agents_md_status
 
-::: dandy.interfaces.cli.utils.check_or_create_settings
+::: dandy.interfaces.cli.settings_bootstrap.check_or_create_settings
+
+::: dandy.interfaces.cli.project_maintenance.ensure_dandy_gitignore
+
+::: dandy.interfaces.cli.project_maintenance.prune_dandy_artifacts
 
 ### The .dandy folder browser
 

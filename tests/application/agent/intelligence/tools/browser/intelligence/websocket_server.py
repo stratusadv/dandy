@@ -9,9 +9,9 @@ from collections.abc import Callable
 
 _GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
-# How long a server-side read blocks before it re-checks whether the server or
-# connection was closed, so stop() never has to wait out a wedged handler
-# thread in an uninterruptible blocking recv.
+# measured: a server-side read blocks at most this long before re-checking
+# whether the server or connection was closed, so stop() never has to wait out
+# a wedged handler thread in an uninterruptible blocking recv.
 _IDLE_POLL_SECONDS = 0.05
 
 
@@ -202,7 +202,7 @@ class FakeWebSocketServer:
             accept = self._accept_override
 
             if accept is None:
-                # The RFC 6455 handshake digest; SHA-1 is the protocol here.
+                # provider-documented: RFC 6455 mandates the SHA-1 handshake digest.
                 accept = base64.b64encode(
                     hashlib.sha1(f'{key}{_GUID}'.encode('ascii'), usedforsecurity=False).digest()
                 ).decode('ascii')

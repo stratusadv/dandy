@@ -18,13 +18,14 @@ from dandy.application.agent.intelligence.tools.browser import browser_session
 from dandy.application.agent.intelligence.tools.question import QuestionHandler, QuestionTool
 from dandy.application.agent.session import session
 from dandy.domain.intel.intel import DefaultIntel
-from dandy.domain.message.message import Message, MessageContent
+from dandy.domain.message.content import MessageContent
 from dandy.domain.prompt.prompt import Prompt
 from dandy.shared.jobs import job_registry
 from dandy.shared.settings.load import has_cli_llm_config
 
 if TYPE_CHECKING:
     from dandy.domain.guard.guard import Guard
+    from dandy.domain.message.message import Message
     from dandy.domain.skill.skill import SkillType
     from dandy.domain.tool.beat import StoryBeat
     from dandy.domain.tool.tool import ToolType

@@ -17,7 +17,7 @@ _CONFIGS_NAME = 'LLM_CONFIGS'
 
 class LlmConfig(HashMixin):
     def __init__(self, name: str) -> None:
-        self.name = name
+        self.name: str = name
 
         settings_configs = getattr(settings, _CONFIGS_NAME)
         settings_module_name = get_settings_module_name()
@@ -65,9 +65,11 @@ class LlmConfig(HashMixin):
         if config.get('CONTEXT_SIZE') is None:
             config['CONTEXT_SIZE'] = (settings_configs['DEFAULT'] or {}).get('CONTEXT_SIZE')
 
-        self._settings_values = {key.lower(): value for key, value in config.items()}
+        self._settings_values: dict[str, object] = {
+            key.lower(): value for key, value in config.items()
+        }
 
-        self.http_request_intel = HttpRequestIntel(
+        self.http_request_intel: HttpRequestIntel = HttpRequestIntel(
             method='POST',
             url=Url(
                 host=self.get_settings_value('host', required=True),
@@ -80,18 +82,18 @@ class LlmConfig(HashMixin):
             or self.get_settings_value('bearer_token'),
         )
 
-        self.model = self.get_settings_value('model', required=True)
+        self.model: str = self.get_settings_value('model', required=True)
 
         context_size_value = self.get_settings_value('context_size')
 
         try:
-            self.context_size = int(context_size_value) if context_size_value else 0
+            self.context_size: int = int(context_size_value) if context_size_value else 0
         except (TypeError, ValueError):
             self.context_size = 0
 
-        self.prompt_retry_count = self._settings_values.get('prompt_retry_count', 2)
+        self.prompt_retry_count: int = self._settings_values.get('prompt_retry_count', 2)
 
-        self.options = LlmOptions()
+        self.options: LlmOptions = LlmOptions()
 
         self._set_options_from_config()
 

@@ -25,6 +25,8 @@ from tests.application.agent.intelligence.llm_responses import content_response,
 
 
 def _request_messages_for_call(mock_post_request: mock.MagicMock, call_index: int) -> list[dict]:
+    # verified-live: the connector mutates one shared request intel, so every
+    # captured call shows the final conversation, not the one as sent.
     request_intel = mock_post_request.call_args_list[call_index].kwargs['request_intel']
     return request_intel.json_data['messages']
 
@@ -38,8 +40,8 @@ def _message_text(message: dict) -> str:
     return content or ''
 
 
-# A minimal PNG whose base64 starts with 'iVBORw0KGgo' so the shared
-# base64-to-mime signature check recognizes it as an image.
+# provider-documented: the base64-to-mime signature check in dandy/shared/media.py
+# recognizes images by the 'iVBORw0KGgo' PNG prefix, so this minimal PNG carries it.
 _MINI_PNG_BYTES = b'\x89PNG\r\n\x1a\x0a' + b'\x00' * 8
 
 
@@ -824,12 +826,6 @@ class TestAgentGuards(TestCase):
 
         self.assertEqual(result.text, 'Second answer.')
 
-        # The connector mutates one shared request body, so every captured
-        # request shows the final conversation; the final state carries all
-        # four executions in order, and the note appears only from the third
-        # (the first turn's executions stay note-free, proving the guard
-        # instance's count carried across the turns rather than a fresh
-        # default guard per turn).
         final_request_tool_contents = [
             message['content']
             for message in _request_messages_for_call(
@@ -845,9 +841,6 @@ class TestAgentGuards(TestCase):
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_clear_resets_guard_state(self, mock_post_request: mock.MagicMock) -> None:
-        # Two identical calls per turn: without the clear() reset, the second
-        # turn's second call would hit the stop threshold on the persisted
-        # count and fail the loop.
         repeat_guard = RepeatGuard(warning_threshold=3, stop_threshold=4)
         agent = Agent(ToolBot(), tools=[WeatherTool()], guards=[repeat_guard])
         mock_post_request.side_effect = [

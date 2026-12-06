@@ -16,15 +16,15 @@ class SkillMethodTool(BaseTool):
     """
 
     def __init__(self, tool_name: str, description: str, method: Callable) -> None:
-        self.name = tool_name
-        self.description = description
-        self._method = method
+        self.name: str = tool_name
+        self.description: str = description
+        self._method: Callable = method
 
         @wraps(method)
         def _bound_handle(**kwargs: Any) -> str | BaseIntel:
             return method(**kwargs)
 
-        self._handle = _bound_handle
+        self._handle: Callable = _bound_handle
 
         super().__init__()
 
@@ -45,7 +45,7 @@ class ActivateSkillTool(BaseTool):
     action_label = 'Using Skill'
 
     def __init__(self, skill_service: 'SkillService') -> None:
-        self._skill_service = skill_service
+        self._skill_service: SkillService = skill_service
 
         super().__init__()
 

@@ -4,7 +4,8 @@ from unittest import TestCase
 
 from pydantic import ValidationError
 
-from dandy.domain.message.message import Message, MessageHistory
+from dandy.domain.message.message import Message
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.tool.exceptions import ToolUsageError
 from dandy.domain.tool.tool import BaseTool, to_tool_instances
 from tests.application.tool.intelligence.tools import (

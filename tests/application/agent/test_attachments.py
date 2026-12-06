@@ -177,7 +177,8 @@ class TestDetectAttachmentPaths(TestCase):
 
     def test_an_unresolvable_home_does_not_raise(self) -> None:
         with mock.patch(
-            'dandy.shared.files.Path.expanduser', side_effect=RuntimeError('no home directory')
+            'dandy.shared.files.paths.Path.expanduser',
+            side_effect=RuntimeError('no home directory'),
         ):
             remaining, paths = detect_attachment_paths('read ~/notes/draft.txt', self.base_path)
 
@@ -249,7 +250,8 @@ class TestPrepareTurnAttachments(TestCase):
         big_path = _write_bytes(self.base_path / 'src' / 'big.png', _PNG_BYTES)
 
         with mock.patch(
-            'dandy.application.agent.attachments.ATTACHMENT_MAX_FILE_BYTES', len(_PNG_BYTES) - 1
+            'dandy.application.agent.attachments.delivery.ATTACHMENT_MAX_FILE_BYTES',
+            len(_PNG_BYTES) - 1,
         ):
             attachments, issues = prepare_turn_attachments([big_path], self.base_path)
 

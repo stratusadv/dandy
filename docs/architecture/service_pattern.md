@@ -8,7 +8,7 @@ It is also the reason the layer rules need their
 
 | Part | Base class | Lives in | Role |
 |---|---|---|---|
-| **Service** | `BaseService` | application or infrastructure | Wraps its owner (`self.obj`), carries a `recorder_event_id`, holds the logic, and implements an abstract `reset()`. |
+| **Service** | `BaseService` | application or infrastructure | Wraps its owner (`self.owner`), carries a `recorder_event_id`, holds the logic, and implements an abstract `reset()`. |
 | **Mixin** | `BaseServiceMixin` | usually infrastructure | Lazily builds and caches the service on first attribute access. |
 | **Owner** | `Bot` (or your own class) | application | Composes the mixins; MRO order defines the reset chain. |
 

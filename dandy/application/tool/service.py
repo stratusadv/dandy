@@ -52,7 +52,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         guards: Sequence[Guard] | None = None,
         **kwargs,
     ) -> IntelType:
-        skill_service = self.obj.skills
+        skill_service = self.owner.skills
         user_tools = to_tool_instances(tools)
         self._validate_no_tool_name_collision(user_tools, skill_service)
         tool_functions = tool_functions or {}
@@ -68,18 +68,18 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
             if stop_signal.is_set():
                 raise RunStoppedError(RUN_STOPPED_MESSAGE)
 
-            context_size = getattr(self.obj.config, 'context_size', 0) or DEFAULT_CONTEXT_WINDOW
+            context_size = getattr(self.owner.config, 'context_size', 0) or DEFAULT_CONTEXT_WINDOW
             # measured: re-walking per tool call cost a full message sweep each
             # time and let guards in one round disagree about the size of the
             # conversation they watch, so the walk runs once per round and the
             # round-start guards and the tool-call events share it.
-            history_token_count = self.obj.messages.estimated_token_count
+            history_token_count = self.owner.messages.estimated_token_count
 
             round_outcome = guard_chain.on_round_start(history_token_count, context_size)
 
             if round_outcome.compact:
                 self._compact_history(progress_callback=progress_callback)
-                history_token_count = self.obj.messages.estimated_token_count
+                history_token_count = self.owner.messages.estimated_token_count
 
             current_version = getattr(skill_service, 'active_tools_version', None)
             if current_version is None or current_version != cached_skill_tools_version:
@@ -89,7 +89,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 round_tools = [*user_tools, *skill_tools]
                 tools_by_name = {tool.name: tool for tool in round_tools}
 
-            intel = self.obj.prompt_to_intel(
+            intel = self.owner.prompt_to_intel(
                 prompt=prompt if iteration_count == 0 else None,
                 intel_class=intel_class,
                 intel_object=intel_object,
@@ -148,7 +148,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
 
     def _append_pending_media(self, image_paths: list[Path], audio_paths: list[Path]) -> None:
         if image_paths or audio_paths:
-            self.obj.messages.add_message(
+            self.owner.messages.add_message(
                 role='user',
                 text='Media loaded by the previous tool call(s).',
                 image_file_paths=image_paths or None,
@@ -181,7 +181,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         when this runs, so a steady state where each round re-adds about what
         compaction just dropped does not compact every round.
         """
-        context_size = getattr(self.obj.config, 'context_size', 0) or DEFAULT_CONTEXT_WINDOW
+        context_size = getattr(self.owner.config, 'context_size', 0) or DEFAULT_CONTEXT_WINDOW
         target_token_count = max(1, int(context_size * COMPACTION_TARGET_RATIO))
 
         if progress_callback is not None:
@@ -192,7 +192,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 )
             )
 
-        summarize_and_compact_history(self.obj.messages, target_token_count)
+        summarize_and_compact_history(self.owner.messages, target_token_count)
 
     @staticmethod
     def _raise_iteration_limit(
@@ -256,7 +256,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 verbose_callback=verbose_callback,
             )
 
-            self.obj.messages.add_message(
+            self.owner.messages.add_message(
                 role='tool', tool_call_id=tool_call.id, text=feedback_text
             )
             return (), ()
@@ -297,7 +297,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 verbose_callback=verbose_callback,
             )
 
-            self.obj.messages.add_message(
+            self.owner.messages.add_message(
                 role='tool', tool_call_id=tool_call.id, text=feedback_text
             )
             return (), ()
@@ -358,7 +358,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
             verbose_callback=verbose_callback,
         )
 
-        self.obj.messages.add_message(role='tool', tool_call_id=tool_call.id, text=feedback_text)
+        self.owner.messages.add_message(role='tool', tool_call_id=tool_call.id, text=feedback_text)
 
         return image_paths, audio_paths
 

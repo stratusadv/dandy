@@ -14,7 +14,7 @@ from dandy.application.agent.intelligence.tools.question import QuestionTool
 from dandy.application.agent.session import session
 from dandy.domain.guard.context_guard import ContextPressureGuard
 from dandy.domain.message.compaction import DEFAULT_CONTEXT_WINDOW, compact_message_history
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.prompt.prompt import Prompt
 from dandy.domain.request.exceptions import LlmExternalError
 from dandy.infrastructure.http.intel import HttpResponseIntel

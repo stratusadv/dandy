@@ -153,7 +153,7 @@ types (booleans and integers parsed, not left as JSON text), feeds the result ba
 
 `BaseTool` carries a subprocess helper. Subprocess tools set `working_directory` (or
 override the property), `timeout_seconds = 30`, and `use_shell = False`, then call
-`self.run_subprocess(command, timeout_seconds=None)` — an 20,000-char output cap, never
+`self.run_subprocess(command, timeout_seconds=None)` — a 20,000-char output cap, never
 raises, so the model always gets a string it can react to. The CLI's
 `run_command` / `git_status` / `git_diff` tools are exactly this pattern.
 

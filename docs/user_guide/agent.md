@@ -47,13 +47,15 @@ answer = agent.turn('And in Dallas?')  # same conversation
 - `tools` — the tool set every turn may call; `None` means a plain
   conversation, no tools.
 - `skills` — the [skills](skill.md) registered for this agent; active ones put
-  their prompt in the system message and their methods in the tool list from the
-  first request.
+  their methods in the tool list from the first request, and every skill's
+  prompt loads on demand through the built-in `activate_skill` tool (no prompt
+  is ever inlined in the system message).
 - `intel_class` — the per-turn result model; defaults to `AgentTurnIntel`
   (`text` + `done`).
 - `max_turns` — the `run` budget; `None` (the default) means unbounded.
-- `max_tool_rounds` — the tool-round budget per turn (default 200); `None`
-  disables the cap, at the cost of unbounded API spend.
+- `max_tool_rounds` — the tool-round budget per turn (default
+  `AGENT_MAX_TOOL_ROUNDS_DEFAULT`, which is `None` — unlimited); a finite int
+  caps it, `None` costs unbounded API spend.
 - `guards` — the guard set (see [Guards](#guards)) that replaces the guards the
   agent runs by default; `None` (the default) builds the shipped `RepeatGuard` +
   `ContextPressureGuard` pair once per conversation, so even the default agent

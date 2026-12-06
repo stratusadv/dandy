@@ -2,7 +2,9 @@ import json
 from unittest import TestCase
 from unittest.mock import patch
 
-from dandy.domain.message.message import Message, MessageContent, MessageHistory
+from dandy.domain.message.message import Message
+from dandy.domain.message.content import MessageContent
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.tokens.estimate import (
     _TOKEN_COUNT_ALPHA_CHAR_COST,
     _TOKEN_COUNT_DIGIT_CHAR_COST,

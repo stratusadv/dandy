@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.tokens.estimate import get_estimated_token_count_for_string
 from dandy.shared.hashing import HashMixin, dump_model
 

@@ -35,12 +35,12 @@ if TYPE_CHECKING:
 
 class Decision:
     def __init__(self, recorder_event_id: str, llm_service_mixin: LlmServiceMixin) -> None:
-        self.recorder_event_id = recorder_event_id
-        self._llm_service_mixin = llm_service_mixin
-        self._llm_connector = None
+        self.recorder_event_id: str = recorder_event_id
+        self._llm_service_mixin: LlmServiceMixin = llm_service_mixin
+        self._llm_connector: LlmConnector | None = None
 
-        self.keys_description = None
-        self.keys_values = None
+        self.keys_description: str | None = None
+        self.keys_values: dict[str, Any] | None = None
         self._keyed_mapping_cache: tuple[dict[str, Any], dict[str, tuple[str, Any]]] | None = None
 
         # Dynamic seam: decision values are any type the caller maps a choice to.

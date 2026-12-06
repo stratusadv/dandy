@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 from unittest import TestCase, mock
 
-from dandy.interfaces.cli.utils import prune_dandy_artifacts
+from dandy.interfaces.cli.project_maintenance import prune_dandy_artifacts
 from dandy.shared.constants import (
     ARTIFACT_MAX_AGE_DAYS,
     FLIGHT_DUMP_FILE_LIMIT,
@@ -101,7 +101,8 @@ class TestPruneDandyArtifacts(TestCase):
         self._file('.dandy/attachments/old.csv', self._stale())
 
         with mock.patch(
-            'dandy.interfaces.cli.utils._prune_files', side_effect=OSError('permission denied')
+            'dandy.interfaces.cli.project_maintenance._prune_files',
+            side_effect=OSError('permission denied'),
         ):
             removed = prune_dandy_artifacts(self.project_path)
 

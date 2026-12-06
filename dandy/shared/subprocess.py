@@ -31,14 +31,14 @@ class _BoundedStreamBuffer:
         head_limit: int = _STREAM_HEAD_BUFFER_LIMIT,
         tail_limit: int = _STREAM_TAIL_BUFFER_LIMIT,
     ) -> None:
-        self._head_limit = head_limit
-        self._tail_limit = tail_limit
+        self._head_limit: int = head_limit
+        self._tail_limit: int = tail_limit
         self._head_parts: list[str] = []
         self._head_len = 0
         self._tail_parts: deque[str] = deque()
         self._tail_len = 0
         self._omitted_chars = 0
-        self._lock = threading.Lock()
+        self._lock: threading.Lock = threading.Lock()
 
     def feed(self, chunk: str) -> None:
         if not chunk:

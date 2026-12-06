@@ -5,13 +5,13 @@ from dandy.shared.service.mixin import BaseServiceMixin
 
 
 class DummyService:
-    def __init__(self, obj) -> None:
-        self.obj = obj
+    def __init__(self, owner) -> None:
+        self.owner = owner
 
 
 class OtherService:
-    def __init__(self, obj) -> None:
-        self.obj = obj
+    def __init__(self, owner) -> None:
+        self.owner = owner
 
 
 class BaseMixinUser(BaseServiceMixin):
@@ -27,7 +27,7 @@ class TestBaseServiceMixin(TestCase):
         second_instance = user._get_service_instance(DummyService)
 
         self.assertIs(first_instance, second_instance)
-        self.assertIs(first_instance.obj, user)
+        self.assertIs(first_instance.owner, user)
 
     def test_get_service_instance_caches_per_service_class(self) -> None:
         user = BaseMixinUser()
@@ -36,7 +36,7 @@ class TestBaseServiceMixin(TestCase):
         other_instance = user._get_service_instance(OtherService)
 
         self.assertIsNot(dummy_instance, other_instance)
-        self.assertIs(other_instance.obj, user)
+        self.assertIs(other_instance.owner, user)
 
     def test_required_attrs_raise_service_critical_error_when_none(self) -> None:
         with self.assertRaises(ServiceConfigurationError) as context:

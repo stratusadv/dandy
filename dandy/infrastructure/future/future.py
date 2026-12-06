@@ -30,7 +30,7 @@ class AsyncFuture(Generic[R]):
         self._result: R = None
         self._result_fetched: bool = False
         self._result_timeout: float | None = None
-        self._lock = threading.RLock()
+        self._lock: threading.RLock = threading.RLock()
 
     def cancel(self) -> bool:
         future = self._future

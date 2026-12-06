@@ -155,7 +155,7 @@ trims it to fit a context window (see [Options and Context](../user_guide/option
             - add_content_from_input_audio_file_path
             - add_content_from_input_audio_base64_string
 
-::: dandy.domain.message.message.MessageHistory
+::: dandy.domain.message.history.MessageHistory
     options:
         members:
             - estimated_token_count

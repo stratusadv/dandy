@@ -39,7 +39,7 @@ CliAgent.turn               (dandy/application/agent/cli/cli_agent.py)
   │           ..., tools=AGENT_TOOLS,
   │           message_history=self.history,
   │           replace_message_history=True,
-  │           max_tool_iterations=max_tool_rounds)  # 200 per turn by default
+  │           max_tool_iterations=max_tool_rounds)  # unlimited per turn by default
   ▼
 the agent's final answer (rendered as terminal markdown)
 ```

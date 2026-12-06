@@ -5,11 +5,18 @@ from typing import Any
 from dandy.infrastructure.cache.cache import BaseCache
 from dandy.shared.constants import CACHE_DEFAULT_NAME
 
+# Dynamic seam: cached values are anything a decorated function returned.
 _memory_cache: dict[str, OrderedDict[str, Any]] = {}
 _memory_cache_lock = threading.RLock()
 
 
 class MemoryCache(BaseCache):
+    """An in-process LRU cache.
+
+    Dynamic seam: the stored values are anything a decorated function returned,
+    so every value type below stays `Any`.
+    """
+
     cache_name: str
     limit: int
 

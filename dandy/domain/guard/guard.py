@@ -162,7 +162,7 @@ class GuardChain:
     """
 
     def __init__(self, guards: Sequence[Guard]) -> None:
-        self._guards = list(guards)
+        self._guards: list[Guard] = list(guards)
 
     def on_round_start(self, history_token_count: int, context_window: int) -> GuardOutcome:
         """Watch a round start through every guard; returns the combined verdict."""

@@ -61,11 +61,11 @@ class RepeatGuard(Guard):
         turn_decay: bool = True,
     ) -> None:
         super().__init__()
-        self.warning_threshold = warning_threshold
-        self.stop_threshold = stop_threshold
-        self.turn_decay = turn_decay
+        self.warning_threshold: int = warning_threshold
+        self.stop_threshold: int = stop_threshold
+        self.turn_decay: int = turn_decay
         self._full_counts: OrderedDict[str, int] = OrderedDict()
-        self._decay_counts_at_turn = 0
+        self._decay_counts_at_turn: int = 0
 
     def reset(self) -> None:
         super().reset()

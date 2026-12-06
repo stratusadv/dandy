@@ -1,6 +1,6 @@
 from unittest import TestCase, mock
 
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.request.request import LlmRequestBody
 from dandy.infrastructure.http.intel import HttpResponseIntel
 from tests.application.tool.intelligence.intel import FinalAnswerIntel

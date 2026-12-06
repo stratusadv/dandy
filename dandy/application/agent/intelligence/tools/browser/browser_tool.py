@@ -63,7 +63,8 @@ class BrowserTool(BaseTool):
     def __init__(self, session: Any | None = None) -> None:
         # Dynamic seam: an injected stand-in for the BrowserSession singleton; the
         # test fakes deliberately do not share its type.
-        self.session = session if session is not None else browser_session
+        self.session: Any = session if session is not None else browser_session
+
         super().__init__()
 
     def action_output(self, **kwargs: Any) -> str:

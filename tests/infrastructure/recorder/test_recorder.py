@@ -5,7 +5,7 @@ from unittest import TestCase, mock
 
 from dandy.application.bot.bot import Bot
 from dandy.domain.intel.intel import BaseIntel
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.request.request import LlmRequestBody
 from dandy.infrastructure.recorder.decorators import (
     recorder_to_html_file,

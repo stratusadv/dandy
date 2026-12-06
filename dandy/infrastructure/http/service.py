@@ -5,7 +5,7 @@ from dandy.infrastructure.http.intel import HttpResponseIntel, HttpRequestIntel
 
 class HttpService(BaseService['dandy.infrastructure.http.mixin.HttpServiceMixin']):
     def __post_init__(self) -> None:
-        self._http_connector = HttpConnector()
+        self._http_connector: HttpConnector = HttpConnector()
 
     def get(
         self,

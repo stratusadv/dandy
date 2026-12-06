@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from dandy.application.agent.intelligence.tools.browser.cdp import (
+from dandy.application.agent.intelligence.tools.browser.exceptions import (
     BrowserConnectionError,
     BrowserError,
 )

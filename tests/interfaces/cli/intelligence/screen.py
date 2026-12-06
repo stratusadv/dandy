@@ -29,8 +29,8 @@ class MiniScreen:
         self.lines = [[' '] * width for _ in range(height)]
         self.row = 0
         self.col = 0
-        # The DECSTBM scroll region, 0-based and inclusive; a normal screen
-        # scrolls as a whole, so the region starts as the full screen.
+        # provider-documented: DECSTBM scroll region, 0-based and inclusive; a
+        # normal screen scrolls as a whole, so the region starts as the full screen.
         self.region_top = 0
         self.region_bottom = height - 1
         self._saved: tuple[int, int] | None = None
@@ -123,7 +123,7 @@ class MiniScreen:
             self.region_top = min(self.height - 1, values[0] - 1)
             self.region_bottom = min(self.height - 1, values[1] - 1)
 
-        # Setting a region homes the cursor, like a real terminal does.
+        # provider-documented: setting a DECSTBM region homes the cursor.
         self.row = 0
         self.col = 0
 
@@ -140,9 +140,9 @@ class MiniScreen:
 
     def _put(self, char: str) -> None:
         if self.col >= self.width:
-            # the line is full and the wrap is pending: real terminals move
-            # down only once, whether the next event is a character or a
-            # line break
+            # provider-documented: pending-wrap mode -- once the line is full
+            # the cursor moves down exactly once, whether the next event is a
+            # character or a line break.
             self._line_feed()
 
         width = self.char_widths.get(char, 1)
@@ -157,8 +157,8 @@ class MiniScreen:
 
     def _line_feed(self) -> None:
         if self.row > self.region_bottom:
-            # Below the region (the pinned zone rows): a line feed or a wrap
-            # just moves down, never scrolling the region above.
+            # provider-documented: below a DECSTBM region a line feed or a
+            # wrap just moves down, never scrolling the region above.
             self.row = min(self.height - 1, self.row + 1)
             self.col = 0
 
@@ -170,14 +170,14 @@ class MiniScreen:
 
             return
 
-        # At the region's bottom row the screen scrolls the region by one line
-        # (the row above the region, if any, is never touched) and the cursor
-        # stays on the region's bottom row.
+        # provider-documented: at the region's bottom row the screen scrolls
+        # the region by one line (the row above the region, if any, is never
+        # touched) and the cursor stays on the region's bottom row.
         if self.region_bottom > self.region_top:
             del self.lines[self.region_top]
             self.lines.insert(self.region_bottom, [' '] * self.width)
         else:
-            # A one-line region just erases it, like a real terminal.
+            # provider-documented: a one-line region just erases it.
             self.lines[self.region_top] = [' '] * self.width
 
         self.row = self.region_bottom

@@ -452,8 +452,8 @@ class TestToolService(TestCase):
 
         bot = ToolBot()
 
-        # One capped result alone must stay under the 80% compaction trigger, while a
-        # pre-grown conversation plus one capped result must cross it.
+        # measured: a capped result alone must stay under the 80% compaction trigger,
+        # while a pre-grown conversation plus one capped result must cross it.
         bot.llm.config.context_size = int(OUTPUT_CHARACTER_LIMIT * 1.5)
         padding = int(OUTPUT_CHARACTER_LIMIT * 1.4)
         bot.llm.messages.add_message(role='user', text='p' * padding)
@@ -1037,8 +1037,6 @@ class TestRepeatedCallGuard(TestCase):
     def test_retyped_calls_with_same_result_run_past_the_stop_threshold(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # Regression: re-worded commands must never fail the loop -- different
-        # arguments are different calls, however similar their results.
         mock_post_request.side_effect = [
             tool_call_response('echo', f'{{"command": "variant {i}"}}', tool_call_id=f'call_{i}')
             for i in range(1, 11)
@@ -1068,8 +1066,6 @@ class TestRepeatedCallGuard(TestCase):
     def test_identical_results_from_different_calls_do_not_accumulate(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # Two tools return the same output for different arguments; every
-        # signature is distinct either way, so nothing accumulates at all.
         mock_post_request.side_effect = [
             tool_call_response(
                 'echo' if index % 2 == 0 else 'echo_b',
@@ -1103,8 +1099,6 @@ class TestRepeatedCallGuard(TestCase):
     def test_parallel_edits_to_one_file_do_not_trip_the_repeat_guard(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # Regression: distinct edits once shared one generic success string, so
-        # result-based counting false-positived from the third call on.
         temp_directory_context = TemporaryDirectory()
         temp_directory_path = Path(temp_directory_context.name)
         (temp_directory_path / 'example.py').write_text('first = 1\nsecond = 2\nthird = 3\n')
@@ -1187,7 +1181,7 @@ class TestContextPressureGuard(TestCase):
     def test_over_window_after_compaction_fails_the_loop(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # The request framing alone exceeds the deliberately tiny context
+        # measured: the request framing alone exceeds the deliberately tiny context
         # window, so compaction cannot relieve the pressure; the guard fails
         # the loop before the second LLM request.
         mock_post_request.side_effect = [

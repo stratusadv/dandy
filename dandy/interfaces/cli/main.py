@@ -25,11 +25,11 @@ for env_file_name in env_file_names:
 sys.path.append(str(CWD_PATH))
 
 from dandy.application.agent.session import session  # noqa: E402
-from dandy.interfaces.cli.utils import (  # noqa: E402
-    check_or_create_settings,
+from dandy.interfaces.cli.project_maintenance import (  # noqa: E402
     ensure_dandy_gitignore,
     prune_dandy_artifacts,
 )
+from dandy.interfaces.cli.settings_bootstrap import check_or_create_settings  # noqa: E402
 
 
 def _dispatch_repl(cli: 'DandyCli', plan: OneShotPlan) -> int:

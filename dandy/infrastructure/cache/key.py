@@ -32,10 +32,10 @@ def _update_length_prefixed(hasher: Any, value: str) -> None:
     hasher.update(encoded)
 
 
-def generate_cache_key(func: object, *args, **kwargs) -> str:
+def generate_cache_key(decorated_function: object, *args, **kwargs) -> str:
     hasher = hashlib.shake_128()
-    _update_length_prefixed(hasher, str(func.__module__))
-    _update_length_prefixed(hasher, str(func.__qualname__))
+    _update_length_prefixed(hasher, str(decorated_function.__module__))
+    _update_length_prefixed(hasher, str(decorated_function.__qualname__))
 
     hasher.update(struct.pack('>Q', len(args)))
     for arg in args:

@@ -18,10 +18,10 @@ class EscapeTracker:
     """
 
     def __init__(self, window_seconds: float = DOUBLE_ESCAPE_WINDOW_SECONDS) -> None:
-        self.window_seconds = window_seconds
-        self._press_count = 0
+        self.window_seconds: float = window_seconds
+        self._press_count: int = 0
         self._first_press_at: float | None = None
-        self._completed = False
+        self._completed: bool = False
 
     @property
     def completed(self) -> bool:
@@ -30,7 +30,7 @@ class EscapeTracker:
 
     def reset(self) -> None:
         """Forget any pending press and any completed pair."""
-        self._press_count = 0
+        self._press_count: int = 0
         self._first_press_at = None
         self._completed = False
 
@@ -55,7 +55,7 @@ class EscapeTracker:
 
         if self._first_press_at is None or timestamp - self._first_press_at > self.window_seconds:
             self._first_press_at = timestamp
-            self._press_count = 0
+            self._press_count: int = 0
 
         self._press_count += escape_count
 

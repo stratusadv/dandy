@@ -30,8 +30,8 @@ class QuestionGate:
     """
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._answered = threading.Event()
+        self._lock: threading.Lock = threading.Lock()
+        self._answered: threading.Event = threading.Event()
         self._pending: UserQuestion | None = None
         self._answer: str | None = None
         self._stop_signal: StopSignal | None = None

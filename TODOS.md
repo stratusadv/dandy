@@ -6,7 +6,12 @@ Please make sure to check off the tasks as they are completed for tracking progr
 
 ### Architecture
 
-- [ ] Project Architecture Review
+- [x] Project Architecture Review
+- [ ] Cache Compatible Prompting
+
+### Feature
+
+- [ ] MCP Support
 
 ### Design
 
@@ -22,7 +27,7 @@ Please make sure to check off the tasks as they are completed for tracking progr
 - [x] When loading a AGENTS.md we need to check the top line for a heading 1 and strip it before injecting into the system prompt.
 maybe reads the size of the file first?
 - [x] Thoughts output using the markdown render used in summary
-- [x] `Stopping...` should have a line break at the begginning to drop to the next line
+- [x] `Stopping...` should have a line break at the beginning to drop to the next line
 - [x] To much commenting in code which is confusing and can become stale
 
 ### Questions

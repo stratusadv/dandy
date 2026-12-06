@@ -115,7 +115,7 @@ recording container, and the renderers (HTML / JSON / Markdown).
 
 ::: dandy.infrastructure.recorder.events.Event
 
-::: dandy.infrastructure.recorder.events.EventStore
+::: dandy.infrastructure.recorder.store.EventStore
 
 ::: dandy.infrastructure.recorder.recording.Recording
 

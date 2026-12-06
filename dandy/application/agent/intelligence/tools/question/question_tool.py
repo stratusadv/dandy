@@ -25,7 +25,7 @@ class QuestionTool(BaseTool):
     )
 
     def __init__(self, ask_user: QuestionHandler | None = None) -> None:
-        self.ask_user = ask_user
+        self.ask_user: QuestionHandler | None = ask_user
         super().__init__()
 
     def handle(self, question: str, choices: list[str] | None = None) -> str:

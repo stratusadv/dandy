@@ -11,12 +11,12 @@ def cache_to_memory(cache_name: str = CACHE_DEFAULT_NAME, limit: int | None = No
     if limit is None:
         limit = settings.CACHE_MEMORY_LIMIT
 
-    def decorator(func: Callable) -> Callable:
+    def decorator(decorated_function: Callable) -> Callable:
         cache = MemoryCache(cache_name=cache_name, limit=limit)
 
-        @wraps(func)
+        @wraps(decorated_function)
         def wrapper(*args, **kwargs) -> Callable:
-            return cache_decorator_function(cache, func, *args, **kwargs)
+            return cache_decorator_function(cache, decorated_function, *args, **kwargs)
 
         return wrapper
 

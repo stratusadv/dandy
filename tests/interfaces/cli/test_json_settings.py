@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase, mock
 
-from dandy.interfaces.cli.utils import check_or_create_settings
+from dandy.interfaces.cli.settings_bootstrap import check_or_create_settings
 from dandy.shared.settings import settings
 from dandy.shared.exceptions import DandyConfigurationError
 from dandy.shared.settings.load import (

@@ -13,7 +13,7 @@ class BaseDiligence(ABC):
     requires_new_llm_request: bool = False
 
     def __init__(self) -> None:
-        self.is_activated = False
+        self.is_activated: bool = False
 
     def activate(self) -> None:
         self.is_activated = True

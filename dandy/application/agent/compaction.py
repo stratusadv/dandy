@@ -3,7 +3,8 @@ from dandy.domain.message.compaction import (
     replace_middle_with_summary,
     summarizable_middle_range,
 )
-from dandy.domain.message.message import Message, MessageHistory
+from dandy.domain.message.message import Message
+from dandy.domain.message.history import MessageHistory
 from dandy.shared.exceptions import RunStoppedError
 
 _MIDDLE_MESSAGE_CHARACTER_LIMIT = 1200

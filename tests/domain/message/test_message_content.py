@@ -3,13 +3,9 @@ from pathlib import Path
 from unittest import TestCase
 
 from dandy.domain.message.compaction import compact_message_history
-from dandy.domain.message.message import (
-    ImageUrl,
-    InputAudio,
-    Message,
-    MessageContent,
-    MessageHistory,
-)
+from dandy.domain.message.content import ImageUrl, InputAudio, MessageContent
+from dandy.domain.message.history import MessageHistory
+from dandy.domain.message.message import Message
 from dandy.domain.tokens.estimate import (
     TOKEN_COUNT_REQUEST_OVERHEAD,
     TOKEN_COUNT_ROLE_OVERHEAD,

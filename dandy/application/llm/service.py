@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from dandy.infrastructure.future.future import AsyncFuture
     from dandy.domain.intel.typing import IntelType
     from dandy.domain.prompt.prompt import Prompt
-    from dandy.domain.message.message import MessageHistory
+    from dandy.domain.message.history import MessageHistory
     from dandy.domain.tool.tool import ToolType
 
 
@@ -44,23 +44,23 @@ class LlmService(
     SkillServiceMixin,
 ):
     def __post_init__(self) -> None:
-        self.skills.register(self.obj.skills)
+        self.skills.register(self.owner.skills)
 
         self._llm_connector: LlmConnector = LlmConnector(
             recorder_event_id=self.recorder_event_id,
             system_prompt=self.build_system_prompt(),
-            llm_config=self.obj.get_llm_config(),
-            intel_class=self.obj.intel_class,
+            llm_config=self.owner.get_llm_config(),
+            intel_class=self.owner.intel_class,
             post_diligence_handler=self.diligence.post_handler,
             pre_diligence_handler=self.diligence.pre_handler,
         )
 
     def build_system_prompt(self) -> str:
         system_prompt = service_system_prompt(
-            role=self.obj.role,
-            task=self.obj.task,
-            guidelines=self.obj.guidelines,
-            system_override_prompt=self.obj.system_override_prompt,
+            role=self.owner.role,
+            task=self.owner.task,
+            guidelines=self.owner.guidelines,
+            system_override_prompt=self.owner.system_override_prompt,
         ).to_str()
 
         skill_section = self.skills.system_prompt_section()
@@ -85,7 +85,7 @@ class LlmService(
             raise LlmUsageError(message)
 
         self._llm_connector.set_llm_config(llm_config)
-        self.obj.llm_config = llm_config.name
+        self.owner.llm_config = llm_config.name
 
     def set_config(self, name: str, **overrides: Any) -> LlmConfig:
         """Swap this bot's LLM config mid-conversation, keeping the history.
@@ -94,6 +94,9 @@ class LlmService(
         individual fields on the resolved config (model, host, port, api_key,
         context_size, prompt_retry_count, or any LlmOptions field). The new
         config applies to the next request and survives `reset()`.
+
+        Dynamic seam: override values are any type the named field accepts,
+        resolved and validated field by field below.
         """
         identity_overrides: dict[str, Any] = {}
         option_overrides: dict[str, Any] = {}
@@ -130,7 +133,7 @@ class LlmService(
             llm_config._settings_values['options'] = merged_options
 
         self._llm_connector.set_llm_config(llm_config)
-        self.obj.llm_config = name
+        self.owner.llm_config = name
 
         return llm_config
 

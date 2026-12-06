@@ -6,7 +6,7 @@ from dandy.infrastructure.recorder.recorder import Recorder
 
 
 def _recorder_to_file_decorator_function(
-    func: Callable,
+    decorated_function: Callable,
     args: tuple,
     kwargs: dict,
     recording_name: str | None,
@@ -15,7 +15,7 @@ def _recorder_to_file_decorator_function(
 ) -> Callable:
     if recording_name is None:
         recording_name = (
-            str(func.__qualname__)  # ty:ignore[unresolved-attribute]
+            str(decorated_function.__qualname__)  # ty:ignore[unresolved-attribute]
             .replace('.', '_')
             .replace('<', '')
             .replace('>', '')
@@ -25,7 +25,7 @@ def _recorder_to_file_decorator_function(
     try:
         Recorder.start_recording(recording_name)
 
-        return func(*args, **kwargs)
+        return decorated_function(*args, **kwargs)
 
     finally:
         try:
@@ -41,11 +41,11 @@ def recorder_to_html_file(
     if path is None:
         path = Recorder.get_default_recording_path()
 
-    def decorator(func: Callable) -> Callable:
-        @wraps(func)
+    def decorator(decorated_function: Callable) -> Callable:
+        @wraps(decorated_function)
         def wrapper(*args, **kwargs) -> Callable:
             return _recorder_to_file_decorator_function(
-                func, args, kwargs, recording_name, 'html', path
+                decorated_function, args, kwargs, recording_name, 'html', path
             )
 
         return wrapper
@@ -59,11 +59,11 @@ def recorder_to_json_file(
     if path is None:
         path = Recorder.get_default_recording_path()
 
-    def decorator(func: Callable) -> Callable:
-        @wraps(func)
+    def decorator(decorated_function: Callable) -> Callable:
+        @wraps(decorated_function)
         def wrapper(*args, **kwargs) -> Callable:
             return _recorder_to_file_decorator_function(
-                func, args, kwargs, recording_name, 'json', path
+                decorated_function, args, kwargs, recording_name, 'json', path
             )
 
         return wrapper
@@ -77,11 +77,11 @@ def recorder_to_markdown_file(
     if path is None:
         path = Recorder.get_default_recording_path()
 
-    def decorator(func: Callable) -> Callable:
-        @wraps(func)
+    def decorator(decorated_function: Callable) -> Callable:
+        @wraps(decorated_function)
         def wrapper(*args, **kwargs) -> Callable:
             return _recorder_to_file_decorator_function(
-                func, args, kwargs, recording_name, 'markdown', path
+                decorated_function, args, kwargs, recording_name, 'markdown', path
             )
 
         return wrapper

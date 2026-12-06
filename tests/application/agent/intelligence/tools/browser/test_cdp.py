@@ -3,11 +3,10 @@ import threading
 import time
 from unittest import TestCase, mock
 
-from dandy.application.agent.intelligence.tools.browser.cdp import (
+from dandy.application.agent.intelligence.tools.browser.cdp import DevToolsClient, http_get_json
+from dandy.application.agent.intelligence.tools.browser.exceptions import (
     BrowserConnectionError,
     BrowserError,
-    DevToolsClient,
-    http_get_json,
 )
 from dandy.shared.exceptions import RunStoppedError
 from tests.application.agent.intelligence.tools.browser.intelligence.cdp_server import (

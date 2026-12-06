@@ -24,7 +24,7 @@ Identity-bearing objects with invariants the system must keep true.
 
 ### MessageHistory (aggregate)
 
-`dandy/domain/message/message.py`. The aggregate root of a conversation. Invariants:
+`dandy/domain/message/history.py`. The aggregate root of a conversation. Invariants:
 
 1. At most one system message, and it must lead the history.
 2. No `tool` result message without its preceding assistant `tool_calls` message.

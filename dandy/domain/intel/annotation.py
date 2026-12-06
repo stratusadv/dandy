@@ -8,8 +8,8 @@ _ITERABLE_ORIGINS = (list, tuple, set)
 
 class FieldAnnotation:
     def __init__(self, annotation: type | None, field_name: str) -> None:
-        self.annotation = annotation
-        self.field_name = field_name
+        self.annotation: object = annotation
+        self.field_name: str = field_name
 
         first_inner = self.first_inner
 

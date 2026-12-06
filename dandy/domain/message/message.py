@@ -1,26 +1,15 @@
 from pathlib import Path
-from typing import Any, Iterator, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from dandy.domain.message.content import ImageUrl, InputAudio, MessageContent
 from dandy.domain.tokens.estimate import (
-    TOKEN_COUNT_REQUEST_OVERHEAD,
     TOKEN_COUNT_ROLE_OVERHEAD,
     TOKEN_COUNT_TOOL_CALL_ID_OVERHEAD,
-    get_estimated_token_count_for_audio,
-    get_estimated_token_count_for_audio_length,
-    get_estimated_token_count_for_image,
     get_estimated_token_count_for_string,
     get_estimated_token_count_for_tool_calls,
 )
-from dandy.domain.message.media import (
-    MEDIA_KIND_AUDIO,
-    MEDIA_KIND_IMAGE,
-    audio_data_from_path,
-    audio_payload_length_from_path,
-    image_data_uri_from_path,
-    media_placeholder_text,
-    path_size_or_zero,
-)
+from dandy.domain.message.media import path_size_or_zero
 from dandy.domain.tool.arguments import canonical_tool_calls
 from dandy.shared.files import get_file_extension_from_url_string
 from dandy.shared.hashing import HashMixin, dump_model
@@ -30,106 +19,6 @@ from dandy.shared.media import (
 )
 
 RoleLiteralStr = Literal['user', 'assistant', 'system', 'tool']
-DetailLiteralStr = Literal['auto', 'low', 'high']
-TypeLiteralStr = Literal['text', 'image_url', 'input_audio']
-
-
-class ImageUrl(BaseModel):
-    url: str = ''
-    detail: DetailLiteralStr = 'auto'
-
-
-class InputAudio(BaseModel):
-    data: str = ''
-    format: str = ''
-
-    def as_data_encoded_base64(self) -> str:
-        return f'data:audio/{self.format};base64,{self.data}'
-
-
-class MessageContent(BaseModel):
-    type: TypeLiteralStr
-    text: str | None = None
-    image_url: ImageUrl | None = None
-    input_audio: InputAudio | None = None
-    media_path: str | None = None
-
-    """A media part with `media_path` carries no payload of its own.
-
-    The payload lives on disk and is encoded into the request body when the
-    request is built, so the conversation, its token estimate, its hash, and a
-    saved session never hold megabytes of base64. A part whose file cannot be
-    read reaches the model as a text placeholder instead of failing the turn.
-    """
-
-    @property
-    def is_path_media(self) -> bool:
-        return self.media_path is not None and self.type in {'image_url', 'input_audio'}
-
-    def as_str(self) -> str:
-        if self.type == 'text' and self.text:
-            return self.text
-
-        if self.is_path_media:
-            return str(self.media_path)
-
-        if self.type == 'image_url' and self.image_url:
-            return self.image_url.__str__()
-
-        if self.type == 'input_audio' and self.input_audio:
-            return self.input_audio.as_data_encoded_base64()
-
-        return self.__str__()
-
-    def wire_part(self) -> dict:
-        """The OpenAI wire shape of this part, reading path media from disk."""
-        if not self.is_path_media:
-            return self.model_dump(exclude_none=True)
-
-        if self.type == 'image_url':
-            data_uri = image_data_uri_from_path(self.media_path or '')
-
-            if data_uri is None:
-                return {
-                    'type': 'text',
-                    'text': media_placeholder_text(MEDIA_KIND_IMAGE, self.media_path or ''),
-                }
-
-            detail = self.image_url.detail if self.image_url is not None else 'auto'
-
-            return {'type': 'image_url', 'image_url': {'url': data_uri, 'detail': detail}}
-
-        encoded = audio_data_from_path(self.media_path or '')
-
-        if encoded is None:
-            return {
-                'type': 'text',
-                'text': media_placeholder_text(MEDIA_KIND_AUDIO, self.media_path or ''),
-            }
-
-        audio_format, payload = encoded
-
-        return {'type': 'input_audio', 'input_audio': {'data': payload, 'format': audio_format}}
-
-    def estimated_token_count(self) -> int:
-        if self.type == 'text' and self.text:
-            return get_estimated_token_count_for_string(self.text)
-
-        if self.type == 'image_url':
-            detail = self.image_url.detail if self.image_url is not None else 'auto'
-
-            return get_estimated_token_count_for_image(detail)
-
-        if self.type == 'input_audio':
-            if self.is_path_media:
-                return get_estimated_token_count_for_audio_length(
-                    audio_payload_length_from_path(self.media_path or '')
-                )
-
-            if self.input_audio is not None:
-                return get_estimated_token_count_for_audio(self.input_audio.data)
-
-        return 0
 
 
 class Message(HashMixin, BaseModel):
@@ -314,110 +203,3 @@ class Message(HashMixin, BaseModel):
                 ),
             )
         )
-
-
-class MessageHistory(HashMixin, BaseModel):
-    messages: list[Message] = Field(default_factory=list)
-
-    def __len__(self) -> int:
-        return len(self.messages)
-
-    def __getitem__(self, index: int) -> list[Message] | Message:
-        return self.messages[index]
-
-    def __iter__(self) -> Iterator[Message]:
-        yield from self.messages
-
-    def __setitem__(self, index: int, message: Message) -> None:
-        self.messages[index] = message
-
-    @property
-    def estimated_token_count(self) -> int:
-        return TOKEN_COUNT_REQUEST_OVERHEAD + sum(
-            message.estimated_token_count for message in self.messages
-        )
-
-    @property
-    def has_system_message(self) -> bool:
-        return len(self.messages) > 0 and self.messages[0].role == 'system'
-
-    def canonicalize_tool_calls(self) -> int:
-        """Make every stored tool call and result replayable.
-
-        Repairs each declaration through ``Message.canonicalize_tool_calls``
-        and claims a declared id for each following result that is missing one
-        (the loop stores results with the id the endpoint sent, so an idless
-        call leaves its results dangling too). Returns how many messages
-        changed.
-        """
-        changed = 0
-        unclaimed_ids: list[str] = []
-
-        for message in self.messages:
-            if message.tool_calls:
-                changed += message.canonicalize_tool_calls()
-                unclaimed_ids = [
-                    tool_call['id']
-                    for tool_call in message.tool_calls
-                    if isinstance(tool_call.get('id'), str) and tool_call['id']
-                ]
-                continue
-
-            if message.role == 'tool' and not message.tool_call_id and unclaimed_ids:
-                message.tool_call_id = unclaimed_ids.pop(0)
-                changed += 1
-
-        return changed
-
-    def add_message(
-        self,
-        role: RoleLiteralStr,
-        text: str | None = None,
-        image_urls: list[str] | None = None,
-        image_file_paths: list[Path | str] | None = None,
-        image_base64_strings: list[str] | None = None,
-        audio_urls: list[str] | None = None,
-        audio_file_paths: list[Path | str] | None = None,
-        audio_base64_strings: list[str] | None = None,
-        tool_call_id: str | None = None,
-        tool_calls: list[dict] | None = None,
-        prepend: bool = False,
-    ) -> None:
-        message = Message(role=role, tool_call_id=tool_call_id, tool_calls=tool_calls)
-
-        if text is not None:
-            message.add_content_from_text(text=text)
-
-        for image_url in image_urls or []:
-            message.add_content_from_image_url(image_url=image_url)
-
-        for image_file_path in image_file_paths or []:
-            message.add_content_from_image_file_path(image_file_path=image_file_path)
-
-        for image_base64_string in image_base64_strings or []:
-            message.add_content_from_image_base64_string(image_base64_string=image_base64_string)
-
-        for audio_url in audio_urls or []:
-            message.add_content_from_input_audio_url(input_audio_url=audio_url)
-
-        for audio_file_path in audio_file_paths or []:
-            message.add_content_from_input_audio_file_path(input_audio_file_path=audio_file_path)
-
-        for audio_base64_string in audio_base64_strings or []:
-            message.add_content_from_input_audio_base64_string(
-                input_audio_base64_string=audio_base64_string
-            )
-
-        if prepend:
-            self.prepend(message)
-        else:
-            self.append(message)
-
-    def append(self, message: Message) -> None:
-        self.messages.append(message)
-
-    def extend(self, messages: list[Message]) -> None:
-        self.messages.extend(messages)
-
-    def prepend(self, message: Message) -> None:
-        self.messages.insert(0, message)

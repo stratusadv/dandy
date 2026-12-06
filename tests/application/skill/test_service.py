@@ -10,7 +10,7 @@ def make_skill_service() -> SkillService:
     class Owner:
         pass
 
-    return SkillService(obj=Owner())
+    return SkillService(owner=Owner())
 
 
 class NamelessSkill(BaseSkill):

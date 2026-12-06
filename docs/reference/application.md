@@ -24,8 +24,6 @@ together and provides `process` (with automatic [recording](../user_guide/record
             - process_to_future
             - reset
 
-::: dandy.application.bot.exceptions
-
 ## LLM service
 
 The main use case: prompt in, Intel out. See [Anatomy of an LLM Call](../architecture/data_flow.md)

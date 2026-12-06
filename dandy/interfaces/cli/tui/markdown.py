@@ -47,8 +47,8 @@ class MarkdownRenderer:
     }
 
     def __init__(self, term: Terminal, width: int | None = None) -> None:
-        self.term = term
-        self._width = width
+        self.term: Terminal = term
+        self._width: int | None = width
         self._active_width: int | None = None
 
     @property

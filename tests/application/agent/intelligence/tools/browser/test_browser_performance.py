@@ -10,10 +10,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from dandy.application.agent.intelligence.tools.browser.cdp import (
+from dandy.application.agent.intelligence.tools.browser.cdp import DevToolsClient
+from dandy.application.agent.intelligence.tools.browser.exceptions import (
     BrowserConnectionError,
     BrowserError,
-    DevToolsClient,
+    WebSocketError,
+    WebSocketTimeoutError,
 )
 from dandy.application.agent.intelligence.tools.browser.discovery import (
     BrowserExecutable,
@@ -25,8 +27,6 @@ from dandy.application.agent.intelligence.tools.browser.websocket import (
     _MAX_MESSAGE_BYTES,
     _WEBSOCKET_GUID,
     WebSocketConnection,
-    WebSocketError,
-    WebSocketTimeoutError,
     _mask_payload,
 )
 from dandy.application.agent.session import session

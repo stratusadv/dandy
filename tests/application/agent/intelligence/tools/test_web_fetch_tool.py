@@ -289,7 +289,7 @@ class TestFetchUrl(TestCase):
         fake_addrinfo = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('169.254.169.254', 80))]
         with (
             mock.patch(
-                'dandy.application.agent.intelligence.tools.web.fetch.socket.getaddrinfo',
+                'dandy.application.agent.intelligence.tools.web.url_policy.socket.getaddrinfo',
                 return_value=fake_addrinfo,
             ),
             self.assertRaises(ValueError),

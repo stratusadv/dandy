@@ -13,7 +13,8 @@ from dandy.domain.message.media import (
     base64_length_for_file_size,
     image_data_uri_from_path,
 )
-from dandy.domain.message.message import Message, MessageHistory
+from dandy.domain.message.message import Message
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.tokens.estimate import get_estimated_token_count_for_audio_length
 from dandy.shared.files import encode_file_to_base64
 from tests.application.agent.intelligence.llm_responses import content_response

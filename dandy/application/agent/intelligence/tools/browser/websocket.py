@@ -7,7 +7,10 @@ import struct
 import time
 from urllib.parse import urlparse
 
-from dandy.shared.exceptions import DandyExternalError
+from dandy.application.agent.intelligence.tools.browser.exceptions import (
+    WebSocketError,
+    WebSocketTimeoutError,
+)
 
 _WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
@@ -59,14 +62,6 @@ def _mask_payload(payload: bytes, mask_key: bytes) -> bytes:
     return bytes(out)
 
 
-class WebSocketError(DandyExternalError):
-    """Raised when the WebSocket handshake or transport fails."""
-
-
-class WebSocketTimeoutError(WebSocketError):
-    """Raised when a read did not complete before its deadline."""
-
-
 class WebSocketConnection:
     """A minimal RFC 6455 client speaking text frames over a stdlib socket.
 
@@ -77,12 +72,12 @@ class WebSocketConnection:
     """
 
     def __init__(self, sock: socket.socket, initial_buffer: bytes = b'') -> None:
-        self._socket = sock
-        self._closed = False
-        self._buffer = bytearray(initial_buffer)
+        self._socket: socket.socket = sock
+        self._closed: bool = False
+        self._buffer: bytearray = bytearray(initial_buffer)
         self._fragment_parts: list[bytes] = []
-        self._fragment_bytes = 0
-        self._fragment_open = False
+        self._fragment_bytes: int = 0
+        self._fragment_open: bool = False
 
     @classmethod
     def connect(cls, url: str, timeout_seconds: float | None = None) -> 'WebSocketConnection':

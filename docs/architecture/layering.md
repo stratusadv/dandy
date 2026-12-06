@@ -59,7 +59,7 @@ flowchart TB
     Infra --> DB
 ```
 
-The kernel's `files.py` primitives are also used by the domain's prompt builder when a
+The kernel's `files/` package primitives are also used by the domain's prompt builder when a
 prompt embeds file or directory contents; everything else that touches a network, disk,
 or thread lives in `infrastructure/`.
 
@@ -71,7 +71,7 @@ The bottom of the graph. Imports **nothing** from any layer.
   pattern, below).
 - `settings/` — `DandySettings` singleton, the `dandy.json` fallback loader,
   `get_cli_llm_config`.
-- `files.py`, `media.py` — filesystem primitives; base64 media detection.
+- `files/` (package), `media.py` — filesystem primitives; base64 media detection.
 - `subprocess.py` — the `run_subprocess` command-execution primitive that
   `BaseTool.run_subprocess` delegates to (lives here, not in the domain, so the
   domain layer itself stays I/O-free).

@@ -9,8 +9,10 @@ from dandy.infrastructure.recorder.utils import generate_recorder_event_id
 from dandy.shared.utils import pascal_to_title_case
 
 
-def cache_decorator_function(cache: BaseCache, func: Callable, *args, **kwargs) -> Any:
-    cache_key = generate_cache_key(func, *args, **kwargs)
+def cache_decorator_function(
+    cache: BaseCache, decorated_function: Callable, *args, **kwargs
+) -> Any:
+    cache_key = generate_cache_key(decorated_function, *args, **kwargs)
 
     cached_value = cache.get(cache_key)
 
@@ -35,7 +37,7 @@ def cache_decorator_function(cache: BaseCache, func: Callable, *args, **kwargs) 
 
         return cached_value
 
-    value = func(*args, **kwargs)
+    value = decorated_function(*args, **kwargs)
 
     cache.set(cache_key, value)
 

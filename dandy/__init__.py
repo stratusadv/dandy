@@ -16,7 +16,7 @@ from dandy.shared.exceptions import (
 from dandy.shared.hashing import HashMixin
 from dandy.infrastructure.future.process import process_to_future
 from dandy.domain.intel.intel import BaseIntel, BaseListIntel, DefaultIntel
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.prompt.prompt import Prompt
 from dandy.domain.request.options import LlmOptions
 from dandy.infrastructure.llm.config import LlmConfig

@@ -122,7 +122,8 @@ class TestFiles(TestCase):
 
     def test_expand_user_path_survives_an_unresolvable_home(self) -> None:
         with mock.patch(
-            'dandy.shared.files.Path.expanduser', side_effect=RuntimeError('no home directory')
+            'dandy.shared.files.paths.Path.expanduser',
+            side_effect=RuntimeError('no home directory'),
         ):
             self.assertEqual(expand_user_path('~/notes.txt'), Path('~/notes.txt'))
 

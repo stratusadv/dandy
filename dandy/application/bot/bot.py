@@ -16,8 +16,8 @@ class Bot(FileServiceMixin, LlmServiceMixin, HttpServiceMixin, IntelServiceMixin
     ) -> None:
         super().__init__(llm_config=llm_config, llm_temperature=llm_temperature, **kwargs)
 
-        self.recorder_event_id = ''
-        self._recorder_called = None
+        self.recorder_event_id: str = ''
+        self._recorder_called: bool | None = None
 
         for key, value in kwargs.items():
             setattr(self, key, value)

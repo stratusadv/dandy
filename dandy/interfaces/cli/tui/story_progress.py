@@ -54,11 +54,11 @@ class StoryProgress:
     """
 
     def __init__(self, term: Terminal) -> None:
-        self.term = term
-        self.markdown_renderer = MarkdownRenderer(term)
+        self.term: Terminal = term
+        self.markdown_renderer: MarkdownRenderer = MarkdownRenderer(term)
         self._beats: list[StoryBeat] = []
         self._beat_indices: dict[int, list[int]] = {}
-        self._lock = threading.Lock()
+        self._lock: threading.Lock = threading.Lock()
         self._active_heading_label: str | None = None
         self._evaluating_phrase: str | None = None
         self._evaluating_phrase_since: float = 0.0

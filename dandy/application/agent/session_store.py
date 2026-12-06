@@ -44,7 +44,7 @@ class SessionStore:
     """Reads, writes, and lists named agent sessions under a directory."""
 
     def __init__(self, sessions_path: Path) -> None:
-        self.sessions_path = sessions_path
+        self.sessions_path: Path = sessions_path
         self._record_cache: OrderedDict[Path, tuple[_StatSignature, SessionRecord]] = OrderedDict()
 
     @classmethod

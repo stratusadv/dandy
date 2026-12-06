@@ -32,10 +32,10 @@ from dandy.domain.message.compaction import (
     DEFAULT_CONTEXT_WINDOW,
     drop_incomplete_tool_round,
 )
-from dandy.domain.message.message import Message, MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.prompt.prompt import Prompt
 from dandy.domain.request.exceptions import LlmExternalError
-from dandy.domain.skill.skill import to_skill_instances
+from dandy.domain.skill.skill import BaseSkill, to_skill_instances
 from dandy.domain.tokens.estimate import get_estimated_token_count_for_string
 from dandy.domain.tool.beat import StoryBeat
 from dandy.shared.cancellation import stop_signal
@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from dandy.application.llm.service import LlmService
     from dandy.domain.guard.guard import Guard
     from dandy.domain.intel.typing import IntelType
+    from dandy.domain.message.message import Message
     from dandy.domain.skill.skill import SkillType
     from dandy.domain.tool.tool import ToolType
 
@@ -77,22 +78,22 @@ class Agent:
         intel_class: type[IntelType] | None = None,
         guards: Sequence[Guard] | None = None,
     ) -> None:
-        self.bot = bot
-        self.tools = tools
-        self.skills = to_skill_instances(skills)
-        self.max_turns = max_turns
-        self.max_tool_rounds = max_tool_rounds
-        self.intel_class = intel_class or AgentTurnIntel
+        self.bot: Bot = bot
+        self.tools: list[ToolType] | None = tools
+        self.skills: list[BaseSkill] = to_skill_instances(skills)
+        self.max_turns: int | None = max_turns
+        self.max_tool_rounds: int | None = max_tool_rounds
+        self.intel_class: type[IntelType] = intel_class or AgentTurnIntel
         # measured: with per-loop guards the repeat counts restarted every turn,
         # so a model stuck across turns in a day-long session never tripped them,
         # and the turn boundaries had no watcher at all. Guards live for the
         # conversation, not for one tool loop.
-        self.guards = list(guards) if guards is not None else default_guards()
-        self.history = MessageHistory()
-        self.max_context_tokens = self._resolve_context_size()
+        self.guards: list[Guard] = list(guards) if guards is not None else default_guards()
+        self.history: MessageHistory = MessageHistory()
+        self.max_context_tokens: int = self._resolve_context_size()
         self.last_request: str | None = None
-        self._guard_chain = GuardChain(self.guards)
-        self._turn_count = 0
+        self._guard_chain: GuardChain = GuardChain(self.guards)
+        self._turn_count: int = 0
         self._pending_turn_note: str | None = None
         self.last_turn_outcome: str | None = None
         self.last_turn_error: TurnErrorIntel | None = None

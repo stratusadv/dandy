@@ -2,7 +2,8 @@ from pathlib import Path, PurePosixPath
 from unittest import TestCase
 
 from dandy.domain.intel.intel import BaseIntel
-from dandy.domain.message.message import Message, MessageHistory
+from dandy.domain.message.message import Message
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.request.options import LlmOptions
 from dandy.domain.request.request import LlmRequestBody
 from dandy.domain.skill.skill import BaseSkill

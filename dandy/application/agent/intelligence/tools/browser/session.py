@@ -10,11 +10,10 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from dandy.application.agent.intelligence.tools.browser.cdp import (
+from dandy.application.agent.intelligence.tools.browser.cdp import DevToolsClient, http_get_json
+from dandy.application.agent.intelligence.tools.browser.exceptions import (
     BrowserConnectionError,
     BrowserError,
-    DevToolsClient,
-    http_get_json,
 )
 from dandy.application.agent.intelligence.tools.browser.discovery import (
     BrowserExecutable,
@@ -128,7 +127,7 @@ class BrowserSession:
         self._target_id: str | None = None
         self._session_id: str | None = None
         self._last_used: float = 0.0
-        self._lock = threading.RLock()
+        self._lock: threading.RLock = threading.RLock()
 
     @property
     def browser_directory(self) -> Path:

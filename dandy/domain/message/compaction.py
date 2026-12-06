@@ -1,4 +1,5 @@
-from dandy.domain.message.message import Message, MessageHistory
+from dandy.domain.message.message import Message
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.tokens.estimate import TOKEN_COUNT_REQUEST_OVERHEAD
 
 DEFAULT_CONTEXT_WINDOW = 65536

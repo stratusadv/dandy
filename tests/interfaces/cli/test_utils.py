@@ -5,7 +5,8 @@ from unittest import TestCase, mock
 
 from dandy.shared.constants import DANDY_LOCAL_DIRECTORY_NAME
 from dandy.shared.settings.load import get_cli_llm_config
-from dandy.interfaces.cli.utils import check_or_create_settings, ensure_dandy_gitignore
+from dandy.interfaces.cli.project_maintenance import ensure_dandy_gitignore
+from dandy.interfaces.cli.settings_bootstrap import check_or_create_settings
 from dandy.shared.settings import settings
 
 INVALID_SETTINGS_MODULE_NAME = 'tests.invalid_dandy_settings'

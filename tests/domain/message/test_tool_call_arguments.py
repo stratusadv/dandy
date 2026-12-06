@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 
 
 class TestCanonicalizeToolCalls(TestCase):

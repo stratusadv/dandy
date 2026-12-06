@@ -4,10 +4,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from dandy.application.agent.intelligence.tools.browser.cdp import (
+from dandy.application.agent.intelligence.tools.browser.cdp import DevToolsClient
+from dandy.application.agent.intelligence.tools.browser.exceptions import (
     BrowserConnectionError,
     BrowserError,
-    DevToolsClient,
 )
 from dandy.application.agent.intelligence.tools.browser.page_helpers import (
     KEY_DEFINITIONS,
@@ -230,7 +230,7 @@ class PageActions:
     """
 
     def __init__(self, client: DevToolsClient) -> None:
-        self._client = client
+        self._client: DevToolsClient = client
 
     def evaluate(
         self, body: str, timeout_seconds: float | None = None, include_library: bool = True

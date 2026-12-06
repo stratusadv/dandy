@@ -1,11 +1,11 @@
 import time
 from unittest import TestCase
 
-from dandy.application.agent.intelligence.tools.browser.websocket import (
-    WebSocketConnection,
+from dandy.application.agent.intelligence.tools.browser.exceptions import (
     WebSocketError,
     WebSocketTimeoutError,
 )
+from dandy.application.agent.intelligence.tools.browser.websocket import WebSocketConnection
 from tests.application.agent.intelligence.tools.browser.intelligence.websocket_server import (
     FakeWebSocketServer,
     _fin_frame,

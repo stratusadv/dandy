@@ -66,7 +66,7 @@ Agent(
     tools=None,  # the tool set every turn may call
     skills=None,  # skills registered on the bot at construction
     max_turns=None,  # the run() budget; None = unbounded
-    max_tool_rounds=200,  # AGENT_MAX_TOOL_ROUNDS_DEFAULT; None = no cap
+    max_tool_rounds=None,  # AGENT_MAX_TOOL_ROUNDS_DEFAULT: unlimited; a finite int caps it
     intel_class=None,  # per-turn result model; default AgentTurnIntel
 )
 ```
@@ -110,10 +110,10 @@ The mechanics of the loop itself — execute-and-loop, the guard chain (the repe
 guard and the context-pressure guard), the 20,000-character result cap, on-demand
 compaction — belong to the core and are covered
 in [Tool Calling](../user_guide/tool_calling.md). The agent's contribution is the
-cap: `max_tool_rounds` (default `AGENT_MAX_TOOL_ROUNDS_DEFAULT = 200`) is passed as
-`max_tool_iterations`, so a model that keeps requesting tools without ever giving a
-final answer burns a bounded number of rounds. Pass `max_tool_rounds=None` to a
-specific agent to disable the cap. The agent is also the guard seam: the agent
+cap: `max_tool_rounds` (default `AGENT_MAX_TOOL_ROUNDS_DEFAULT = None`, unlimited)
+is passed as `max_tool_iterations`, so by default a model that keeps requesting
+tools is bounded only by its guards; pass a finite `max_tool_rounds` to a
+specific agent to burn a bounded number of rounds instead. The agent is also the guard seam: the agent
 builds its guard set once per conversation (`guards=`, or the shipped
 `RepeatGuard` + `ContextPressureGuard` pair when it is `None`), runs it in place
 of the loop's own defaults on every turn (the same instances persist across the
@@ -148,7 +148,7 @@ shares the location. It also gives `list_sessions()`, `latest()`, `delete(name)`
 `new_name(text)`, which derives a fresh non-colliding `YYYY-MM-DD-HH-MM-<slug>` name (40-char
 slug, `-2`/`-3` on collision) from a piece of request text. The CLI keeps this state
 out of version control: before any mode it ensures a git project's `.gitignore`
-contains `.dandy/` (`ensure_dandy_gitignore` in `dandy/interfaces/cli/utils.py`),
+contains `.dandy/` (`ensure_dandy_gitignore` in `dandy/interfaces/cli/project_maintenance.py`),
 appending the entry when missing; non-git directories are untouched.
 
 ## The CliAgent
@@ -222,7 +222,7 @@ pass) gets exactly the set above: `CliAgent` adds `BROWSER_TOOLS` and
 markdown or text, optional `select` element filter) to its own tool list, and
 `VISION_TOOLS`/`AUDIO_TOOLS` only when a `VISION`/`AUDIO` CLI config resolves.
 The HTML extraction `web_fetch` uses lives in
-`intelligence/tools/web/extract.py`, and the browser tool's no-browser fallback
+`intelligence/tools/web/extract/`, and the browser tool's no-browser fallback
 is a thin caller of it, so the repo has one HTML reader.
 
 Three rules make the toolset safe to run unattended:
@@ -236,12 +236,12 @@ Three rules make the toolset safe to run unattended:
   `Error ...: ...` string it can react to instead of killing the loop.
 - **Shared subprocess primitive.** `run_command` and the git tools call
   `self.run_subprocess(...)` (the shared kernel's subprocess helper): exit-code line,
-  an 20,000-character output cap that keeps the first and last lines around an
+  a 20,000-character output cap that keeps the first and last lines around an
   omission marker (failure summaries live at the end of long output), and
   `stop_signal` polling so a double-escape interrupts a
   running command.
 
-Every tool also sets an `action_label` (and some an `action_ascii_char`) plus an
+Every tool also sets an `action_label` plus an
 `action_output(**args)` override, which is what the TUI's story renders — "Reading
 src/foo.py lines 1-10", "Executing pytest -q" — so the user sees exactly what each
 round is doing.

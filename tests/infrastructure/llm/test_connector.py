@@ -2,7 +2,7 @@ import copy
 from unittest import TestCase, mock
 
 from dandy.domain.intel.intel import BaseIntel, DefaultIntel
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.request.exceptions import LlmExternalError, LlmUsageError
 from dandy.domain.request.request import LlmRequestBody
 from dandy.domain.tool.intel import ToolCallsIntel
@@ -99,7 +99,8 @@ def message_roles(request_intel: LlmRequestBody) -> list[str]:
 
 class TestLlmConnector(TestCase):
     def setUp(self) -> None:
-        # Empty-response retries pause; the suite never really sleeps.
+        # measured: empty-response retries pause on the backoff; the suite pins it
+        # to 0 so it never really sleeps.
         backoff_patch = mock.patch.object(settings, 'HTTP_CONNECTION_RETRY_BACKOFF_SECONDS', new=0)
         backoff_patch.start()
         self.addCleanup(backoff_patch.stop)
@@ -302,8 +303,8 @@ class TestLlmConnector(TestCase):
     def test_empty_completion_retry_does_not_blame_the_json(
         self, mock_post_request: mock.MagicMock
     ) -> None:
-        # The connector reuses one request intel, so each round's messages are
-        # snapshotted as they go past.
+        # verified-live: the connector mutates one shared request intel, so each
+        # round's messages must be deep-copied as they go past.
         sent: list[list[dict]] = []
 
         def respond(request_intel):

@@ -9,19 +9,6 @@ MAX_FILE_SIZE_BYTES = 1_000_000
 _BINARY_SNIFF_BYTES = 8192
 
 
-def is_excluded(file_path: Path) -> bool:
-    if any(part in EXCLUDED_DIRECTORIES for part in file_path.parts):
-        return True
-
-    try:
-        if file_path.stat().st_size > MAX_FILE_SIZE_BYTES:
-            return True
-    except OSError:
-        return True
-
-    return False
-
-
 def matches_glob(file_path: Path, root: Path, include: str) -> bool:
     if not include or include == '*':
         return True

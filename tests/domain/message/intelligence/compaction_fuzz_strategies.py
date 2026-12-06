@@ -1,7 +1,7 @@
 from hypothesis import strategies
 from hypothesis.strategies import DrawFn, composite
 
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 
 _SMALL_MESSAGE_TEXT = strategies.text(alphabet='abcdef ghij', min_size=0, max_size=4000)
 

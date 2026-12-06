@@ -1,7 +1,7 @@
 from unittest import TestCase
 from unittest.mock import patch
 
-from dandy.domain.message.message import MessageHistory
+from dandy.domain.message.history import MessageHistory
 from dandy.domain.request.request import LlmRequestBody
 from dandy.infrastructure.recorder.llm_events import (
     recorder_add_llm_request_event,
@@ -13,8 +13,9 @@ from dandy.infrastructure.recorder.tool_events import recorder_add_tool_result_e
 
 class TestRecorderEventGating(TestCase):
     def setUp(self) -> None:
-        # The CLI arms flight capture as a process-wide flag, so gating tests pin it
-        # off rather than trusting whatever an earlier test left behind.
+        # verified-live: the CLI arms flight capture as a process-wide flag, so
+        # gating tests pin it off rather than trusting whatever an earlier test
+        # left behind.
         Recorder.capture_flight_events = False
         self.addCleanup(setattr, Recorder, 'capture_flight_events', False)
 

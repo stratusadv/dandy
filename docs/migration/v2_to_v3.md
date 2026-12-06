@@ -59,7 +59,7 @@ inside the framework (anything other than the package root) must update its impo
 | `dandy.intel.exceptions` | `dandy.domain.intel.exceptions` |
 | `dandy.tool.tool` (`BaseTool` with `setup()`) | `dandy.domain.tool.tool` — the same name, a **redesigned class**: the abstract `handle()` (typed signature = wire schema) replaces 2.x `setup()`, and 2.x's only built-in, `dandy.tool.git.GitTool`, has no equivalent (git is reached through the agent's git tools) |
 | `dandy.llm.prompt.*` (Prompt, snippets) | `dandy.domain.prompt.*` |
-| `dandy.llm.request.*` (Message, MessageHistory) | `dandy.domain.message.message` |
+| `dandy.llm.request.*` (Message, MessageHistory) | `dandy.domain.message.message` (Message), `dandy.domain.message.history` (MessageHistory) |
 | `dandy.llm.request.*` (LlmRequestBody) | `dandy.domain.request.request` |
 | `dandy.llm.options` (LlmOptions) | `dandy.domain.request.options` |
 | `dandy.llm.tokens` (token estimation) | `dandy.domain.tokens` |
@@ -108,6 +108,7 @@ inside the framework (anything other than the package root) must update its impo
        -e 's/from dandy\.intel\./from dandy.domain.intel./g' \
        -e 's/from dandy\.tool\./from dandy.domain.tool./g' \
        -e 's/from dandy\.llm\.prompt\./from dandy.domain.prompt./g' \
+       -e 's/from dandy\.llm\.request\.message import.*MessageHistory/from dandy.domain.message.history import MessageHistory/g' \
        -e 's/from dandy\.llm\.request\.message import/from dandy.domain.message.message import/g' \
        -e 's/from dandy\.llm\.request\.request import/from dandy.domain.request.request import/g' \
        -e 's/from dandy\.llm\.options import/from dandy.domain.request.options import/g' \

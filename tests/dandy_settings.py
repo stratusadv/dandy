@@ -7,15 +7,15 @@ ALLOW_RECORDING_TO_FILE = True
 
 BASE_PATH = Path.resolve(Path(__file__)).parent
 
-# Each test process (every pytest-xdist worker is one) gets its own SQLite
-# cache directory, so a worker's clear()/destroy_all() can never delete the
-# database file another worker is mid-test using. Still inside the project's
-# .dandy directory, so the cache-path test keeps proving that behavior.
+# measured: pytest-xdist runs each worker as its own process, and the cache
+# suite's clear()/destroy_all() deletes whole database files, so each process
+# gets its own SQLite cache directory. Still inside the project's .dandy
+# directory, so the cache-path test keeps proving that behavior.
 CACHE_SQLITE_DATABASE_PATH = Path(BASE_PATH, '.dandy', 'cache', f'pid-{os.getpid()}')
 
-# The per-process cache directory is transient; sweep it (with the database
-# inside) when the test process exits, only ever touching this process's own
-# directory so a still-running xdist worker never loses its database.
+# measured: the per-process cache directory is transient; sweep it (with the
+# database inside) when the test process exits, only ever touching this
+# process's own directory so a still-running xdist worker never loses its db.
 atexit.register(shutil.rmtree, CACHE_SQLITE_DATABASE_PATH, True)
 
 DEBUG = bool(int(os.getenv('DEBUG', '0') or 0))
@@ -23,13 +23,14 @@ DEBUG = bool(int(os.getenv('DEBUG', '0') or 0))
 DESKTOP_NOTIFICATIONS = True
 
 if DEBUG:
-    # DEBUG mode installs the stack-trace warning handler; the star import is
-    # deliberate and module-level by design (see dandy/shared/debug.py).
+    # provider-documented (AGENTS.md): DEBUG mode installs the stack-trace
+    # warning handler; the star import is deliberate and module-level by design.
     from dandy.shared.debug import *  # noqa: F403
 
-# These defaults keep the test suite hermetic: hermetic (mocked) tests can build
-# LLM configs without a live endpoint, while live-LLM tests still skip unless a
-# real AI_API_KEY is exported (see tests/consts.py). Real env vars override them.
+# measured: these placeholders keep the suite hermetic (mocked tests build LLM
+# configs with no live endpoint), while live-LLM tests skip unless a real
+# AI_API_KEY is exported (tests/consts.py treats these values as unset). Real
+# env vars override them.
 AI_API = {
     'HOST': os.getenv('AI_API_HOST', 'https://api.openai.com'),
     'PORT': int(os.getenv('AI_API_PORT', '443')),

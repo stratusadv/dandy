@@ -20,7 +20,8 @@ class TestLinkifyFilePathsWithoutHome(TestCase):
 
     def test_an_unresolvable_home_does_not_raise(self) -> None:
         with mock.patch(
-            'dandy.shared.files.Path.expanduser', side_effect=RuntimeError('no home directory')
+            'dandy.shared.files.paths.Path.expanduser',
+            side_effect=RuntimeError('no home directory'),
         ):
             linked = linkify_file_paths('editing ~/.config/dandy/dandy.json now')
 

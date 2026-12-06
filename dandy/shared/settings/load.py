@@ -1,16 +1,29 @@
-import json
+"""Resolving the settings module and the CLI-config lookup.
+
+The ``dandy.json`` fallback lives in `dandy.shared.settings.json_load`; this
+module re-exports it so `settings.py`, the CLI bootstrap, and the settings
+tests keep seeing one import path.
+"""
+
 import os
-from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
-from dandy.shared.constants import (
-    DANDY_HOME_CONFIG_DIRECTORY_NAME,
-    DANDY_JSON_FILE_NAME,
-    DANDY_LOCAL_DIRECTORY_NAME,
-    DEFAULT_SETTINGS_MODULE,
+from dandy.shared.constants import DEFAULT_SETTINGS_MODULE
+from dandy.shared.settings.json_load import (
+    find_settings_json_file,
+    get_settings_json_candidates,
+    load_settings_from_json_file,
 )
-from dandy.shared.exceptions import DandyConfigurationError
+
+__all__ = [
+    'check_default_llm_config',
+    'find_settings_json_file',
+    'get_cli_llm_config',
+    'get_settings_json_candidates',
+    'get_settings_module_name',
+    'has_cli_llm_config',
+    'load_settings_from_json_file',
+]
 
 
 def get_settings_module_name() -> str:
@@ -98,77 +111,3 @@ def check_default_llm_config(settings_namespace: Any) -> str | None:
         return f'{missing_list} missing or empty in "LLM_CONFIGS.DEFAULT"'
 
     return None
-
-
-def get_settings_json_candidates(dandy_directory: str = DANDY_LOCAL_DIRECTORY_NAME) -> list[Path]:
-    home_directory_path = Path('~').expanduser()
-    return [
-        Path.cwd() / dandy_directory / DANDY_JSON_FILE_NAME,
-        home_directory_path / '.config' / DANDY_HOME_CONFIG_DIRECTORY_NAME / DANDY_JSON_FILE_NAME,
-    ]
-
-
-def find_settings_json_file(dandy_directory: str = DANDY_LOCAL_DIRECTORY_NAME) -> Path | None:
-    for json_file_path in get_settings_json_candidates(dandy_directory):
-        if json_file_path.is_file():
-            return json_file_path
-
-    return None
-
-
-_PATH_SETTINGS_KEYS = ('BASE_PATH', 'CACHE_SQLITE_DATABASE_PATH')
-
-
-def load_settings_from_json_file(json_file_path: Path) -> SimpleNamespace:
-    try:
-        with open(json_file_path, encoding='utf-8') as json_file:
-            json_data = json.load(json_file)
-    except (OSError, json.JSONDecodeError) as error:
-        message = f'Failed to load settings from "{json_file_path}".'
-        raise DandyConfigurationError(message) from error
-
-    if not isinstance(json_data, dict):
-        message = (
-            f'The settings file "{json_file_path}" must contain a JSON object of '
-            'settings attributes.'
-        )
-        raise DandyConfigurationError(message)
-
-    normalized_data = _normalize_json_settings_keys(json_data)
-    normalized_data.setdefault('BASE_PATH', Path.cwd())
-
-    return SimpleNamespace(**normalized_data)
-
-
-def _normalize_json_settings_keys(json_data: dict) -> dict:
-    normalized = {}
-
-    for key, value in json_data.items():
-        normalized_key = key.upper()
-
-        if normalized_key in _PATH_SETTINGS_KEYS and isinstance(value, (str, os.PathLike)):
-            value = Path(value).expanduser().absolute()
-
-        elif normalized_key == 'LLM_CONFIGS' and isinstance(value, dict):
-            value = {
-                config_key.upper(): _normalize_llm_config_settings(config)
-                for config_key, config in value.items()
-            }
-
-        elif normalized_key == 'CLI_CONFIG' and isinstance(value, dict):
-            value = {
-                task_key.upper(): task_value.upper() if isinstance(task_value, str) else task_value
-                for task_key, task_value in value.items()
-            }
-
-        normalized[normalized_key] = value
-
-    return normalized
-
-
-def _normalize_llm_config_settings(config: Any) -> Any:
-    # Dynamic seam: one raw LLM_CONFIGS entry as the user or the JSON file wrote it.
-    if not isinstance(config, dict):
-        return config
-
-    return {key.upper(): sub_value for key, sub_value in config.items()}

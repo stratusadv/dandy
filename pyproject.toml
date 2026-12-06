@@ -114,7 +114,7 @@ ignore_imports = [
     # connector reference the application objects they record or diligence.
     "dandy.infrastructure.recorder.bot_events -> dandy.application.bot.bot",
     "dandy.infrastructure.recorder.decision_events -> dandy.application.decision.decision",
-    "dandy.infrastructure.llm.connector -> dandy.application.diligence.handler",
+    "dandy.infrastructure.llm.connector.core -> dandy.application.diligence.handler",
 ]
 
 # Documented seams: the service/mixin composition pattern wires application
