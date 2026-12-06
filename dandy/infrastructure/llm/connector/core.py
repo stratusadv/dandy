@@ -28,6 +28,7 @@ from dandy.infrastructure.llm.connector.retry import (
     retry_with_prompt,
     roll_back_retry_history,
 )
+from dandy.infrastructure.llm.usage import prompt_cache_summary
 from dandy.infrastructure.recorder.llm_events import (
     recorder_add_llm_failure_event,
     recorder_add_llm_request_event,
@@ -81,6 +82,7 @@ class LlmConnector(BaseConnector):
         self.response_str: str | None = None
         self.tool_calls: list[ToolCallIntel] | None = None
         self.finish_reason: str | None = None
+        self.cache_summary: str | None = None
 
         self.system_prompt_str: str = str(system_prompt)
 
@@ -190,7 +192,9 @@ class LlmConnector(BaseConnector):
         self._http_request_to_response_str()
 
         recorder_add_llm_response_event(
-            message_content=self.response_str, event_id=self.recorder_event_id
+            message_content=self.response_str,
+            event_id=self.recorder_event_id,
+            cache_summary=self.cache_summary,
         )
 
         if self.tool_calls:
@@ -293,6 +297,7 @@ class LlmConnector(BaseConnector):
         self.response_str = response_message.get('content') or ''
         self.tool_calls = response_message.get('tool_calls') or None
         self.finish_reason = choice.get('finish_reason')
+        self.cache_summary = prompt_cache_summary(response_intel.json_data)
 
     def _send_http_request(self, http_connector: HttpConnector) -> HttpResponseIntel:
         request_intel = self.llm_config.http_request_intel.model_copy(

@@ -29,6 +29,7 @@ PUBLIC_NAMES = [
     'cache_to_sqlite',
     'generate_cache_key',
     'process_to_future',
+    'prompt_cache_key',
     'recorder_to_html_file',
     'recorder_to_json_file',
     'recorder_to_markdown_file',

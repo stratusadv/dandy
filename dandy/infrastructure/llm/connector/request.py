@@ -28,6 +28,9 @@ def sync_request_body_with_config(request_body: LlmRequestBody, llm_config: LlmC
     for key, value in llm_config.options.model_dump(exclude_none=True).items():
         setattr(request_body, key, value)
 
+    if llm_config.prompt_cache_key is not None:
+        request_body.prompt_cache_key = llm_config.prompt_cache_key
+
 
 @dataclass(frozen=True)
 class MediaParts:

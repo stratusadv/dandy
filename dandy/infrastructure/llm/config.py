@@ -65,6 +65,9 @@ class LlmConfig(HashMixin):
         if config.get('CONTEXT_SIZE') is None:
             config['CONTEXT_SIZE'] = (settings_configs['DEFAULT'] or {}).get('CONTEXT_SIZE')
 
+        if config.get('PROMPT_CACHE_KEY') is None:
+            config['PROMPT_CACHE_KEY'] = (settings_configs['DEFAULT'] or {}).get('PROMPT_CACHE_KEY')
+
         self._settings_values: dict[str, object] = {
             key.lower(): value for key, value in config.items()
         }
@@ -93,6 +96,8 @@ class LlmConfig(HashMixin):
 
         self.prompt_retry_count: int = self._settings_values.get('prompt_retry_count', 2)
 
+        self.prompt_cache_key: str | None = self.get_settings_value('prompt_cache_key')
+
         self.options: LlmOptions = LlmOptions()
 
         self._set_options_from_config()
@@ -115,11 +120,15 @@ class LlmConfig(HashMixin):
             'port': self.http_request_intel.url.port,
             'context_size': self.context_size,
             'prompt_retry_count': self.prompt_retry_count,
+            'prompt_cache_key': self.prompt_cache_key,
             'options': self.options,
         }
 
     def generate_request_body(self) -> LlmRequestBody:
         request_body_kwargs = self.options.model_dump(exclude_none=True)
+
+        if self.prompt_cache_key is not None:
+            request_body_kwargs['prompt_cache_key'] = self.prompt_cache_key
 
         return LlmRequestBody(
             model=self.model, **request_body_kwargs, stream=settings.LLM_STREAM_RESPONSES

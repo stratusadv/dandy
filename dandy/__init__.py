@@ -14,6 +14,7 @@ from dandy.shared.exceptions import (
     DandyUsageError,
 )
 from dandy.shared.hashing import HashMixin
+from dandy.shared.prompt_cache import prompt_cache_key
 from dandy.infrastructure.future.process import process_to_future
 from dandy.domain.intel.intel import BaseIntel, BaseListIntel, DefaultIntel
 from dandy.domain.message.history import MessageHistory
@@ -56,6 +57,7 @@ __all__ = [
     'cache_to_sqlite',
     'generate_cache_key',
     'process_to_future',
+    'prompt_cache_key',
     'recorder_to_html_file',
     'recorder_to_json_file',
     'recorder_to_markdown_file',
@@ -97,6 +99,7 @@ class Dandy:
     cache_to_sqlite = cache_to_sqlite
     generate_cache_key = generate_cache_key
     process_to_future = process_to_future
+    prompt_cache_key = prompt_cache_key
     recorder_to_html_file = recorder_to_html_file
     recorder_to_json_file = recorder_to_json_file
     recorder_to_markdown_file = recorder_to_markdown_file

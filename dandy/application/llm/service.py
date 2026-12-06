@@ -35,6 +35,7 @@ _CONFIG_IDENTITY_OVERRIDE_TYPES = {
     'api_key': str,
     'context_size': int,
     'prompt_retry_count': int,
+    'prompt_cache_key': str,
 }
 
 
@@ -101,8 +102,8 @@ class LlmService(
 
         `name` selects a settings `LLM_CONFIGS` entry; keyword overrides set
         individual fields on the resolved config (model, host, port, api_key,
-        context_size, prompt_retry_count, or any LlmOptions field). The new
-        config applies to the next request and survives `reset()`.
+        context_size, prompt_retry_count, prompt_cache_key, or any LlmOptions
+        field). The new config applies to the next request and survives `reset()`.
 
         Dynamic seam: override values are any type the named field accepts,
         resolved and validated field by field below.
@@ -126,7 +127,7 @@ class LlmService(
             else:
                 message = (
                     f'Unknown LLM config override "{key}". Use model, host, port, api_key, '
-                    'context_size, prompt_retry_count or an LlmOptions field.'
+                    'context_size, prompt_retry_count, prompt_cache_key or an LlmOptions field.'
                 )
                 raise LlmUsageError(message)
 

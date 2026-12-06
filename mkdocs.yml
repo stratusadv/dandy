@@ -55,6 +55,7 @@ nav:
       - Decision: user_guide/decision.md
       - Recording: user_guide/recording.md
       - Caching: user_guide/caching.md
+      - Prompt Caching: user_guide/prompt_caching.md
       - Futures: user_guide/futures.md
       - Agent: user_guide/agent.md
       - The CLI Agent: user_guide/cli_agent.md

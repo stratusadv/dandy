@@ -152,6 +152,13 @@ Two-level state hashing (`HashMixin`): a shallow level for cheap volume signals
 
 ::: dandy.shared.singleton.Singleton
 
+::: dandy.shared.prompt_cache
+    options:
+        members:
+            - PROMPT_CACHE_KEY_PREFIX
+            - PROMPT_CACHE_KEY_DIGEST_LENGTH
+            - prompt_cache_key
+
 ::: dandy.shared.utils
     options:
         members:

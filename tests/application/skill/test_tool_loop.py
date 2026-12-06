@@ -172,7 +172,7 @@ class TestPassiveSkillActivationInToolLoop(TestCase):
 
         second_tools = request_tool_names(recorded[1])
         self.assertIn('weather_current', second_tools)
-        self.assertNotIn('activate_skill', second_tools)
+        self.assertIn('activate_skill', second_tools)
 
         second_messages = recorded[1]['messages']
         activation_result = next(

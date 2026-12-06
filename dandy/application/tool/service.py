@@ -76,9 +76,10 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         iteration_count = 0
         guard_chain = GuardChain(guards) if guards is not None else GuardChain(default_guards())
         cached_dynamic_tools_version: int | None = None
-        has_dynamic_tools = False
-        round_tools: list[BaseTool] = []
-        tools_by_name: dict[str, BaseTool] = {}
+        offered_dynamic_tools: list[BaseTool] = []
+        offered_dynamic_names: set[str] = set()
+        round_tools: list[BaseTool] = list(user_tools)
+        tools_by_name: dict[str, BaseTool] = {tool.name: tool for tool in round_tools}
 
         while True:
             if stop_signal.is_set():
@@ -99,19 +100,20 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
 
             current_version = _dynamic_tool_version(dynamic_sources)
             if current_version != cached_dynamic_tools_version:
-                dynamic_tools = [
-                    tool for source in dynamic_sources for tool in source.active_tools()
-                ]
+                self._offer_dynamic_tools(
+                    dynamic_sources, offered_dynamic_tools, offered_dynamic_names
+                )
                 cached_dynamic_tools_version = current_version
-                has_dynamic_tools = bool(dynamic_tools)
-                round_tools = [*user_tools, *dynamic_tools]
+                round_tools = [*user_tools, *offered_dynamic_tools]
                 tools_by_name = {tool.name: tool for tool in round_tools}
+
+            sends_tools = tools is not None or bool(offered_dynamic_tools)
 
             intel = self.owner.prompt_to_intel(
                 prompt=prompt if iteration_count == 0 else None,
                 intel_class=intel_class,
                 intel_object=intel_object,
-                tools=round_tools if (tools is not None or has_dynamic_tools) else None,
+                tools=round_tools if sends_tools else None,
                 **kwargs,
             )
 
@@ -172,6 +174,26 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
                 image_file_paths=image_paths or None,
                 audio_file_paths=audio_paths or None,
             )
+
+    @staticmethod
+    def _offer_dynamic_tools(
+        dynamic_sources: list[DynamicToolSource],
+        offered_tools: list[BaseTool],
+        offered_names: set[str],
+    ) -> None:
+        """Grow the offered tool array by appending what a registry newly exposes.
+
+        The provider renders the tool array ahead of the whole conversation and reuses
+        its saved key-value state only for a prefix that matches byte for byte, so an
+        entry removed mid-conversation costs the cache for every token behind it. A
+        registry offering fewer tools than it did therefore keeps the earlier entries
+        served (the conversation already believes they exist) and only new names append.
+        """
+        for source in dynamic_sources:
+            for tool in source.active_tools():
+                if tool.name not in offered_names:
+                    offered_names.add(tool.name)
+                    offered_tools.append(tool)
 
     @staticmethod
     def _validate_no_tool_name_collision(

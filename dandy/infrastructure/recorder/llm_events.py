@@ -159,9 +159,16 @@ def recorder_add_llm_request_event(request_body: LlmRequestBody, event_id: str) 
     Recorder.add_event(llm_request_event)
 
 
-def recorder_add_llm_response_event(message_content: str, event_id: str) -> None:
+def recorder_add_llm_response_event(
+    message_content: str, event_id: str, cache_summary: str | None = None
+) -> None:
     if not Recorder.should_capture():
         return
+
+    attributes = [EventAttribute(key='LLM Response', value=message_content, is_card=True)]
+
+    if cache_summary is not None:
+        attributes.append(EventAttribute(key='Prompt Cache', value=cache_summary))
 
     Recorder.add_event(
         Event(
@@ -170,7 +177,7 @@ def recorder_add_llm_response_event(message_content: str, event_id: str) -> None
             callable_name='Response',
             type=EventType.RESPONSE,
             token_usage=get_estimated_token_count_for_string(message_content),
-            attributes=[EventAttribute(key='LLM Response', value=message_content, is_card=True)],
+            attributes=attributes,
         )
     )
 

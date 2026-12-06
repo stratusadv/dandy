@@ -50,6 +50,18 @@ LLM_CONFIGS = {
 }
 ```
 
+### `prompt_cache_key`
+
+`PROMPT_CACHE_KEY` names the prompt-cache partition a provider should keep this
+config's entries in — it is the request's `prompt_cache_key`, not a Dandy-side
+switch. It is declared per config as a top-level key (non-`DEFAULT` configs
+inherit it from `DEFAULT` the way they inherit `CONTEXT_SIZE`), and it is **sent
+only when set**, so a default install sends nothing and no endpoint receives a
+field it might reject. The value must be stable across the requests that are
+meant to share a cache: `prompt_cache_key(project_base_path, config_name='')`
+(`from dandy import prompt_cache_key`) digests the project path into a short,
+repeating value. See [Prompt Caching](prompt_caching.md).
+
 ## `CONTEXT_SIZE`
 
 Declared per LLM config in settings (non-`DEFAULT` configs inherit it from
@@ -137,9 +149,9 @@ bot.llm.config = LlmConfig('THINKING')
 ```
 
 Overrides accept the identity fields `model`, `host`, `port`, `api_key`,
-`context_size`, and `prompt_retry_count`, plus any `LlmOptions` field
-(`temperature`, `top_p`, `max_completion_tokens`, ...). Unknown names, wrong
-types, and out-of-range option values raise `LlmUsageError`.
+`context_size`, `prompt_retry_count`, and `prompt_cache_key`, plus any
+`LlmOptions` field (`temperature`, `top_p`, `max_completion_tokens`, ...). Unknown
+names, wrong types, and out-of-range option values raise `LlmUsageError`.
 
 The switch keeps the in-flight conversation intact: the next request goes to the
 new endpoint and model with the same history. Tool-loop rounds and agents pick

@@ -56,11 +56,15 @@ system prompt of every conversation.
 | Prompt context cost | Never inlined | Never inlined |
 
 `activate_skill` stays on the tool array while any registered skill still has
-an unread prompt (or gated tools to unlock); once every skill is loaded it
-drops off. Loading is one-way within a conversation: a loaded skill stays
-loaded (re-loading it just re-delivers its instructions), so the tool list
-only ever grows. `bot.reset()` (or `Agent.clear()`) clears the load
-bookkeeping, so the next conversation starts fresh.
+an unread prompt (or gated tools to unlock). The registry reports it while it is
+still useful, but once a conversation has been offered a tool the loop keeps
+serving it: the wire tool array only ever grows by appending, so after the last
+skill loads `activate_skill` remains in the array for that conversation (a
+close call returns its instructions again, a miss lists what exists). Loading is
+one-way within a conversation: a loaded skill stays loaded (re-loading it just
+re-delivers its instructions). `bot.reset()` (or `Agent.clear()`) clears the load
+bookkeeping, so the next conversation starts fresh. See
+[Prompt Caching](prompt_caching.md) for why the array never shrinks.
 
 ## Registering skills
 
@@ -101,6 +105,7 @@ agent = Agent(bot, tools=[...], skills=[GitSkill])
 - Skill tools join the per-round tool array of the [execute-and-loop](tool_calling.md):
   the `tools=...` you pass at call time, plus whatever skills are loaded in that
   round. When a skill with gated tools loads mid-loop, its tools join the next
-  round's array and `activate_skill` drops off once every skill is loaded.
+  round's array; the array only ever grows by appending (see
+  [Prompt Caching](prompt_caching.md)).
 - Everything downstream of the tool array is unchanged: argument validation,
   `handle()`-style dispatch, `progress_callback` action sentences, and recording.

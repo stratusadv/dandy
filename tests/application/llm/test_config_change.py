@@ -76,6 +76,7 @@ class TestSetConfigOverrides(TestCase):
             api_key='sk-test',
             model='gpt-override',
             context_size=120000,
+            prompt_cache_key='project-override',
             temperature=0.2,
         )
 
@@ -91,6 +92,7 @@ class TestSetConfigOverrides(TestCase):
         self.assertEqual(request_intel.headers['Authorization'], 'Bearer sk-test')
         self.assertEqual(request_intel.json_data['model'], 'gpt-override')
         self.assertEqual(request_intel.json_data['temperature'], 0.2)
+        self.assertEqual(request_intel.json_data['prompt_cache_key'], 'project-override')
         self.assertEqual(bot.llm.config.context_size, 120000)
 
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')

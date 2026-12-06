@@ -42,6 +42,12 @@ class TestRecorderEventGating(TestCase):
 
         add_event.assert_not_called()
 
+    def test_response_event_skipped_when_not_recording(self) -> None:
+        with patch.object(Recorder, 'add_event') as add_event:
+            recorder_add_llm_response_event('hello', 'probe', cache_summary='cache read 8 tokens')
+
+        add_event.assert_not_called()
+
     def test_response_event_recorded_when_recording(self) -> None:
         Recorder.start_recording('gating_probe')
         try:

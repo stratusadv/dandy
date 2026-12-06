@@ -21,6 +21,7 @@ class LlmRequestBody(HashMixin, BaseModel):
     stream: bool = False
     tools: list[dict] | None = None
     tool_choice: str | dict | None = None
+    prompt_cache_key: str | None = None
 
     response_format: dict | None = Field(default_factory=_default_response_format)
 
