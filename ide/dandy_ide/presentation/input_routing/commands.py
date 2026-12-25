@@ -1,0 +1,436 @@
+import pygame
+
+from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.events import FeedbackEvent
+from dandy_ide.domain.keymap import GLOBAL_SCOPE, KeyChord
+from dandy_ide.domain.palette import PaletteCategory
+from dandy_ide.presentation.input_routing.panel_keys import (
+    handle_discover_keys,
+    handle_explore_keys,
+    handle_plan_keys,
+    handle_spec_keys,
+)
+from dandy_ide.presentation.input_routing.outcome import (
+    ActivateField,
+    ClearField,
+    CopySurface,
+    HandledClick,
+    QuitRequested,
+    RoutingOutcome,
+    ToggleFullScreen,
+    ToggleMaximizeWindow,
+)
+
+_REPEATABLE_GLOBAL_COMMANDS: frozenset[str] = frozenset({'promote_plan', 'demote_plan'})
+_PANEL_HOTKEY_FORBIDDEN_MODS: int = (
+    pygame.KMOD_CTRL
+    | pygame.KMOD_ALT
+    | pygame.KMOD_SHIFT
+    | pygame.KMOD_META
+    | getattr(pygame, 'KMOD_GUI', 0)
+    | getattr(pygame, 'KMOD_MODE', 0)
+)
+_PANEL_LETTER_HOTKEYS: dict[int, str] = {
+    pygame.K_e: 'explore',
+    pygame.K_d: 'discover',
+    pygame.K_s: 'spec',
+    pygame.K_p: 'plan',
+}
+
+
+def handle_global_key(
+    event: pygame.event.Event,
+    chord: KeyChord | None,
+    service: IdeService,
+    *,
+    is_repeat: bool = False,
+) -> RoutingOutcome:
+    command = service.keymap.command_for(chord, GLOBAL_SCOPE)
+    if command is not None and is_repeat and command not in _REPEATABLE_GLOBAL_COMMANDS:
+        return HandledClick()
+    if command == 'quit':
+        return QuitRequested()
+    if command == 'maximize_window':
+        return ToggleMaximizeWindow()
+    if command == 'toggle_full_screen':
+        return ToggleFullScreen()
+    if command == 'ui_zoom_in':
+        service.zoom_ui_scale(1)
+        return HandledClick()
+    if command == 'ui_zoom_out':
+        service.zoom_ui_scale(-1)
+        return HandledClick()
+    if command == 'ui_zoom_reset':
+        service.reset_ui_scale()
+        return HandledClick()
+    if command is None and not is_repeat:
+        ctrl_only = bool(event.mod & pygame.KMOD_CTRL) and not bool(event.mod & pygame.KMOD_ALT)
+        if ctrl_only and event.key in (pygame.K_KP_PLUS, pygame.K_PLUS):
+            service.zoom_ui_scale(1)
+            return HandledClick()
+        if ctrl_only and bool(event.mod & pygame.KMOD_SHIFT) and event.key == pygame.K_EQUALS:
+            service.zoom_ui_scale(1)
+            return HandledClick()
+        if ctrl_only and event.key == pygame.K_KP_MINUS:
+            service.zoom_ui_scale(-1)
+            return HandledClick()
+        if ctrl_only and event.key == pygame.K_KP0:
+            service.reset_ui_scale()
+            return HandledClick()
+    if command == 'escape':
+        return _dismiss(service)
+    if service.workspace.inspected_question_id is not None and command not in (
+        'command_palette',
+        'command_palette_commands',
+        'settings',
+        'keybindings',
+        'agent_console',
+    ):
+        return _handle_question_inspector_keys(event, service, is_repeat=is_repeat)
+    if command == 'panel_explore':
+        explorer = service.explorer.explorer
+        if (
+            service.workspace.active_panel == 'explore'
+            and not _any_overlay_open(service)
+            and explorer.focus_area == 'viewer'
+            and explorer.is_previewing_image
+            and event.key in (pygame.K_1, pygame.K_KP1)
+        ):
+            service.explorer_reset_image_zoom(fit=False)
+            return HandledClick()
+        service.select_panel('explore')
+        return HandledClick()
+    if command == 'panel_discover':
+        service.select_panel('discover')
+        return HandledClick()
+    if command == 'panel_spec':
+        service.select_panel('spec')
+        return HandledClick()
+    if command == 'panel_plan':
+        service.select_panel('plan')
+        return HandledClick()
+    if command == 'navigate_back':
+        if _any_overlay_open(service):
+            return HandledClick()
+        explorer = service.explorer.explorer
+        if (
+            service.workspace.active_panel == 'explore'
+            and explorer.focus_area == 'viewer'
+            and explorer.is_previewing_image
+            and event.key == pygame.K_b
+        ):
+            service.explorer_cycle_image_backdrop()
+            return HandledClick()
+        service.navigate_back()
+        return HandledClick()
+    if command == 'explore_changes':
+        if not _any_overlay_open(service):
+            service.explorer_toggle_changes()
+        return HandledClick()
+    if command == 'find_in_file':
+        service.explorer_open_find()
+        return ActivateField('explore_find', service.explorer.explorer.in_file_search.query)
+    if command == 'search_in_files':
+        service.open_repo_search()
+        return ActivateField('repo_search_query', service.explorer.explorer.repo_search.query)
+    if command == 'goto_line':
+        service.explorer_open_goto_line()
+        return ActivateField('explore_goto_line', '')
+    if command == 'command_palette':
+        service.open_command_palette()
+        return HandledClick()
+    if command == 'command_palette_commands':
+        service.open_command_palette(category=PaletteCategory.COMMAND)
+        return HandledClick()
+    if command == 'promote_plan':
+        if service.workspace.active_panel == 'spec':
+            service.promote_spec()
+        elif (
+            service.workspace.active_panel == 'plan'
+            and service.workspace.plan_focus_area == 'tasks'
+        ):
+            service.promote_task()
+        else:
+            service.promote_plan()
+        return HandledClick()
+    if command == 'demote_plan':
+        if service.workspace.active_panel == 'spec':
+            service.demote_spec()
+        elif (
+            service.workspace.active_panel == 'plan'
+            and service.workspace.plan_focus_area == 'tasks'
+        ):
+            service.demote_task()
+        else:
+            service.demote_plan()
+        return HandledClick()
+    if command == 'archive_item':
+        if not _any_overlay_open(service):
+            service.toggle_archive_selected()
+        return ClearField()
+    if command == 'toggle_archived':
+        if not _any_overlay_open(service):
+            service.toggle_show_archived()
+        return HandledClick()
+    if command == 'settings':
+        service.toggle_settings()
+        return HandledClick()
+    ctrl = bool(event.mod & pygame.KMOD_CTRL)
+    alt = bool(event.mod & pygame.KMOD_ALT)
+    shift = bool(event.mod & pygame.KMOD_SHIFT)
+    if ctrl and not alt and not shift and event.key == pygame.K_c:
+        return CopySurface()
+    if (
+        ctrl
+        and not alt
+        and not shift
+        and event.key == pygame.K_a
+        and not _any_overlay_open(service)
+    ):
+        if service.console.console.open and service.console.console.filtered_entries():
+            service.console.console.select_all_entries()
+            service.emit(FeedbackEvent.SELECT)
+            return HandledClick()
+        if service.workspace.active_panel == 'explore':
+            explorer_state = service.explorer.explorer
+            if explorer_state.is_showing_diff:
+                explorer_state.select_all_diff_lines()
+                service.emit(FeedbackEvent.SELECT)
+                return HandledClick()
+            if explorer_state.selected_file is not None and not explorer_state.is_previewing_image:
+                explorer_state.select_all_viewer_lines()
+                service.emit(FeedbackEvent.SELECT)
+                return HandledClick()
+    if command == 'keybindings':
+        service.toggle_keymap_panel()
+        return HandledClick()
+    if command == 'agent_console':
+        service.toggle_agent_console()
+        return HandledClick()
+
+    if service.workspace.inspected_deviation_id is not None:
+        return _handle_deviation_inspector_keys(event, service, is_repeat=is_repeat)
+
+    if _any_overlay_open(service):
+        return None
+
+    if not (event.mod & _PANEL_HOTKEY_FORBIDDEN_MODS) and event.key in _PANEL_LETTER_HOTKEYS:
+        if is_repeat:
+            return HandledClick()
+        service.select_panel(_PANEL_LETTER_HOTKEYS[event.key])
+        return HandledClick()
+
+    ctrl = bool(event.mod & pygame.KMOD_CTRL)
+    alt = bool(event.mod & pygame.KMOD_ALT)
+    shift = bool(event.mod & pygame.KMOD_SHIFT)
+    if (alt and not ctrl and not shift and event.key == pygame.K_LEFT) or (
+        not ctrl and not alt and event.key == pygame.K_LEFTBRACKET
+    ):
+        if is_repeat:
+            return HandledClick()
+        service.step_panel(-1)
+        return HandledClick()
+    if (alt and not ctrl and not shift and event.key == pygame.K_RIGHT) or (
+        not ctrl and not alt and event.key == pygame.K_RIGHTBRACKET
+    ):
+        if is_repeat:
+            return HandledClick()
+        service.step_panel(1)
+        return HandledClick()
+
+    active = service.workspace.active_panel
+    if active == 'explore':
+        return handle_explore_keys(event, service, is_repeat=is_repeat)
+    if active == 'discover':
+        return handle_discover_keys(event, service, is_repeat=is_repeat)
+    if active == 'spec':
+        return handle_spec_keys(event, service, is_repeat=is_repeat)
+    if active == 'plan':
+        return handle_plan_keys(event, service, is_repeat=is_repeat)
+
+    return None
+
+
+def _any_overlay_open(service: IdeService) -> bool:
+    return (
+        service.palette.palette.open
+        or service.explorer.explorer.repo_search.open
+        or service.settings.open
+        or service.keymap_open
+        or service.workspace.project_dropdown_open
+        or service.workspace.branch_dropdown_open
+        or service.workspace.connection_dropdown_open
+        or service.workspace.system_dropdown_open
+        or service.workspace.inspected_deviation_id is not None
+        or service.workspace.inspected_question_id is not None
+    )
+
+
+def _handle_deviation_inspector_keys(
+    event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
+) -> RoutingOutcome:
+    if event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT):
+        return None
+    if event.key in (pygame.K_UP, pygame.K_k):
+        service.scroll_deviation_inspector(-2)
+        return HandledClick()
+    if event.key in (pygame.K_DOWN, pygame.K_j):
+        service.scroll_deviation_inspector(2)
+        return HandledClick()
+    if event.key == pygame.K_PAGEUP:
+        service.scroll_deviation_inspector(-10)
+        return HandledClick()
+    if event.key == pygame.K_PAGEDOWN:
+        service.scroll_deviation_inspector(10)
+        return HandledClick()
+    if event.key == pygame.K_HOME:
+        if not is_repeat:
+            service.workspace.deviation_inspector_scroll = 0
+        return HandledClick()
+    if event.key in (pygame.K_LEFT, pygame.K_h, pygame.K_LEFTBRACKET):
+        service.step_inspected_deviation(-1)
+        return HandledClick()
+    if event.key in (pygame.K_RIGHT, pygame.K_l, pygame.K_RIGHTBRACKET):
+        service.step_inspected_deviation(1)
+        return HandledClick()
+    if event.key in (pygame.K_a, pygame.K_RETURN, pygame.K_KP_ENTER):
+        if not is_repeat:
+            service.toggle_inspected_deviation_acknowledged(advance=True)
+        return HandledClick()
+    if event.key == pygame.K_u:
+        if not is_repeat:
+            service.unacknowledge_inspected_deviation()
+        return HandledClick()
+    return HandledClick()
+
+
+def _handle_question_inspector_keys(
+    event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
+) -> RoutingOutcome:
+    if event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT):
+        return None
+    context = service.inspected_question_context()
+    if context is None:
+        return HandledClick()
+
+    if event.key in (pygame.K_UP, pygame.K_k):
+        service.scroll_question_inspector(-2)
+        return HandledClick()
+    if event.key in (pygame.K_DOWN, pygame.K_j):
+        service.scroll_question_inspector(2)
+        return HandledClick()
+    if event.key == pygame.K_PAGEUP:
+        service.scroll_question_inspector(-8)
+        return HandledClick()
+    if event.key == pygame.K_PAGEDOWN:
+        service.scroll_question_inspector(8)
+        return HandledClick()
+    if event.key == pygame.K_HOME:
+        if not is_repeat:
+            service.workspace.question_inspector_scroll = 0
+        return HandledClick()
+    if event.key in (pygame.K_LEFT, pygame.K_LEFTBRACKET):
+        service.step_inspected_question(-1)
+        return HandledClick()
+    if event.key in (pygame.K_RIGHT, pygame.K_RIGHTBRACKET):
+        service.step_inspected_question(1)
+        return HandledClick()
+    if event.key in (pygame.K_TAB, pygame.K_RETURN, pygame.K_KP_ENTER):
+        if not is_repeat:
+            return ActivateField('question_answer', '')
+        return HandledClick()
+    character = getattr(event, 'unicode', '')
+    if character and character.isprintable():
+        return ActivateField('question_answer', character)
+    return HandledClick()
+
+
+def _dismiss(service: IdeService) -> RoutingOutcome:
+    if service.palette.palette.open:
+        service.close_command_palette()
+        return HandledClick()
+    if service.explorer.explorer.repo_search.open:
+        service.close_repo_search()
+        return ClearField()
+    if service.workspace.inspected_deviation_id is not None:
+        service.close_deviation_inspector()
+        return HandledClick()
+    if service.workspace.inspected_question_id is not None:
+        service.close_question_inspector()
+        return HandledClick()
+    if service.keymap_open:
+        service.close_keymap_panel()
+        return HandledClick()
+    if service.workspace.project_dropdown_open:
+        if service.workspace.project_reset_confirming:
+            service.cancel_workspace_reset()
+        else:
+            service.close_project_dropdown()
+        return HandledClick()
+    if service.workspace.branch_dropdown_open:
+        if service.explorer.explorer.git_changes.pending_stash_switch_branch is not None:
+            service.git_cancel_stash_switch()
+        else:
+            service.close_branch_dropdown()
+        return HandledClick()
+    if service.workspace.connection_dropdown_open:
+        service.workspace_service.close_connection_dropdown()
+        service.emit(FeedbackEvent.CLOSE_OVERLAY)
+        return HandledClick()
+    if service.workspace.system_dropdown_open:
+        service.workspace_service.close_system_dropdown()
+        service.emit(FeedbackEvent.CLOSE_OVERLAY)
+        return HandledClick()
+    if service.settings.open:
+        if service.settings.open_dropdown is not None:
+            service.close_setting_dropdown()
+            return HandledClick()
+        if len(service.settings.menu) > 1:
+            service.settings.leave()
+            service.emit(FeedbackEvent.NAVIGATE)
+            return HandledClick()
+        service.close_settings()
+        return HandledClick()
+    if service.workspace.pending_plan_rollback_id is not None:
+        service.cancel_plan_rollback()
+        return HandledClick()
+    if service.console.console.open:
+        if service.console.console.has_selection:
+            service.console.console.clear_selection()
+            return HandledClick()
+        service.toggle_agent_console(open_state=False)
+        return HandledClick()
+    if service.explorer.explorer.in_file_search.open:
+        service.explorer_close_find()
+        return ClearField()
+    if service.explorer.explorer.goto_line.open:
+        service.explorer_close_goto_line()
+        return ClearField()
+    if service.explorer.explorer.has_diff_selection:
+        service.explorer.explorer.clear_diff_selection()
+        return HandledClick()
+    if service.explorer.explorer.selected_line_range is not None:
+        service.explorer.explorer.clear_viewer_selection()
+        return HandledClick()
+    git_changes = service.explorer.explorer.git_changes
+    if git_changes.pending_discard_key is not None or git_changes.pending_discard_hunk is not None:
+        service.git_cancel_discard()
+        return HandledClick()
+    if service.explorer.explorer.active_search_query:
+        service.explorer.clear_search()
+        service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick()
+    if service.workspace.active_panel == 'plan':
+        if service.workspace.plan_steering_open:
+            service.workspace.plan_steering_open = False
+            service.emit(FeedbackEvent.NAVIGATE)
+            return HandledClick()
+        if service.workspace.plan_focus_area == 'tasks':
+            service.set_plan_focus_area('plans')
+            service.emit(FeedbackEvent.NAVIGATE)
+            return HandledClick()
+    if service.workspace.active_panel == 'spec' and service.workspace.spec_focus_area == 'detail':
+        service.set_spec_focus_area('list')
+        service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick()
+    return HandledClick()

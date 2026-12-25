@@ -1,0 +1,3872 @@
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
+import time
+from typing import Any, TYPE_CHECKING
+
+from dandy_ide.application.code_service import CodeService
+from dandy_ide.application.console_service import ConsoleService
+from dandy_ide.application.discover_service import DiscoverService
+from dandy_ide.application.discover_workspace_bridge import (
+    apply_discover_workspace_actions,
+    build_discover_ide_snapshot,
+    resolve_spec_reference,
+)
+from dandy_ide.application.explorer_service import ExplorerService
+from dandy_ide.application.git_workflow_service import GitFeedback, GitWorkflowService
+from dandy_ide.application.keymap_service import KeymapService
+from dandy_ide.application.palette_service import PaletteService
+from dandy_ide.application.planning_service import PlanningService
+from dandy_ide.application.workspace_service import WorkspaceService
+from dandy_ide.domain.agent import (
+    ActivityBeat,
+    AgentMetrics,
+    ConnectionInfo,
+    ConnectionStatus,
+    LlmConfigValues,
+)
+from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
+from dandy_ide.domain.discover import DiscoverChat, DiscoverLibrary, IdeLink
+from dandy_ide.domain.events import (
+    FeedbackEvent,
+    Notification,
+    NotificationKind,
+    NotificationUrgency,
+)
+from dandy_ide.domain.exceptions import (
+    DandyExternalError,
+    DandyUsageError,
+    DeviationUnacknowledgedUsageError,
+    SpecQuestionsUnansweredUsageError,
+)
+from dandy_ide.domain.explorer import (
+    EXPLORE_MODE_CHANGES,
+    EXPLORE_MODE_FILES,
+    EXPLORE_MODE_HISTORY,
+    GitChangeItem,
+    GitStatusResult,
+    parse_unified_diff,
+)
+from dandy_ide.domain.keymap import KeyChord, Keymap, display_spelling
+from dandy_ide.domain.navigation import NavigationHistory, NavigationLocation
+from dandy_ide.domain.ports import ActionWorker, StatusWorker
+from dandy_ide.domain.palette import PaletteCategory, PaletteItem
+from dandy_ide.domain.planning import (
+    SPEC_MODE_AUTO,
+    Deviation,
+    Plan,
+    SpecQuestion,
+    Specification,
+    SpecificationLibrary,
+    Task,
+    WorkStatus,
+    next_manual_status,
+    normalize_spec_mode,
+)
+from dandy_ide.domain.project import Project
+from dandy_ide.domain.repositories import (
+    AgentRunner,
+    BotRunner,
+    CodeRepository,
+    CodeSearchRepository,
+    ConnectionMonitor,
+    DesktopNotifier,
+    DocumentRepository,
+    FileTreeRepository,
+    ImageRepository,
+    KeymapRepository,
+    LlmConfigRepository,
+    RecentProjectsRepository,
+    SentinelRunner,
+    SettingsRepository,
+    SoundPlayer,
+    StateRepository,
+    StatsRepository,
+    ThemeRepository,
+    UsageMonitor,
+)
+from dandy_ide.domain.settings import DEFAULT_REFRESH_RATE, MINIMUM_UI_SCALE, WorkspaceSettings
+from dandy_ide.domain.theme import DEFAULT_MODE, Theme, build_theme, normalize_mode, parse_overrides
+from dandy_ide.domain.workspace import PANEL_IDS, SystemStats, Workspace
+
+if TYPE_CHECKING:
+    from dandy_ide.domain.serialization import JsonObject
+
+CONNECTION_REFRESH_SECONDS = 5.0
+GIT_CHANGES_REFRESH_SECONDS = 4.0
+GIT_STATUS_POLL_WAKE_SECONDS = 0.1
+NOTICE_DURATION_SECONDS = 4.0
+NOTICE_FADE_SECONDS = 0.65
+
+
+class _NullSoundPlayer:
+    def play(self, _event: FeedbackEvent) -> None:
+        return None
+
+
+class _NullDesktopNotifier:
+    def notify(self, _notification: Notification) -> None:
+        return None
+
+
+_NOTIFICATION_PREVIEW_COPY: dict[NotificationKind, tuple[str, str, NotificationUrgency]] = {
+    NotificationKind.SPEC_COMPLETE: (
+        'Spec Complete',
+        'All completion criteria validated and passing',
+        NotificationUrgency.NORMAL,
+    ),
+    NotificationKind.PLAN_COMPLETE: (
+        'Plan Complete',
+        'Execution plan finished all tasks',
+        NotificationUrgency.NORMAL,
+    ),
+    NotificationKind.QUESTIONS_READY: (
+        'Questions Ready',
+        'Clarifying questions are waiting for your answers',
+        NotificationUrgency.NORMAL,
+    ),
+    NotificationKind.DEVIATION: (
+        'Deviation Recorded',
+        'A task recorded a deviation that needs attention',
+        NotificationUrgency.NORMAL,
+    ),
+    NotificationKind.DISCOVER_REPLY: (
+        'Discover Reply',
+        'Your Discover assistant finished responding',
+        NotificationUrgency.NORMAL,
+    ),
+    NotificationKind.ERROR: (
+        'Error Alert',
+        'A background task halted or reported an error',
+        NotificationUrgency.CRITICAL,
+    ),
+}
+
+
+class _StaticConnectionMonitor:
+    def check(self, _project_root: str) -> ConnectionInfo:
+        return ConnectionInfo()
+
+
+class IdeService:
+    def __init__(
+        self,
+        project_root: str | Path,
+        stats_repository: StatsRepository,
+        tree_repository: FileTreeRepository,
+        document_repository: DocumentRepository,
+        agent_runner: AgentRunner,
+        bot_runner: BotRunner,
+        code_repository: CodeRepository | None = None,
+        image_repository: ImageRepository | None = None,
+        search_repository: CodeSearchRepository | None = None,
+        connection_monitor: ConnectionMonitor | None = None,
+        state_repository: StateRepository | None = None,
+        settings_repository: SettingsRepository | None = None,
+        theme_repository: ThemeRepository | None = None,
+        keymap_repository: KeymapRepository | None = None,
+        recent_projects_repository: RecentProjectsRepository | None = None,
+        llm_config_repository: LlmConfigRepository | None = None,
+        code_repository_factory: Callable[[Path], CodeRepository] | None = None,
+        sound_player: SoundPlayer | None = None,
+        desktop_notifier: DesktopNotifier | None = None,
+        status_worker: StatusWorker | None = None,
+        action_worker: ActionWorker | None = None,
+        sentinel_runner: SentinelRunner | None = None,
+        usage_monitor: UsageMonitor | None = None,
+        theme: Theme | None = None,
+        detected_scale_factor: float = MINIMUM_UI_SCALE,
+        detected_theme_mode: str = DEFAULT_MODE,
+        detected_refresh_rate: int = DEFAULT_REFRESH_RATE,
+        save_debounce_seconds: float = 0.0,
+    ) -> None:
+        self._state_repository = state_repository
+        self._save_debounce_seconds = max(0.0, float(save_debounce_seconds))
+        self._state_dirty: bool = False
+        self._save_debounce_remaining: float = 0.0
+        self._closed: bool = False
+        self._settings_repository = settings_repository
+        self._theme_repository = theme_repository
+        self._recent_projects_repository = recent_projects_repository
+        self._llm_config_repository = llm_config_repository
+        self._code_repository_factory = code_repository_factory
+        self._recent_projects: tuple[str, ...] = (
+            recent_projects_repository.load() if recent_projects_repository is not None else ()
+        )
+        self._agent = agent_runner
+        self._bot = bot_runner
+        self._connection_monitor: ConnectionMonitor = (
+            connection_monitor or _StaticConnectionMonitor()
+        )
+        self._usage_monitor: UsageMonitor | None = usage_monitor
+        self._sound_player: SoundPlayer = sound_player or _NullSoundPlayer()
+        self._desktop_notifier: DesktopNotifier = desktop_notifier or _NullDesktopNotifier()
+        self._window_focused: bool = True
+        self._status_worker: StatusWorker | None = status_worker
+        self._last_applied_sequence: int = 0
+        self._pending_git_notify: bool = False
+        self._connection_elapsed = 0.0
+        self._git_changes_elapsed = 0.0
+        self._file_reload_elapsed = 0.0
+        self.notice: str = ''
+        self._notice_remaining: float = 0.0
+        self.keymap_open: bool = False
+        self._pending_window_actions: list[str] = []
+        self._navigation_history = NavigationHistory()
+        self._nav_tx_depth: int = 0
+        self._restoring_navigation: bool = False
+
+        settings = self._load_settings(
+            detected_scale_factor, detected_theme_mode, detected_refresh_rate
+        )
+        self._fixed_theme = theme
+        self._theme_overrides: dict[str, tuple[int, int, int]] = {}
+        self._cached_theme_mode: str | None = None
+        self._cached_theme: Theme | None = None
+        if theme is None:
+            theme_state = theme_repository.load_theme() if theme_repository is not None else {}
+            self._theme_overrides = parse_overrides(theme_state.get('colors'))
+            self._seed_theme_choice(settings, theme_state)
+
+        self.workspace_service = WorkspaceService(stats_repository, settings=settings)
+        self.explorer = ExplorerService(
+            tree_repository,
+            document_repository,
+            code_repository=code_repository,
+            image_repository=image_repository,
+            search_repository=search_repository,
+        )
+        self.code = CodeService(code_repository) if code_repository is not None else None
+        self.keymap = KeymapService(
+            Keymap.from_mapping(keymap_repository.load())
+            if keymap_repository is not None
+            else Keymap(),
+            keymap_repository,
+        )
+        settings.bind_chord_resolver(self.chord_label)
+
+        self.console = ConsoleService()
+        self.git = GitWorkflowService(
+            self.explorer, self.console, self._bot, code=self.code, action_worker=action_worker
+        )
+        self.discover = DiscoverService(self._bot, console=self.console.console)
+        self.planning = PlanningService(
+            self._agent,
+            self._bot,
+            console=self.console.console,
+            head_sha_provider=lambda: self.code.head_sha() if self.code is not None else None,
+            sentinel_runner=sentinel_runner,
+        )
+        self.palette = PaletteService()
+
+        branch = self.code.current_branch() if self.code is not None else None
+        self.project = Project.from_path(project_root, git_branch=branch)
+        self._record_recent_project(self.project.root)
+        self._load_state()
+        self.explorer.load_project(self.project.root, defer_index=self._status_worker is not None)
+        self.refresh_connection()
+        self._surface_startup_notices()
+
+    @property
+    def workspace(self) -> Workspace:
+        return self.workspace_service.workspace
+
+    @property
+    def settings(self) -> WorkspaceSettings:
+        return self.workspace_service.settings
+
+    @property
+    def stats(self) -> SystemStats:
+        return self.workspace_service.stats
+
+    @property
+    def agent_metrics(self) -> AgentMetrics:
+        return self.workspace.agent_metrics
+
+    @property
+    def connection(self) -> ConnectionInfo:
+        return self.workspace_service.connection
+
+    @property
+    def theme(self) -> Theme:
+        if self._fixed_theme is not None:
+            return self._fixed_theme
+        mode = self.settings.theme_mode
+        if self._cached_theme is None or self._cached_theme_mode != mode:
+            self._cached_theme = build_theme(mode, self._theme_overrides)
+            self._cached_theme_mode = mode
+        return self._cached_theme
+
+    @property
+    def activity(self) -> list[ActivityBeat]:
+        return self.planning.activity
+
+    @property
+    def notice_alpha(self) -> float:
+        if not self.notice or self._notice_remaining <= 0.0:
+            return 0.0
+        if self._notice_remaining >= NOTICE_FADE_SECONDS:
+            return 1.0
+        return max(0.0, min(1.0, self._notice_remaining / NOTICE_FADE_SECONDS))
+
+    def emit(self, event: FeedbackEvent) -> None:
+        if self.settings.is_sound_enabled(event):
+            self._sound_player.play(event)
+
+    def preview_sound(self, event: FeedbackEvent) -> None:
+        """Audition a feedback sound directly (used by the Settings -> Sounds play buttons)."""
+        self._sound_player.play(event)
+
+    @property
+    def window_focused(self) -> bool:
+        return self._window_focused
+
+    def set_window_focused(self, focused: bool) -> None:
+        self._window_focused = bool(focused)
+
+    def _project_scoped_notification(self, notification: Notification) -> Notification:
+        prefix = f'{self.project.name} — ' if self.project.name else ''
+        title = (
+            notification.title
+            if not prefix or notification.title.startswith(prefix)
+            else f'{prefix}{notification.title}'
+        )
+        return Notification(
+            kind=notification.kind,
+            title=title,
+            body=notification.body,
+            urgency=notification.urgency,
+        )
+
+    def notify(self, notification: Notification) -> bool:
+        """Deliver an OS desktop notification when enabled by settings and focus state."""
+        if not self.settings.is_notification_enabled(
+            notification.kind, window_focused=self._window_focused
+        ):
+            return False
+        self._desktop_notifier.notify(self._project_scoped_notification(notification))
+        return True
+
+    def preview_notification(self, kind: NotificationKind) -> None:
+        """Send a sample OS desktop notification directly (Settings -> Notifications test button)."""
+        title, body, urgency = _NOTIFICATION_PREVIEW_COPY.get(
+            kind,
+            ('Notification Test', 'Desktop notifications are working', NotificationUrgency.NORMAL),
+        )
+        self._desktop_notifier.notify(
+            self._project_scoped_notification(
+                Notification(kind=kind, title=title, body=body, urgency=urgency)
+            )
+        )
+
+    def show_notice(self, text: str) -> None:
+        self.notice = text
+        self._notice_remaining = NOTICE_DURATION_SECONDS
+
+    def _record_recent_project(self, path: str) -> None:
+        normalized = str(Path(path).expanduser().resolve())
+        if self._recent_projects_repository is not None:
+            self._recent_projects = self._recent_projects_repository.record(normalized)
+        else:
+            existing = [item for item in self._recent_projects if item != normalized]
+            self._recent_projects = tuple([normalized, *existing][:12])
+
+    def recent_projects(self, *, include_current: bool = False) -> tuple[str, ...]:
+        current = str(Path(self.project.root).resolve())
+        if include_current:
+            return self._recent_projects
+        return tuple(item for item in self._recent_projects if str(Path(item).resolve()) != current)
+
+    def switch_project(self, raw_path: str) -> bool:
+        cleaned = raw_path.strip()
+        if not cleaned:
+            return False
+        candidate = Path(cleaned).expanduser()
+        if not candidate.is_absolute():
+            candidate = Path(self.project.root) / candidate
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            self.show_notice(f'Invalid folder path: {cleaned}')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        if not resolved.is_dir():
+            self.show_notice(f'Folder not found: {cleaned}')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        if self.planning.is_agent_running:
+            self.halt_agent()
+        self._flush_state()
+        new_code_repo = (
+            self._code_repository_factory(resolved)
+            if self._code_repository_factory is not None
+            else None
+        )
+        self._reset_project_scoped_state()
+        self.open_project(resolved, code_repository=new_code_repo, load_persisted_state=True)
+        if self._status_worker is not None:
+            self.trigger_git_refresh()
+        self.workspace.project_dropdown_open = False
+        self.workspace.project_reset_confirming = False
+        self._flush_state()
+        self.show_notice(f'Switched project to {self.project.name}')
+        return True
+
+    def _reset_project_scoped_state(self) -> None:
+        self.planning.reset()
+        self.discover.reset()
+        self.explorer.explorer.set_recent_files([])
+        self.explorer.set_mode(EXPLORE_MODE_FILES)
+        self.workspace.agent_metrics = AgentMetrics()
+        self.workspace.inspected_deviation_id = None
+        self.workspace.inspected_question_id = None
+        self.workspace.show_archived_specs = False
+        self.workspace.show_archived_plans = False
+        self.workspace.show_archived_tasks = False
+        self.workspace.show_archived_chats = False
+        self.console.console.open = False
+        if self._usage_monitor is not None:
+            self._usage_monitor.reset_cursor()
+
+    def open_project(
+        self,
+        path: str | Path,
+        code_repository: CodeRepository | None = None,
+        *,
+        load_persisted_state: bool = False,
+    ) -> Project:
+        if code_repository is not None:
+            self.code = CodeService(code_repository)
+            self.explorer.set_code_repository(code_repository)
+            self.git.set_code_service(self.code)
+        branch = self.code.current_branch() if self.code is not None else None
+        self.project = Project.from_path(path, git_branch=branch)
+        self._navigation_history.clear()
+        self._record_recent_project(self.project.root)
+        if load_persisted_state:
+            self._load_state()
+        self.explorer.load_project(self.project.root, defer_index=self._status_worker is not None)
+        self.refresh_connection()
+        self.emit(FeedbackEvent.SELECT)
+        return self.project
+
+    def refresh_connection(self) -> ConnectionInfo:
+        self.workspace_service.connection = self._connection_monitor.check(self.project.root)
+        return self.workspace_service.connection
+
+    def refresh_stats(self) -> SystemStats:
+        return self.workspace_service.refresh_stats()
+
+    def _should_auto_refresh_git_changes(self) -> bool:
+        return self.explorer.explorer.is_changes_mode or self.planning.is_agent_running
+
+    @property
+    def can_navigate_back(self) -> bool:
+        return self._navigation_history.can_go_back
+
+    def current_navigation_location(self) -> NavigationLocation:
+        explorer = self.explorer.explorer
+        discover_lib = self.discover.library
+        spec = self.planning.library.selected_spec
+        plan = spec.selected_plan if spec is not None else None
+        task = plan.selected_task if plan is not None else None
+        viewer_line = max(0, round(explorer.active_scroll_offset))
+        return NavigationLocation(
+            panel=self.workspace.active_panel,
+            explore_mode=explorer.mode,
+            explore_focus_area=explorer.focus_area,
+            file_path=explorer.selected_file,
+            change_key=explorer.git_changes.selected_key,
+            commit_sha=explorer.git_changes.selected_commit_sha,
+            viewer_line=viewer_line,
+            chat_id=discover_lib.selected_chat_id,
+            discover_focus_area=discover_lib.focus_area,
+            spec_id=spec.id if spec is not None else None,
+            spec_focus_area=self.workspace.spec_focus_area,
+            plan_id=plan.id if plan is not None else None,
+            task_id=task.id if task is not None else None,
+            plan_focus_area=self.workspace.plan_focus_area,
+        )
+
+    @contextmanager
+    def navigation_transaction(self) -> Iterator[None]:
+        if self._restoring_navigation:
+            yield
+            return
+        is_outer = self._nav_tx_depth == 0
+        before = self.current_navigation_location() if is_outer else None
+        self._nav_tx_depth += 1
+        try:
+            yield
+        finally:
+            self._nav_tx_depth -= 1
+            if is_outer and before is not None and not self._restoring_navigation:
+                after = self.current_navigation_location()
+                self._navigation_history.record_transition(before, after)
+
+    def _restore_navigation_location(
+        self, target: NavigationLocation, *, current_panel: str
+    ) -> bool:
+        if target.panel == 'explore':
+            explorer = self.explorer.explorer
+            if target.explore_mode == EXPLORE_MODE_FILES:
+                self.explorer.set_mode(EXPLORE_MODE_FILES)
+                if target.file_path is not None and target.file_path != explorer.selected_file:
+                    opened = self.explorer.open_file(target.file_path)
+                    if not opened and current_panel == 'explore':
+                        return False
+                if target.file_path is not None and target.viewer_line > 0:
+                    self.explorer.jump_to(target.viewer_line, animated=self.settings.animations)
+            elif target.explore_mode == EXPLORE_MODE_CHANGES:
+                self.explorer.set_mode(EXPLORE_MODE_CHANGES)
+                if target.change_key is not None:
+                    selected = self.explorer.select_change(target.change_key)
+                    if selected is None and current_panel == 'explore':
+                        return False
+            elif target.explore_mode == EXPLORE_MODE_HISTORY:
+                self.explorer.set_mode(EXPLORE_MODE_HISTORY)
+                if target.commit_sha is not None:
+                    selected_commit = self.explorer.select_commit(target.commit_sha)
+                    if selected_commit is None and current_panel == 'explore':
+                        return False
+            explorer.focus_area = target.explore_focus_area
+            self.select_panel('explore')
+            return True
+
+        if target.panel == 'discover':
+            if target.chat_id is not None:
+                try:
+                    chat = self.discover.select_chat(target.chat_id)
+                except DandyUsageError:
+                    if current_panel == 'discover':
+                        return False
+                else:
+                    if chat.archived:
+                        self.workspace.show_archived_chats = True
+            self.discover.library.focus_area = target.discover_focus_area
+            self.select_panel('discover')
+            return True
+
+        if target.panel == 'spec':
+            if target.spec_id is not None:
+                try:
+                    spec = self.planning.select_spec(target.spec_id)
+                except DandyUsageError:
+                    if current_panel == 'spec':
+                        return False
+                else:
+                    self._reveal_archived_ancestors(spec=spec)
+            self.workspace.spec_focus_area = target.spec_focus_area
+            self.select_panel('spec')
+            return True
+
+        if target.panel == 'plan':
+            restored_item = False
+            if target.task_id is not None and target.plan_focus_area == 'tasks':
+                try:
+                    spec, plan, task = self.planning.library.locate_task(target.task_id)
+                except DandyUsageError:
+                    pass
+                else:
+                    self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
+                    self.planning.select_task(target.task_id)
+                    restored_item = True
+            if not restored_item and target.plan_id is not None:
+                try:
+                    spec, plan = self.planning.library.locate_plan(target.plan_id)
+                except DandyUsageError:
+                    pass
+                else:
+                    self._reveal_archived_ancestors(spec=spec, plan=plan)
+                    self.planning.select_plan(target.plan_id)
+                    restored_item = True
+            if not restored_item and target.spec_id is not None:
+                try:
+                    spec = self.planning.select_spec(target.spec_id)
+                except DandyUsageError:
+                    pass
+                else:
+                    self._reveal_archived_ancestors(spec=spec)
+                    restored_item = True
+            if (
+                not restored_item
+                and current_panel == 'plan'
+                and (target.task_id or target.plan_id or target.spec_id)
+            ):
+                return False
+            self.workspace.plan_focus_area = target.plan_focus_area
+            self.select_panel('plan')
+            return True
+
+        return False
+
+    def navigate_back(self) -> bool:
+        if not self._navigation_history.can_go_back:
+            return False
+        before = self.current_navigation_location()
+        self._restoring_navigation = True
+        try:
+            while True:
+                target = self._navigation_history.pop()
+                if target is None:
+                    return False
+                if target.same_target(before):
+                    continue
+                if not self._restore_navigation_location(target, current_panel=before.panel):
+                    continue
+                after = self.current_navigation_location()
+                if after.same_target(before):
+                    continue
+                self._save_state()
+                if after.panel == before.panel:
+                    self.emit(FeedbackEvent.NAVIGATE)
+                return True
+        finally:
+            self._restoring_navigation = False
+
+    def select_panel(self, panel: str) -> bool:
+        with self.navigation_transaction():
+            target = 'plan' if panel == 'task' else panel
+            changed = self.workspace_service.select_panel(target)
+            if target == 'discover' and self.discover.library.selected_chat is not None:
+                self.discover.library.selected_chat.mark_read()
+            if changed:
+                self._git_changes_elapsed = 0.0
+                if target == 'explore':
+                    self.explorer.refresh_tree()
+                    if self._should_auto_refresh_git_changes():
+                        self.explorer_refresh_git_changes()
+                self.emit(FeedbackEvent.PANEL_SWITCH)
+            return changed
+
+    def step_panel(self, delta: int) -> bool:
+        with self.navigation_transaction():
+            changed = self.workspace_service.step_panel(delta)
+            if changed:
+                self._git_changes_elapsed = 0.0
+                if self.workspace.active_panel == 'explore':
+                    self.explorer.refresh_tree()
+                    if self._should_auto_refresh_git_changes():
+                        self.explorer_refresh_git_changes()
+                self.emit(FeedbackEvent.PANEL_SWITCH)
+            return changed
+
+    def toggle_settings(self) -> bool:
+        opened = self.workspace_service.toggle_settings()
+        if opened:
+            self.keymap_open = False
+            self.palette.close()
+            self.emit(FeedbackEvent.OPEN_OVERLAY)
+        else:
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+        return opened
+
+    def close_settings(self) -> None:
+        self.workspace_service.close_settings()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def toggle_project_dropdown(self) -> bool:
+        opened = self.workspace_service.toggle_project_dropdown()
+        if opened:
+            self.keymap_open = False
+            self.palette.close()
+            self.workspace.inspected_deviation_id = None
+            self.workspace.inspected_question_id = None
+            self.emit(FeedbackEvent.OPEN_OVERLAY)
+        else:
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+        return opened
+
+    def close_project_dropdown(self) -> None:
+        if self.workspace.project_dropdown_open:
+            self.workspace_service.close_project_dropdown()
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def arm_workspace_reset(self) -> None:
+        if self.workspace.project_dropdown_open:
+            self.workspace_service.arm_workspace_reset()
+            self.emit(FeedbackEvent.SELECT)
+
+    def cancel_workspace_reset(self) -> None:
+        if self.workspace.project_reset_confirming:
+            self.workspace_service.cancel_workspace_reset()
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def reset_workspace(self) -> None:
+        self.workspace_service.close_project_dropdown()
+        self.workspace_service.close_branch_dropdown()
+        self.workspace_service.close_settings()
+        self.workspace_service.close_connection_dropdown()
+        self.workspace_service.close_system_dropdown()
+        self.keymap_open = False
+        self.palette.close()
+        self.workspace.inspected_deviation_id = None
+        self.workspace.deviation_inspector_scroll = 0
+        self.workspace.inspected_question_id = None
+        self.workspace.question_inspector_scroll = 0
+        self.workspace.question_slide.clear()
+        self.workspace.task_deviations_scroll = 0
+        self.workspace.spec_end_state_scroll = 0
+        self.workspace.spec_context_scroll = 0
+        self.workspace.spec_zero_state_scroll = 0
+        self.workspace.spec_create_mode = SPEC_MODE_AUTO
+        self.workspace.show_archived_chats = False
+        self.workspace.show_archived_specs = False
+        self.workspace.show_archived_plans = False
+        self.workspace.show_archived_tasks = False
+        self.workspace.agent_metrics.reset()
+        if self._usage_monitor is not None:
+            self._usage_monitor.reset_cursor()
+        self.planning.reset()
+        self.discover.reset()
+        self.console.reset()
+        self.explorer.reset(self.project.root)
+        self._navigation_history.clear()
+        self.workspace_service.select_panel('explore')
+        self._save_state()
+        self.emit(FeedbackEvent.COMPLETE)
+        self.show_notice('Workspace reset')
+
+    def toggle_branch_dropdown(self) -> bool:
+        opened = self.workspace_service.toggle_branch_dropdown()
+        if opened:
+            self.keymap_open = False
+            self.palette.close()
+            self.workspace.inspected_deviation_id = None
+            self.workspace.inspected_question_id = None
+            self.explorer.explorer.git_changes.pending_stash_switch_branch = None
+            self.explorer.refresh_branches()
+            self.emit(FeedbackEvent.OPEN_OVERLAY)
+        else:
+            self.explorer.explorer.git_changes.pending_stash_switch_branch = None
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+        return opened
+
+    def close_branch_dropdown(self) -> None:
+        if self.workspace.branch_dropdown_open:
+            self.workspace_service.close_branch_dropdown()
+            self.explorer.explorer.git_changes.pending_stash_switch_branch = None
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def _apply_git_feedback(self, feedback: GitFeedback) -> bool:
+        if feedback.refresh_branch and self.code is not None:
+            self.project = Project.from_path(
+                self.project.root, git_branch=self.code.current_branch()
+            )
+            self.explorer.explorer.git_changes.ahead_behind = self.code.ahead_behind()
+            if self.workspace.branch_dropdown_open:
+                self.explorer.refresh_branches()
+        if feedback.refresh_branch or feedback.refresh_changes:
+            self.explorer.refresh_tree()
+        if feedback.refresh_changes:
+            self.explorer.refresh_git_changes()
+        if feedback.refresh_history and self.explorer.explorer.is_history_mode:
+            self.explorer.refresh_history()
+        if feedback.notice:
+            self.show_notice(feedback.notice)
+        if feedback.event is not None:
+            self.emit(feedback.event)
+        return feedback.ok
+
+    def git_stage_path(self, path: str) -> bool:
+        return self._apply_git_feedback(self.git.stage_path(path))
+
+    def git_unstage_path(self, path: str) -> bool:
+        return self._apply_git_feedback(self.git.unstage_path(path))
+
+    def git_toggle_stage_selected(self) -> bool:
+        return self._apply_git_feedback(self.git.toggle_stage_selected())
+
+    def git_stage_all(self) -> bool:
+        return self._apply_git_feedback(self.git.stage_all())
+
+    def git_unstage_all(self) -> bool:
+        return self._apply_git_feedback(self.git.unstage_all())
+
+    def git_arm_discard_selected(self) -> bool:
+        return self._apply_git_feedback(self.git.arm_discard_selected())
+
+    def git_cancel_discard(self) -> None:
+        self.git.cancel_discard()
+
+    def git_confirm_discard(self) -> bool:
+        return self._apply_git_feedback(self.git.confirm_discard())
+
+    def git_toggle_stage_current_hunk(self) -> bool:
+        return self._apply_git_feedback(self.git.toggle_stage_current_hunk())
+
+    def git_arm_discard_current_hunk(self) -> bool:
+        return self._apply_git_feedback(self.git.arm_discard_current_hunk())
+
+    def git_resolve_conflict(self, path: str, strategy: str) -> bool:
+        return self._apply_git_feedback(self.git.resolve_conflict(path, strategy))
+
+    def git_set_commit_message(self, message: str) -> None:
+        self.explorer.explorer.git_changes.commit_message = message
+
+    def git_draft_commit_message(self) -> bool:
+        spec = self.planning.library.selected_spec
+        plan = self.planning.library.selected_plan
+        context_parts: list[str] = [f'Project: {self.project.name}']
+        if spec is not None:
+            context_parts.append(f'Spec: {spec.title}')
+        if plan is not None:
+            context_parts.append(f'Plan: {plan.name}')
+        return self._apply_git_feedback(self.git.start_ai_commit_message('; '.join(context_parts)))
+
+    def git_commit(
+        self, message: str | None = None, *, stage_all_if_empty: bool = True, amend: bool = False
+    ) -> bool:
+        return self._apply_git_feedback(
+            self.git.commit(message, stage_all_if_empty=stage_all_if_empty, amend=amend)
+        )
+
+    def git_undo_last_commit(self) -> bool:
+        return self._apply_git_feedback(self.git.undo_last_commit())
+
+    def git_checkout_branch(self, name: str, *, stash_first: bool = False) -> bool:
+        ok = self._apply_git_feedback(self.git.checkout_branch(name, stash_first=stash_first))
+        if ok and self.explorer.explorer.git_changes.pending_stash_switch_branch is None:
+            self.workspace_service.close_branch_dropdown()
+        return ok
+
+    def git_cancel_stash_switch(self) -> None:
+        self.explorer.explorer.git_changes.pending_stash_switch_branch = None
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def git_create_branch(self, name: str) -> bool:
+        ok = self._apply_git_feedback(self.git.create_branch(name))
+        if ok:
+            self.workspace_service.close_branch_dropdown()
+        return ok
+
+    def git_create_spec_branch(self) -> bool:
+        spec = self.planning.library.selected_spec
+        if spec is None:
+            self.show_notice('Select a Spec first to create a spec branch')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        ok = self._apply_git_feedback(self.git.create_spec_branch(spec.title))
+        if ok:
+            self.workspace_service.close_branch_dropdown()
+        return ok
+
+    def git_fetch(self) -> bool:
+        return self._apply_git_feedback(self.git.fetch())
+
+    def git_pull(self) -> bool:
+        return self._apply_git_feedback(self.git.pull())
+
+    def git_push(self) -> bool:
+        return self._apply_git_feedback(self.git.push())
+
+    def git_stash(self, message: str = '') -> bool:
+        return self._apply_git_feedback(self.git.stash(message))
+
+    def git_stash_pop(self) -> bool:
+        return self._apply_git_feedback(self.git.stash_pop())
+
+    def explorer_toggle_history(self) -> str:
+        with self.navigation_transaction():
+            self.select_panel('explore')
+            next_mode = (
+                EXPLORE_MODE_CHANGES
+                if self.explorer.explorer.is_history_mode
+                else EXPLORE_MODE_HISTORY
+            )
+            chosen = self.explorer.set_mode(next_mode)
+            self.emit(FeedbackEvent.SELECT)
+            return chosen
+
+    def explorer_select_commit(self, sha: str) -> bool:
+        with self.navigation_transaction():
+            selected = self.explorer.select_commit(sha)
+            self.emit(FeedbackEvent.SELECT if selected is not None else FeedbackEvent.ERROR)
+            return selected is not None
+
+    def explorer_move_commit(self, delta: int) -> bool:
+        with self.navigation_transaction():
+            selected = self.explorer.move_commit_selection(delta)
+            if selected is not None:
+                self.emit(FeedbackEvent.NAVIGATE)
+                return True
+            return False
+
+    def _seed_llm_drafts(self) -> LlmConfigValues:
+        if self._llm_config_repository is not None:
+            values = self._llm_config_repository.load(self.project.root)
+        else:
+            models = dict(self.connection.models)
+            values = LlmConfigValues(
+                host='' if self.connection.host == '(unset)' else self.connection.host,
+                api_key='',
+                default_model=models.get('DEFAULT', ''),
+                thinking_model=models.get('THINKING', '') or models.get('DEFAULT', ''),
+            )
+        self.workspace.llm_draft_host = values.host
+        self.workspace.llm_draft_api_key = values.api_key
+        self.workspace.llm_draft_default_model = values.default_model
+        self.workspace.llm_draft_thinking_model = values.thinking_model
+        return values
+
+    def toggle_connection_dropdown(self) -> bool:
+        opened = self.workspace_service.toggle_connection_dropdown()
+        if opened:
+            self.keymap_open = False
+            self.palette.close()
+            self.workspace.inspected_deviation_id = None
+            self.workspace.inspected_question_id = None
+            info = self.refresh_connection()
+            self._seed_llm_drafts()
+            self.workspace.connection_editing = info.status != ConnectionStatus.CONNECTED
+            self.emit(FeedbackEvent.OPEN_OVERLAY)
+        else:
+            self.workspace.connection_editing = False
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+        return opened
+
+    def toggle_connection_editing(self, editing: bool | None = None) -> bool:
+        target = (not self.workspace.connection_editing) if editing is None else editing
+        if target:
+            self._seed_llm_drafts()
+        self.workspace.connection_editing = target
+        self.emit(FeedbackEvent.NAVIGATE)
+        return target
+
+    def save_llm_config(
+        self,
+        *,
+        host: str | None = None,
+        api_key: str | None = None,
+        default_model: str | None = None,
+        thinking_model: str | None = None,
+    ) -> ConnectionInfo:
+        if host is not None:
+            self.workspace.llm_draft_host = host
+        if api_key is not None:
+            self.workspace.llm_draft_api_key = api_key
+        if default_model is not None:
+            self.workspace.llm_draft_default_model = default_model
+        if thinking_model is not None:
+            self.workspace.llm_draft_thinking_model = thinking_model
+        values = LlmConfigValues(
+            host=self.workspace.llm_draft_host.strip(),
+            api_key=self.workspace.llm_draft_api_key.strip(),
+            default_model=self.workspace.llm_draft_default_model.strip(),
+            thinking_model=(
+                self.workspace.llm_draft_thinking_model.strip()
+                or self.workspace.llm_draft_default_model.strip()
+            ),
+        )
+        if self._llm_config_repository is not None:
+            try:
+                self._llm_config_repository.save(values)
+            except OSError as error:
+                self.show_notice(f'Failed to save LLM config: {error}')
+                self.emit(FeedbackEvent.ERROR)
+                return self.connection
+        info = self.refresh_connection()
+        if info.status == ConnectionStatus.CONNECTED:
+            self.workspace.connection_editing = False
+            self.show_notice(f'Saved LLM config ({info.provider})')
+            self.emit(FeedbackEvent.SELECT)
+        else:
+            self.show_notice('Saved config — still disconnected; check host/key')
+            self.emit(FeedbackEvent.ERROR)
+        return info
+
+    def toggle_system_dropdown(self) -> bool:
+        opened = self.workspace_service.toggle_system_dropdown()
+        if opened:
+            self.keymap_open = False
+            self.palette.close()
+            self.workspace.inspected_deviation_id = None
+            self.workspace.inspected_question_id = None
+            self.refresh_stats()
+            self.emit(FeedbackEvent.OPEN_OVERLAY)
+        else:
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+        return opened
+
+    def toggle_keymap_panel(self) -> bool:
+        self.keymap_open = not self.keymap_open
+        if self.keymap_open:
+            self.workspace_service.close_settings()
+            self.workspace_service.close_project_dropdown()
+            self.workspace_service.close_branch_dropdown()
+            self.workspace_service.close_connection_dropdown()
+            self.workspace_service.close_system_dropdown()
+            self.palette.close()
+            self.workspace.inspected_deviation_id = None
+            self.workspace.inspected_question_id = None
+            self.emit(FeedbackEvent.OPEN_OVERLAY)
+        else:
+            self.keymap.cancel_capture()
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+        return self.keymap_open
+
+    def open_keymap_panel(self) -> None:
+        if not self.keymap_open:
+            self.toggle_keymap_panel()
+
+    def close_keymap_panel(self) -> None:
+        self.keymap_open = False
+        self.keymap.cancel_capture()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def toggle_agent_console(self, open_state: bool | None = None) -> bool:
+        animated = self.settings.animations
+        if open_state is None:
+            opened = self.console.toggle(animated=animated)
+        elif open_state:
+            self.console.expand(animated=animated)
+            opened = True
+        else:
+            self.console.collapse(animated=animated)
+            opened = False
+        self.emit(FeedbackEvent.OPEN_OVERLAY if opened else FeedbackEvent.CLOSE_OVERLAY)
+        return opened
+
+    def set_agent_console_height(self, height: int) -> int:
+        actual = self.console.set_height(height)
+        self._save_state(immediate=False)
+        return actual
+
+    def set_agent_console_filter(self, filter_name: str) -> str:
+        chosen = self.console.set_filter(filter_name)
+        self.emit(FeedbackEvent.NAVIGATE)
+        return chosen
+
+    def cycle_agent_console_filter(self) -> str:
+        chosen = self.console.cycle_filter()
+        self.emit(FeedbackEvent.NAVIGATE)
+        return chosen
+
+    def clear_agent_console(self) -> None:
+        self.console.clear()
+        self.emit(FeedbackEvent.SELECT)
+
+    def scroll_agent_console(self, delta: float, visible_rows: int) -> None:
+        self.console.scroll(delta, visible_rows, animated=self.settings.animations)
+
+    def toggle_agent_console_follow(self, visible_rows: int) -> bool:
+        following = self.console.toggle_follow(visible_rows, animated=self.settings.animations)
+        self.emit(FeedbackEvent.SELECT)
+        return following
+
+    def _reveal_archived_ancestors(
+        self,
+        *,
+        spec: Specification | None = None,
+        plan: Plan | None = None,
+        task: Task | None = None,
+    ) -> None:
+        if spec is not None and spec.archived:
+            self.workspace.show_archived_specs = True
+        if plan is not None and plan.archived:
+            self.workspace.show_archived_plans = True
+        if task is not None and task.archived:
+            self.workspace.show_archived_tasks = True
+
+    def jump_to_console_entry(self, entry: ConsoleEntry) -> bool:
+        try:
+            if entry.task_id is not None:
+                spec, plan, task = self.planning.library.locate_task(entry.task_id)
+                self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
+                self.planning.select_task(entry.task_id)
+                self.select_panel('plan')
+                self.emit(FeedbackEvent.SELECT)
+                return True
+            if entry.plan_id is not None:
+                spec, plan = self.planning.library.locate_plan(entry.plan_id)
+                self._reveal_archived_ancestors(spec=spec, plan=plan)
+                self.planning.select_plan(entry.plan_id)
+                self.select_panel('plan')
+                self.emit(FeedbackEvent.SELECT)
+                return True
+        except DandyUsageError:
+            return False
+        return False
+
+    def open_command_palette(self, category: PaletteCategory | None = None) -> None:
+        self.workspace_service.close_settings()
+        self.workspace_service.close_project_dropdown()
+        self.workspace_service.close_branch_dropdown()
+        self.workspace_service.close_connection_dropdown()
+        self.workspace_service.close_system_dropdown()
+        self.keymap_open = False
+        self.workspace.inspected_deviation_id = None
+        self.workspace.inspected_question_id = None
+        items = self.palette.build_items(
+            self.explorer.explorer,
+            self.planning.library,
+            self.settings,
+            self.keymap.keymap,
+            self.project.root,
+            discover=self.discover.library,
+            recent_projects=self.recent_projects(),
+        )
+        self.palette.open(items, category=category)
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
+
+    def close_command_palette(self) -> None:
+        self.palette.close()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def palette_set_query(self, query: str, cursor: int | None = None) -> None:
+        self.palette.set_query(query, cursor=cursor)
+
+    def palette_set_cursor(self, cursor: int) -> None:
+        self.palette.set_cursor(cursor)
+
+    def palette_set_category(self, category: PaletteCategory | None) -> None:
+        self.palette.set_category_filter(category)
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def palette_cycle_category(self, delta: int = 1) -> PaletteCategory | None:
+        category = self.palette.cycle_category(delta)
+        self.emit(FeedbackEvent.NAVIGATE)
+        return category
+
+    def palette_move(self, delta: int, visible_rows: int = 10) -> bool:
+        moved = self.palette.move(delta, visible_rows=visible_rows)
+        if moved:
+            self.emit(FeedbackEvent.NAVIGATE)
+        return moved
+
+    def palette_scroll(
+        self, delta: float, visible_rows: int = 10, *, animated: bool = False
+    ) -> int:
+        return self.palette.scroll_by(delta, visible_rows=visible_rows, animated=animated)
+
+    def execute_palette_item(self, item: PaletteItem | None = None) -> str | None:
+        chosen = item if item is not None else self.palette.selected_item()
+        if chosen is None:
+            return None
+        self.palette.palette.trigger_impact(chosen.title)
+        self.palette.close()
+        self.emit(FeedbackEvent.SELECT)
+
+        if chosen.category == PaletteCategory.FILE:
+            with self.navigation_transaction():
+                self.select_panel('explore')
+                self.explorer.set_mode(EXPLORE_MODE_FILES)
+                if self.explorer.open_file(chosen.target_id):
+                    self._save_state()
+            return f'Opened {chosen.title}'
+        if chosen.category == PaletteCategory.CHAT:
+            with self.navigation_transaction():
+                chat = self.select_discover_chat(chosen.target_id)
+                if chat.archived:
+                    self.workspace.show_archived_chats = True
+                self.select_panel('discover')
+            return f'Opened chat: {chat.title}'
+        if chosen.category == PaletteCategory.SPEC:
+            with self.navigation_transaction():
+                spec = self.planning.select_spec(chosen.target_id)
+                self._reveal_archived_ancestors(spec=spec)
+                self.select_panel('spec')
+                self.set_spec_focus_area('detail')
+            return f'Selected spec: {chosen.title}'
+        if chosen.category == PaletteCategory.PLAN:
+            with self.navigation_transaction():
+                spec, plan = self.planning.library.locate_plan(chosen.target_id)
+                self._reveal_archived_ancestors(spec=spec, plan=plan)
+                self.planning.select_plan(chosen.target_id)
+                self.select_panel('plan')
+                self.set_plan_focus_area('plans')
+            return f'Selected plan: {chosen.title}'
+        if chosen.category == PaletteCategory.TASK:
+            with self.navigation_transaction():
+                spec, plan, task = self.planning.library.locate_task(chosen.target_id)
+                self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
+                self.planning.select_task(chosen.target_id)
+                self.select_panel('plan')
+                self.set_plan_focus_area('tasks')
+            return f'Selected task: {chosen.title}'
+        if chosen.category == PaletteCategory.DEVIATION:
+            self.select_panel('plan')
+            self.inspect_deviation(chosen.target_id)
+            return 'Opened deviation inspector'
+        if chosen.category == PaletteCategory.SETTING:
+            self.select_setting(chosen.target_id)
+            return f'{self.settings.label(chosen.target_id)}: {self.settings.display(chosen.target_id)}'
+        if chosen.category == PaletteCategory.COMMAND:
+            return self.execute_command(chosen.target_id)
+        return None
+
+    def execute_command(self, command_id: str) -> str | None:
+        if command_id == 'panel_explore':
+            self.select_panel('explore')
+            return 'Focused Explore'
+        if command_id == 'panel_discover':
+            self.select_panel('discover')
+            return 'Focused Discover'
+        if command_id == 'panel_spec':
+            self.select_panel('spec')
+            return 'Focused Spec'
+        if command_id == 'panel_plan':
+            self.select_panel('plan')
+            return 'Focused Plan'
+        if command_id == 'navigate_back':
+            if self.navigate_back():
+                return f'Back to {self.workspace.active_panel.title()}'
+            return None
+        if command_id == 'explore_changes':
+            mode = self.explorer_toggle_changes()
+            return (
+                'Opened Explore Git Changes'
+                if mode == EXPLORE_MODE_CHANGES
+                else 'Switched Explore to Files'
+            )
+        if command_id == 'find_in_file':
+            self.explorer_open_find()
+            return 'Opened Find in File'
+        if command_id == 'search_in_files':
+            self.open_repo_search()
+            return 'Opened Project Search'
+        if command_id == 'goto_line':
+            self.explorer_open_goto_line()
+            return 'Opened Go to Line'
+        if command_id.startswith('project_switch:'):
+            target = command_id[len('project_switch:') :]
+            if self.switch_project(target):
+                return f'Switched to {self.project.name}'
+            return None
+        if command_id == 'command_palette':
+            self.open_command_palette()
+            return 'Opened Command Palette'
+        if command_id == 'command_palette_commands':
+            self.open_command_palette(category=PaletteCategory.COMMAND)
+            return 'Opened Command Palette (Commands)'
+        if command_id == 'promote_plan':
+            if self.workspace.active_panel == 'spec':
+                if self.promote_spec():
+                    return 'Promoted spec'
+                return None
+            if self.workspace.active_panel == 'plan' and self.workspace.plan_focus_area == 'tasks':
+                if self.promote_task():
+                    return 'Promoted task'
+                return None
+            if self.promote_plan():
+                return 'Promoted plan'
+            return None
+        if command_id == 'demote_plan':
+            if self.workspace.active_panel == 'spec':
+                if self.demote_spec():
+                    return 'Demoted spec'
+                return None
+            if self.workspace.active_panel == 'plan' and self.workspace.plan_focus_area == 'tasks':
+                if self.demote_task():
+                    return 'Demoted task'
+                return None
+            if self.demote_plan():
+                return 'Demoted plan'
+            return None
+        if command_id == 'archive_item':
+            if self.toggle_archive_selected():
+                return self.notice or 'Updated archive state'
+            return None
+        if command_id == 'toggle_archived':
+            if self.workspace.active_panel in ('discover', 'spec', 'plan'):
+                showing = self.toggle_show_archived(self.workspace.active_panel)
+                return 'Showing archived items' if showing else 'Hid archived items'
+            return None
+        if command_id == 'settings':
+            self.toggle_settings()
+            return 'Toggled Settings'
+        if command_id == 'keybindings':
+            self.toggle_keymap_panel()
+            return 'Toggled Keymap'
+        if command_id == 'agent_console':
+            opened = self.toggle_agent_console()
+            return 'Opened Agent Console' if opened else 'Collapsed Agent Console'
+        if command_id == 'maximize_window':
+            self.request_window_action('maximize_window')
+            return 'Toggled Window Maximize'
+        if command_id == 'toggle_full_screen':
+            self.request_window_action('toggle_full_screen')
+            return 'Toggled Full Screen'
+        if command_id == 'ui_zoom_in':
+            scale = self.zoom_ui_scale(1)
+            return f'UI Scale: {round(scale * 100)}%'
+        if command_id == 'ui_zoom_out':
+            scale = self.zoom_ui_scale(-1)
+            return f'UI Scale: {round(scale * 100)}%'
+        if command_id == 'ui_zoom_reset':
+            scale = self.reset_ui_scale()
+            return f'UI Scale: Auto ({round(scale * 100)}%)'
+        if command_id == 'git_stage_all':
+            self.git_stage_all()
+            return self.notice or 'Staged all'
+        if command_id == 'git_unstage_all':
+            self.git_unstage_all()
+            return self.notice or 'Unstaged all'
+        if command_id == 'git_ai_commit_message':
+            self.select_panel('explore')
+            self.explorer_set_mode(EXPLORE_MODE_CHANGES)
+            self.git_draft_commit_message()
+            return self.notice or 'Drafting commit message'
+        if command_id == 'git_commit':
+            self.select_panel('explore')
+            self.explorer_set_mode(EXPLORE_MODE_CHANGES)
+            if self.explorer.explorer.git_changes.commit_message.strip():
+                self.git_commit()
+            else:
+                self.show_notice('Press c in Explore Changes to enter commit message')
+            return self.notice or 'Git Commit'
+        if command_id == 'git_undo_commit':
+            self.git_undo_last_commit()
+            return self.notice or 'Undid last commit'
+        if command_id == 'git_branches':
+            self.toggle_branch_dropdown()
+            return 'Opened Branches'
+        if command_id == 'git_fetch':
+            self.git_fetch()
+            return self.notice or 'Fetching'
+        if command_id == 'git_pull':
+            self.git_pull()
+            return self.notice or 'Pulling'
+        if command_id == 'git_push':
+            self.git_push()
+            return self.notice or 'Pushing'
+        if command_id == 'git_stash':
+            self.git_stash()
+            return self.notice or 'Stashed'
+        if command_id == 'git_stash_pop':
+            self.git_stash_pop()
+            return self.notice or 'Popped stash'
+        if command_id == 'git_history':
+            self.explorer_toggle_history()
+            return 'Opened Commit History'
+        if command_id == 'git_spec_branch':
+            self.git_create_spec_branch()
+            return self.notice or 'Created Spec Branch'
+        return None
+
+    def request_window_action(self, action: str) -> None:
+        self._pending_window_actions.append(action)
+
+    def drain_window_actions(self) -> list[str]:
+        actions = list(self._pending_window_actions)
+        self._pending_window_actions.clear()
+        return actions
+
+    def select_setting(self, key: str) -> None:
+        if self.settings.is_group(key):
+            self.settings.select_group(key)
+            self.emit(FeedbackEvent.NAVIGATE)
+            return
+        linked_command = self.settings.chord_command(key)
+        if linked_command is not None:
+            self.settings.close_dropdown()
+            self.open_keymap_panel()
+            self.begin_rebind(linked_command)
+            return
+        self.settings.close_dropdown()
+        self.workspace_service.adjust_setting(key)
+        self._save_settings()
+        self.emit(FeedbackEvent.SELECT)
+
+    def set_setting_value(self, key: str, value: str | bool) -> None:
+        if self.settings.is_group(key) or self.settings.is_inactive(key):
+            return
+        self.settings.set(key, value)
+        self.settings.close_dropdown()
+        self._save_settings()
+        self.emit(FeedbackEvent.SELECT)
+
+    def toggle_setting_dropdown(self, key: str) -> bool:
+        opened = self.settings.toggle_dropdown(key)
+        self.emit(FeedbackEvent.NAVIGATE)
+        return opened
+
+    def close_setting_dropdown(self) -> bool:
+        closed = self.settings.close_dropdown()
+        if closed:
+            self.emit(FeedbackEvent.NAVIGATE)
+        return closed
+
+    def zoom_ui_scale(self, direction: int) -> float:
+        before = self.settings.ui_scale
+        after = self.settings.step_ui_scale(direction)
+        self._save_settings()
+        pct = round(after * 100)
+        if abs(after - before) > 1e-4:
+            self.show_notice(f'UI scale: {pct}%')
+            self.emit(FeedbackEvent.SELECT)
+        else:
+            bound = 'max' if direction > 0 else 'min'
+            self.show_notice(f'UI scale: {pct}% ({bound})')
+            self.emit(FeedbackEvent.NAVIGATE)
+        return after
+
+    def reset_ui_scale(self) -> float:
+        scale = self.settings.reset_ui_scale()
+        self._save_settings()
+        pct = round(scale * 100)
+        self.show_notice(f'UI scale: Auto ({pct}%)')
+        self.emit(FeedbackEvent.SELECT)
+        return scale
+
+    def update_detected_display(
+        self, *, scale_factor: float | None = None, refresh_rate: int | None = None
+    ) -> bool:
+        changed = False
+        if scale_factor is not None and self.settings.set_detected_scale_factor(scale_factor):
+            changed = True
+        if refresh_rate is not None and self.settings.set_detected_refresh_rate(refresh_rate):
+            changed = True
+        return changed
+
+    def chord_display(self, command: str) -> str:
+        return self.keymap.chord_display(command)
+
+    def chord_label(self, command: str) -> str:
+        return display_spelling(self.keymap.chord_display(command))
+
+    def begin_rebind(self, command: str) -> None:
+        self.keymap.begin_capture(command)
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def apply_rebind(self, chord: KeyChord | None) -> bool:
+        ok = self.keymap.apply_capture(chord)
+        self.emit(FeedbackEvent.SELECT if ok else FeedbackEvent.ERROR)
+        return ok
+
+    def cancel_rebind(self) -> None:
+        self.keymap.cancel_capture()
+
+    def reset_keymap(self) -> None:
+        self.keymap.reset()
+        self.emit(FeedbackEvent.SELECT)
+
+    def _guard_dirty_explorer(self, action: tuple[str, str]) -> bool:
+        if not self.explorer.explorer.is_dirty:
+            return False
+        self.explorer.explorer.pending_unsaved_action = action
+        self.emit(FeedbackEvent.NAVIGATE)
+        self.show_notice('Unsaved changes — save or discard first')
+        return True
+
+    def explorer_begin_edit(self) -> bool:
+        if self.workspace.active_panel != 'explore':
+            self.select_panel('explore')
+        ok, message = self.explorer.begin_edit()
+        if not ok:
+            if message:
+                self.show_notice(message)
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.emit(FeedbackEvent.SELECT)
+        if self.planning.is_agent_running:
+            self.show_notice('Quick Edit active (agent running — disk guard enabled)')
+        return True
+
+    def explorer_save_file(self, *, force: bool = False) -> bool:
+        ok, message = self.explorer.save_active_file(force=force)
+        if not ok:
+            self.show_notice(message)
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.trigger_git_refresh()
+        self.show_notice(message)
+        self.emit(FeedbackEvent.COMPLETE)
+        return True
+
+    def explorer_request_exit_edit(self) -> bool:
+        explorer = self.explorer.explorer
+        if not explorer.is_editing:
+            return False
+        if explorer.is_dirty:
+            explorer.pending_unsaved_action = ('exit_edit', '')
+            self.emit(FeedbackEvent.NAVIGATE)
+            self.show_notice('Unsaved changes — save or discard before exiting')
+            return False
+        explorer.exit_edit_mode()
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def _run_pending_unsaved_action(self, action: tuple[str, str]) -> None:
+        kind, payload = action
+        if kind == 'exit_edit':
+            self.explorer.explorer.exit_edit_mode()
+        elif kind == 'open_file' and payload:
+            self.explorer.explorer.exit_edit_mode()
+            self.explorer_open_file(payload)
+        elif kind == 'mode' and payload:
+            self.explorer.explorer.exit_edit_mode()
+            self.explorer_set_mode(payload)
+        elif kind == 'toggle_changes':
+            self.explorer.explorer.exit_edit_mode()
+            self.explorer_toggle_changes()
+
+    def explorer_resolve_unsaved(self, choice: str) -> bool:
+        explorer = self.explorer.explorer
+        pending = explorer.pending_unsaved_action
+        if choice == 'cancel':
+            explorer.pending_unsaved_action = None
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        if choice == 'save':
+            if not self.explorer_save_file():
+                return False
+            explorer.pending_unsaved_action = None
+            if pending is not None:
+                self._run_pending_unsaved_action(pending)
+            return True
+        if choice == 'discard':
+            self.explorer.discard_active_edits()
+            explorer.pending_unsaved_action = None
+            self.show_notice('Discarded unsaved edits')
+            self.emit(FeedbackEvent.NAVIGATE)
+            if pending is not None:
+                self._run_pending_unsaved_action(pending)
+            return True
+        return False
+
+    def explorer_resolve_disk_conflict(self, choice: str) -> bool:
+        if choice == 'reload':
+            ok = self.explorer.reload_active_file_from_disk()
+            if ok:
+                self.show_notice('Reloaded file from disk')
+                self.emit(FeedbackEvent.SELECT)
+            else:
+                self.emit(FeedbackEvent.ERROR)
+            return ok
+        if choice == 'keep':
+            self.explorer.keep_local_edits_over_disk()
+            self.show_notice('Kept local edits — press Ctrl+S to overwrite disk')
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        return False
+
+    def explorer_open_file(self, path: str) -> bool:
+        if self.explorer.explorer.selected_file != path and self._guard_dirty_explorer(
+            ('open_file', path)
+        ):
+            return False
+        with self.navigation_transaction():
+            ok = self.explorer.open_file(path)
+            if ok:
+                self._save_state(immediate=False)
+            self.emit(FeedbackEvent.SELECT if ok else FeedbackEvent.ERROR)
+            return ok
+
+    def explorer_open_recent_file(self, file_path: str) -> bool:
+        if self.explorer.explorer.selected_file != file_path and self._guard_dirty_explorer(
+            ('open_file', file_path)
+        ):
+            self.select_panel('explore')
+            return False
+        with self.navigation_transaction():
+            self.explorer.set_mode(EXPLORE_MODE_FILES)
+            opened = self.explorer.open_file(file_path)
+            if opened:
+                self.explorer.explorer.focus_area = 'viewer'
+                self._save_state(immediate=False)
+            changed_panel = self.select_panel('explore')
+            if not opened:
+                self.emit(FeedbackEvent.ERROR)
+            elif not changed_panel:
+                self.emit(FeedbackEvent.SELECT)
+            return opened
+
+    def explorer_open_recent_change(self, key: str) -> bool:
+        if self._guard_dirty_explorer(('mode', EXPLORE_MODE_CHANGES)):
+            self.select_panel('explore')
+            return False
+        with self.navigation_transaction():
+            self.explorer.explorer.set_mode(EXPLORE_MODE_CHANGES)
+            changed_panel = self.select_panel('explore')
+            if not changed_panel:
+                self.explorer_refresh_git_changes()
+            selected = self.explorer.select_change(key)
+            if selected is not None:
+                self.explorer.explorer.focus_area = 'viewer'
+            if selected is None:
+                self.emit(FeedbackEvent.ERROR)
+            elif not changed_panel:
+                self.emit(FeedbackEvent.SELECT)
+            return selected is not None
+
+    def explorer_activate_selected(self) -> str | None:
+        node = (
+            self.explorer.explorer.selected_node()
+            if not self.explorer.explorer.is_changes_mode
+            else None
+        )
+        if (
+            node is not None
+            and not node.is_dir
+            and node.path != self.explorer.explorer.selected_file
+            and self._guard_dirty_explorer(('open_file', node.path))
+        ):
+            return None
+        with self.navigation_transaction():
+            activated_kind = self.explorer.activate_selected()
+            if activated_kind == 'file':
+                self._save_state(immediate=False)
+            return activated_kind
+
+    def explorer_expand_selected(self) -> str | None:
+        node = self.explorer.explorer.selected_node()
+        if (
+            node is not None
+            and not node.is_dir
+            and node.path != self.explorer.explorer.selected_file
+            and self._guard_dirty_explorer(('open_file', node.path))
+        ):
+            return None
+        with self.navigation_transaction():
+            expanded_kind = self.explorer.expand_selected()
+            if expanded_kind == 'file':
+                self._save_state(immediate=False)
+            return expanded_kind
+
+    def explorer_set_tree_width(self, width: int) -> int:
+        res = self.explorer.set_tree_width(width)
+        self._save_state(immediate=False)
+        return res
+
+    def explorer_set_mode(self, mode: str) -> str:
+        if mode not in (
+            self.explorer.explorer.mode,
+            EXPLORE_MODE_FILES,
+        ) and self._guard_dirty_explorer(('mode', mode)):
+            return self.explorer.explorer.mode
+        with self.navigation_transaction():
+            chosen = self.explorer.explorer.set_mode(mode)
+            self._git_changes_elapsed = 0.0
+            if chosen == EXPLORE_MODE_CHANGES and self.code is not None:
+                self.project = Project.from_path(
+                    self.project.root, git_branch=self.code.current_branch()
+                )
+            if chosen == EXPLORE_MODE_CHANGES:
+                self.trigger_git_refresh()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return chosen
+
+    def explorer_toggle_changes(self) -> str:
+        if not self.explorer.explorer.is_changes_mode and self._guard_dirty_explorer(
+            ('toggle_changes', '')
+        ):
+            self.select_panel('explore')
+            return self.explorer.explorer.mode
+        with self.navigation_transaction():
+            if self.workspace.active_panel != 'explore':
+                already_changes = self.explorer.explorer.is_changes_mode
+                self.explorer.explorer.set_mode(EXPLORE_MODE_CHANGES)
+                self.select_panel('explore')
+                if not already_changes:
+                    self._git_changes_elapsed = 0.0
+                return EXPLORE_MODE_CHANGES
+            chosen = self.explorer.explorer.toggle_mode()
+            self._git_changes_elapsed = 0.0
+            if chosen == EXPLORE_MODE_CHANGES and self.code is not None:
+                self.project = Project.from_path(
+                    self.project.root, git_branch=self.code.current_branch()
+                )
+            if chosen == EXPLORE_MODE_CHANGES:
+                self.trigger_git_refresh()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return chosen
+
+    def explorer_open_find(self) -> None:
+        if self.workspace.active_panel != 'explore':
+            self.select_panel('explore')
+        if self.explorer.explorer.is_showing_diff:
+            self.explorer.explorer.set_mode(EXPLORE_MODE_FILES)
+        self.explorer.open_in_file_find()
+        self.explorer.explorer.focus_area = 'viewer'
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def explorer_close_find(self) -> None:
+        self.explorer.close_in_file_find()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def explorer_set_find_query(self, query: str) -> None:
+        self.explorer.set_in_file_find_query(query)
+
+    def explorer_toggle_find_case(self) -> None:
+        self.explorer.toggle_in_file_find_case()
+        self.emit(FeedbackEvent.SELECT)
+
+    def explorer_step_find(self, delta: int) -> bool:
+        moved = self.explorer.step_in_file_find(delta)
+        self.emit(FeedbackEvent.NAVIGATE if moved else FeedbackEvent.ERROR)
+        return moved
+
+    def explorer_open_goto_line(self) -> None:
+        if self.workspace.active_panel != 'explore':
+            self.select_panel('explore')
+        if self.explorer.explorer.is_showing_diff:
+            self.explorer.explorer.set_mode(EXPLORE_MODE_FILES)
+        self.explorer.open_goto_line()
+        self.explorer.explorer.focus_area = 'viewer'
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def explorer_close_goto_line(self) -> None:
+        self.explorer.close_goto_line()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def explorer_submit_goto_line(self, raw_value: str) -> int | None:
+        line_number = self.explorer.submit_goto_line(raw_value)
+        if line_number is not None:
+            self.emit(FeedbackEvent.SELECT)
+            self.show_notice(f'Jumped to line {line_number}')
+        else:
+            self.emit(FeedbackEvent.ERROR)
+        return line_number
+
+    def open_repo_search(self) -> None:
+        self.close_command_palette()
+        self.workspace_service.close_project_dropdown()
+        self.workspace_service.close_branch_dropdown()
+        self.workspace_service.close_connection_dropdown()
+        self.workspace_service.close_system_dropdown()
+        self.explorer.open_repo_search()
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
+
+    def close_repo_search(self) -> None:
+        self.explorer.close_repo_search()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def set_repo_search_query(self, query: str) -> None:
+        self.explorer.set_repo_search_query(query)
+
+    def toggle_repo_search_case(self) -> None:
+        self.explorer.toggle_repo_search_case()
+        self.emit(FeedbackEvent.SELECT)
+
+    def move_repo_search(self, delta: int, *, visible_rows: int = 10) -> None:
+        self.explorer.move_repo_search(delta, visible_rows=visible_rows)
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def activate_repo_search_match(self, index: int | None = None) -> bool:
+        with self.navigation_transaction():
+            activated = self.explorer.activate_repo_search_match(index)
+            if activated:
+                self.select_panel('explore')
+                self.emit(FeedbackEvent.SELECT)
+            else:
+                self.emit(FeedbackEvent.ERROR)
+            return activated
+
+    def explorer_refresh(self, notify: bool = False) -> int:
+        self.explorer.refresh_tree()
+        return self.explorer_refresh_git_changes(notify=notify)
+
+    def explorer_refresh_git_changes(self, notify: bool = False) -> int:
+        self._git_changes_elapsed = 0.0
+        if self.code is not None:
+            self.project = Project.from_path(
+                self.project.root, git_branch=self.code.current_branch()
+            )
+        if self._status_worker is not None:
+            if notify:
+                self._pending_git_notify = True
+            self.trigger_git_refresh()
+            if notify:
+                self.show_notice('Refreshing git status')
+            return len(self.explorer.explorer.git_changes.items)
+        items = self.explorer.refresh_git_changes()
+        if notify:
+            self._announce_git_changes(items)
+        return len(items)
+
+    def _announce_git_changes(self, items: tuple[GitChangeItem, ...]) -> None:
+        self.emit(FeedbackEvent.NAVIGATE)
+        if not self.explorer.explorer.git_changes.is_git_repo:
+            self.show_notice('Project is not a git repository')
+        elif not items:
+            self.show_notice('Git working tree is clean')
+        else:
+            suffix = 'change' if len(items) == 1 else 'changes'
+            self.show_notice(f'Refreshed git status ({len(items)} {suffix})')
+
+    def trigger_git_refresh(self, root: str | Path | None = None) -> None:
+        if self._status_worker is None:
+            self.explorer_refresh_git_changes()
+            return
+        if self._status_worker.pending:
+            return
+        self._git_changes_elapsed = 0.0
+        target_root = self.project.root if root is None else str(root)
+        self._status_worker.trigger(target_root)
+
+    def poll(self, now: float | None = None) -> None:
+        if self._status_worker is None:
+            return
+        reference = time.monotonic() if now is None else now
+        for result in self._status_worker.collect():
+            self._apply_status_result(result, reference)
+
+    def _apply_status_result(self, result: GitStatusResult, _now: float) -> bool:
+        if result.sequence <= self._last_applied_sequence:
+            return False
+        if result.root != self.project.root:
+            self._last_applied_sequence = result.sequence
+            return False
+        self._last_applied_sequence = result.sequence
+        items = self.explorer.apply_status_result(result)
+        self._git_changes_elapsed = 0.0
+        if result.branch is not None and result.branch != self.project.git_branch:
+            self.project = Project.from_path(self.project.root, git_branch=result.branch)
+        elif self.explorer.explorer.is_changes_mode and self.code is not None:
+            self.project = Project.from_path(
+                self.project.root, git_branch=self.code.current_branch()
+            )
+        if self._pending_git_notify:
+            self._pending_git_notify = False
+            self._announce_git_changes(items)
+        return True
+
+    def explorer_select_change(self, key: str) -> bool:
+        with self.navigation_transaction():
+            selected = self.explorer.select_change(key)
+            self.emit(FeedbackEvent.SELECT if selected is not None else FeedbackEvent.ERROR)
+            return selected is not None
+
+    def explorer_move_change(self, delta: int) -> bool:
+        with self.navigation_transaction():
+            selected = self.explorer.move_change_selection(delta)
+            if selected is not None:
+                self.emit(FeedbackEvent.NAVIGATE)
+                return True
+            return False
+
+    def explorer_toggle_change_view(self) -> bool:
+        show_diff = self.explorer.toggle_change_view_mode()
+        self.emit(FeedbackEvent.SELECT)
+        return show_diff
+
+    def explorer_jump_hunk(self, direction: int) -> int | None:
+        target = self.explorer.jump_hunk(direction, animated=self.settings.animations)
+        self.emit(FeedbackEvent.NAVIGATE if target is not None else FeedbackEvent.ERROR)
+        return target
+
+    def explorer_open_selected_change_in_files(self) -> bool:
+        with self.navigation_transaction():
+            opened = self.explorer.open_selected_change_in_files()
+            if opened:
+                self._save_state()
+            self.emit(FeedbackEvent.SELECT if opened else FeedbackEvent.ERROR)
+            return opened
+
+    def explorer_zoom_image(
+        self, direction: int, reference_scale: float | None = None
+    ) -> float | None:
+        new_zoom = (
+            self.explorer.zoom_image_in(reference_scale=reference_scale)
+            if direction > 0
+            else self.explorer.zoom_image_out(reference_scale=reference_scale)
+        )
+        if new_zoom is not None:
+            self.emit(FeedbackEvent.NAVIGATE)
+        return new_zoom
+
+    def explorer_reset_image_zoom(self, fit: bool = True) -> None:
+        if self.explorer.explorer.image_preview is None:
+            return
+        self.explorer.reset_image_zoom(fit=fit)
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def explorer_toggle_image_fit(self) -> str | None:
+        mode = self.explorer.toggle_image_fit()
+        if mode is not None:
+            self.emit(FeedbackEvent.SELECT)
+        return mode
+
+    def explorer_pan_image(
+        self, delta_x: float, delta_y: float, animated: bool | None = None
+    ) -> None:
+        use_animation = self.settings.animations if animated is None else animated
+        self.explorer.pan_image(delta_x, delta_y, animated=use_animation)
+
+    def explorer_cycle_image_backdrop(self) -> str | None:
+        backdrop = self.explorer.cycle_image_backdrop()
+        if backdrop is not None:
+            self.emit(FeedbackEvent.SELECT)
+        return backdrop
+
+    def explorer_toggle_image_source(self) -> bool | None:
+        showing_source = self.explorer.toggle_image_source()
+        if showing_source is not None:
+            self.emit(FeedbackEvent.SELECT)
+        return showing_source
+
+    def set_spec_create_mode(self, mode: str) -> str:
+        normalized = normalize_spec_mode(mode)
+        self.workspace.spec_create_mode = normalized
+        self.emit(FeedbackEvent.NAVIGATE)
+        return normalized
+
+    def create_spec(
+        self, end_state: str, name: str = '', *, mode: str = SPEC_MODE_AUTO
+    ) -> Specification:
+        spec = self.planning.create_spec(end_state, self.project.root, name=name, mode=mode)
+        self.workspace.spec_list_scroll = 0
+        self.workspace.spec_end_state_scroll = 0
+        self.workspace.spec_context_scroll = 0
+        self.workspace.spec_zero_state_scroll = 0
+        self.workspace.spec_create_mode = SPEC_MODE_AUTO
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        if spec.is_quick:
+            self.show_notice('Quick spec created — auto-approved, starting in 5s')
+        elif spec.classifying:
+            self.show_notice('Spec created — classifying scope...')
+        else:
+            self.show_notice('Spec created - gathering zero state...')
+        return spec
+
+    def convert_spec_to_full(self, spec_id: str | None = None) -> Specification:
+        try:
+            spec = self.planning.convert_spec_to_full(self.project.root, spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        self.workspace.spec_zero_state_scroll = 0
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        self.show_notice(f"Converted '{spec.title[:36]}' to Full spec — gathering zero state")
+        return spec
+
+    def update_spec(
+        self,
+        *,
+        name: str | None = None,
+        end_state: str | None = None,
+        context: str | None = None,
+        regenerate_zero_state: bool = True,
+        spec_id: str | None = None,
+    ) -> Specification:
+        previous_end_state: str | None = None
+        try:
+            target = self.planning.resolve_spec(spec_id)
+            previous_end_state = target.end_state
+            spec = self.planning.update_spec(
+                name=name,
+                end_state=end_state,
+                context=context,
+                project_root=self.project.root,
+                regenerate_zero_state=regenerate_zero_state,
+                spec_id=spec_id,
+            )
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        end_changed = end_state is not None and spec.end_state != previous_end_state
+        if end_changed:
+            self.workspace.spec_end_state_scroll = 0
+            if spec.zero_state_working:
+                self.workspace.spec_zero_state_scroll = 0
+        if context is not None:
+            self.workspace.spec_context_scroll = 0
+        self._save_state()
+        if end_changed and spec.zero_state_working:
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice('End state updated — regenerating zero state...')
+        elif context is not None and name is None and end_state is None:
+            self.emit(FeedbackEvent.SELECT)
+            self.show_notice(
+                'Discovery context updated' if spec.context else 'Discovery context cleared'
+            )
+        elif name is not None and end_state is None:
+            self.emit(FeedbackEvent.SELECT)
+            self.show_notice('Spec name updated' if spec.name else 'Spec name reset to auto')
+        else:
+            self.emit(FeedbackEvent.SELECT)
+            self.show_notice('Spec updated')
+        return spec
+
+    def open_spec_source_chat(self, spec_id: str | None = None) -> bool:
+        with self.navigation_transaction():
+            try:
+                spec = self.planning.resolve_spec(spec_id)
+            except DandyUsageError:
+                return False
+            if not spec.source_chat_id:
+                return False
+            try:
+                chat = self.select_discover_chat(spec.source_chat_id)
+            except DandyUsageError:
+                self.show_notice('Original Discover chat is no longer available')
+                self.emit(FeedbackEvent.ERROR)
+                return False
+            if chat.archived:
+                self.workspace.show_archived_chats = True
+            self.select_panel('discover')
+            self.show_notice(f'Opened Discover chat: {chat.title}')
+            return True
+
+    def regenerate_spec_zero_state(
+        self, spec_id: str | None = None, *, regenerate_name: bool = True
+    ) -> str:
+        try:
+            job_id = self.planning.regenerate_zero_state(
+                self.project.root, spec_id=spec_id, regenerate_name=regenerate_name
+            )
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        self.workspace.spec_zero_state_scroll = 0
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice(
+            'Regenerating zero state & spec name...'
+            if regenerate_name
+            else 'Regenerating zero state...'
+        )
+        return job_id
+
+    def remake_spec(self, spec_id: str | None = None) -> Specification:
+        try:
+            removed = self.planning.remake_spec(spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        self.workspace.spec_end_state_scroll = 0
+        self.workspace.spec_context_scroll = 0
+        self.workspace.spec_zero_state_scroll = 0
+        self._reconcile_archive_selection('spec')
+        self._save_state()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+        self.show_notice('Remaking spec — revise end state or press Esc to discard')
+        return removed
+
+    def select_spec(self, spec_id: str) -> Specification:
+        with self.navigation_transaction():
+            spec = self.planning.select_spec(spec_id)
+            self.workspace.spec_end_state_scroll = 0
+            self.workspace.spec_context_scroll = 0
+            self.workspace.spec_zero_state_scroll = 0
+            self.workspace.spec_criteria_scroll = 0
+            self.workspace.plan_list_scroll = 0
+            self.workspace.plan_state_scroll = 0
+            self.workspace.plan_tasks_scroll = 0
+            self._reconcile_archive_selection('plan')
+            self._save_state()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return spec
+
+    def step_spec(self, delta: int) -> Specification | None:
+        specs = self.planning.library.visible_specs(
+            include_archived=self.workspace.show_archived_specs
+        )
+        if not specs:
+            return None
+        current = self.planning.library.selected_spec
+        idx = next((i for i, s in enumerate(specs) if current and s.id == current.id), 0)
+        next_idx = (idx + delta) % len(specs)
+        if specs[next_idx] is current and len(specs) > 1:
+            return current
+        return self.select_spec(specs[next_idx].id)
+
+    def remove_spec(self, spec_id: str) -> None:
+        self.planning.remove_spec(spec_id)
+        self._save_state()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def promote_spec(self, spec_id: str | None = None) -> bool:
+        try:
+            moved = self.planning.promote_spec(spec_id=spec_id)
+        except DandyUsageError:
+            return False
+        if moved:
+            self._save_state()
+            self.emit(FeedbackEvent.REORDER_UP)
+        return moved
+
+    def demote_spec(self, spec_id: str | None = None) -> bool:
+        try:
+            moved = self.planning.demote_spec(spec_id=spec_id)
+        except DandyUsageError:
+            return False
+        if moved:
+            self._save_state()
+            self.emit(FeedbackEvent.REORDER_DOWN)
+        return moved
+
+    def add_criterion(self, text: str, spec_id: str | None = None) -> str:
+        item = self.planning.add_criterion(text, spec_id=spec_id)
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        return item
+
+    def remove_criterion(self, index: int, spec_id: str | None = None) -> str:
+        removed = self.planning.remove_criterion(index, spec_id=spec_id)
+        self._save_state()
+        self.emit(FeedbackEvent.NAVIGATE)
+        return removed
+
+    def set_spec_status(self, status: WorkStatus, spec_id: str | None = None) -> Specification:
+        spec = self.planning.set_spec_status(status, spec_id=spec_id)
+        self._save_state()
+        self.emit(FeedbackEvent.COMPLETE if status == WorkStatus.COMPLETE else FeedbackEvent.SELECT)
+        return spec
+
+    def cycle_spec_status(self) -> Specification | None:
+        spec = self.planning.library.selected_spec
+        if spec is None:
+            return None
+        return self.set_spec_status(next_manual_status(spec.status), spec.id)
+
+    def set_spec_archived(self, archived: bool, spec_id: str | None = None) -> Specification:
+        try:
+            spec = self.planning.set_spec_archived(archived, spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        if archived:
+            self._reconcile_archive_selection('spec')
+            self.show_notice(f"Archived spec '{spec.title[:36]}' ({spec.status.label} preserved)")
+        else:
+            self.planning.library.selected_spec_id = spec.id
+            self.show_notice(f"Restored spec '{spec.title[:36]}' ({spec.status.label})")
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        return spec
+
+    def ask_spec_questions(self, spec_id: str | None = None) -> str | None:
+        job_id = self.planning.ask_spec_questions(self.project.root, spec_id=spec_id)
+        if job_id is None:
+            self.show_notice('Clarifying questions unavailable')
+            return None
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice('Checking spec for clarifying questions...')
+        return job_id
+
+    def suggest_spec_criteria(self, spec_id: str | None = None) -> str | None:
+        try:
+            job_id = self.planning.suggest_spec_criteria(self.project.root, spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        if job_id is None:
+            self.show_notice('Criteria suggestion unavailable')
+            return None
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice('Drafting suggested completion criteria...')
+        return job_id
+
+    def generate_plans_and_tasks(self, spec_id: str | None = None) -> str:
+        try:
+            job_id = self.planning.generate_plans_and_tasks(self.project.root, spec_id=spec_id)
+        except SpecQuestionsUnansweredUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice('Back-planning: generating plans and tasks...')
+        return job_id
+
+    def create_plan(self, name: str, planned_state: str = '', spec_id: str | None = None) -> Plan:
+        plan = self.planning.create_plan(name, planned_state, spec_id=spec_id)
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        return plan
+
+    def select_plan(self, plan_id: str, spec_id: str | None = None) -> Plan:
+        with self.navigation_transaction():
+            plan = self.planning.select_plan(plan_id, spec_id=spec_id)
+            self.workspace.plan_state_scroll = 0
+            self.workspace.plan_tasks_scroll = 0
+            self.workspace.plan_steering_open = False
+            self.workspace.pending_plan_rollback_id = None
+            self._reconcile_archive_selection('task')
+            self._save_state()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return plan
+
+    def step_plan(self, delta: int) -> Plan | None:
+        spec = self.planning.library.selected_spec
+        if spec is None:
+            return None
+        plans = spec.visible_plans(include_archived=self.workspace.show_archived_plans)
+        if not plans:
+            return None
+        current = spec.selected_plan
+        idx = next((i for i, p in enumerate(plans) if current and p.id == current.id), 0)
+        next_idx = (idx + delta) % len(plans)
+        return self.select_plan(plans[next_idx].id, spec.id)
+
+    def update_plan(
+        self, name: str | None = None, planned_state: str | None = None, plan_id: str | None = None
+    ) -> Plan:
+        plan = self.planning.update_plan(name=name, planned_state=planned_state, plan_id=plan_id)
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        return plan
+
+    def promote_plan(self, plan_id: str | None = None) -> bool:
+        try:
+            moved = self.planning.promote_plan(plan_id=plan_id)
+        except DandyUsageError:
+            return False
+        if moved:
+            self._save_state()
+            self.emit(FeedbackEvent.REORDER_UP)
+        return moved
+
+    def demote_plan(self, plan_id: str | None = None) -> bool:
+        try:
+            moved = self.planning.demote_plan(plan_id=plan_id)
+        except DandyUsageError:
+            return False
+        if moved:
+            self._save_state()
+            self.emit(FeedbackEvent.REORDER_DOWN)
+        return moved
+
+    def set_plan_status(self, status: WorkStatus, plan_id: str | None = None) -> Plan:
+        try:
+            plan = self.planning.set_plan_status(
+                status, plan_id=plan_id, project_root=self.project.root
+            )
+        except DeviationUnacknowledgedUsageError as err:
+            self.show_notice(str(err))
+            self.emit(FeedbackEvent.DEVIATION)
+            raise
+        if status == WorkStatus.APPROVED and plan.approval_countdown > 0.0:
+            self.show_notice(
+                f"Plan '{plan.name}' approved — starting in {int(plan.approval_countdown)}s"
+            )
+        self._save_state()
+        self.emit(FeedbackEvent.COMPLETE if status == WorkStatus.COMPLETE else FeedbackEvent.SELECT)
+        return plan
+
+    def cycle_plan_status(self) -> Plan | None:
+        plan = self.planning.library.selected_plan
+        if plan is None:
+            return None
+        try:
+            return self.set_plan_status(next_manual_status(plan.status), plan.id)
+        except DeviationUnacknowledgedUsageError:
+            return None
+
+    def approve_plan(self, plan_id: str | None = None) -> Plan:
+        return self.set_plan_status(WorkStatus.APPROVED, plan_id=plan_id)
+
+    def cancel_plan_approval(self, plan_id: str | None = None) -> Plan:
+        plan = self.planning.cancel_plan_approval(plan_id=plan_id)
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        self.show_notice(f"Cancelled approval for '{plan.name[:36]}'")
+        return plan
+
+    def _resolve_plan_for_checkpoint(self, plan_id: str | None = None) -> Plan | None:
+        if plan_id is not None:
+            try:
+                _spec, plan = self.planning.library.locate_plan(plan_id)
+            except DandyUsageError:
+                return None
+            else:
+                return plan
+        return self.planning.library.selected_plan
+
+    def view_plan_checkpoint_diff(self, plan_id: str | None = None) -> bool:
+        plan = self._resolve_plan_for_checkpoint(plan_id)
+        if plan is None or not plan.checkpoint_sha:
+            self.show_notice('No checkpoint recorded for this plan')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        if self.code is None:
+            self.show_notice('Git repository unavailable')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        short_sha = plan.checkpoint_sha[:7]
+        try:
+            raw_diff = self.code.diff_since(plan.checkpoint_sha)
+        except (DandyUsageError, DandyExternalError) as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        if not raw_diff.strip():
+            self.show_notice(f'No changes since checkpoint {short_sha}')
+            self.emit(FeedbackEvent.NAVIGATE)
+            return False
+        self.explorer.explorer.set_mode(EXPLORE_MODE_CHANGES)
+        self.explorer.explorer.git_changes.show_diff = True
+        self.explorer.explorer.git_changes.active_diff_raw = raw_diff
+        self.explorer.explorer.git_changes.set_diff(parse_unified_diff(raw_diff), 'diff')
+        self.select_panel('explore')
+        self.explorer.explorer.focus_area = 'viewer'
+        self.show_notice(f'Plan diff since checkpoint {short_sha}')
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    def arm_plan_rollback(self, plan_id: str | None = None) -> bool:
+        plan = self._resolve_plan_for_checkpoint(plan_id)
+        if plan is None or not plan.checkpoint_sha:
+            self.show_notice('No checkpoint recorded for this plan')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.workspace.pending_plan_rollback_id = plan.id
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def cancel_plan_rollback(self) -> None:
+        if self.workspace.pending_plan_rollback_id is not None:
+            self.workspace.pending_plan_rollback_id = None
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def confirm_plan_rollback(self, plan_id: str | None = None) -> bool:
+        target_id = plan_id if plan_id is not None else self.workspace.pending_plan_rollback_id
+        plan = self._resolve_plan_for_checkpoint(target_id)
+        self.workspace.pending_plan_rollback_id = None
+        if plan is None or not plan.checkpoint_sha:
+            self.show_notice('No checkpoint recorded for this plan')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        if self.code is None:
+            self.show_notice('Git repository unavailable')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        if self.planning.is_agent_running:
+            self.halt_agent()
+        short_sha = plan.checkpoint_sha[:7]
+        try:
+            self.code.rollback_to(plan.checkpoint_sha)
+        except (DandyUsageError, DandyExternalError) as error:
+            self.show_notice(f'Rollback failed: {error}')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        plan.status = WorkStatus.PLANNING
+        plan.approval_countdown = 0.0
+        for task in plan.tasks:
+            if not task.archived:
+                task.status = WorkStatus.PLANNING
+        self.console.log(
+            ConsoleEntryKind.SYSTEM,
+            'Plan',
+            f"Rolled back '{plan.name}' to checkpoint {short_sha}",
+            plan_id=plan.id,
+        )
+        self.explorer.refresh()
+        self.trigger_git_refresh()
+        self._save_state()
+        self.show_notice(f'Rolled back to checkpoint {short_sha}')
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    def set_plan_archived(self, archived: bool, plan_id: str | None = None) -> Plan:
+        try:
+            plan = self.planning.set_plan_archived(
+                archived, plan_id=plan_id, project_root=self.project.root
+            )
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        spec, _ = self.planning.library.locate_plan(plan.id)
+        if archived:
+            self._reconcile_archive_selection('plan')
+            self.show_notice(f"Archived plan '{plan.name[:36]}' ({plan.status.label} preserved)")
+        else:
+            spec.selected_plan_id = plan.id
+            self.show_notice(f"Restored plan '{plan.name[:36]}' ({plan.status.label})")
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        return plan
+
+    def validate_spec_criteria(self, spec_id: str | None = None) -> str | None:
+        try:
+            spec = self.planning.resolve_spec(spec_id)
+        except DandyUsageError:
+            return None
+        if spec.archived:
+            self.show_notice('Restore spec before validating criteria')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        if spec.is_quick:
+            self.show_notice('Quick specs skip criteria validation')
+            self.emit(FeedbackEvent.NAVIGATE)
+            return None
+        if spec.validating_criteria:
+            self.show_notice('Criteria validation is already running')
+            self.emit(FeedbackEvent.NAVIGATE)
+            return None
+        if not spec.criteria:
+            self.show_notice('Add completion criteria before validating')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        if spec.all_criteria_complete:
+            self.show_notice('All completion criteria are already validated')
+            self.emit(FeedbackEvent.NAVIGATE)
+            return None
+        if not spec.all_plans_complete:
+            self.show_notice('Complete all active plans before validating criteria')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        if spec.unacknowledged_deviation_count > 0:
+            self.show_notice('Acknowledge pending deviations before validating criteria')
+            self.emit(FeedbackEvent.DEVIATION)
+            return None
+        job_id = self.planning.validate_spec_criteria(self.project.root, spec.id)
+        if job_id is None:
+            self.show_notice('Criteria validator is unavailable')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        remaining = len(spec.criteria) - len(spec.completed_criteria)
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice(
+            f'Validating {remaining} outstanding {"criterion" if remaining == 1 else "criteria"}...'
+        )
+        return job_id
+
+    def generate_plan_tasks(self, plan_id: str | None = None) -> str:
+        job_id = self.planning.generate_plan_tasks(self.project.root, plan_id=plan_id)
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice('Generating tasks for plan...')
+        return job_id
+
+    def create_task(self, instructions: str, plan_id: str | None = None) -> Task:
+        task = self.planning.create_task(instructions, plan_id=plan_id)
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        return task
+
+    def select_task(self, task_id: str) -> Task:
+        with self.navigation_transaction():
+            task = self.planning.select_task(task_id)
+            self.workspace.task_deviations_scroll = 0
+            self._save_state()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return task
+
+    def step_task(self, delta: int) -> Task | None:
+        plan = self.planning.library.selected_plan
+        if plan is None:
+            return None
+        tasks = plan.visible_tasks(include_archived=self.workspace.show_archived_tasks)
+        if not tasks:
+            return None
+        current = plan.selected_task
+        idx = next((i for i, t in enumerate(tasks) if current and t.id == current.id), 0)
+        next_idx = (idx + delta) % len(tasks)
+        return self.select_task(tasks[next_idx].id)
+
+    def set_task_status(self, status: WorkStatus, task_id: str | None = None) -> Task:
+        task = self.planning.set_task_status(
+            status, task_id=task_id, project_root=self.project.root
+        )
+        self._save_state()
+        self.emit(FeedbackEvent.COMPLETE if status == WorkStatus.COMPLETE else FeedbackEvent.SELECT)
+        return task
+
+    def cycle_task_status(self) -> Task | None:
+        task = self.planning.library.selected_task
+        if task is None:
+            return None
+        return self.set_task_status(next_manual_status(task.status), task.id)
+
+    def update_task(self, instructions: str, task_id: str | None = None) -> Task:
+        task = self.planning.update_task(instructions, task_id=task_id)
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        return task
+
+    def promote_task(self, task_id: str | None = None) -> bool:
+        try:
+            moved = self.planning.promote_task(task_id=task_id)
+        except DandyUsageError:
+            return False
+        if moved:
+            self._save_state()
+            self.emit(FeedbackEvent.REORDER_UP)
+        return moved
+
+    def demote_task(self, task_id: str | None = None) -> bool:
+        try:
+            moved = self.planning.demote_task(task_id=task_id)
+        except DandyUsageError:
+            return False
+        if moved:
+            self._save_state()
+            self.emit(FeedbackEvent.REORDER_DOWN)
+        return moved
+
+    def set_task_archived(self, archived: bool, task_id: str | None = None) -> Task:
+        try:
+            task = self.planning.set_task_archived(archived, task_id=task_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        _spec, plan, _ = self.planning.library.locate_task(task.id)
+        if archived:
+            plan.reconcile_selection(include_archived=self.workspace.show_archived_tasks)
+            self.show_notice(f'Archived task ({task.status.label} preserved)')
+        else:
+            plan.selected_task_id = task.id
+            self.show_notice(f'Restored task ({task.status.label})')
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        return task
+
+    def toggle_archive_selected(self) -> bool:
+        active_panel = self.workspace.active_panel
+        try:
+            if active_panel == 'discover':
+                chat = self.discover.library.selected_chat
+                if chat is None:
+                    return False
+                include_archived = self.workspace.show_archived_chats
+                visible_before = self.discover.library.visible_chats(
+                    include_archived=include_archived
+                )
+                previous_index = next(
+                    (index for index, item in enumerate(visible_before) if item.id == chat.id), None
+                )
+                self.discover.library.set_chat_archived(chat.id, not chat.archived)
+                self.discover.library.reconcile_selection(
+                    include_archived=include_archived, preferred_index=previous_index
+                )
+                self._save_state()
+                self.emit(FeedbackEvent.SELECT)
+                self.show_notice(
+                    f"Archived chat '{chat.title[:36]}'"
+                    if chat.archived
+                    else f"Restored chat '{chat.title[:36]}'"
+                )
+                return True
+            if active_panel == 'spec':
+                spec = self.planning.library.selected_spec
+                if spec is None:
+                    return False
+                self.set_spec_archived(not spec.archived, spec.id)
+                return True
+            if active_panel == 'plan':
+                if self.workspace.plan_focus_area == 'tasks':
+                    task = self.planning.library.selected_task
+                    if task is not None:
+                        self.set_task_archived(not task.archived, task.id)
+                        return True
+                plan = self.planning.library.selected_plan
+                if plan is None:
+                    return False
+                self.set_plan_archived(not plan.archived, plan.id)
+                return True
+            if active_panel == 'task':
+                task = self.planning.library.selected_task
+                if task is None:
+                    return False
+                self.set_task_archived(not task.archived, task.id)
+                return True
+        except DandyUsageError:
+            return False
+        return False
+
+    def set_show_archived(self, panel_id: str, visible: bool) -> bool:
+        actual = self.workspace.set_show_archived(panel_id, visible)
+        self._reconcile_archive_selection(panel_id)
+        self.emit(FeedbackEvent.NAVIGATE)
+        return actual
+
+    def toggle_show_archived(self, panel_id: str | None = None) -> bool:
+        target_panel = panel_id if panel_id is not None else self.workspace.active_panel
+        if (
+            panel_id is None
+            and target_panel == 'plan'
+            and self.workspace.plan_focus_area == 'tasks'
+        ):
+            target_panel = 'task'
+        if target_panel not in ('discover', 'spec', 'plan', 'task'):
+            return False
+        actual = self.workspace.toggle_show_archived(target_panel)
+        self._reconcile_archive_selection(target_panel)
+        self.emit(FeedbackEvent.NAVIGATE)
+        return actual
+
+    def _reconcile_archive_selection(self, panel_id: str) -> None:
+        if panel_id == 'discover':
+            self.discover.library.reconcile_selection(
+                include_archived=self.workspace.show_archived_chats
+            )
+            return
+        if panel_id == 'spec':
+            self.planning.library.reconcile_selection(
+                include_archived=self.workspace.show_archived_specs
+            )
+            spec = self.planning.library.selected_spec
+            if spec is not None:
+                spec.reconcile_selection(include_archived=self.workspace.show_archived_plans)
+            plan = self.planning.library.selected_plan
+            if plan is not None:
+                plan.reconcile_selection(include_archived=self.workspace.show_archived_tasks)
+        elif panel_id == 'plan':
+            spec = self.planning.library.selected_spec
+            if spec is not None:
+                spec.reconcile_selection(include_archived=self.workspace.show_archived_plans)
+            plan = self.planning.library.selected_plan
+            if plan is not None:
+                plan.reconcile_selection(include_archived=self.workspace.show_archived_tasks)
+        elif panel_id == 'task':
+            plan = self.planning.library.selected_plan
+            if plan is not None:
+                plan.reconcile_selection(include_archived=self.workspace.show_archived_tasks)
+
+    def run_task(self, task_id: str | None = None) -> Task:
+        task = self.planning.run_task(self.project.root, task_id=task_id)
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice('Agent started task')
+        return task
+
+    def run_plan(self, plan_id: str | None = None) -> int:
+        started = self.planning.run_plan(self.project.root, plan_id=plan_id)
+        if started:
+            self._save_state()
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Agent running {started} task(s)')
+        return started
+
+    def halt_agent(self) -> bool:
+        halted = self.planning.halt_agent()
+        if halted:
+            self._save_state()
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+            self.show_notice('Agent halted')
+        return halted
+
+    def resume_agent(self, plan_id: str | None = None) -> int:
+        try:
+            started = self.planning.resume_plan(self.project.root, plan_id=plan_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return 0
+        if started:
+            self._save_state()
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Resumed agent ({started} task(s))')
+        return started
+
+    def has_stuck_background_workers(self) -> bool:
+        return bool(self._agent.has_pending_workers or self._bot.has_pending_workers)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.planning.halt_agent()
+        self._flush_state()
+        self.planning.close()
+        self.git.close()
+        self._agent.close()
+        self._bot.close()
+        if self._usage_monitor is not None:
+            self._usage_monitor.close()
+        if self._status_worker is not None:
+            self._status_worker.close()
+
+    def record_deviation(self, summary: str, task_id: str | None = None) -> Deviation:
+        dev = self.planning.record_deviation(summary, task_id=task_id)
+        self._save_state()
+        self.emit(FeedbackEvent.DEVIATION)
+        return dev
+
+    def acknowledge_deviation(self, deviation_id: str) -> Deviation:
+        dev = self.planning.acknowledge_deviation(deviation_id, project_root=self.project.root)
+        self._save_state()
+        self.emit(FeedbackEvent.COMPLETE)
+        return dev
+
+    def unacknowledge_deviation(self, deviation_id: str) -> Deviation:
+        dev = self.planning.unacknowledge_deviation(deviation_id)
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        return dev
+
+    def acknowledge_next_deviation(self) -> Deviation | None:
+        task = self.planning.library.selected_task
+        if task is None:
+            return None
+        pending = task.unacknowledged_deviations
+        if not pending:
+            return None
+        dev = self.acknowledge_deviation(pending[0].id)
+        remaining = len(task.unacknowledged_deviations)
+        if remaining == 0:
+            self.show_notice('All deviations on task acknowledged')
+        else:
+            self.show_notice(f'Deviation acknowledged ({remaining} remaining)')
+        return dev
+
+    def inspect_deviation(self, deviation_id: str | None = None) -> Deviation | None:
+        target_deviation: Deviation | None = None
+        if deviation_id is not None:
+            try:
+                spec, plan, task, found_id = self.planning.library.locate_deviation(deviation_id)
+            except DandyUsageError:
+                return None
+            self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
+            self.planning.select_task(task.id)
+            target_deviation = next((dev for dev in task.deviations if dev.id == found_id), None)
+        else:
+            task = self.planning.library.selected_task
+            if task is not None and task.deviations:
+                pending = task.unacknowledged_deviations
+                target_deviation = pending[0] if pending else task.deviations[0]
+            else:
+                plan = self.planning.library.selected_plan
+                if plan is not None and plan.all_deviations:
+                    pending_pairs = plan.unacknowledged_deviations
+                    chosen_task, chosen_dev = (
+                        pending_pairs[0] if pending_pairs else plan.all_deviations[0]
+                    )
+                    self.planning.select_task(chosen_task.id)
+                    target_deviation = chosen_dev
+        if target_deviation is None:
+            self.show_notice('No deviations to inspect')
+            return None
+        self.workspace_service.close_settings()
+        self.workspace_service.close_connection_dropdown()
+        self.workspace_service.close_system_dropdown()
+        self.keymap_open = False
+        self.palette.close()
+        self.workspace.inspected_question_id = None
+        self.workspace.inspected_deviation_id = target_deviation.id
+        self.workspace.deviation_inspector_scroll = 0
+        self.workspace.deviation_slide.clear()
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
+        return target_deviation
+
+    def close_deviation_inspector(self) -> None:
+        if self.workspace.inspected_deviation_id is None:
+            return
+        self.workspace.inspected_deviation_id = None
+        self.workspace.deviation_inspector_scroll = 0
+        self.workspace.inspected_question_id = None
+        self.workspace.question_inspector_scroll = 0
+        self.workspace.question_slide.clear()
+        self.workspace.deviation_slide.clear()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def deviation_context_for(
+        self, deviation_id: str
+    ) -> tuple[Specification, Plan, Task, Deviation, int, int] | None:
+        try:
+            spec, plan, task, found_id = self.planning.library.locate_deviation(deviation_id)
+        except DandyUsageError:
+            return None
+        deviation = next((dev for dev in task.deviations if dev.id == found_id), None)
+        if deviation is None:
+            return None
+        all_pairs = (
+            [(task, dev) for dev in task.deviations] if task.archived else plan.all_deviations
+        )
+        position = next(
+            (
+                index
+                for index, (_pair_task, pair_dev) in enumerate(all_pairs)
+                if pair_dev.id == deviation.id
+            ),
+            0,
+        )
+        return spec, plan, task, deviation, position, len(all_pairs)
+
+    def inspected_deviation_context(
+        self,
+    ) -> tuple[Specification, Plan, Task, Deviation, int, int] | None:
+        deviation_id = self.workspace.inspected_deviation_id
+        if deviation_id is None:
+            return None
+        context = self.deviation_context_for(deviation_id)
+        if context is None:
+            self.workspace.inspected_deviation_id = None
+            self.workspace.deviation_slide.clear()
+        return context
+
+    def step_inspected_deviation(self, delta: int) -> Deviation | None:
+        context = self.inspected_deviation_context()
+        if context is None:
+            return None
+        _spec, plan, task, current_deviation, position, total = context
+        if total <= 1:
+            return current_deviation
+        all_pairs = (
+            [(task, dev) for dev in task.deviations] if task.archived else plan.all_deviations
+        )
+        next_task, next_deviation = all_pairs[(position + delta) % total]
+        if next_deviation.id != current_deviation.id:
+            self.workspace.deviation_slide.start(
+                outgoing_id=current_deviation.id,
+                direction=1 if delta >= 0 else -1,
+                outgoing_scroll=self.workspace.deviation_inspector_scroll,
+                outgoing_acknowledged=current_deviation.acknowledged,
+                animate=self.settings.animations,
+            )
+        self.planning.select_task(next_task.id)
+        self.workspace.inspected_deviation_id = next_deviation.id
+        self.workspace.deviation_inspector_scroll = 0
+        self.emit(FeedbackEvent.NAVIGATE)
+        return next_deviation
+
+    def acknowledge_inspected_deviation(self, *, advance: bool = True) -> Deviation | None:
+        context = self.inspected_deviation_context()
+        if context is None:
+            return None
+        _spec, plan, task, deviation, position, _total = context
+        if not deviation.acknowledged:
+            self.acknowledge_deviation(deviation.id)
+        all_pairs = (
+            [(task, dev) for dev in task.deviations] if task.archived else plan.all_deviations
+        )
+        remaining_pairs = [
+            (pair_task, pair_dev) for pair_task, pair_dev in all_pairs if not pair_dev.acknowledged
+        ]
+        if not remaining_pairs:
+            self.show_notice('All deviations on plan acknowledged')
+            return deviation
+        self.show_notice(f'Deviation acknowledged ({len(remaining_pairs)} remaining on plan)')
+        if advance:
+            total = len(all_pairs)
+            for offset in range(1, total + 1):
+                candidate_task, candidate_dev = all_pairs[(position + offset) % total]
+                if not candidate_dev.acknowledged:
+                    if candidate_dev.id != deviation.id:
+                        self.workspace.deviation_slide.start(
+                            outgoing_id=deviation.id,
+                            direction=1,
+                            outgoing_scroll=self.workspace.deviation_inspector_scroll,
+                            outgoing_acknowledged=True,
+                            animate=self.settings.animations,
+                        )
+                    self.planning.select_task(candidate_task.id)
+                    self.workspace.inspected_deviation_id = candidate_dev.id
+                    self.workspace.deviation_inspector_scroll = 0
+                    break
+        return deviation
+
+    def unacknowledge_inspected_deviation(self) -> Deviation | None:
+        context = self.inspected_deviation_context()
+        if context is None:
+            return None
+        _spec, plan, _task, deviation, _position, _total = context
+        if deviation.acknowledged:
+            self.unacknowledge_deviation(deviation.id)
+        unack_count = len(plan.unacknowledged_deviations)
+        self.show_notice(f'Deviation unacknowledged ({unack_count} unacknowledged on plan)')
+        return deviation
+
+    def toggle_inspected_deviation_acknowledged(self, *, advance: bool = True) -> Deviation | None:
+        context = self.inspected_deviation_context()
+        if context is None:
+            return None
+        _spec, _plan, _task, deviation, _position, _total = context
+        if deviation.acknowledged:
+            return self.unacknowledge_inspected_deviation()
+        return self.acknowledge_inspected_deviation(advance=advance)
+
+    def scroll_deviation_inspector(self, delta_lines: float, *, animated: bool = False) -> None:
+        if self.workspace.inspected_deviation_id is None:
+            return
+        self.workspace.smooth_scroll_by('deviation_inspector', delta_lines, animated=animated)
+
+    def scroll_task_deviations(self, delta_rows: int) -> None:
+        task = self.planning.library.selected_task
+        if task is None or not task.deviations:
+            self.workspace.task_deviations_scroll = 0
+            return
+        max_scroll = max(0, len(task.deviations) - 1)
+        self.workspace.task_deviations_scroll = max(
+            0, min(max_scroll, self.workspace.task_deviations_scroll + delta_rows)
+        )
+
+    def inspect_spec_question(
+        self, question_id: str | None = None, spec_id: str | None = None
+    ) -> SpecQuestion | None:
+        target_spec: Specification | None = None
+        target_question: SpecQuestion | None = None
+        if question_id is not None:
+            try:
+                found_spec, found_id = self.planning.library.locate_question(question_id)
+            except DandyUsageError:
+                return None
+            self._reveal_archived_ancestors(spec=found_spec)
+            self.planning.select_spec(found_spec.id)
+            target_spec = found_spec
+            target_question = next((q for q in found_spec.questions if q.id == found_id), None)
+        else:
+            if spec_id is not None:
+                try:
+                    target_spec = self.planning.library.find_spec(spec_id)
+                except DandyUsageError:
+                    target_spec = None
+            else:
+                target_spec = self.planning.library.selected_spec
+            if target_spec is not None and target_spec.questions:
+                pending = target_spec.unanswered_questions
+                target_question = pending[0] if pending else target_spec.questions[0]
+        if target_spec is None or target_question is None:
+            self.show_notice('No spec questions to inspect')
+            return None
+        self.workspace_service.close_settings()
+        self.workspace_service.close_project_dropdown()
+        self.workspace_service.close_branch_dropdown()
+        self.workspace_service.close_connection_dropdown()
+        self.workspace_service.close_system_dropdown()
+        self.keymap_open = False
+        self.palette.close()
+        self.workspace.inspected_deviation_id = None
+        self.workspace.inspected_question_id = target_question.id
+        self.workspace.question_inspector_scroll = 0
+        self.workspace.question_slide.clear()
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
+        return target_question
+
+    def close_question_inspector(self) -> None:
+        if self.workspace.inspected_question_id is None:
+            return
+        self.workspace.inspected_question_id = None
+        self.workspace.question_inspector_scroll = 0
+        self.workspace.question_slide.clear()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def question_context_for(
+        self, question_id: str
+    ) -> tuple[Specification, SpecQuestion, int, int] | None:
+        try:
+            spec, found_id = self.planning.library.locate_question(question_id)
+        except DandyUsageError:
+            return None
+        question = next((q for q in spec.questions if q.id == found_id), None)
+        if question is None:
+            return None
+        position = next((i for i, q in enumerate(spec.questions) if q.id == question.id), 0)
+        return spec, question, position, len(spec.questions)
+
+    def inspected_question_context(self) -> tuple[Specification, SpecQuestion, int, int] | None:
+        question_id = self.workspace.inspected_question_id
+        if question_id is None:
+            return None
+        context = self.question_context_for(question_id)
+        if context is None:
+            self.workspace.inspected_question_id = None
+            self.workspace.question_slide.clear()
+        return context
+
+    def step_inspected_question(self, delta: int) -> SpecQuestion | None:
+        context = self.inspected_question_context()
+        if context is None:
+            return None
+        spec, current_question, position, total = context
+        if total <= 1:
+            return current_question
+        next_question = spec.questions[(position + delta) % total]
+        if next_question.id != current_question.id:
+            self.workspace.question_slide.start(
+                outgoing_id=current_question.id,
+                direction=1 if delta >= 0 else -1,
+                outgoing_scroll=self.workspace.question_inspector_scroll,
+                outgoing_acknowledged=current_question.answered,
+                animate=self.settings.animations,
+            )
+        self.workspace.inspected_question_id = next_question.id
+        self.workspace.question_inspector_scroll = 0
+        self.emit(FeedbackEvent.NAVIGATE)
+        return next_question
+
+    def scroll_question_inspector(self, delta_lines: float, *, animated: bool = False) -> None:
+        if self.workspace.inspected_question_id is None:
+            return
+        self.workspace.smooth_scroll_by('question_inspector', delta_lines, animated=animated)
+
+    def answer_spec_question(
+        self, question_id: str, answer: str, *, spec_id: str | None = None, advance: bool = True
+    ) -> SpecQuestion | None:
+        cleaned = answer.strip()
+        if not cleaned:
+            self.show_notice('Answer cannot be empty')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        context = self.question_context_for(question_id)
+        previous_position = context[2] if context is not None else 0
+        try:
+            spec, question, quick_activated, criteria_suggested, followup_checking = (
+                self.planning.answer_spec_question(
+                    question_id, cleaned, self.project.root, spec_id=spec_id
+                )
+            )
+        except (DandyUsageError, ValueError) as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        self._save_state()
+        self.emit(FeedbackEvent.COMPLETE)
+
+        remaining = spec.unanswered_questions
+        if not remaining:
+            if followup_checking:
+                self.show_notice('Answers recorded — checking for follow-up questions...')
+            elif quick_activated:
+                self.show_notice(
+                    f"All questions answered — quick spec '{spec.title}' auto-approved"
+                )
+            elif criteria_suggested:
+                self.show_notice('All questions answered — suggesting completion criteria...')
+            else:
+                self.show_notice('All spec questions answered — review then press Shift+G')
+            if advance and self.workspace.inspected_question_id == question.id:
+                self.close_question_inspector()
+            return question
+
+        self.show_notice(f'Question answered ({len(remaining)} remaining)')
+        if advance and self.workspace.inspected_question_id == question.id:
+            total = len(spec.questions)
+            for offset in range(1, total + 1):
+                candidate = spec.questions[(previous_position + offset) % total]
+                if not candidate.answered:
+                    if candidate.id != question.id:
+                        self.workspace.question_slide.start(
+                            outgoing_id=question.id,
+                            direction=1,
+                            outgoing_scroll=self.workspace.question_inspector_scroll,
+                            outgoing_acknowledged=True,
+                            animate=self.settings.animations,
+                        )
+                    self.workspace.inspected_question_id = candidate.id
+                    self.workspace.question_inspector_scroll = 0
+                    break
+        return question
+
+    def answer_inspected_question_with_option(self, option_index: int = 0) -> SpecQuestion | None:
+        context = self.inspected_question_context()
+        if context is None:
+            return None
+        spec, question, _pos, _total = context
+        if not question.options:
+            return None
+        if not (0 <= option_index < len(question.options)):
+            return None
+        return self.answer_spec_question(
+            question.id, question.options[option_index], spec_id=spec.id, advance=True
+        )
+
+    def use_recommended_question_answer(self) -> SpecQuestion | None:
+        context = self.inspected_question_context()
+        if context is None:
+            return None
+        spec, question, _pos, _total = context
+        recommended = question.recommended_option or 'Use recommended default'
+        return self.answer_spec_question(question.id, recommended, spec_id=spec.id, advance=True)
+
+    def scroll_spec_end_state(
+        self, delta_lines: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_by(
+            'spec_end_state',
+            delta_lines,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def scroll_spec_context(
+        self, delta_lines: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_by(
+            'spec_context',
+            delta_lines,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def scroll_spec_zero_state(
+        self, delta_lines: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_by(
+            'spec_zero_state',
+            delta_lines,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def _clamp_scroll(self, current: int, delta: int, max_scroll: int | None) -> int:
+        updated = max(0, current + delta)
+        if max_scroll is not None:
+            updated = min(max(0, max_scroll), updated)
+        return updated
+
+    def scroll_spec_list(
+        self, delta: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_by(
+            'spec_list',
+            delta,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def scroll_spec_criteria(
+        self, delta: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_by(
+            'spec_criteria',
+            delta,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def scroll_plan_list(
+        self, delta: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_by(
+            'plan_list',
+            delta,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def scroll_plan_state(
+        self, delta_lines: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_by(
+            'plan_state',
+            delta_lines,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def scroll_plan_tasks(
+        self, delta: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_by(
+            'plan_tasks',
+            delta,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def set_spec_focus_area(self, area: str) -> None:
+        self.workspace.spec_focus_area = 'detail' if area == 'detail' else 'list'
+
+    def toggle_spec_focus_area(self) -> str:
+        next_area = 'detail' if self.workspace.spec_focus_area == 'list' else 'list'
+        self.workspace.spec_focus_area = next_area
+        self.emit(FeedbackEvent.NAVIGATE)
+        return next_area
+
+    def set_plan_focus_area(self, area: str) -> None:
+        self.workspace.plan_focus_area = 'tasks' if area == 'tasks' else 'plans'
+
+    def toggle_plan_focus_area(self) -> str:
+        next_area = 'tasks' if self.workspace.plan_focus_area == 'plans' else 'plans'
+        self.workspace.plan_focus_area = next_area
+        self.emit(FeedbackEvent.NAVIGATE)
+        return next_area
+
+    def steer_plan(self, note: str, plan_id: str | None = None) -> str:
+        cleaned = self.planning.steer_plan(note, plan_id=plan_id)
+        if cleaned:
+            self._save_state()
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Guidance sent: {cleaned[:54]}')
+        return cleaned
+
+    def create_discover_chat(self, title: str = 'New Chat') -> DiscoverChat:
+        chat = self.discover.create_chat(title=title)
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        return chat
+
+    def select_discover_chat(self, chat_id: str) -> DiscoverChat:
+        with self.navigation_transaction():
+            chat = self.discover.select_chat(chat_id)
+            self._save_state()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return chat
+
+    def step_discover_chat(self, delta: int) -> DiscoverChat | None:
+        chats = self.discover.library.visible_chats(
+            include_archived=self.workspace.show_archived_chats
+        )
+        if not chats:
+            return None
+        current = self.discover.library.selected_chat
+        index = next((i for i, item in enumerate(chats) if current and item.id == current.id), 0)
+        next_index = (index + delta) % len(chats)
+        return self.select_discover_chat(chats[next_index].id)
+
+    def send_discover_message(
+        self, text: str, *, chat_id: str | None = None
+    ) -> DiscoverChat | None:
+        context, ide_snapshot = build_discover_ide_snapshot(self)
+        sent = self.discover.send_message(
+            text, context, self.project.root, chat_id=chat_id, ide_snapshot=ide_snapshot
+        )
+        if sent is None:
+            return None
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        return self.discover.library.selected_chat
+
+    def create_spec_from_discover(self, chat_id: str | None = None) -> Specification | None:
+        chat = (
+            self.discover.library.find_chat(chat_id)
+            if chat_id is not None
+            else self.discover.library.selected_chat
+        )
+        if chat is None:
+            return None
+        summary = chat.messages[-1].content.strip() if chat.messages else chat.title
+        end_state = summary[:280].strip() or chat.title
+        spec = self.create_spec(end_state)
+        self.select_panel('spec')
+        return spec
+
+    def create_plan_from_discover(
+        self, chat_id: str | None = None, spec_id: str | None = None
+    ) -> Plan | None:
+        chat = (
+            self.discover.library.find_chat(chat_id)
+            if chat_id is not None
+            else self.discover.library.selected_chat
+        )
+        spec = (
+            self.planning.library.find_spec(spec_id)
+            if spec_id is not None
+            else self.planning.library.selected_spec
+        )
+        if chat is None or spec is None:
+            self.show_notice('Select a Spec first to create a Plan from Discover')
+            return None
+        planned_state = (
+            chat.messages[-1].content.strip()[:280]
+            if chat.messages
+            else f'Implement outcomes discussed in {chat.title}'
+        )
+        plan = self.create_plan(chat.title[:60], planned_state, spec_id=spec.id)
+        self.select_panel('plan')
+        return plan
+
+    def _resolve_project_file_path(self, raw_target: str) -> Path | None:
+        raw = raw_target.strip()
+        if not raw:
+            return None
+        project_root = Path(self.project.root).resolve()
+        candidate = Path(raw)
+        direct = (candidate if candidate.is_absolute() else project_root / candidate).resolve()
+        if not direct.is_relative_to(project_root):
+            return None
+        if direct.is_file():
+            return direct
+        cleaned = raw.removeprefix('./')
+        project_prefix = f'{project_root.name}/'
+        if cleaned.startswith(project_prefix):
+            trimmed = (project_root / cleaned[len(project_prefix) :]).resolve()
+            if trimmed.is_relative_to(project_root) and trimmed.is_file():
+                return trimmed
+        normalized_suffix = cleaned.replace('\\', '/').lstrip('/')
+        suffix_with_sep = f'/{normalized_suffix}'
+        matches: list[Path] = []
+        for node in self.explorer.explorer.searchable_files():
+            node_posix = node.path.replace('\\', '/')
+            if (
+                node_posix == str(direct).replace('\\', '/')
+                or node.name == normalized_suffix
+                or node_posix.endswith(suffix_with_sep)
+            ):
+                resolved = Path(node.path).resolve()
+                if resolved.is_relative_to(project_root):
+                    matches.append(resolved)
+        if matches:
+            matches.sort(key=lambda item: (len(item.parts), str(item)))
+            return matches[0]
+        return direct
+
+    def open_ide_link(self, link: IdeLink) -> bool:
+        with self.navigation_transaction():
+            return self._open_ide_link_body(link)
+
+    def _open_ide_link_body(self, link: IdeLink) -> bool:
+        try:
+            if link.kind == 'file':
+                full_path = self._resolve_project_file_path(link.target)
+                if full_path is None:
+                    self.show_notice(f'File not found: {link.target}')
+                    self.emit(FeedbackEvent.ERROR)
+                    return False
+                self.select_panel('explore')
+                self.explorer.set_mode(EXPLORE_MODE_FILES)
+                opened = self.explorer.open_file(str(full_path))
+                if opened:
+                    self.explorer.explorer.select_path(str(full_path))
+                    if link.line is not None and link.line > 0:
+                        target_index = max(0, link.line - 1)
+                        self.explorer.jump_to(target_index, animated=self.settings.animations)
+                        self.explorer.explorer.select_viewer_line(target_index, extend=False)
+                        if link.end_line is not None and link.end_line > link.line:
+                            self.explorer.explorer.select_viewer_line(
+                                max(target_index, link.end_line - 1), extend=True
+                            )
+                        self.explorer.explorer.focus_area = 'viewer'
+                        line_desc = (
+                            f'{link.line}-{link.end_line}'
+                            if link.end_line is not None and link.end_line > link.line
+                            else str(link.line)
+                        )
+                        self.show_notice(f'Opened {full_path.name}:{line_desc}')
+                    self._save_state()
+                return opened
+            if link.kind == 'changes':
+                self.select_panel('explore')
+                self.explorer_set_mode(EXPLORE_MODE_CHANGES)
+                return True
+            if link.kind == 'chat':
+                chat = self.select_discover_chat(link.target)
+                if chat.archived:
+                    self.workspace.show_archived_chats = True
+                self.select_panel('discover')
+                return True
+            if link.kind == 'spec':
+                spec = self.planning.select_spec(link.target)
+                self._reveal_archived_ancestors(spec=spec)
+                self.select_panel('spec')
+                return True
+            if link.kind == 'plan':
+                spec, plan = self.planning.library.locate_plan(link.target)
+                self._reveal_archived_ancestors(spec=spec, plan=plan)
+                self.planning.select_plan(link.target)
+                self.select_panel('plan')
+                return True
+            if link.kind == 'task':
+                spec, plan, task = self.planning.library.locate_task(link.target)
+                self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
+                self.planning.select_task(link.target)
+                self.select_panel('plan')
+                return True
+            if link.kind == 'deviation':
+                self.select_panel('plan')
+                return self.inspect_deviation(link.target) is not None
+            if link.kind == 'setting':
+                if not self.settings.open:
+                    self.toggle_settings()
+                if link.target:
+                    resolved = self.settings.holds(link.target)
+                    if resolved is not None:
+                        if self.settings.is_group(resolved):
+                            self.settings.open_group(resolved)
+                        elif '.' in resolved:
+                            self.settings.open_group(resolved.rsplit('.', 1)[0])
+                return True
+        except (DandyUsageError, DandyExternalError):
+            return False
+        return False
+
+    def has_active_motion(self) -> bool:
+        if (
+            self.workspace.is_animating
+            or self.workspace_service.is_stats_animating
+            or self.settings.is_animating
+            or self.discover.library.is_animating
+        ):
+            return True
+        if self.workspace.system_dropdown_open and self.workspace.agent_metrics.is_animating:
+            return True
+        if self.explorer.explorer.is_animating:
+            return True
+        if self.palette.palette.is_animating:
+            return True
+        if self.console.console.is_animating:
+            return True
+        if (
+            self.planning.active_worker_count > 0
+            or self.planning.has_pending_approval_countdown
+            or self.git.is_busy
+        ):
+            return True
+        if self.notice and 0.0 < self._notice_remaining <= NOTICE_FADE_SECONDS:
+            return True
+        selected_spec = self.planning.library.selected_spec
+        if selected_spec is not None and (
+            selected_spec.classifying
+            or selected_spec.zero_state_working
+            or selected_spec.asking_questions
+            or selected_spec.suggesting_criteria
+            or selected_spec.validating_criteria
+            or selected_spec.generating_plans
+        ):
+            return True
+        selected_plan = self.planning.library.selected_plan
+        if (
+            self.workspace.active_panel == 'plan'
+            and selected_plan is not None
+            and (
+                selected_plan.generating_tasks
+                or any(task.status == WorkStatus.IN_PROGRESS for task in selected_plan.active_tasks)
+            )
+        ):
+            return True
+        selected_chat = self.discover.library.selected_chat
+        return bool(
+            self.workspace.active_panel == 'discover'
+            and selected_chat is not None
+            and selected_chat.running
+        )
+
+    def next_idle_wake_seconds(self) -> float:
+        candidates = [
+            self.workspace_service.seconds_until_next_stats(),
+            max(0.0, CONNECTION_REFRESH_SECONDS - self._connection_elapsed),
+        ]
+        if self._should_auto_refresh_git_changes():
+            candidates.append(max(0.0, GIT_CHANGES_REFRESH_SECONDS - self._git_changes_elapsed))
+        if self._status_worker is not None and self._status_worker.pending:
+            candidates.append(GIT_STATUS_POLL_WAKE_SECONDS)
+        if self.discover.is_running or self.discover.library.running_chat_count > 0:
+            candidates.append(0.25)
+        if self._state_dirty:
+            candidates.append(max(0.0, self._save_debounce_remaining))
+        if self.notice and self._notice_remaining > NOTICE_FADE_SECONDS:
+            candidates.append(self._notice_remaining - NOTICE_FADE_SECONDS)
+        elif self.notice and self._notice_remaining > 0.0:
+            candidates.append(self._notice_remaining)
+        return max(0.0, min(candidates))
+
+    def tick(self, dt: float) -> None:
+        dt = max(dt, 0.0)
+        if self._notice_remaining > 0.0:
+            self._notice_remaining = max(0.0, self._notice_remaining - dt)
+            if self._notice_remaining == 0.0:
+                self.notice = ''
+
+        for git_fb in self.git.poll_actions():
+            self._apply_git_feedback(git_fb)
+            if not git_fb.ok and git_fb.notice:
+                self.notify(
+                    Notification(
+                        kind=NotificationKind.ERROR,
+                        title='Git Action Failed',
+                        body=git_fb.notice,
+                        urgency=NotificationUrgency.CRITICAL,
+                    )
+                )
+
+        approval_poll = self.planning.tick_approvals(dt, self.project.root)
+        for event in approval_poll.events:
+            self.emit(event)
+        if approval_poll.notice:
+            self.show_notice(approval_poll.notice)
+        if approval_poll.changed:
+            self._save_state()
+
+        state_saved = False
+        poll = self.planning.poll(self.project.root)
+        if self._usage_monitor is None:
+            if poll.turns_recorded > 0:
+                self.workspace_service.record_agent_usage(turns=poll.turns_recorded)
+        else:
+            for _ in range(poll.turns_recorded):
+                self.workspace_service.record_agent_turn()
+        for event in poll.events:
+            self.emit(event)
+        for notification in poll.notifications:
+            self.notify(notification)
+        if poll.notice:
+            self.show_notice(poll.notice)
+        if poll.changed:
+            self._save_state()
+            state_saved = True
+            self.explorer.refresh_tree()
+            self.explorer_refresh_git_changes()
+
+        discover_completed = self.discover.poll(active_panel=self.workspace.active_panel)
+        if discover_completed:
+            created_specs = 0
+            created_plans = 0
+            applied_actions = 0
+            for outcome in discover_completed:
+                if self._usage_monitor is None:
+                    self.workspace_service.record_agent_usage(turns=1)
+                else:
+                    self.workspace_service.record_agent_turn()
+                extra_links: list[IdeLink] = []
+                target_spec = self.planning.library.selected_spec
+                for spec_draft in outcome.specs:
+                    seeded_brief = self.planning.build_seeded_task_brief(
+                        self.project.root,
+                        files=spec_draft.files,
+                        suggested_tests=spec_draft.suggested_tests,
+                    )
+                    draft_mode = (
+                        'full' if outcome.plans and spec_draft.mode == 'auto' else spec_draft.mode
+                    )
+                    new_spec = self.planning.create_spec(
+                        spec_draft.end_state,
+                        self.project.root,
+                        name=spec_draft.name,
+                        mode=draft_mode,
+                        context=spec_draft.context,
+                        source_chat_id=outcome.chat_id,
+                        initial_zero_state=spec_draft.zero_state,
+                        initial_brief=seeded_brief,
+                    )
+                    for criterion in spec_draft.criteria:
+                        if criterion.strip():
+                            self.planning.add_criterion(criterion, new_spec.id)
+                    if outcome.plans and not new_spec.is_quick:
+                        if not new_spec.criteria:
+                            self.planning.add_criterion(f'Achieve: {new_spec.title}', new_spec.id)
+                        if not new_spec.zero_state_ready:
+                            new_spec.complete_zero_state(['Scoped from Discover conversation'])
+                    target_spec = new_spec
+                    self.workspace.spec_list_scroll = 0
+                    created_specs += 1
+                    extra_links.append(
+                        IdeLink(label=new_spec.title, kind='spec', target=new_spec.id)
+                    )
+                if outcome.plans:
+                    for plan_draft in outcome.plans:
+                        plan_spec = (
+                            resolve_spec_reference(self, plan_draft.spec_id)
+                            if plan_draft.spec_id.strip()
+                            else target_spec
+                        )
+                        if plan_spec is None or not plan_spec.is_valid:
+                            continue
+                        pending_brief = self.planning.consume_pending_spec_brief(plan_spec.id)
+                        new_plan = self.planning.create_plan(
+                            plan_draft.name, plan_draft.planned_state, spec_id=plan_spec.id
+                        )
+                        for instructions in plan_draft.tasks:
+                            if instructions.strip():
+                                created_task = self.planning.create_task(instructions, new_plan.id)
+                                if pending_brief is not None:
+                                    created_task.brief = pending_brief
+                                    pending_brief = None
+                        created_plans += 1
+                        extra_links.append(
+                            IdeLink(label=new_plan.name, kind='plan', target=new_plan.id)
+                        )
+                if outcome.actions:
+                    action_count, action_links = apply_discover_workspace_actions(
+                        self, outcome.actions
+                    )
+                    applied_actions += action_count
+                    extra_links.extend(action_links)
+                self.discover.attach_links(outcome.chat_id, extra_links)
+            if created_specs or created_plans or applied_actions:
+                parts: list[str] = []
+                if created_specs:
+                    parts.append(f'{created_specs} spec(s)')
+                if created_plans:
+                    parts.append(f'{created_plans} plan(s)')
+                if applied_actions:
+                    parts.append(f'{applied_actions} IDE action(s)')
+                self.show_notice(f'Discover applied {", ".join(parts)}')
+            self._save_state()
+            state_saved = True
+            self.emit(FeedbackEvent.COMPLETE)
+            for outcome in discover_completed:
+                if outcome.success:
+                    chat_label = outcome.chat_title or 'Discover'
+                    self.notify(
+                        Notification(
+                            kind=NotificationKind.DISCOVER_REPLY,
+                            title=f'Discover Reply · {chat_label}',
+                            body=outcome.reply_preview or 'Assistant finished replying',
+                        )
+                    )
+                else:
+                    self.notify(
+                        Notification(
+                            kind=NotificationKind.ERROR,
+                            title='Discover Error',
+                            body=outcome.reply_preview or 'Discover request failed',
+                            urgency=NotificationUrgency.CRITICAL,
+                        )
+                    )
+
+        if self.discover.poll_titles():
+            self._save_state()
+            state_saved = True
+
+        if self._usage_monitor is not None:
+            usage_delta = self._usage_monitor.drain()
+            if usage_delta.has_usage and (
+                self.workspace_service.record_agent_usage(
+                    turns=usage_delta.turns,
+                    input_tokens=usage_delta.input_tokens,
+                    output_tokens=usage_delta.output_tokens,
+                )
+                and not state_saved
+            ):
+                self._save_state(immediate=False)
+
+        if self._state_dirty:
+            self._save_debounce_remaining = max(0.0, self._save_debounce_remaining - dt)
+            if self._save_debounce_remaining <= 0.0:
+                self._flush_state()
+
+        active_workers = self.planning.active_worker_count + self.discover.active_worker_count
+        self.workspace_service.tick(dt, active_workers=active_workers)
+        self.discover.tick(dt, animated=self.settings.animations)
+        self.explorer.tick(dt, animated=self.settings.animations)
+        self.palette.tick(dt, animated=self.settings.animations)
+        self.console.tick(dt, animated=self.settings.animations)
+
+        self._connection_elapsed += dt
+        if self._connection_elapsed >= CONNECTION_REFRESH_SECONDS:
+            self._connection_elapsed = 0.0
+            self.refresh_connection()
+
+        if self._should_auto_refresh_git_changes():
+            self._git_changes_elapsed += dt
+            if self._git_changes_elapsed >= GIT_CHANGES_REFRESH_SECONDS:
+                self._git_changes_elapsed = 0.0
+                self.explorer_refresh_git_changes()
+        else:
+            self._git_changes_elapsed = 0.0
+
+        self._file_reload_elapsed += dt
+        if self._file_reload_elapsed >= 0.75:
+            self._file_reload_elapsed = 0.0
+            self.explorer.poll_active_file_reload()
+
+    # Dynamic seam: JSON-serializable workspace state snapshot persisted to storage.
+    def snapshot(self) -> dict[str, Any]:
+        spec = self.planning.library.selected_spec
+        plan = self.planning.library.selected_plan
+        task = self.planning.library.selected_task
+        selected_change = self.explorer.explorer.git_changes.selected_item()
+        return {
+            'project': {
+                'root': self.project.root,
+                'name': self.project.name,
+                'git_branch': self.project.git_branch,
+            },
+            'workspace': {
+                'active_panel': self.workspace.active_panel,
+                'view_states': {
+                    p: self.workspace.view_state(p).value
+                    for p in ('explore', 'discover', 'spec', 'plan')
+                },
+                'pressure': round(self.stats.pressure, 3),
+                'network_down_kbps': round(self.stats.network_down, 1),
+                'network_up_kbps': round(self.stats.network_up, 1),
+                'turns_per_second': round(self.workspace.spinner.current_tps, 2),
+                'agent_metrics': {
+                    'total_turns': self.workspace.agent_metrics.total_turns,
+                    'total_input_tokens': self.workspace.agent_metrics.total_input_tokens,
+                    'total_output_tokens': self.workspace.agent_metrics.total_output_tokens,
+                    'total_tokens': self.workspace.agent_metrics.total_tokens,
+                    'turns_per_second': round(self.workspace.agent_metrics.turns_per_second, 2),
+                    'input_tokens_per_second': round(
+                        self.workspace.agent_metrics.input_tokens_per_second, 1
+                    ),
+                    'output_tokens_per_second': round(
+                        self.workspace.agent_metrics.output_tokens_per_second, 1
+                    ),
+                    'tokens_per_second': round(self.workspace.agent_metrics.tokens_per_second, 1),
+                },
+                'inspected_deviation_id': self.workspace.inspected_deviation_id,
+                'inspected_question_id': self.workspace.inspected_question_id,
+                'connection': {
+                    'status': self.connection.status.value,
+                    'label': self.connection.label,
+                    'provider': self.connection.provider,
+                    'models': dict(self.connection.models),
+                    'skills': list(self.connection.skills),
+                    'mcp_servers': list(self.connection.mcp_servers),
+                },
+            },
+            'explorer': {
+                'mode': self.explorer.explorer.mode,
+                'selected_file': self.explorer.explorer.selected_file,
+                'search_query': self.explorer.explorer.active_search_query,
+                'tree_width': self.explorer.explorer.tree_width,
+                'scroll': round(self.explorer.explorer.active_scroll_offset, 2),
+                'git_repo': self.explorer.explorer.git_changes.is_git_repo,
+                'change_count': len(self.explorer.explorer.git_changes.items),
+                'selected_change': (selected_change.key if selected_change is not None else None),
+                'show_diff': self.explorer.explorer.git_changes.show_diff,
+                'is_image': self.explorer.explorer.image_preview is not None,
+                'image_preview': (
+                    self.explorer.explorer.image_preview.to_dict()
+                    if self.explorer.explorer.image_preview is not None
+                    else None
+                ),
+            },
+            'discover': {
+                'chat_count': len(self.discover.library.chats),
+                'active_chat_count': len(self.discover.library.active_chats),
+                'archived_chat_count': self.discover.library.archived_chat_count,
+                'selected_chat_id': self.discover.library.selected_chat_id,
+                'running_chat_count': self.discover.library.running_chat_count,
+                'unread_chat_count': self.discover.library.unread_chat_count,
+            },
+            'planning': {
+                'spec_count': len(self.planning.library.specifications),
+                'active_spec_count': len(self.planning.library.active_specs),
+                'archived_spec_count': self.planning.library.archived_spec_count,
+                'show_archived_specs': self.workspace.show_archived_specs,
+                'show_archived_plans': self.workspace.show_archived_plans,
+                'show_archived_tasks': self.workspace.show_archived_tasks,
+                'selected_spec_id': spec.id if spec else None,
+                'unanswered_question_count': (spec.unanswered_question_count if spec else 0),
+                'selected_plan_id': plan.id if plan else None,
+                'selected_task_id': task.id if task else None,
+                'agent_running': self.planning.is_agent_running,
+                'active_workers': self.planning.active_worker_count,
+            },
+            'agent_console': {
+                'open': self.console.console.open,
+                'height': self.console.console.expanded_height,
+                'filter': self.console.console.active_filter,
+                'follow_tail': self.console.console.follow_tail,
+                'entry_count': len(self.console.console.entries),
+                'unread_count': self.console.console.unread_count,
+                'unread_errors': self.console.console.unread_errors,
+            },
+            'overlays': {
+                'palette_open': self.palette.palette.open,
+                'settings_open': self.settings.open,
+                'keymap_open': self.keymap_open,
+                'connection_open': self.workspace.connection_dropdown_open,
+                'system_open': self.workspace.system_dropdown_open,
+                'project_open': self.workspace.project_dropdown_open,
+                'branch_open': self.workspace.branch_dropdown_open,
+            },
+            'notice': self.notice,
+        }
+
+    def _load_settings(
+        self,
+        detected_scale_factor: float,
+        detected_theme_mode: str,
+        detected_refresh_rate: int = DEFAULT_REFRESH_RATE,
+    ) -> WorkspaceSettings:
+        if self._settings_repository is None:
+            return WorkspaceSettings(
+                detected_scale_factor=detected_scale_factor,
+                detected_theme_mode=detected_theme_mode,
+                detected_refresh_rate=detected_refresh_rate,
+            )
+        return WorkspaceSettings(
+            schema=self._settings_repository.load_schema(),
+            values=self._settings_repository.load_values(),
+            detected_scale_factor=detected_scale_factor,
+            detected_theme_mode=detected_theme_mode,
+            detected_refresh_rate=detected_refresh_rate,
+        )
+
+    # Dynamic seam: hand-edited theme.json payload.
+    def _seed_theme_choice(self, settings: WorkspaceSettings, theme_state: dict[str, Any]) -> None:
+        legacy_mode = theme_state.get('mode')
+        if legacy_mode is None or settings.has_value('theme'):
+            return
+        settings.set('theme', normalize_mode(legacy_mode))
+
+    def _save_settings(self) -> None:
+        if self._settings_repository is not None:
+            self._settings_repository.save_values(self.settings.values())
+
+    def _surface_startup_notices(self) -> None:
+        for repo in (self._state_repository, self._settings_repository):
+            if repo is None:
+                continue
+            notice = repo.consume_recovery_notice()
+            if isinstance(notice, str) and notice.strip():
+                self.show_notice(notice)
+                return
+        resumable_id = self.planning.resumable_plan_id
+        if resumable_id is not None:
+            with suppress(DandyUsageError):
+                _spec, plan = self.planning.library.locate_plan(resumable_id)
+                self.show_notice(f"Halted plan '{plan.name}' ready to resume")
+
+    def _load_state(self) -> None:
+        if self._state_repository is None:
+            return
+        data = self._state_repository.load()
+        projects = data.get('projects')
+        project_data: JsonObject = {}
+        if isinstance(projects, dict):
+            raw = projects.get(self.project.root)
+            if isinstance(raw, dict):
+                project_data = raw
+        elif 'specifications' in data:
+            project_data = data
+        if project_data:
+            self.planning.library = SpecificationLibrary.from_dict(project_data)
+            self._reconcile_archive_selection('spec')
+            raw_discover = project_data.get('discover')
+            if isinstance(raw_discover, dict):
+                self.discover.library = DiscoverLibrary.from_dict(raw_discover)
+                self.discover.library.reconcile_selection(
+                    include_archived=self.workspace.show_archived_chats
+                )
+            tree_width = project_data.get('tree_width')
+            if isinstance(tree_width, int):
+                self.explorer.set_tree_width(tree_width)
+            console_height = project_data.get('console_height')
+            if isinstance(console_height, int):
+                self.console.set_height(console_height)
+            recent_files = project_data.get('recent_files')
+            if isinstance(recent_files, list):
+                self.explorer.explorer.set_recent_files(
+                    [entry for entry in recent_files if isinstance(entry, str)]
+                )
+            raw_agent_metrics = project_data.get('agent_metrics')
+            if isinstance(raw_agent_metrics, dict):
+                self.workspace.agent_metrics = AgentMetrics.from_dict(raw_agent_metrics)
+            saved_panel = project_data.get('active_panel')
+            if isinstance(saved_panel, str) and saved_panel in PANEL_IDS:
+                self.workspace_service.select_panel(saved_panel)
+            saved_mode = project_data.get('explore_mode')
+            if isinstance(saved_mode, str) and saved_mode in (
+                EXPLORE_MODE_FILES,
+                EXPLORE_MODE_CHANGES,
+                EXPLORE_MODE_HISTORY,
+            ):
+                self.explorer.set_mode(saved_mode)
+            saved_console_open = project_data.get('console_open')
+            if isinstance(saved_console_open, bool):
+                self.console.console.open = saved_console_open
+
+    def flush_state(self) -> bool:
+        if not self._state_dirty:
+            return False
+        self._flush_state()
+        return True
+
+    def _save_state(self, *, immediate: bool = True) -> None:
+        if self._state_repository is None:
+            return
+        if immediate or self._save_debounce_seconds <= 0.0:
+            self._flush_state()
+            return
+        self._state_dirty = True
+        if self._save_debounce_remaining <= 0.0:
+            self._save_debounce_remaining = self._save_debounce_seconds
+
+    def _flush_state(self) -> None:
+        self._state_dirty = False
+        self._save_debounce_remaining = 0.0
+        if self._state_repository is None:
+            return
+        existing = self._state_repository.load()
+        projects = existing.get('projects')
+        if not isinstance(projects, dict):
+            projects = {}
+        entry = self.planning.library.to_dict()
+        entry['discover'] = self.discover.library.to_dict()
+        entry['tree_width'] = self.explorer.explorer.tree_width
+        entry['console_height'] = self.console.console.expanded_height
+        entry['recent_files'] = list(self.explorer.explorer.recent_files)
+        entry['agent_metrics'] = self.workspace.agent_metrics.to_dict()
+        entry['active_panel'] = self.workspace.active_panel
+        entry['explore_mode'] = self.explorer.explorer.mode
+        entry['console_open'] = self.console.console.open
+        projects[self.project.root] = entry
+        self._state_repository.save({'last_project': self.project.root, 'projects': projects})

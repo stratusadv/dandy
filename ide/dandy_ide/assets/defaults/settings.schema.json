@@ -1,0 +1,325 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Dandy IDE Settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "appearance": {
+      "type": "object",
+      "title": "Appearance",
+      "additionalProperties": false,
+      "properties": {
+        "theme": {
+          "type": "string",
+          "enum": ["system", "light", "dark", "cyan_light", "one_dark", "rose_pine"],
+          "default": "system",
+          "title": "Theme"
+        },
+        "ui_scale": {
+          "type": "string",
+          "enum": ["auto", "1", "1.25", "1.5", "1.75", "2"],
+          "default": "auto",
+          "title": "UI scale"
+        },
+        "animations": {
+          "type": "boolean",
+          "default": true,
+          "title": "Animations"
+        }
+      }
+    },
+    "sounds": {
+      "type": "object",
+      "title": "Sounds",
+      "additionalProperties": false,
+      "properties": {
+        "sound": {
+          "type": "boolean",
+          "default": true,
+          "title": "All Sounds"
+        },
+        "spec_complete": {
+          "type": "boolean",
+          "default": true,
+          "title": "Spec Complete Celebration",
+          "sound_event": "spec_complete"
+        },
+        "complete": {
+          "type": "boolean",
+          "default": true,
+          "title": "Task & Plan Complete",
+          "sound_event": "complete"
+        },
+        "create": {
+          "type": "boolean",
+          "default": true,
+          "title": "Create & Launch",
+          "sound_event": "create"
+        },
+        "deviation": {
+          "type": "boolean",
+          "default": true,
+          "title": "Deviation Alert",
+          "sound_event": "deviation"
+        },
+        "error": {
+          "type": "boolean",
+          "default": true,
+          "title": "Error Alert",
+          "sound_event": "error"
+        },
+        "select": {
+          "type": "boolean",
+          "default": true,
+          "title": "Select & Confirm",
+          "sound_event": "select"
+        },
+        "panel_switch": {
+          "type": "boolean",
+          "default": true,
+          "title": "Panel Switch",
+          "sound_event": "panel_switch"
+        },
+        "navigate": {
+          "type": "boolean",
+          "default": true,
+          "title": "List Navigate",
+          "sound_event": "navigate"
+        },
+        "reorder_up": {
+          "type": "boolean",
+          "default": true,
+          "title": "Promote / Reorder Up",
+          "sound_event": "reorder_up"
+        },
+        "reorder_down": {
+          "type": "boolean",
+          "default": true,
+          "title": "Demote / Reorder Down",
+          "sound_event": "reorder_down"
+        },
+        "open_overlay": {
+          "type": "boolean",
+          "default": true,
+          "title": "Open Overlay",
+          "sound_event": "open_overlay"
+        },
+        "close_overlay": {
+          "type": "boolean",
+          "default": true,
+          "title": "Close Overlay",
+          "sound_event": "close_overlay"
+        }
+      }
+    },
+    "notifications": {
+      "type": "object",
+      "title": "Notifications",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "title": "Desktop Notifications"
+        },
+        "when": {
+          "type": "string",
+          "enum": ["unfocused", "always"],
+          "default": "unfocused",
+          "title": "Deliver When"
+        },
+        "spec_complete": {
+          "type": "boolean",
+          "default": true,
+          "title": "Spec Complete",
+          "notification_kind": "spec_complete"
+        },
+        "plan_complete": {
+          "type": "boolean",
+          "default": true,
+          "title": "Plan Complete",
+          "notification_kind": "plan_complete"
+        },
+        "questions_ready": {
+          "type": "boolean",
+          "default": true,
+          "title": "Questions Ready",
+          "notification_kind": "questions_ready"
+        },
+        "deviation": {
+          "type": "boolean",
+          "default": true,
+          "title": "Deviation & Attention",
+          "notification_kind": "deviation"
+        },
+        "discover_reply": {
+          "type": "boolean",
+          "default": true,
+          "title": "Discover Replies",
+          "notification_kind": "discover_reply"
+        },
+        "error": {
+          "type": "boolean",
+          "default": true,
+          "title": "Errors & Halts",
+          "notification_kind": "error"
+        }
+      }
+    },
+    "effects": {
+      "type": "object",
+      "title": "Effects",
+      "additionalProperties": false,
+      "properties": {
+        "tube_tv": {
+          "type": "string",
+          "enum": ["off", "subtle", "normal", "heavy", "vintage"],
+          "default": "off",
+          "title": "Tube TV"
+        },
+        "rain_effect": {
+          "type": "string",
+          "enum": ["off", "light", "normal", "heavy", "storm"],
+          "default": "off",
+          "title": "Rain Effect"
+        },
+        "desk_moths": {
+          "type": "string",
+          "enum": ["off", "single", "pair", "flock"],
+          "default": "off",
+          "title": "Desk Moths"
+        },
+        "caustics": {
+          "type": "string",
+          "enum": ["off", "gentle", "lagoon", "deep"],
+          "default": "off",
+          "title": "Water Caustics"
+        },
+        "blueprint": {
+          "type": "string",
+          "enum": ["off", "trace", "classic", "vellum"],
+          "default": "off",
+          "title": "Blueprint"
+        },
+        "koi_pond": {
+          "type": "string",
+          "enum": ["off", "quiet", "pond", "lively"],
+          "default": "off",
+          "title": "Koi Pond"
+        },
+        "retro_neon": {
+          "type": "string",
+          "enum": ["off", "arcade", "outrun", "cyberpunk"],
+          "default": "off",
+          "title": "Retro Neon"
+        },
+        "synapse": {
+          "type": "string",
+          "enum": ["off", "pulse", "circuit", "surge"],
+          "default": "off",
+          "title": "Synapse"
+        }
+      }
+    },
+    "typography": {
+      "type": "object",
+      "title": "Typography",
+      "additionalProperties": false,
+      "properties": {
+        "interface_font": {
+          "type": "string",
+          "enum": [
+            "Iosevka Mono",
+            "JetBrains Mono",
+            "Fira Code",
+            "IBM Plex Mono",
+            "Inter",
+            "IBM Plex Sans",
+            "Plus Jakarta Sans",
+            "System Sans",
+            "System Mono",
+            "System Serif"
+          ],
+          "default": "Iosevka Mono",
+          "title": "Interface Font"
+        },
+        "code_font": {
+          "type": "string",
+          "enum": [
+            "Iosevka Mono",
+            "JetBrains Mono",
+            "Fira Code",
+            "IBM Plex Mono",
+            "Inter",
+            "IBM Plex Sans",
+            "Plus Jakarta Sans",
+            "System Sans",
+            "System Mono",
+            "System Serif"
+          ],
+          "default": "Iosevka Mono",
+          "title": "Code Font"
+        },
+        "interface_font_size": {
+          "type": "string",
+          "enum": ["11", "12", "13", "14", "15", "16", "18"],
+          "default": "13",
+          "title": "Interface Font Size"
+        },
+        "code_font_size": {
+          "type": "string",
+          "enum": ["11", "12", "13", "14", "15", "16", "18", "20"],
+          "default": "13",
+          "title": "Code Font Size"
+        }
+      }
+    },
+    "performance": {
+      "type": "object",
+      "title": "Performance",
+      "additionalProperties": false,
+      "properties": {
+        "frame_rate": {
+          "type": "string",
+          "enum": ["auto", "60", "120", "144", "240", "unlimited"],
+          "default": "auto",
+          "title": "Frame Rate"
+        }
+      }
+    },
+    "app_controls": {
+      "type": "object",
+      "title": "Application Controls",
+      "additionalProperties": false,
+      "properties": {
+        "maximize_window": {
+          "type": "string",
+          "title": "Maximize Window",
+          "command": "maximize_window"
+        },
+        "toggle_full_screen": {
+          "type": "string",
+          "title": "Toggle Full Screen",
+          "command": "toggle_full_screen"
+        },
+        "key_repeat": {
+          "type": "boolean",
+          "default": true,
+          "title": "Key Repeat"
+        },
+        "key_repeat_speed": {
+          "type": "string",
+          "enum": ["slow", "normal", "fast"],
+          "default": "normal",
+          "title": "Repeat Speed"
+        },
+        "scroll_speed": {
+          "type": "string",
+          "enum": ["slow", "normal", "fast"],
+          "default": "normal",
+          "title": "Scroll Speed"
+        }
+      }
+    }
+  }
+}

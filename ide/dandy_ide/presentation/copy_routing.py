@@ -1,0 +1,85 @@
+from collections.abc import Sequence
+
+from dandy_ide.domain.explorer.editor import char_index_for_visual_column
+from dandy_ide.domain.explorer.text_selection import TextPosition, clamp_text_position
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    CopyTarget,
+    SceneLayout,
+    TextViewportMetrics,
+)
+
+
+def allowed_copy_scopes(rects: SceneLayout) -> set[str]:
+    """Return copy scopes eligible at the current modal/dropdown z-layer."""
+    if rects['palette'] is not None:
+        return set()
+    if rects['repo_search'] is not None:
+        return set()
+    if rects['deviation_inspector'] is not None:
+        return {'deviation_inspector'}
+    if rects['question_inspector'] is not None:
+        return {'question_inspector'}
+    if rects['keymap'] is not None:
+        return set()
+    if rects['settings'] is not None:
+        return set()
+    if rects['project_dropdown'] is not None:
+        return {'project_dropdown'}
+    if rects['branch_dropdown'] is not None:
+        return {'branch_dropdown'}
+    if rects['connection_dropdown'] is not None:
+        return set()
+    if rects['system_dropdown'] is not None:
+        return set()
+    return {'explore', 'discover', 'spec', 'plan', 'console', 'top_bar'}
+
+
+def hit_test_copy_target(
+    targets: Sequence[CopyTarget],
+    position: tuple[int, int],
+    *,
+    allowed_scopes: set[str] | None = None,
+) -> CopyTarget | None:
+    for target in reversed(targets):
+        if allowed_scopes is not None and target.scope not in allowed_scopes:
+            continue
+        if target.rect.collidepoint(position):
+            return target
+    return None
+
+
+def position_from_viewport(
+    viewport: TextViewportMetrics, pos: tuple[int, int], lines: Sequence[str]
+) -> TextPosition:
+    if not lines:
+        return TextPosition(0, 0)
+    line_height = max(1, viewport.line_height)
+    char_width = max(1, viewport.char_width)
+    rel_y = pos[1] - viewport.origin_y
+    if viewport.surface == 'console':
+        slot = int(rel_y // line_height)
+        line_index = viewport.visible_first_index + slot
+    else:
+        raw_line = viewport.scroll_y + (rel_y / float(line_height))
+        line_index = int(raw_line) if raw_line >= 0 else 0
+    line_index = max(0, min(line_index, len(lines) - 1))
+    rel_x = pos[0] - viewport.origin_x + viewport.scroll_x_pixels
+    visual_column = round(max(0.0, rel_x) / float(char_width))
+    column = char_index_for_visual_column(lines[line_index], visual_column)
+    return clamp_text_position(lines, TextPosition(line_index, column))
+
+
+def hit_test_selectable_viewport(
+    viewports: dict[str, TextViewportMetrics], position: tuple[int, int], rects: SceneLayout
+) -> TextViewportMetrics | None:
+    scopes = allowed_copy_scopes(rects)
+    if 'console' in scopes and 'console' in viewports:
+        vp = viewports['console']
+        if vp.text_rect.collidepoint(position):
+            return vp
+    if 'explore' in scopes:
+        for key in ('diff', 'code'):
+            vp = viewports.get(key)
+            if vp is not None and vp.text_rect.collidepoint(position):
+                return vp
+    return None

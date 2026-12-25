@@ -7,7 +7,7 @@ persists event logs. Every adapter implements a seam from the
 endpoint, disk, or database it is running against.
 
 The infrastructure layer may depend on the [domain](domain.md) and the [shared
-kernel](shared.md). It may not import from `application` or `interfaces` except at the
+kernel](shared.md). It may not import from `application` except at the
 few documented seams.
 
 ## LLM

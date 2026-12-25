@@ -59,8 +59,8 @@ Your validated Intel
   body changes nothing — you get the normal retry path.
 - **Prose tolerance for `DefaultIntel`.** When the target is the "whatever the model
   said" model and the response is unparsable prose, the raw text lands in
-  `DefaultIntel.text` instead of raising. Agent REPLs answer free-form questions because
-  of this one fallback.
+  `DefaultIntel.text` instead of raising. Interactive agent chats answer free-form
+  questions because of this one fallback.
 - **Tools clear strict mode.** Passing `tools` clears `response_format` on the request —
   strict response_format plus non-strict tools is a 400 error on OpenAI. The final answer
   is still validated locally by the Intel retry loop.

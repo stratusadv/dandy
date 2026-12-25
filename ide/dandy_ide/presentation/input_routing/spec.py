@@ -1,0 +1,213 @@
+import contextlib
+
+from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.exceptions import DandyUsageError
+from dandy_ide.domain.workspace import PanelViewState
+from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.presentation.input_routing.outcome import (
+    ActivateField,
+    ClearField,
+    CommitField,
+    HandledClick,
+    RemakeSpec,
+    RoutingOutcome,
+    StartCreateSpec,
+)
+
+
+def handle_click(
+    position: tuple[int, int], widgets: PanelWidgets, service: IdeService
+) -> RoutingOutcome:
+    view_state: PanelViewState = widgets['view_state']
+    if view_state == PanelViewState.COMPACT:
+        for spec_id, row_rect in widgets.get('compact_rows', []):
+            if row_rect.collidepoint(position):
+                with service.navigation_transaction():
+                    service.select_spec(spec_id)
+                    service.select_panel('spec')
+                return ClearField()
+        service.select_panel('spec')
+        return HandledClick()
+
+    if view_state == PanelViewState.INFO:
+        for spec_id, card_rect in widgets.get('cards', []):
+            if card_rect.collidepoint(position):
+                with service.navigation_transaction():
+                    service.select_spec(spec_id)
+                    service.select_panel('spec')
+                return ClearField()
+        service.select_panel('spec')
+        return HandledClick()
+
+    if 'toggle_archived' in widgets and widgets['toggle_archived'].collidepoint(position):
+        service.toggle_show_archived('spec')
+        return HandledClick()
+
+    if 'new_spec' in widgets and widgets['new_spec'].collidepoint(position):
+        return StartCreateSpec()
+
+    spec_rows = widgets.get('spec_rows')
+    if spec_rows is not None:
+        open_spec_ids = {spec.id for spec in service.planning.library.open_specs}
+        can_reorder = len(open_spec_ids) > 1
+        for spec_id, card_rect, promote_rect, demote_rect in spec_rows:
+            if can_reorder and spec_id in open_spec_ids:
+                if promote_rect.collidepoint(position):
+                    service.set_spec_focus_area('list')
+                    service.promote_spec(spec_id)
+                    return HandledClick()
+                if demote_rect.collidepoint(position):
+                    service.set_spec_focus_area('list')
+                    service.demote_spec(spec_id)
+                    return HandledClick()
+            if card_rect.collidepoint(position):
+                service.set_spec_focus_area('list')
+                service.select_spec(spec_id)
+                return ClearField()
+    else:
+        for spec_id, card_rect in widgets.get('cards', []):
+            if card_rect.collidepoint(position):
+                service.set_spec_focus_area('list')
+                service.select_spec(spec_id)
+                return ClearField()
+
+    if 'end_state_field' in widgets and widgets['end_state_field'].collidepoint(position):
+        return ActivateField('spec_end_state', '')
+
+    if 'spec_name_field' in widgets and widgets['spec_name_field'].collidepoint(position):
+        return ActivateField('spec_new_name', '')
+
+    for mode_key in ('auto', 'quick', 'full'):
+        widget_key = f'spec_mode_{mode_key}'
+        if widget_key in widgets and widgets[widget_key].collidepoint(position):
+            service.set_spec_create_mode(mode_key)
+            return HandledClick()
+
+    if 'submit_spec' in widgets and widgets['submit_spec'].collidepoint(position):
+        return CommitField()
+
+    if 'status_btn' in widgets and widgets['status_btn'].collidepoint(position):
+        service.set_spec_focus_area('detail')
+        service.cycle_spec_status()
+        return HandledClick()
+
+    if 'archive_btn' in widgets and widgets['archive_btn'].collidepoint(position):
+        spec = service.planning.library.selected_spec
+        if spec is not None:
+            with contextlib.suppress(DandyUsageError):
+                service.set_spec_archived(not spec.archived, spec.id)
+        return ClearField()
+
+    if 'convert_to_full' in widgets and widgets['convert_to_full'].collidepoint(position):
+        spec = service.planning.library.selected_spec
+        if spec is not None and spec.is_quick and not spec.archived:
+            with contextlib.suppress(DandyUsageError):
+                service.convert_spec_to_full(spec.id)
+        return ClearField()
+
+    if 'ask_questions' in widgets and widgets['ask_questions'].collidepoint(position):
+        spec = service.planning.library.selected_spec
+        if spec is not None and spec.can_revise:
+            with contextlib.suppress(DandyUsageError):
+                service.ask_spec_questions(spec.id)
+        return HandledClick()
+
+    if 'remake_btn' in widgets and widgets['remake_btn'].collidepoint(position):
+        spec = service.planning.library.selected_spec
+        if spec is not None and spec.can_revise:
+            return RemakeSpec()
+        return HandledClick()
+
+    if 'generate_plans' in widgets and widgets['generate_plans'].collidepoint(position):
+        spec = service.planning.library.selected_spec
+        if spec is not None and spec.is_valid and not spec.archived and not spec.generating_plans:
+            with contextlib.suppress(DandyUsageError):
+                service.generate_plans_and_tasks()
+        return HandledClick()
+
+    spec = service.planning.library.selected_spec
+    if spec is not None:
+        if (
+            'edit_spec_name' in widgets
+            and widgets['edit_spec_name'].collidepoint(position)
+            and not spec.archived
+        ):
+            service.set_spec_focus_area('detail')
+            return ActivateField('spec_edit_name', spec.name or spec.default_name)
+
+        if (
+            'end_state_box' in widgets
+            and widgets['end_state_box'].collidepoint(position)
+            and spec.can_revise
+        ):
+            service.set_spec_focus_area('detail')
+            return ActivateField('spec_edit_end_state', spec.end_state)
+
+        if (
+            'source_chat_btn' in widgets
+            and widgets['source_chat_btn'].collidepoint(position)
+            and spec.source_chat_id
+        ):
+            service.open_spec_source_chat(spec.id)
+            return ClearField()
+
+        if (
+            'context_box' in widgets
+            and widgets['context_box'].collidepoint(position)
+            and not spec.archived
+        ):
+            service.set_spec_focus_area('detail')
+            return ActivateField('spec_edit_context', spec.context)
+
+        if ('question_action' in widgets and widgets['question_action'].collidepoint(position)) or (
+            'question_banner' in widgets and widgets['question_banner'].collidepoint(position)
+        ):
+            service.inspect_spec_question(spec_id=spec.id)
+            return HandledClick()
+
+        if (
+            'regenerate_zero_state' in widgets
+            and widgets['regenerate_zero_state'].collidepoint(position)
+            and spec.can_revise
+        ):
+            with contextlib.suppress(DandyUsageError):
+                service.regenerate_spec_zero_state(spec.id)
+            return HandledClick()
+
+        if (
+            'validate_criteria' in widgets
+            and widgets['validate_criteria'].collidepoint(position)
+            and spec.can_validate_criteria
+        ):
+            service.validate_spec_criteria(spec.id)
+            return HandledClick()
+
+        if (
+            'suggest_criteria' in widgets
+            and widgets['suggest_criteria'].collidepoint(position)
+            and spec.can_suggest_criteria
+        ):
+            service.suggest_spec_criteria(spec.id)
+            return HandledClick()
+
+    criteria_box = widgets.get('criteria_box')
+    if criteria_box is None or criteria_box.collidepoint(position):
+        for criterion_index, _row_rect, remove_rect in widgets.get('criteria_rows', []):
+            if remove_rect.collidepoint(position):
+                service.set_spec_focus_area('detail')
+                service.remove_criterion(criterion_index)
+                return HandledClick()
+
+    if 'criterion_field' in widgets and widgets['criterion_field'].collidepoint(position):
+        service.set_spec_focus_area('detail')
+        return ActivateField('spec_criterion', '')
+
+    if 'add_criterion' in widgets and widgets['add_criterion'].collidepoint(position):
+        return CommitField()
+
+    if 'detail_pane' in widgets and widgets['detail_pane'].collidepoint(position):
+        service.set_spec_focus_area('detail')
+    elif 'list_pane' in widgets and widgets['list_pane'].collidepoint(position):
+        service.set_spec_focus_area('list')
+
+    return HandledClick()

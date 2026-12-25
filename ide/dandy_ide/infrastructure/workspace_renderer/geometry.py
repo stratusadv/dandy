@@ -1,0 +1,468 @@
+from dataclasses import dataclass
+from typing import TypedDict
+
+import pygame
+
+from dandy_ide.domain.workspace import PanelViewState
+from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
+
+
+class ExploreWidgets(TypedDict, total=False):
+    view_state: PanelViewState
+    compact_recent_mode: str
+    compact_recent_area: pygame.Rect
+    compact_recent_rows: list[tuple[str, pygame.Rect]]
+    compact_recent_capacity: int
+    compact_recent_scroll: int
+    compact_changes_footer: pygame.Rect | None
+    tree_pane: pygame.Rect
+    splitter: pygame.Rect
+    viewer_pane: pygame.Rect
+    mode_switch: pygame.Rect
+    mode_files: pygame.Rect
+    mode_changes: pygame.Rect
+    mode_history: pygame.Rect
+    search: pygame.Rect
+    tree_list: pygame.Rect
+    tree_rows: list[tuple[str, pygame.Rect]]
+    change_rows: list[tuple[str, pygame.Rect]]
+    section_actions: list[tuple[str, pygame.Rect]]
+    commit_rows: list[tuple[str, pygame.Rect]]
+    commit_panel: pygame.Rect | None
+    commit_input: pygame.Rect | None
+    commit_ai_btn: pygame.Rect | None
+    commit_submit_btn: pygame.Rect | None
+    commit_undo_btn: pygame.Rect | None
+    discard_banner: pygame.Rect | None
+    discard_confirm: pygame.Rect | None
+    discard_cancel: pygame.Rect | None
+    viewer_header: pygame.Rect
+    diff_view_toggle: pygame.Rect | None
+    prev_hunk: pygame.Rect | None
+    next_hunk: pygame.Rect | None
+    stage_hunk: pygame.Rect | None
+    discard_hunk: pygame.Rect | None
+    conflict_ours: pygame.Rect | None
+    conflict_theirs: pygame.Rect | None
+    conflict_resolved: pygame.Rect | None
+    image_zoom_in: pygame.Rect | None
+    image_zoom_reset: pygame.Rect | None
+    image_zoom_out: pygame.Rect | None
+    image_backdrop: pygame.Rect | None
+    image_source_toggle: pygame.Rect | None
+    edit_toggle: pygame.Rect | None
+    edit_save: pygame.Rect | None
+    edit_done: pygame.Rect | None
+    conflict_bar: pygame.Rect | None
+    conflict_reload: pygame.Rect | None
+    conflict_keep: pygame.Rect | None
+    unsaved_bar: pygame.Rect | None
+    unsaved_save: pygame.Rect | None
+    unsaved_discard: pygame.Rect | None
+    unsaved_cancel: pygame.Rect | None
+    find_bar: pygame.Rect | None
+    find_input: pygame.Rect | None
+    find_case: pygame.Rect | None
+    find_prev: pygame.Rect | None
+    find_next: pygame.Rect | None
+    find_close: pygame.Rect | None
+    goto_bar: pygame.Rect | None
+    goto_input: pygame.Rect | None
+    goto_submit: pygame.Rect | None
+    goto_close: pygame.Rect | None
+    viewer_body: pygame.Rect
+    image_canvas: pygame.Rect | None
+    gutter: pygame.Rect
+    code_area: pygame.Rect
+    h_scrollbar: pygame.Rect
+
+
+class DiscoverWidgets(TypedDict, total=False):
+    view_state: PanelViewState
+    compact_area: pygame.Rect
+    new_chat: pygame.Rect
+    toggle_archived: pygame.Rect
+    sidebar_pane: pygame.Rect
+    chat_pane: pygame.Rect
+    search: pygame.Rect
+    list_area: pygame.Rect
+    chat_rows: list[tuple[str, pygame.Rect]]
+    chat_header: pygame.Rect
+    messages_area: pygame.Rect
+    target_messages_width: int
+    input: pygame.Rect
+    send: pygame.Rect
+    link_buttons: list[tuple[object, pygame.Rect]]
+    user_message_rects: list[tuple[int, pygame.Rect]]
+
+
+class SpecWidgets(TypedDict, total=False):
+    view_state: PanelViewState
+    compact_area: pygame.Rect
+    compact_rows: list[tuple[str, pygame.Rect]]
+    new_spec: pygame.Rect
+    toggle_archived: pygame.Rect
+    list_pane: pygame.Rect
+    detail_pane: pygame.Rect
+    target_inner_width: int
+    target_card_width: int
+    spec_rows: list[tuple[str, pygame.Rect]]
+    spec_list_area: pygame.Rect
+    spec_list_total: int
+    spec_list_capacity: int
+    spec_list_scroll: int
+    detail_header: pygame.Rect
+    new_end_state_header: pygame.Rect
+    new_spec_name_header: pygame.Rect
+    end_state_field: pygame.Rect
+    spec_name_field: pygame.Rect
+    submit_spec: pygame.Rect
+    spec_mode_switch: pygame.Rect
+    spec_mode_auto: pygame.Rect
+    spec_mode_quick: pygame.Rect
+    spec_mode_full: pygame.Rect
+    all_archived: bool
+    archive_btn: pygame.Rect
+    remake_btn: pygame.Rect
+    ask_questions: pygame.Rect
+    convert_to_full: pygame.Rect
+    generate_plans: pygame.Rect
+    status_btn: pygame.Rect
+    quick_badge: pygame.Rect
+    edit_spec_name: pygame.Rect
+    source_chat_btn: pygame.Rect
+    end_state_header: pygame.Rect
+    end_state_box: pygame.Rect
+    divider_end_zero_y: int
+    classifying_header: pygame.Rect
+    classifying_box: pygame.Rect
+    question_banner: pygame.Rect
+    question_action: pygame.Rect
+    context_header: pygame.Rect
+    context_box: pygame.Rect
+    divider_context_next_y: int
+    quick_summary_header: pygame.Rect
+    quick_summary_box: pygame.Rect
+    zero_state_header: pygame.Rect
+    regenerate_zero_state: pygame.Rect
+    zero_state_box: pygame.Rect
+    divider_zero_criteria_y: int
+    criteria_header: pygame.Rect
+    validate_criteria: pygame.Rect
+    suggest_criteria: pygame.Rect
+    criteria_box: pygame.Rect
+    criteria_rows: list[tuple[int, pygame.Rect]]
+    criteria_row_lines: dict[int, list[str]]
+    criteria_total: int
+    criteria_capacity: int
+    criteria_scroll: int
+    criterion_field: pygame.Rect
+    add_criterion: pygame.Rect
+
+
+class PlanWidgets(TypedDict, total=False):
+    view_state: PanelViewState
+    compact_area: pygame.Rect
+    compact_rows: list[tuple[str, pygame.Rect]]
+    locked: bool
+    open_spec: pygame.Rect
+    new_plan: pygame.Rect
+    toggle_archived: pygame.Rect
+    list_pane: pygame.Rect
+    detail_pane: pygame.Rect
+    target_inner_width: int
+    target_card_width: int
+    plan_rows: list[tuple[str, pygame.Rect]]
+    plan_list_area: pygame.Rect
+    plan_list_total: int
+    plan_list_capacity: int
+    plan_list_scroll: int
+    detail_header: pygame.Rect
+    new_plan_name_header: pygame.Rect
+    new_plan_state_header: pygame.Rect
+    new_plan_name: pygame.Rect
+    new_plan_state: pygame.Rect
+    submit_plan: pygame.Rect
+    all_archived: bool
+    archive_btn: pygame.Rect
+    generate_tasks: pygame.Rect
+    halt_agent: pygame.Rect
+    cancel_approval_btn: pygame.Rect
+    approve_btn: pygame.Rect
+    status_btn: pygame.Rect
+    edit_plan_name: pygame.Rect
+    plan_state_header: pygame.Rect
+    checkpoint_rollback: pygame.Rect
+    checkpoint_diff: pygame.Rect
+    edit_plan_state: pygame.Rect
+    divider_state_tasks_y: int
+    new_task_input: pygame.Rect
+    add_task: pygame.Rect
+    steering_visible: bool
+    steer_input: pygame.Rect
+    steer_send: pygame.Rect
+    steer_notes_rect: pygame.Rect
+    rollback_banner: pygame.Rect
+    rollback_cancel: pygame.Rect
+    rollback_confirm: pygame.Rect
+    deviation_banner: pygame.Rect
+    deviation_ack: pygame.Rect
+    tasks_header: pygame.Rect
+    toggle_archived_tasks: pygame.Rect
+    toggle_steer: pygame.Rect
+    tasks_list_area: pygame.Rect
+    task_rows: list[tuple[str, pygame.Rect]]
+    task_row_lines: dict[str, list[str]]
+    tasks_total: int
+    tasks_capacity: int
+    tasks_scroll: int
+
+
+PanelWidgets = ExploreWidgets | DiscoverWidgets | SpecWidgets | PlanWidgets
+
+
+@dataclass(frozen=True)
+class ScrollbarHandle:
+    target: str
+    track: pygame.Rect
+    thumb: pygame.Rect
+    hit_rect: pygame.Rect
+    max_scroll: float
+    current_scroll: float
+    orientation: str = 'vertical'
+    extra: int = 0
+
+
+@dataclass(frozen=True)
+class CopyTarget:
+    rect: pygame.Rect
+    text: str
+    notice: str
+    scope: str
+
+
+@dataclass(frozen=True)
+class TextViewportMetrics:
+    surface: str
+    body_rect: pygame.Rect
+    text_rect: pygame.Rect
+    gutter_rect: pygame.Rect | None
+    origin_x: int
+    origin_y: int
+    line_height: int
+    char_width: int
+    scroll_y: float
+    scroll_x_pixels: int
+    total_lines: int
+    visible_first_index: int = 0
+
+
+class SettingsDropdownWidgets(TypedDict):
+    key: str
+    trigger: pygame.Rect
+    menu_rect: pygame.Rect
+    items: list[tuple[str, pygame.Rect]]
+    scroll_offset: int
+    max_scroll: int
+    scrollbar_track: pygame.Rect | None
+    scrollbar_thumb: pygame.Rect | None
+
+
+class SettingsWidgets(TypedDict):
+    rect: pygame.Rect
+    header: pygame.Rect
+    close: pygame.Rect
+    sidebar: pygame.Rect
+    categories: list[tuple[str, pygame.Rect]]
+    keymap_button: pygame.Rect
+    content_pane: pygame.Rect
+    back_button: pygame.Rect | None
+    viewport: pygame.Rect
+    rows: list[tuple[str, pygame.Rect]]
+    control_rects: dict[str, pygame.Rect]
+    sound_play_buttons: dict[str, pygame.Rect]
+    notification_test_buttons: dict[str, pygame.Rect]
+    segmented_options: dict[str, list[tuple[str, pygame.Rect]]]
+    dropdown: SettingsDropdownWidgets | None
+    content_height: int
+    max_scroll: int
+    scrollbar_track: pygame.Rect | None
+    scrollbar_thumb: pygame.Rect | None
+    active_category: str | None
+    active_top_category: str | None
+
+
+class KeymapWidgets(TypedDict):
+    rect: pygame.Rect
+    rows: list[tuple[str, pygame.Rect]]
+    reset: pygame.Rect
+
+
+class PaletteWidgets(TypedDict):
+    rect: pygame.Rect
+    input: pygame.Rect
+    filter_bar: pygame.Rect
+    category_chips: list[tuple[str | None, str, pygame.Rect]]
+    list_area: pygame.Rect
+    rows: list[tuple[str, pygame.Rect]]
+    footer: pygame.Rect
+    total_count: int
+    visible_capacity: int
+    scroll_offset: int
+
+
+class RepoSearchWidgets(TypedDict):
+    rect: pygame.Rect
+    input: pygame.Rect
+    case_button: pygame.Rect
+    status_bar: pygame.Rect
+    list_area: pygame.Rect
+    rows: list[tuple[int, pygame.Rect]]
+    footer: pygame.Rect
+    total_count: int
+    visible_capacity: int
+    scroll_offset: int
+
+
+class DeviationInspectorWidgets(TypedDict):
+    rect: pygame.Rect
+    body: pygame.Rect
+    close: pygame.Rect
+    prev_button: pygame.Rect
+    next_button: pygame.Rect
+    acknowledge: pygame.Rect
+
+
+class QuestionInspectorWidgets(TypedDict):
+    rect: pygame.Rect
+    body: pygame.Rect
+    close: pygame.Rect
+    prev_button: pygame.Rect
+    next_button: pygame.Rect
+    recommended_button: pygame.Rect
+    submit_button: pygame.Rect
+    answer_field: pygame.Rect
+
+
+class ProjectDropdownWidgets(TypedDict):
+    rect: pygame.Rect
+    confirming: bool
+    recent_rows: list[tuple[str, pygame.Rect]]
+    open_path_input: pygame.Rect | None
+    open_path_btn: pygame.Rect | None
+    reset: pygame.Rect | None
+    cancel_reset: pygame.Rect | None
+    confirm_reset: pygame.Rect | None
+
+
+class BranchDropdownWidgets(TypedDict):
+    rect: pygame.Rect
+    fetch: pygame.Rect
+    pull: pygame.Rect
+    push: pygame.Rect
+    filter_input: pygame.Rect | None
+    branch_rows: list[tuple[str, pygame.Rect]]
+    new_branch_input: pygame.Rect | None
+    create_branch: pygame.Rect | None
+    stash: pygame.Rect | None
+    stash_pop: pygame.Rect | None
+    stash_confirm: pygame.Rect | None
+    stash_cancel: pygame.Rect | None
+
+
+class ConnectionDropdownWidgets(TypedDict):
+    rect: pygame.Rect
+    editing: bool
+    edit_toggle: pygame.Rect
+    refresh: pygame.Rect
+    save: pygame.Rect | None
+    host_input: pygame.Rect | None
+    api_key_input: pygame.Rect | None
+    default_model_input: pygame.Rect | None
+    thinking_model_input: pygame.Rect | None
+
+
+class SystemDropdownWidgets(TypedDict):
+    rect: pygame.Rect
+    refresh: pygame.Rect
+
+
+class AgentConsoleWidgets(TypedDict):
+    rect: pygame.Rect
+    expanded: bool
+    header: pygame.Rect
+    splitter: pygame.Rect | None
+    body: pygame.Rect | None
+    halt: pygame.Rect | None
+    resume: pygame.Rect | None
+    copy: pygame.Rect | None
+    clear: pygame.Rect | None
+    follow: pygame.Rect | None
+    filter_buttons: list[tuple[str, pygame.Rect]]
+    entry_rows: list[tuple[int, pygame.Rect]]
+    scrollbar: pygame.Rect | None
+    visible_rows: int
+
+
+class SceneLayout(TypedDict):
+    top_bar: pygame.Rect
+    project_button: pygame.Rect
+    branch_button: pygame.Rect | None
+    connection_button: pygame.Rect
+    settings_button: pygame.Rect
+    activity_icon: pygame.Rect
+    headers: dict[str, pygame.Rect]
+    panels: dict[str, pygame.Rect]
+    footers: dict[str, pygame.Rect]
+    widgets: dict[str, PanelWidgets]
+    agent_console: AgentConsoleWidgets
+    settings: SettingsWidgets | None
+    keymap: KeymapWidgets | None
+    palette: PaletteWidgets | None
+    repo_search: RepoSearchWidgets | None
+    deviation_inspector: DeviationInspectorWidgets | None
+    question_inspector: QuestionInspectorWidgets | None
+    project_dropdown: ProjectDropdownWidgets | None
+    branch_dropdown: BranchDropdownWidgets | None
+    connection_dropdown: ConnectionDropdownWidgets | None
+    system_dropdown: SystemDropdownWidgets | None
+    scrollbars: list[ScrollbarHandle]
+    copy_targets: list[CopyTarget]
+    text_viewports: dict[str, TextViewportMetrics]
+
+
+def list_rows(area: pygame.Rect, count: int, row_height: int, gap: int) -> list[pygame.Rect]:
+    rows: list[pygame.Rect] = []
+    y = area.top
+    for _ in range(count):
+        if y + row_height > area.bottom:
+            break
+        rows.append(pygame.Rect(area.left, y, area.width, row_height))
+        y += row_height + gap
+    return rows
+
+
+def overlay_button(panel_rect: pygame.Rect, metrics: Metrics) -> pygame.Rect:
+    width = metrics.overlay_button_width
+    height = metrics.overlay_button_height
+    x = panel_rect.right - metrics.padding - width
+    y = (
+        panel_rect.bottom
+        - metrics.overlay_panel_footer
+        + (metrics.overlay_panel_footer - height) // 2
+    )
+    return pygame.Rect(x, y, width, height)
+
+
+def clamp_to_window(rect: pygame.Rect, window_size: tuple[int, int], margin: int) -> pygame.Rect:
+    width, height = window_size
+    clamped = rect.copy()
+    if clamped.right > width - margin:
+        clamped.x = max(margin, width - margin - clamped.width)
+    if clamped.left < margin:
+        clamped.x = margin
+    if clamped.bottom > height - margin:
+        clamped.y = max(margin, height - margin - clamped.height)
+    if clamped.top < margin:
+        clamped.y = margin
+    return clamped

@@ -123,7 +123,7 @@ Tool results are capped at 20,000 characters (`OUTPUT_CHARACTER_LIMIT`) before t
 built-in `read_file`, `list_directory`, and `search_files` tools cap their own output the same way — so
 a single oversized result can never overflow the window or be dropped whole. If the
 conversation still cannot fit the window after compaction, the coding agent raises
-`AgentExternalError` (the CLI shows it instead of an opaque provider 400); clear the
+`AgentExternalError` (instead of an opaque provider 400); clear the
 conversation and retry with a shorter message.
 
 Without any `CONTEXT_SIZE`, compaction falls back to the `DEFAULT_CONTEXT_WINDOW` (a 65536-token window constant) —

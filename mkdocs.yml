@@ -43,7 +43,7 @@ nav:
       - Installation: getting_started/installation.md
       - Quick Start: getting_started/quick_start.md
       - Configuration: getting_started/configuration.md
-      - The CLI: getting_started/cli.md
+      - Dandy IDE: getting_started/dandy_ide.md
       - Project Structure: getting_started/project_structure.md
   - User Guide:
       - Intel: user_guide/intel.md
@@ -58,7 +58,7 @@ nav:
       - Prompt Caching: user_guide/prompt_caching.md
       - Futures: user_guide/futures.md
       - Agent: user_guide/agent.md
-      - The CLI Agent: user_guide/cli_agent.md
+      - Coding Agent: user_guide/coding_agent.md
       - The Browser Tool: user_guide/browser_tool.md
       - MCP Servers: user_guide/mcp.md
       - Error Handling: user_guide/error_handling.md
@@ -68,7 +68,6 @@ nav:
       - Domain Layer: reference/domain.md
       - Application Layer: reference/application.md
       - Infrastructure Layer: reference/infrastructure.md
-      - Interfaces Layer: reference/interfaces.md
   - Migration:
       - 2.x to 3.0: migration/v2_to_v3.md
   - Roadmap:

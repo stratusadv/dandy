@@ -1,0 +1,783 @@
+import pygame
+
+from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.settings.defaults import (
+    DEFAULT_CODE_FONT_SIZE,
+    DEFAULT_FONT_FAMILY,
+    DEFAULT_INTERFACE_FONT_SIZE,
+)
+from dandy_ide.domain.workspace import PANEL_IDS, PanelViewState
+from dandy_ide.infrastructure.fonts import load_font
+from dandy_ide.infrastructure.workspace_renderer.console import draw as draw_console
+from dandy_ide.infrastructure.workspace_renderer.constants import ICON_HEADER_PX, PANEL_TITLES
+from dandy_ide.infrastructure.workspace_renderer.deviation_inspector import (
+    draw as draw_deviation_inspector,
+)
+from dandy_ide.infrastructure.workspace_renderer.discover import draw as draw_discover
+from dandy_ide.infrastructure.workspace_renderer.explore import draw as draw_explore
+from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, SceneLayout
+from dandy_ide.infrastructure.workspace_renderer.keymap import draw as draw_keymap
+from dandy_ide.infrastructure.workspace_renderer.layout import layout
+from dandy_ide.infrastructure.workspace_renderer.message_blocks import MessageBlockSource
+from dandy_ide.infrastructure.workspace_renderer.palette import draw as draw_palette
+from dandy_ide.infrastructure.workspace_renderer.palette import draw_impact_pulse
+from dandy_ide.infrastructure.workspace_renderer.panel_footer import (
+    draw_side_footer,
+    summarize_side_footer,
+)
+from dandy_ide.infrastructure.workspace_renderer.plan import draw as draw_plan
+from dandy_ide.infrastructure.workspace_renderer.question_inspector import (
+    draw as draw_question_inspector,
+)
+from dandy_ide.infrastructure.workspace_renderer.search_overlay import draw_repo_search
+from dandy_ide.infrastructure.workspace_renderer.settings import draw as draw_settings
+from dandy_ide.infrastructure.workspace_renderer.spec import draw as draw_spec
+from dandy_ide.infrastructure.workspace_renderer.top_bar import draw as draw_top_bar
+from dandy_ide.infrastructure.workspace_renderer.top_bar import (
+    draw_branch_dropdown,
+    draw_connection_dropdown,
+    draw_project_dropdown,
+    draw_system_dropdown,
+)
+from dandy_ide.infrastructure.workspace_renderer.widgets import HAIRLINE_WIDTH, Painter
+
+WORKSPACE_FONT_SIZE = 15
+WORKSPACE_SMALL_FONT_SIZE = 13
+WORKSPACE_HINT_FONT_SIZE = 11
+WORKSPACE_HEADING_FONT_SIZE = 16
+WORKSPACE_SUBHEADING_FONT_SIZE = 14
+
+EXPLORE_CHANGES_HINT = 'Space stage · S/U all · x discard · c commit · G AI msg · l history · n/N hunks · v view · i edit'
+EXPLORE_HISTORY_HINT = (
+    '↑↓ commits · Tab list/diff · / filter · g changes · e/d/s/p panels · Ctrl+P palette'
+)
+EXPLORE_EDIT_HINT = (
+    'Ctrl+S save · Ctrl+Z/Y undo · Tab indent · Ctrl+F find · Ctrl+L line · Esc done'
+)
+EXPLORE_IMAGE_HINT = (
+    'drag/arrows pan · +/- zoom · 0 fit · 1 100% · b backdrop · Tab tree/viewer · e/d/s/p panels'
+)
+EXPLORE_SVG_IMAGE_HINT = (
+    'drag/arrows pan · +/- zoom · 0 fit · 1 100% · b backdrop · v source · Tab tree/viewer'
+)
+
+PANEL_HINTS: dict[str, str] = {
+    'explore': '↑↓ navigate · ←→ pan · Tab tree/viewer · i edit · / filter · g changes · b back · e/d/s/p panels',
+    'discover': '↑↓ chats · Enter chat · n new · / filter · A archive · b back · e/d/s/p panels',
+    'spec': '↑↓ specs · n new · u edit · r rename · c criterion · G plans · b back · e/d/s/p panels',
+    'plan': '↑↓ plans · Tab tasks · Ctrl+↑↓ move · Space approve · t task · G gen · b back · e/d/s/p',
+}
+
+
+def _header_title(panel: str, _ide: IdeService, _state: PanelViewState) -> str:
+    return PANEL_TITLES[panel]
+
+
+class WorkspaceRenderer:
+    def __init__(
+        self,
+        surface: pygame.Surface,
+        font: pygame.font.Font | None = None,
+        small_font: pygame.font.Font | None = None,
+        message_blocks: MessageBlockSource | None = None,
+    ) -> None:
+        self._surface = surface
+        self.font = font if font is not None else load_font(WORKSPACE_FONT_SIZE)
+        self.small_font = (
+            small_font if small_font is not None else load_font(WORKSPACE_SMALL_FONT_SIZE)
+        )
+        self.hint_font = (
+            small_font if small_font is not None else load_font(WORKSPACE_HINT_FONT_SIZE)
+        )
+        self._fonts_injected = font is not None or small_font is not None
+        self._scale = 1.0
+        self._typography_key: tuple[float, str, int, str, int] = (
+            1.0,
+            DEFAULT_FONT_FAMILY,
+            DEFAULT_INTERFACE_FONT_SIZE,
+            DEFAULT_FONT_FAMILY,
+            DEFAULT_CODE_FONT_SIZE,
+        )
+        self.small_bold_font = (
+            small_font
+            if self._fonts_injected and small_font is not None
+            else load_font(WORKSPACE_SMALL_FONT_SIZE, bold=True)
+        )
+        self.small_italic_font = (
+            small_font
+            if self._fonts_injected and small_font is not None
+            else load_font(WORKSPACE_SMALL_FONT_SIZE, italic=True)
+        )
+        self.small_bold_italic_font = (
+            small_font
+            if self._fonts_injected and small_font is not None
+            else load_font(WORKSPACE_SMALL_FONT_SIZE, bold=True, italic=True)
+        )
+        self.heading_font = (
+            font
+            if self._fonts_injected and font is not None
+            else load_font(WORKSPACE_HEADING_FONT_SIZE, bold=True)
+        )
+        self.subheading_font = (
+            font
+            if self._fonts_injected and font is not None
+            else load_font(WORKSPACE_SUBHEADING_FONT_SIZE, bold=True)
+        )
+        self.code_font = self.small_font
+        self.painter = Painter(
+            surface,
+            self.font,
+            self.small_font,
+            self._scale,
+            hint_font=self.hint_font,
+            small_bold_font=self.small_bold_font,
+            small_italic_font=self.small_italic_font,
+            small_bold_italic_font=self.small_bold_italic_font,
+            heading_font=self.heading_font,
+            subheading_font=self.subheading_font,
+            code_font=self.code_font,
+            message_blocks=message_blocks,
+        )
+
+    @property
+    def surface(self) -> pygame.Surface:
+        return self._surface
+
+    @surface.setter
+    def surface(self, value: pygame.Surface) -> None:
+        self._surface = value
+        self.painter.surface = value
+
+    def _apply_typography(
+        self,
+        scale: float,
+        *,
+        interface_font: str = DEFAULT_FONT_FAMILY,
+        interface_font_size: int = DEFAULT_INTERFACE_FONT_SIZE,
+        code_font: str = DEFAULT_FONT_FAMILY,
+        code_font_size: int = DEFAULT_CODE_FONT_SIZE,
+    ) -> None:
+        key = (scale, interface_font, interface_font_size, code_font, code_font_size)
+        if key == self._typography_key:
+            return
+        self._typography_key = key
+        self._scale = scale
+        if not self._fonts_injected:
+            title_size = interface_font_size + 2
+            hint_size = max(9, interface_font_size - 2)
+            self.font = load_font(title_size, scale, family=interface_font)
+            self.small_font = load_font(interface_font_size, scale, family=interface_font)
+            self.hint_font = load_font(hint_size, scale, family=interface_font)
+            self.small_bold_font = load_font(
+                interface_font_size, scale, bold=True, family=interface_font
+            )
+            self.small_italic_font = load_font(
+                interface_font_size, scale, italic=True, family=interface_font
+            )
+            self.small_bold_italic_font = load_font(
+                interface_font_size, scale, bold=True, italic=True, family=interface_font
+            )
+            self.heading_font = load_font(
+                interface_font_size + 3, scale, bold=True, family=interface_font
+            )
+            self.subheading_font = load_font(
+                interface_font_size + 1, scale, bold=True, family=interface_font
+            )
+            if code_font == interface_font and code_font_size == interface_font_size:
+                self.code_font = self.small_font
+            else:
+                self.code_font = load_font(code_font_size, scale, family=code_font)
+            self.painter.font = self.font
+            self.painter.small_font = self.small_font
+            self.painter.hint_font = self.hint_font
+            self.painter.small_bold_font = self.small_bold_font
+            self.painter.small_italic_font = self.small_italic_font
+            self.painter.small_bold_italic_font = self.small_bold_italic_font
+            self.painter.heading_font = self.heading_font
+            self.painter.subheading_font = self.subheading_font
+            self.painter.code_font = self.code_font
+        self.painter.scale = scale
+        self.painter.clear_caches()
+
+    def render(
+        self,
+        ide: IdeService,
+        active_field: str | None = None,
+        buffer: str = '',
+        cursor: int | None = None,
+        creating_spec: bool = False,
+        creating_plan: bool = False,
+        mouse_pos: tuple[int, int] | None = None,
+        dragging_splitter: bool = False,
+        dragging_console_splitter: bool = False,
+        spec_draft_name: str = '',
+        spec_draft_end_state: str = '',
+        plan_draft_name: str = '',
+        plan_draft_state: str = '',
+        selection: tuple[int, int] | None = None,
+        active_scrollbar: str | None = None,
+    ) -> SceneLayout:
+        self._apply_typography(
+            ide.settings.ui_scale,
+            interface_font=ide.settings.interface_font,
+            interface_font_size=ide.settings.interface_font_size,
+            code_font=ide.settings.code_font,
+            code_font_size=ide.settings.code_font_size,
+        )
+        self.painter.theme = ide.theme
+        self.painter.active_selection = selection
+        self.painter.scrollbars = []
+        self.painter.copy_targets = []
+        self.painter.text_viewports = {}
+        self.painter.active_scrollbar = active_scrollbar
+        rects = layout(
+            self.surface.get_size(),
+            ide,
+            creating_spec=creating_spec,
+            creating_plan=creating_plan,
+            active_field=active_field,
+            painter=self.painter,
+        )
+        theme = ide.theme
+        self.surface.fill(theme.background)
+
+        focused_panel_id: str | None = None
+        focused_panel_rect: pygame.Rect | None = None
+        for index, panel_id in enumerate(PANEL_IDS):
+            header_rect = rects['headers'][panel_id]
+            body_rect = rects['panels'][panel_id]
+            footer_rect = rects['footers'].get(panel_id)
+            panel_widgets = rects['widgets'][panel_id]
+            state = ide.workspace.view_state(panel_id)
+
+            self._draw_panel_header(
+                header_rect,
+                panel_id,
+                state,
+                ide,
+                panel_widgets,
+                mouse_pos=mouse_pos,
+                creating_spec=creating_spec,
+                creating_plan=creating_plan,
+            )
+            self._draw_panel_body(
+                panel_id,
+                body_rect,
+                panel_widgets,
+                ide,
+                active_field,
+                buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+                dragging_splitter=dragging_splitter,
+                spec_draft_name=spec_draft_name,
+                spec_draft_end_state=spec_draft_end_state,
+                plan_draft_name=plan_draft_name,
+                plan_draft_state=plan_draft_state,
+            )
+            if footer_rect is not None:
+                if state == PanelViewState.FULL:
+                    self._draw_panel_footer(
+                        footer_rect,
+                        panel_id,
+                        ide,
+                        creating_spec=creating_spec,
+                        creating_plan=creating_plan,
+                    )
+                else:
+                    draw_side_footer(
+                        self.painter,
+                        footer_rect,
+                        summarize_side_footer(panel_id, ide),
+                        mouse_pos=mouse_pos,
+                    )
+
+            bottom_y = footer_rect.bottom if footer_rect is not None else body_rect.bottom
+            if state == PanelViewState.FULL:
+                focused_panel_id = panel_id
+                focused_panel_rect = pygame.Rect(
+                    header_rect.left,
+                    header_rect.top,
+                    header_rect.width,
+                    max(0, bottom_y - header_rect.top),
+                )
+
+            if index < len(PANEL_IDS) - 1:
+                sep_x = header_rect.right
+                pygame.draw.line(
+                    self.surface, theme.border, (sep_x, header_rect.top), (sep_x, bottom_y), 1
+                )
+
+        draw_console(
+            self.painter,
+            rects['agent_console'],
+            ide,
+            mouse_pos=mouse_pos,
+            dragging_splitter=dragging_console_splitter,
+        )
+        draw_top_bar(self.painter, rects, ide, mouse_pos=mouse_pos)
+
+        if (
+            focused_panel_rect is not None
+            and focused_panel_rect.width > 0
+            and focused_panel_rect.height > 0
+        ):
+            outline_color = theme.panel_header
+            has_left_edge = focused_panel_id != PANEL_IDS[0]
+            has_right_edge = focused_panel_id != PANEL_IDS[-1]
+            left_seam = (
+                focused_panel_rect.left - HAIRLINE_WIDTH
+                if has_left_edge
+                else focused_panel_rect.left
+            )
+            right_seam = (
+                focused_panel_rect.right
+                if has_right_edge
+                else focused_panel_rect.right - HAIRLINE_WIDTH
+            )
+            top_seam = max(0, focused_panel_rect.top - HAIRLINE_WIDTH)
+            bottom_seam = min(self.surface.get_height() - HAIRLINE_WIDTH, focused_panel_rect.bottom)
+            span_width = max(1, right_seam - left_seam + HAIRLINE_WIDTH)
+            span_height = max(1, bottom_seam - top_seam + HAIRLINE_WIDTH)
+            pygame.draw.rect(
+                self.surface, outline_color, (left_seam, top_seam, span_width, HAIRLINE_WIDTH)
+            )
+            console_splitter = rects['agent_console']['splitter']
+            console_splitter_hot = (
+                rects['agent_console']['expanded']
+                and console_splitter is not None
+                and (
+                    dragging_console_splitter
+                    or (mouse_pos is not None and console_splitter.collidepoint(mouse_pos))
+                )
+            )
+            if not console_splitter_hot:
+                pygame.draw.rect(
+                    self.surface,
+                    outline_color,
+                    (left_seam, bottom_seam, span_width, HAIRLINE_WIDTH),
+                )
+            if has_left_edge:
+                pygame.draw.rect(
+                    self.surface, outline_color, (left_seam, top_seam, HAIRLINE_WIDTH, span_height)
+                )
+            if has_right_edge:
+                pygame.draw.rect(
+                    self.surface, outline_color, (right_seam, top_seam, HAIRLINE_WIDTH, span_height)
+                )
+
+        draw_impact_pulse(self.painter, ide.palette.palette)
+
+        if rects['project_dropdown'] is not None:
+            draw_project_dropdown(
+                self.painter,
+                rects['project_dropdown'],
+                ide,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+            )
+        if rects['branch_dropdown'] is not None:
+            draw_branch_dropdown(
+                self.painter,
+                rects['branch_dropdown'],
+                ide,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+            )
+        if rects['connection_dropdown'] is not None:
+            draw_connection_dropdown(
+                self.painter,
+                rects['connection_dropdown'],
+                ide,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+            )
+        if rects['system_dropdown'] is not None:
+            draw_system_dropdown(self.painter, rects['system_dropdown'], ide)
+        if rects['settings'] is not None:
+            draw_settings(self.painter, rects['settings'], ide.settings, mouse_pos=mouse_pos)
+        if rects['keymap'] is not None:
+            draw_keymap(self.painter, rects['keymap'], ide.keymap)
+        if rects['deviation_inspector'] is not None:
+            draw_deviation_inspector(
+                self.painter, rects['deviation_inspector'], ide, mouse_pos=mouse_pos
+            )
+        if rects['question_inspector'] is not None:
+            draw_question_inspector(
+                self.painter,
+                rects['question_inspector'],
+                ide,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+            )
+        if rects['palette'] is not None:
+            draw_palette(self.painter, rects['palette'], ide.palette.palette, mouse_pos=mouse_pos)
+        if rects['repo_search'] is not None:
+            draw_repo_search(
+                self.painter,
+                rects['repo_search'],
+                ide,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+            )
+
+        if ide.notice and ide.notice_alpha > 0.0:
+            self._draw_notice(ide.notice, ide.notice_alpha, rects['agent_console']['rect'].top)
+        rects['scrollbars'] = list(self.painter.scrollbars)
+        rects['copy_targets'] = list(self.painter.copy_targets)
+        rects['text_viewports'] = dict(self.painter.text_viewports)
+        return rects
+
+    def _draw_header_icon_cell(
+        self,
+        button_rect: pygame.Rect,
+        icon_name: str,
+        *,
+        icon_color: tuple[int, int, int],
+        fill: tuple[int, int, int] | None = None,
+    ) -> None:
+        theme = self.painter.theme
+        if fill is not None:
+            interior = pygame.Rect(
+                button_rect.left + 1,
+                button_rect.top,
+                max(0, button_rect.width - 1),
+                max(0, button_rect.height),
+            )
+            pygame.draw.rect(self.surface, fill, interior)
+        pygame.draw.line(
+            self.surface,
+            theme.border,
+            (button_rect.left, button_rect.top),
+            (button_rect.left, button_rect.bottom - 1),
+            1,
+        )
+        self.painter.icon(
+            icon_name, button_rect.center, self.painter.scaled_pixels(ICON_HEADER_PX), icon_color
+        )
+
+    def _draw_panel_header(
+        self,
+        header_rect: pygame.Rect,
+        panel_id: str,
+        state: PanelViewState,
+        ide: IdeService,
+        widgets: PanelWidgets,
+        *,
+        mouse_pos: tuple[int, int] | None = None,
+        creating_spec: bool = False,
+        creating_plan: bool = False,
+    ) -> None:
+        theme = self.painter.theme
+        header_color = theme.panel_header
+        is_full = state == PanelViewState.FULL
+
+        fill = theme.panel_header_focused_bg if is_full else theme.surface
+        pygame.draw.rect(self.surface, fill, header_rect)
+
+        pulse = ide.workspace.focus_pulse
+        if is_full and pulse.active and pulse.label == panel_id:
+            blend_factor = (42.0 * pulse.intensity) / 255.0
+            blended_fill = (
+                round(fill[0] + (header_color[0] - fill[0]) * blend_factor),
+                round(fill[1] + (header_color[1] - fill[1]) * blend_factor),
+                round(fill[2] + (header_color[2] - fill[2]) * blend_factor),
+            )
+            pygame.draw.rect(self.surface, blended_fill, header_rect)
+
+        pygame.draw.line(
+            self.surface,
+            theme.border,
+            (header_rect.left, header_rect.bottom),
+            (header_rect.right, header_rect.bottom),
+            1,
+        )
+
+        title = _header_title(panel_id, ide, state)
+        if state == PanelViewState.COMPACT:
+            self.painter.centered(title, header_rect, header_color, small=True)
+            return
+
+        right_bound = header_rect.right - self.painter.scaled_pixels(10)
+        for btn_key in ('mode_history', 'toggle_archived', 'new_chat', 'new_spec', 'new_plan'):
+            btn_rect = widgets.get(btn_key)
+            if btn_rect is not None:
+                right_bound = min(right_bound, btn_rect.left - self.painter.scaled_pixels(8))
+
+        left_bound = header_rect.left + self.painter.scaled_pixels(10)
+        side_inset = max(left_bound - header_rect.left, header_rect.right - right_bound)
+        centered_width = header_rect.width - 2 * side_inset
+        title_color = theme.text if is_full else header_color
+        title_width = self.painter.text_width(title, small=True)
+        if title_width <= centered_width:
+            self.painter.centered(title, header_rect, title_color, small=True)
+        else:
+            title_r = pygame.Rect(
+                left_bound, header_rect.top, max(10, right_bound - left_bound), header_rect.height
+            )
+            self.painter.clipped(title, title_r, title_color, small=True, pad=0)
+
+        history_rect = widgets.get('mode_history')
+        if history_rect is not None and header_rect.collidepoint(history_rect.center):
+            showing_history = ide.explorer.explorer.is_history_mode
+            hovered = mouse_pos is not None and history_rect.collidepoint(mouse_pos)
+            self._draw_header_icon_cell(
+                history_rect,
+                'ui/history',
+                icon_color=(theme.icon_active if showing_history or hovered else theme.icon_muted),
+                fill=(theme.field if showing_history else (theme.background if hovered else None)),
+            )
+        if 'toggle_archived' in widgets:
+            toggle_rect = widgets['toggle_archived']
+            showing_archived = ide.workspace.shows_archived(panel_id)
+            hovered = mouse_pos is not None and toggle_rect.collidepoint(mouse_pos)
+            self._draw_header_icon_cell(
+                toggle_rect,
+                'ui/archive',
+                icon_color=(theme.icon_active if showing_archived or hovered else theme.icon_muted),
+                fill=(theme.field if showing_archived else (theme.background if hovered else None)),
+            )
+        for create_key, is_active in (
+            ('new_chat', False),
+            ('new_spec', creating_spec),
+            ('new_plan', creating_plan),
+        ):
+            if create_key in widgets:
+                create_rect = widgets[create_key]
+                hovered = mouse_pos is not None and create_rect.collidepoint(mouse_pos)
+                self._draw_header_icon_cell(
+                    create_rect,
+                    'ui/plus',
+                    icon_color=(theme.icon_active if (is_active or hovered) else theme.icon),
+                    fill=(theme.field if is_active else (theme.background if hovered else None)),
+                )
+        if 'halt_agent' in widgets and header_rect.collidepoint(widgets['halt_agent'].center):
+            self.painter.button(widgets['halt_agent'], 'Halt', theme.color('status_halted'))
+
+    def _draw_panel_footer(
+        self,
+        footer_rect: pygame.Rect,
+        panel_id: str,
+        ide: IdeService,
+        *,
+        creating_spec: bool = False,
+        creating_plan: bool = False,
+    ) -> None:
+        theme = self.painter.theme
+        pygame.draw.rect(self.surface, theme.surface, footer_rect)
+        pygame.draw.line(
+            self.surface,
+            theme.border,
+            (footer_rect.left, footer_rect.top - 1),
+            (footer_rect.right, footer_rect.top - 1),
+            1,
+        )
+        if panel_id == 'explore' and ide.explorer.explorer.is_previewing_image:
+            preview = ide.explorer.explorer.image_preview
+            hint = (
+                EXPLORE_SVG_IMAGE_HINT
+                if preview is not None and preview.has_source
+                else EXPLORE_IMAGE_HINT
+            )
+        elif panel_id == 'explore' and ide.explorer.explorer.is_editing:
+            hint = EXPLORE_EDIT_HINT
+        elif panel_id == 'explore' and ide.explorer.explorer.is_history_mode:
+            hint = EXPLORE_HISTORY_HINT
+        elif panel_id == 'explore' and ide.explorer.explorer.is_changes_mode:
+            hint = EXPLORE_CHANGES_HINT
+        elif panel_id == 'spec':
+            selected_spec = ide.planning.library.selected_spec
+            if creating_spec or (
+                selected_spec is None and ide.planning.library.archived_spec_count == 0
+            ):
+                hint = 'Enter create · Shift+Enter newline · Tab name · Esc cancel'
+            elif selected_spec is None:
+                hint = 'n new · h show archived · e/d/s/p panels'
+            elif selected_spec.active_plans:
+                q_part = 'q questions · ' if selected_spec.questions else ''
+                val_part = 'v validate · ' if selected_spec.can_validate_criteria else ''
+                move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
+                hint = f'↑↓ specs · {move_part}Enter plans · {val_part}{q_part}c criterion · r rename · G regen · A archive · e/d/s/p panels'
+            elif selected_spec.has_unanswered_questions:
+                hint = '↑↓ specs · q answer questions · Q ask · u edit · r rename · c criterion · A archive'
+            else:
+                q_part = 'q decisions · ' if selected_spec.questions else ''
+                move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
+                hint = f'↑↓ specs · {move_part}n new · u edit · {q_part}Q ask · c criterion · G plans · Shift+R zero · A archive'
+        elif panel_id == 'plan':
+            selected_spec = ide.planning.library.selected_spec
+            has_multiple_specs = (
+                len(
+                    ide.planning.library.visible_specs(
+                        include_archived=ide.workspace.show_archived_specs
+                    )
+                )
+                > 1
+            )
+            spec_step_part = 'Alt+↑↓ spec · ' if has_multiple_specs else ''
+            if selected_spec is None or not selected_spec.is_valid:
+                hint = f'{spec_step_part}Press s, 3, or [ to finish Spec · Ctrl+P palette'
+            elif creating_plan or (
+                selected_spec.selected_plan is None and selected_spec.archived_plan_count == 0
+            ):
+                hint = 'Enter create · Shift+Enter newline · Tab switch field · Esc cancel'
+            elif ide.workspace.plan_focus_area == 'tasks':
+                hint = f'↑↓ tasks · {spec_step_part}Tab plans · Ctrl+↑↓ move · u edit · m status · t task · y ack · q deviations · A archive'
+            else:
+                selected_plan = selected_spec.selected_plan
+                if ide.planning.is_agent_running or (
+                    selected_plan is not None and selected_plan.status.value == 'in_progress'
+                ):
+                    exec_hint = 'x halt'
+                elif (
+                    selected_plan is not None
+                    and selected_plan.status.value == 'approved'
+                    and selected_plan.approval_countdown > 0.0
+                ):
+                    exec_hint = 'Space cancel'
+                elif selected_plan is not None and selected_plan.status.value == 'halted':
+                    exec_hint = 'Space resume'
+                elif selected_plan is not None and selected_plan.status.value == 'errored':
+                    exec_hint = 'Space retry'
+                else:
+                    exec_hint = 'Space approve'
+                hint = f'↑↓ plans · {spec_step_part}Tab tasks · Ctrl+↑↓ move · {exec_hint} · t task · G gen · i guide · A archive'
+        else:
+            hint = PANEL_HINTS.get(panel_id, '')
+        if hint:
+            self.painter.clipped(
+                hint,
+                footer_rect,
+                self.painter.hint_color(),
+                small=True,
+                pad=10,
+                font=self.hint_font,
+            )
+
+    def _draw_panel_body(
+        self,
+        panel_id: str,
+        body_rect: pygame.Rect,
+        widgets: PanelWidgets,
+        ide: IdeService,
+        active_field: str | None,
+        buffer: str,
+        cursor: int | None = None,
+        mouse_pos: tuple[int, int] | None = None,
+        dragging_splitter: bool = False,
+        spec_draft_name: str = '',
+        spec_draft_end_state: str = '',
+        plan_draft_name: str = '',
+        plan_draft_state: str = '',
+    ) -> None:
+        if panel_id == 'explore':
+            draw_explore(
+                self.painter,
+                body_rect,
+                widgets,
+                ide.explorer.explorer,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+                dragging_splitter=dragging_splitter,
+                agent_running=ide.planning.is_agent_running,
+                pulse_clock=ide.workspace.pulse_clock,
+            )
+        elif panel_id == 'discover':
+            draw_discover(
+                self.painter,
+                body_rect,
+                widgets,
+                ide.discover.library,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                pulse_clock=ide.workspace.pulse_clock,
+                mouse_pos=mouse_pos,
+                show_archived=ide.workspace.shows_archived('discover'),
+            )
+        elif panel_id == 'spec':
+            draw_spec(
+                self.painter,
+                body_rect,
+                widgets,
+                ide.planning.library,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                pulse_clock=ide.workspace.pulse_clock,
+                show_archived=ide.workspace.shows_archived('spec'),
+                end_state_scroll=ide.workspace.spec_end_state_scroll,
+                context_scroll=ide.workspace.spec_context_scroll,
+                zero_state_scroll=ide.workspace.spec_zero_state_scroll,
+                list_scroll=ide.workspace.spec_list_scroll,
+                criteria_scroll=ide.workspace.spec_criteria_scroll,
+                focus_area=ide.workspace.spec_focus_area,
+                mouse_pos=mouse_pos,
+                spec_draft_name=spec_draft_name,
+                spec_draft_end_state=spec_draft_end_state,
+                spec_create_mode=ide.workspace.spec_create_mode,
+            )
+        elif panel_id == 'plan':
+            draw_plan(
+                self.painter,
+                body_rect,
+                widgets,
+                ide.planning.library,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                pulse_clock=ide.workspace.pulse_clock,
+                mouse_pos=mouse_pos,
+                show_archived=ide.workspace.shows_archived('plan'),
+                show_archived_tasks=ide.workspace.shows_archived('task'),
+                list_scroll=ide.workspace.plan_list_scroll,
+                state_scroll=ide.workspace.plan_state_scroll,
+                tasks_scroll=ide.workspace.plan_tasks_scroll,
+                focus_area=ide.workspace.plan_focus_area,
+                plan_draft_name=plan_draft_name,
+                plan_draft_state=plan_draft_state,
+            )
+
+    def _draw_notice(self, text: str, alpha: float, console_top: int) -> None:
+        theme = self.painter.theme
+        width, height = self.surface.get_size()
+        surf = self.painter.glyphs(self.small_font, text, theme.text)
+        pad_x = self.painter.scaled_pixels(14)
+        pad_y = self.painter.scaled_pixels(8)
+        toast_w = min(width - self.painter.scaled_pixels(32), surf.get_width() + 2 * pad_x)
+        toast_h = surf.get_height() + 2 * pad_y
+        toast_surf = pygame.Surface((toast_w, toast_h), pygame.SRCALPHA)
+        rad = self.painter.scaled_pixels(6)
+        pygame.draw.rect(
+            toast_surf, (*theme.overlay, int(240 * alpha)), toast_surf.get_rect(), border_radius=rad
+        )
+        pygame.draw.rect(
+            toast_surf,
+            (*theme.accent, int(240 * alpha)),
+            toast_surf.get_rect(),
+            width=1,
+            border_radius=rad,
+        )
+        text_copy = surf.copy()
+        text_copy.set_alpha(int(255 * alpha))
+        toast_surf.blit(text_copy, (pad_x, (toast_h - surf.get_height()) // 2))
+        toast_y = max(
+            self.painter.scaled_pixels(52),
+            min(
+                height - toast_h - self.painter.scaled_pixels(34),
+                console_top - toast_h - self.painter.scaled_pixels(12),
+            ),
+        )
+        self.surface.blit(toast_surf, (width - toast_w - self.painter.scaled_pixels(16), toast_y))

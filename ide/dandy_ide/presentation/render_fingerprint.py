@@ -1,0 +1,397 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from dandy_ide.presentation.workspace_app import WorkspaceApp
+
+
+def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
+    """Compute a structural fingerprint of every visual input used to draw one IDE frame."""
+    service = app.service
+    settings = service.settings
+    workspace = service.workspace
+    explorer_state = service.explorer.explorer
+    library = service.planning.library
+    selected_spec = library.selected_spec
+    selected_plan = library.selected_plan
+    selected_task = library.selected_task
+    console_state = service.console.console
+    palette_state = service.palette.palette
+    connection = service.connection
+    latest_console = console_state.latest_entry()
+
+    return (
+        app.screen.get_size(),
+        app._is_maximized,
+        app._is_fullscreen,
+        settings.ui_scale,
+        settings.theme_mode,
+        settings.tube_tv,
+        settings.rain_effect,
+        settings.desk_moths,
+        settings.caustics,
+        settings.blueprint,
+        settings.koi_pond,
+        settings.retro_neon,
+        settings.animations,
+        settings.sound,
+        settings.interface_font,
+        settings.interface_font_size,
+        settings.code_font,
+        settings.code_font_size,
+        settings.key_repeat,
+        settings.key_repeat_speed,
+        settings.open,
+        settings.menu,
+        settings.scroll_offset,
+        settings.open_dropdown,
+        settings.dropdown_scroll,
+        workspace.active_panel,
+        workspace.project_dropdown_open,
+        workspace.project_reset_confirming,
+        workspace.branch_dropdown_open,
+        workspace.connection_dropdown_open,
+        workspace.connection_editing,
+        workspace.llm_draft_host,
+        workspace.llm_draft_default_model,
+        workspace.llm_draft_thinking_model,
+        workspace.system_dropdown_open,
+        workspace.inspected_deviation_id,
+        workspace.deviation_inspector_scroll,
+        (
+            workspace.deviation_slide.outgoing_id,
+            workspace.deviation_slide.direction,
+            round(workspace.deviation_slide.progress, 3),
+        )
+        if workspace.deviation_slide.active
+        else None,
+        workspace.inspected_question_id,
+        workspace.question_inspector_scroll,
+        (
+            workspace.question_slide.outgoing_id,
+            workspace.question_slide.direction,
+            round(workspace.question_slide.progress, 3),
+        )
+        if workspace.question_slide.active
+        else None,
+        workspace.task_deviations_scroll,
+        workspace.spec_list_scroll,
+        workspace.spec_end_state_scroll,
+        workspace.spec_context_scroll,
+        workspace.spec_zero_state_scroll,
+        workspace.spec_criteria_scroll,
+        workspace.spec_focus_area,
+        workspace.plan_list_scroll,
+        workspace.plan_state_scroll,
+        workspace.plan_tasks_scroll,
+        workspace.plan_focus_area,
+        workspace.plan_steering_open,
+        round(workspace.spinner.angle_degrees, 1),
+        round(service.stats.pressure * 200),
+        (
+            (
+                round(service.stats.processor_percent, 1),
+                round(service.stats.memory, 1),
+                round(service.stats.network_down, 1),
+                round(service.stats.network_up, 1),
+                round(service.stats.load_average, 2),
+                workspace.agent_metrics.total_turns,
+                workspace.agent_metrics.total_input_tokens,
+                workspace.agent_metrics.total_output_tokens,
+                round(workspace.agent_metrics.turns_per_second, 2),
+                round(workspace.agent_metrics.input_tokens_per_second, 1),
+                round(workspace.agent_metrics.output_tokens_per_second, 1),
+                service.planning.active_worker_count + service.discover.active_worker_count,
+            )
+            if workspace.system_dropdown_open
+            else None
+        ),
+        connection.status,
+        connection.label,
+        connection.detail,
+        len(connection.models),
+        len(connection.skills),
+        len(connection.mcp_servers),
+        explorer_state.selected_file,
+        (
+            service.discover.library.selected_chat_id,
+            len(service.discover.library.chats),
+            service.discover.library.search_query,
+            service.discover.library.focus_area,
+            service.discover.library.running_chat_count,
+            (
+                (
+                    round(workspace.pulse_clock, 4)
+                    if app.fps == 0
+                    else int(workspace.pulse_clock * max(60, app.fps))
+                )
+                if (
+                    workspace.active_panel == 'discover'
+                    and service.discover.library.selected_chat is not None
+                    and service.discover.library.selected_chat.running
+                )
+                else None
+            ),
+            workspace.show_archived_chats,
+            tuple(
+                (chat.title, chat.has_new_output, chat.running)
+                for chat in service.discover.library.active_chats[:20]
+            ),
+            (
+                (
+                    len(service.discover.library.selected_chat.messages),
+                    round(service.discover.library.selected_chat.scroll_offset, 1),
+                    service.discover.library.selected_chat.follow_tail,
+                )
+                if service.discover.library.selected_chat is not None
+                else None
+            ),
+        ),
+        (
+            (
+                round(selected_plan.approval_countdown, 1),
+                len(selected_plan.steering_notes),
+                selected_plan.verifying,
+                selected_plan.sentinel_retries,
+                tuple(
+                    (task.id, task.scouting, task.brief is not None)
+                    for task in selected_plan.active_tasks
+                ),
+            )
+            if selected_plan is not None
+            else None
+        ),
+        (
+            (
+                tuple(selected_spec.completed_criteria),
+                selected_spec.validating_criteria,
+                selected_spec.asking_questions,
+                selected_spec.suggesting_criteria,
+                selected_spec.pending_quick_approval,
+                len(selected_spec.questions),
+                selected_spec.unanswered_question_count,
+            )
+            if selected_spec is not None
+            else None
+        ),
+        explorer_state.selected_path,
+        explorer_state.focus_area,
+        explorer_state.search_query,
+        explorer_state.tree_width,
+        explorer_state.tree_scroll,
+        explorer_state.recent_files,
+        explorer_state.recent_files_scroll,
+        explorer_state.recent_changes_scroll,
+        round(explorer_state.scroll_offset, 3),
+        round(explorer_state.horizontal_scroll_offset, 3),
+        len(explorer_state.lines),
+        explorer_state.unavailable_file,
+        (
+            (
+                explorer_state.image_preview.path,
+                explorer_state.image_preview.zoom_mode,
+                round(explorer_state.image_preview.zoom_level, 4),
+                round(explorer_state.image_preview.pan_x, 2),
+                round(explorer_state.image_preview.pan_y, 2),
+                explorer_state.image_preview.backdrop,
+                explorer_state.image_preview.show_source,
+            )
+            if explorer_state.image_preview is not None
+            else None
+        ),
+        explorer_state.selected_line_range,
+        (
+            explorer_state.in_file_search.open,
+            explorer_state.in_file_search.query,
+            explorer_state.in_file_search.case_sensitive,
+            explorer_state.in_file_search.current_index,
+            len(explorer_state.in_file_search.matches),
+        ),
+        (explorer_state.goto_line.open, explorer_state.goto_line.query),
+        (
+            explorer_state.repo_search.open,
+            explorer_state.repo_search.query,
+            explorer_state.repo_search.case_sensitive,
+            explorer_state.repo_search.selected_index,
+            explorer_state.repo_search.scroll,
+            len(explorer_state.repo_search.matches),
+        ),
+        explorer_state.reloaded_notice_remaining > 0.0,
+        explorer_state.text_selection,
+        explorer_state.diff_selection,
+        explorer_state.is_editing,
+        explorer_state.is_dirty,
+        explorer_state.external_conflict,
+        explorer_state.pending_unsaved_action,
+        explorer_state.editor_cursor if explorer_state.is_editing else None,
+        (
+            (
+                explorer_state.editor_cursor_visible,
+                round(explorer_state.editor_caret_visual.head_line, 2),
+                round(explorer_state.editor_caret_visual.head_col, 2),
+                round(explorer_state.editor_caret_visual.trail_line, 2),
+                round(explorer_state.editor_caret_visual.trail_col, 2),
+            )
+            if explorer_state.is_editing
+            else None
+        ),
+        len(explorer_state.content),
+        len(explorer_state.expanded),
+        explorer_state.mode,
+        (
+            explorer_state.git_changes.selected_key,
+            explorer_state.git_changes.show_diff,
+            explorer_state.git_changes.search_query,
+            explorer_state.git_changes.list_scroll,
+            explorer_state.git_changes.items,
+            explorer_state.git_changes.ignored_paths,
+            round(explorer_state.git_changes.diff_scroll_offset, 3),
+            round(explorer_state.git_changes.diff_horizontal_scroll_offset, 3),
+            len(explorer_state.git_changes.active_diff.lines),
+            explorer_state.git_changes.ahead_behind,
+            explorer_state.git_changes.commit_message,
+            explorer_state.git_changes.generating_commit_message,
+            explorer_state.git_changes.pending_discard_key,
+            explorer_state.git_changes.pending_discard_hunk,
+            explorer_state.git_changes.pending_stash_switch_branch,
+            explorer_state.git_changes.branch_filter,
+            explorer_state.git_changes.branch_dropdown_scroll,
+            len(explorer_state.git_changes.branches),
+            explorer_state.git_changes.git_busy,
+            explorer_state.git_changes.git_busy_label,
+            explorer_state.git_changes.selected_commit_sha,
+            explorer_state.git_changes.history_search_query,
+            explorer_state.git_changes.commit_list_scroll,
+            len(explorer_state.git_changes.commits),
+            len(explorer_state.git_changes.active_commit_diff.lines),
+        ),
+        workspace.show_archived_specs,
+        workspace.show_archived_plans,
+        workspace.show_archived_tasks,
+        workspace.pending_plan_rollback_id,
+        workspace.spec_create_mode,
+        tuple(
+            (
+                spec.id,
+                spec.status,
+                spec.archived,
+                spec.kind,
+                spec.classifying,
+                spec.zero_state_ready,
+                spec.zero_state_working,
+                len(spec.plans),
+            )
+            for spec in library.specifications
+        ),
+        (
+            (
+                selected_spec.id,
+                selected_spec.status,
+                selected_spec.kind,
+                selected_spec.classifying,
+                selected_spec.classification_reason,
+                selected_spec.name,
+                selected_spec.name_customized,
+                selected_spec.title,
+                selected_spec.end_state,
+                len(selected_spec.criteria),
+                len(selected_spec.plans),
+                len(selected_spec.zero_state),
+                selected_spec.zero_state_ready,
+                selected_spec.zero_state_working,
+                selected_spec.generating_plans,
+                tuple(
+                    (
+                        plan.id,
+                        plan.status,
+                        plan.archived,
+                        round(plan.approval_countdown, 1),
+                        plan.completed_task_count,
+                        len(plan.active_tasks),
+                        len(plan.unacknowledged_deviations),
+                    )
+                    for plan in selected_spec.plans
+                ),
+            )
+            if selected_spec is not None
+            else None
+        ),
+        (
+            (
+                selected_plan.id,
+                selected_plan.name,
+                selected_plan.planned_state,
+                selected_plan.status,
+                len(selected_plan.tasks),
+                selected_plan.completed_task_count,
+                selected_plan.generating_tasks,
+                tuple(
+                    (
+                        task.id,
+                        task.status,
+                        task.archived,
+                        len(task.deviations),
+                        len(task.unacknowledged_deviations),
+                    )
+                    for task in selected_plan.tasks
+                ),
+            )
+            if selected_plan is not None
+            else None
+        ),
+        (
+            (
+                selected_task.id,
+                selected_task.instructions,
+                selected_task.status,
+                len(selected_task.output),
+                len(selected_task.deviations),
+                len(selected_task.unacknowledged_deviations),
+            )
+            if selected_task is not None
+            else None
+        ),
+        service.planning.is_agent_running,
+        service.planning.resumable_plan_id,
+        service.planning.active_worker_count,
+        len(service.activity),
+        console_state.open,
+        console_state.expanded_height,
+        console_state.active_filter,
+        console_state.follow_tail,
+        len(console_state.entries),
+        latest_console,
+        console_state.unread_count,
+        console_state.unread_errors,
+        console_state.unread_deviations,
+        round(console_state.scroll_offset, 3),
+        console_state.selected_entry_index,
+        console_state.text_selection,
+        palette_state.open,
+        palette_state.query,
+        palette_state.cursor,
+        palette_state.selected_index,
+        palette_state.scroll_offset,
+        palette_state.category_filter,
+        service.keymap_open,
+        service.keymap.capturing,
+        service.notice,
+        round(service.notice_alpha, 2),
+        app.active_field,
+        app.buffer,
+        app.cursor,
+        app.selection_anchor,
+        app.creating_spec,
+        app.creating_plan,
+        app._spec_draft_name,
+        app._spec_draft_end_state,
+        app._plan_draft_name,
+        app._plan_draft_state,
+        app._mouse_pos,
+        app._dragging_splitter,
+        app._dragging_console_splitter,
+        app._dragging_horizontal_scroll,
+        app._scrollbar_drag.target if app._scrollbar_drag is not None else None,
+        app._dragging_image_pan,
+    )

@@ -1,0 +1,825 @@
+from dataclasses import dataclass
+import re
+from collections.abc import Sequence
+
+import pygame
+
+from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.highlight import Token, tokenize
+from dandy_ide.domain.markdown import (
+    CodeBlock,
+    HeadingBlock,
+    InlineSpan,
+    ListBlock,
+    MarkdownBlock,
+    ParagraphBlock,
+    QuoteBlock,
+    RuleBlock,
+    TableBlock,
+)
+from dandy_ide.infrastructure.workspace_renderer.code_view import measure_code_block_height
+from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
+
+_WORD_SPLIT_PATTERN = re.compile(r'\S+|\s+')
+_BULLET_GLYPHS = ('•', '◦', '▪')
+WrapCache = dict[tuple[tuple[InlineSpan, ...], int, int, bool], tuple['MeasuredLine', ...]]
+
+
+@dataclass(frozen=True)
+class MeasuredRun:
+    text: str
+    width: int
+    font_kind: str
+    bold: bool = False
+    italic: bool = False
+    code: bool = False
+    strikethrough: bool = False
+    link_url: str | None = None
+    ide_link: IdeLink | None = None
+
+
+@dataclass(frozen=True)
+class MeasuredLine:
+    runs: tuple[MeasuredRun, ...]
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredHeading:
+    level: int
+    lines: tuple[MeasuredLine, ...]
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredParagraph:
+    lines: tuple[MeasuredLine, ...]
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredCode:
+    language: str
+    display_language: str
+    lines: tuple[str, ...]
+    tokens: tuple[list[Token], ...]
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredListItem:
+    marker: str
+    indent: int
+    checked: bool | None
+    marker_width: int
+    lines: tuple[MeasuredLine, ...]
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredList:
+    items: tuple[MeasuredListItem, ...]
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredQuote:
+    inner: 'MeasuredMarkdown'
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredRule:
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredTableCell:
+    lines: tuple[MeasuredLine, ...]
+    alignment: str
+
+
+@dataclass(frozen=True)
+class MeasuredTableRow:
+    cells: tuple[MeasuredTableCell, ...]
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredTable:
+    column_widths: tuple[int, ...]
+    header: MeasuredTableRow
+    rows: tuple[MeasuredTableRow, ...]
+    height: int
+
+
+MeasuredBlock = (
+    MeasuredHeading
+    | MeasuredParagraph
+    | MeasuredCode
+    | MeasuredList
+    | MeasuredQuote
+    | MeasuredRule
+    | MeasuredTable
+)
+
+
+@dataclass(frozen=True)
+class MeasuredMarkdown:
+    blocks: tuple[MeasuredBlock, ...]
+    height: int
+
+
+def _blend_rgb(
+    first: tuple[int, int, int], second: tuple[int, int, int], factor: float
+) -> tuple[int, int, int]:
+    return (
+        round(first[0] + (second[0] - first[0]) * factor),
+        round(first[1] + (second[1] - first[1]) * factor),
+        round(first[2] + (second[2] - first[2]) * factor),
+    )
+
+
+def measured_markdown_content_width(
+    measured: MeasuredMarkdown, max_width: int, indent_step: int
+) -> int:
+    """Return tightest horizontal width needed by measured markdown blocks, capped at max_width."""
+    widest = 0
+    for block in measured.blocks:
+        if isinstance(block, (MeasuredHeading, MeasuredParagraph)):
+            for line in block.lines:
+                widest = max(widest, line.width)
+        elif isinstance(block, MeasuredList):
+            for item in block.items:
+                prefix = item.indent * indent_step + item.marker_width
+                for line in item.lines:
+                    candidate = prefix + line.width
+                    widest = max(widest, candidate)
+        else:
+            return max_width
+    return min(max_width, widest) if widest > 0 else max_width
+
+
+def _font_kind_for_flags(*, bold: bool, italic: bool, code: bool, heading_level: int = 0) -> str:
+    if code:
+        return 'regular'
+    if heading_level == 1:
+        return 'heading'
+    if heading_level == 2:
+        return 'subheading'
+    if heading_level >= 3:
+        return 'bold'
+    if bold and italic:
+        return 'bold_italic'
+    if bold:
+        return 'bold'
+    if italic:
+        return 'italic'
+    return 'regular'
+
+
+def _font_kind_for_span(span: InlineSpan, *, heading_level: int = 0) -> str:
+    return _font_kind_for_flags(
+        bold=span.bold, italic=span.italic, code=span.code, heading_level=heading_level
+    )
+
+
+def _font_for_kind(painter: Painter, font_kind: str) -> pygame.font.Font:
+    if font_kind == 'heading':
+        return painter.heading_font
+    if font_kind == 'subheading':
+        return painter.subheading_font
+    if font_kind == 'bold':
+        return painter.small_bold_font
+    if font_kind == 'italic':
+        return painter.small_italic_font
+    if font_kind == 'bold_italic':
+        return painter.small_bold_italic_font
+    return painter.small_font
+
+
+def _line_height_for_kind(painter: Painter, heading_level: int = 0) -> int:
+    if heading_level == 1:
+        return painter.heading_font.get_height() + painter.scaled_pixels(5)
+    if heading_level == 2:
+        return painter.subheading_font.get_height() + painter.scaled_pixels(4)
+    return painter.small_font.get_height() + painter.scaled_pixels(4)
+
+
+def _measure_piece_width(painter: Painter, text: str, font_kind: str, *, is_code: bool) -> int:
+    font = _font_for_kind(painter, font_kind)
+    text_width = painter._measure_text(font, text)
+    if is_code:
+        return text_width + 2 * painter.scaled_pixels(4)
+    return text_width
+
+
+def _split_long_run(painter: Painter, run: MeasuredRun, max_width: int) -> list[MeasuredRun]:
+    font = _font_for_kind(painter, run.font_kind)
+    code_extra = 2 * painter.scaled_pixels(4) if run.code else 0
+    available_text_width = max(1, max_width - code_extra)
+    remaining = run.text
+    pieces: list[MeasuredRun] = []
+    while remaining:
+        full_width = painter._measure_text(font, remaining)
+        if full_width <= available_text_width or len(remaining) == 1:
+            pieces.append(
+                MeasuredRun(
+                    text=remaining,
+                    width=full_width + code_extra,
+                    font_kind=run.font_kind,
+                    bold=run.bold,
+                    italic=run.italic,
+                    code=run.code,
+                    strikethrough=run.strikethrough,
+                    link_url=run.link_url,
+                    ide_link=run.ide_link,
+                )
+            )
+            break
+        low_index, high_index = 1, len(remaining)
+        while low_index < high_index:
+            mid_index = (low_index + high_index + 1) // 2
+            if painter._measure_text(font, remaining[:mid_index]) <= available_text_width:
+                low_index = mid_index
+            else:
+                high_index = mid_index - 1
+        chunk = remaining[:low_index]
+        chunk_width = painter._measure_text(font, chunk) + code_extra
+        pieces.append(
+            MeasuredRun(
+                text=chunk,
+                width=chunk_width,
+                font_kind=run.font_kind,
+                bold=run.bold,
+                italic=run.italic,
+                code=run.code,
+                strikethrough=run.strikethrough,
+                link_url=run.link_url,
+                ide_link=run.ide_link,
+            )
+        )
+        remaining = remaining[low_index:]
+    return pieces
+
+
+def _wrap_uniform_monospace_spans(
+    painter: Painter,
+    spans: tuple[InlineSpan, ...],
+    safe_width: int,
+    line_height: int,
+    *,
+    heading_level: int,
+    force_bold: bool,
+) -> tuple[MeasuredLine, ...] | None:
+    resolved_kinds: list[tuple[InlineSpan, str, bool]] = []
+    uniform_advance: int | None = None
+    reference_font: pygame.font.Font | None = None
+    for span in spans:
+        if span.code or not (span.text.isascii() and span.text.isprintable()):
+            return None
+        effective_bold = True if force_bold else span.bold
+        font_kind = _font_kind_for_flags(
+            bold=effective_bold, italic=span.italic, code=False, heading_level=heading_level
+        )
+        font = _font_for_kind(painter, font_kind)
+        advance = painter._font_metrics(font).ascii_advance
+        if advance is None:
+            return None
+        if uniform_advance is None:
+            uniform_advance = advance
+            reference_font = font
+        elif advance != uniform_advance:
+            return None
+        resolved_kinds.append((span, font_kind, effective_bold))
+
+    if uniform_advance is None or reference_font is None:
+        return None
+
+    full_text = ''.join(span.text for span in spans)
+    wrapped_slices = painter._wrap_with_spans(full_text, safe_width, reference_font)
+    span_offsets: list[tuple[int, int, InlineSpan, str, bool]] = []
+    offset = 0
+    for span, font_kind, effective_bold in resolved_kinds:
+        end_offset = offset + len(span.text)
+        span_offsets.append((offset, end_offset, span, font_kind, effective_bold))
+        offset = end_offset
+
+    measured_lines: list[MeasuredLine] = []
+    span_cursor = 0
+    span_count = len(span_offsets)
+    for _line_text, line_start, line_end in wrapped_slices:
+        while span_cursor < span_count and span_offsets[span_cursor][1] <= line_start:
+            span_cursor += 1
+        line_runs: list[MeasuredRun] = []
+        line_width = 0
+        scan_index = span_cursor
+        while scan_index < span_count and span_offsets[scan_index][0] < line_end:
+            span_start, span_end, span, font_kind, effective_bold = span_offsets[scan_index]
+            piece_start = max(line_start, span_start)
+            piece_end = min(line_end, span_end)
+            if piece_end > piece_start:
+                piece_text = span.text[piece_start - span_start : piece_end - span_start]
+                piece_width = len(piece_text) * uniform_advance
+                line_width += piece_width
+                line_runs.append(
+                    MeasuredRun(
+                        text=piece_text,
+                        width=piece_width,
+                        font_kind=font_kind,
+                        bold=effective_bold,
+                        italic=span.italic,
+                        code=False,
+                        strikethrough=span.strikethrough,
+                        link_url=span.link_url,
+                        ide_link=span.ide_link,
+                    )
+                )
+            if span_end <= line_end:
+                scan_index += 1
+            else:
+                break
+        measured_lines.append(
+            MeasuredLine(runs=tuple(line_runs), width=line_width, height=line_height)
+        )
+    return tuple(measured_lines)
+
+
+def _wrap_spans(
+    painter: Painter,
+    spans: tuple[InlineSpan, ...],
+    max_width: int,
+    *,
+    heading_level: int = 0,
+    force_bold: bool = False,
+    wrap_cache: WrapCache | None = None,
+) -> tuple[MeasuredLine, ...]:
+    safe_width = max(20, max_width)
+    cache_key: tuple[tuple[InlineSpan, ...], int, int, bool] | None = None
+    if wrap_cache is not None:
+        cache_key = (spans, safe_width, heading_level, force_bold)
+        cached = wrap_cache.get(cache_key)
+        if cached is not None:
+            return cached
+    line_height = _line_height_for_kind(painter, heading_level=heading_level)
+    if not spans:
+        empty = (MeasuredLine(runs=(), width=0, height=line_height),)
+        if wrap_cache is not None and cache_key is not None:
+            wrap_cache[cache_key] = empty
+        return empty
+
+    # measured: uniform monospace fast path uses Painter._wrap_with_spans and linear span slicing,
+    # cutting cold 35-turn multi-span Discover layout measurement from ~48ms to ~3ms.
+    fast_result = _wrap_uniform_monospace_spans(
+        painter, spans, safe_width, line_height, heading_level=heading_level, force_bold=force_bold
+    )
+    if fast_result is not None:
+        if wrap_cache is not None and cache_key is not None:
+            wrap_cache[cache_key] = fast_result
+        return fast_result
+
+    code_extra_width = 2 * painter.scaled_pixels(4)
+    font_cache: dict[str, tuple[pygame.font.Font, int | None]] = {}
+
+    def _fast_measure(text: str, font_kind: str, *, is_code: bool) -> int:
+        entry = font_cache.get(font_kind)
+        if entry is None:
+            font = _font_for_kind(painter, font_kind)
+            entry = (font, painter._font_metrics(font).ascii_advance)
+            font_cache[font_kind] = entry
+        font, ascii_advance = entry
+        if ascii_advance is not None and text.isascii() and text.isprintable():
+            width = len(text) * ascii_advance
+        else:
+            width = font.size(text)[0]
+        return width + code_extra_width if is_code else width
+
+    clusters: list[
+        tuple[
+            bool,
+            list[tuple[str, int, str, bool, bool, bool, bool, str | None, IdeLink | None]],
+            int,
+        ]
+    ] = []
+    for span in spans:
+        effective_bold = True if (force_bold and not span.code) else span.bold
+        font_kind = _font_kind_for_span(
+            InlineSpan(
+                text='',
+                bold=effective_bold,
+                italic=span.italic,
+                code=span.code,
+                strikethrough=span.strikethrough,
+            ),
+            heading_level=heading_level,
+        )
+        if span.code:
+            run_width = _fast_measure(span.text, font_kind, is_code=True)
+            piece_tuple = (
+                span.text,
+                run_width,
+                font_kind,
+                effective_bold,
+                span.italic,
+                True,
+                span.strikethrough,
+                span.link_url,
+                span.ide_link,
+            )
+            if clusters and not clusters[-1][0]:
+                prev_runs = clusters[-1][1]
+                prev_runs.append(piece_tuple)
+                clusters[-1] = (False, prev_runs, clusters[-1][2] + run_width)
+            else:
+                clusters.append((False, [piece_tuple], run_width))
+            continue
+
+        for token_match in _WORD_SPLIT_PATTERN.finditer(span.text):
+            piece = token_match.group()
+            is_space = piece.isspace()
+            piece_width = _fast_measure(piece, font_kind, is_code=False)
+            piece_tuple = (
+                piece,
+                piece_width,
+                font_kind,
+                effective_bold,
+                span.italic,
+                False,
+                span.strikethrough,
+                span.link_url,
+                span.ide_link,
+            )
+            if is_space:
+                clusters.append((True, [piece_tuple], piece_width))
+            elif clusters and not clusters[-1][0]:
+                prev_runs = clusters[-1][1]
+                prev_runs.append(piece_tuple)
+                clusters[-1] = (False, prev_runs, clusters[-1][2] + piece_width)
+            else:
+                clusters.append((False, [piece_tuple], piece_width))
+
+    wrapped_lines: list[MeasuredLine] = []
+    current_pieces: list[
+        tuple[str, int, str, bool, bool, bool, bool, str | None, IdeLink | None]
+    ] = []
+    current_width = 0
+
+    def _flush_line() -> None:
+        nonlocal current_pieces, current_width
+        while current_pieces and not current_pieces[-1][5] and current_pieces[-1][0].isspace():
+            removed = current_pieces.pop()
+            current_width -= removed[1]
+        merged_runs: list[MeasuredRun] = []
+        for (
+            text_value,
+            piece_width,
+            font_kind,
+            bold_flag,
+            italic_flag,
+            code_flag,
+            strike_flag,
+            link_url,
+            ide_link,
+        ) in current_pieces:
+            if not text_value:
+                continue
+            if (
+                merged_runs
+                and not code_flag
+                and not merged_runs[-1].code
+                and merged_runs[-1].font_kind == font_kind
+                and merged_runs[-1].bold == bold_flag
+                and merged_runs[-1].italic == italic_flag
+                and merged_runs[-1].strikethrough == strike_flag
+                and merged_runs[-1].link_url == link_url
+                and merged_runs[-1].ide_link == ide_link
+            ):
+                previous = merged_runs[-1]
+                merged_runs[-1] = MeasuredRun(
+                    text=previous.text + text_value,
+                    width=previous.width + piece_width,
+                    font_kind=previous.font_kind,
+                    bold=previous.bold,
+                    italic=previous.italic,
+                    code=False,
+                    strikethrough=previous.strikethrough,
+                    link_url=previous.link_url,
+                    ide_link=previous.ide_link,
+                )
+            else:
+                merged_runs.append(
+                    MeasuredRun(
+                        text=text_value,
+                        width=piece_width,
+                        font_kind=font_kind,
+                        bold=bold_flag,
+                        italic=italic_flag,
+                        code=code_flag,
+                        strikethrough=strike_flag,
+                        link_url=link_url,
+                        ide_link=ide_link,
+                    )
+                )
+        runs_tuple = tuple(merged_runs)
+        wrapped_lines.append(
+            MeasuredLine(
+                runs=runs_tuple, width=sum(item.width for item in runs_tuple), height=line_height
+            )
+        )
+        current_pieces = []
+        current_width = 0
+
+    for is_space, cluster_pieces, cluster_width in clusters:
+        if is_space:
+            if not current_pieces:
+                continue
+            if current_width + cluster_width <= safe_width:
+                current_pieces.extend(cluster_pieces)
+                current_width += cluster_width
+            else:
+                _flush_line()
+            continue
+
+        if current_pieces and current_width + cluster_width > safe_width:
+            _flush_line()
+
+        if current_width + cluster_width <= safe_width:
+            current_pieces.extend(cluster_pieces)
+            current_width += cluster_width
+            continue
+
+        for piece_tuple in cluster_pieces:
+            piece_width = piece_tuple[1]
+            if current_pieces and current_width + piece_width > safe_width:
+                _flush_line()
+            if piece_width <= safe_width:
+                current_pieces.append(piece_tuple)
+                current_width += piece_width
+            else:
+                split_runs = _split_long_run(
+                    painter,
+                    MeasuredRun(
+                        text=piece_tuple[0],
+                        width=piece_tuple[1],
+                        font_kind=piece_tuple[2],
+                        bold=piece_tuple[3],
+                        italic=piece_tuple[4],
+                        code=piece_tuple[5],
+                        strikethrough=piece_tuple[6],
+                        link_url=piece_tuple[7],
+                        ide_link=piece_tuple[8],
+                    ),
+                    safe_width,
+                )
+                for split_index, split_run in enumerate(split_runs):
+                    if split_index > 0 or (
+                        current_pieces and current_width + split_run.width > safe_width
+                    ):
+                        _flush_line()
+                    current_pieces.append(
+                        (
+                            split_run.text,
+                            split_run.width,
+                            split_run.font_kind,
+                            split_run.bold,
+                            split_run.italic,
+                            split_run.code,
+                            split_run.strikethrough,
+                            split_run.link_url,
+                            split_run.ide_link,
+                        )
+                    )
+                    current_width += split_run.width
+
+    if current_pieces or not wrapped_lines:
+        _flush_line()
+
+    result = tuple(wrapped_lines)
+    if wrap_cache is not None and cache_key is not None:
+        wrap_cache[cache_key] = result
+    return result
+
+
+def _measure_table(painter: Painter, block: TableBlock, max_width: int) -> MeasuredTable:
+    column_count = max(1, len(block.headers))
+    cell_pad_x = painter.scaled_pixels(8)
+    cell_pad_y = painter.scaled_pixels(5)
+    usable_width = max(40, max_width - (column_count + 1))
+
+    natural_widths: list[int] = [painter.scaled_pixels(36)] * column_count
+    minimum_widths: list[int] = [painter.scaled_pixels(36)] * column_count
+
+    def _cell_widths(spans: tuple[InlineSpan, ...], *, is_header: bool) -> tuple[int, int]:
+        total_width = 0
+        widest_token = 0
+        for span in spans:
+            font_kind = _font_kind_for_span(
+                InlineSpan(
+                    text=span.text,
+                    bold=True if (is_header and not span.code) else span.bold,
+                    italic=span.italic,
+                    code=span.code,
+                )
+            )
+            if span.code:
+                token_width = _measure_piece_width(painter, span.text, font_kind, is_code=True)
+                total_width += token_width
+                widest_token = max(widest_token, token_width)
+            else:
+                span_width = _measure_piece_width(painter, span.text, font_kind, is_code=False)
+                total_width += span_width
+                for word in span.text.split():
+                    widest_token = max(
+                        widest_token, _measure_piece_width(painter, word, font_kind, is_code=False)
+                    )
+        return total_width + 2 * cell_pad_x, widest_token + 2 * cell_pad_x
+
+    for col_index, header_spans in enumerate(block.headers):
+        cell_natural, cell_minimum = _cell_widths(header_spans, is_header=True)
+        natural_widths[col_index] = max(natural_widths[col_index], cell_natural)
+        minimum_widths[col_index] = max(minimum_widths[col_index], cell_minimum)
+    for row in block.rows:
+        for col_index, cell_spans in enumerate(row[:column_count]):
+            cell_natural, cell_minimum = _cell_widths(cell_spans, is_header=False)
+            natural_widths[col_index] = max(natural_widths[col_index], cell_natural)
+            minimum_widths[col_index] = max(minimum_widths[col_index], cell_minimum)
+
+    total_natural = sum(natural_widths)
+    total_minimum = sum(minimum_widths)
+    if total_natural <= usable_width:
+        column_widths = list(natural_widths)
+        extra = usable_width - total_natural
+        if extra > 0:
+            per_column = extra // column_count
+            remainder = extra % column_count
+            for col_index in range(column_count):
+                column_widths[col_index] += per_column + (1 if col_index < remainder else 0)
+    elif total_minimum <= usable_width:
+        column_widths = list(minimum_widths)
+        remaining = usable_width - total_minimum
+        extras = [
+            max(0, natural_widths[col_index] - minimum_widths[col_index])
+            for col_index in range(column_count)
+        ]
+        total_extra = sum(extras)
+        if remaining > 0 and total_extra > 0:
+            for col_index in range(column_count):
+                column_widths[col_index] += int(remaining * extras[col_index] / total_extra)
+        diff = usable_width - sum(column_widths)
+        if column_widths:
+            column_widths[-1] += diff
+    else:
+        floor_width = max(painter.scaled_pixels(28), usable_width // max(column_count * 2, 1))
+        column_widths = [
+            max(floor_width, int(usable_width * width / max(1, total_minimum)))
+            for width in minimum_widths
+        ]
+        diff = usable_width - sum(column_widths)
+        if column_widths:
+            column_widths[-1] = max(floor_width, column_widths[-1] + diff)
+
+    def _measure_row(
+        row_cells: tuple[tuple[InlineSpan, ...], ...], *, is_header: bool
+    ) -> MeasuredTableRow:
+        measured_cells: list[MeasuredTableCell] = []
+        row_text_height = 0
+        for col_index in range(column_count):
+            spans = row_cells[col_index] if col_index < len(row_cells) else ()
+            alignment = block.alignments[col_index] if col_index < len(block.alignments) else 'left'
+            inner_col_width = max(12, column_widths[col_index] - 2 * cell_pad_x)
+            wrapped = _wrap_spans(painter, spans, inner_col_width, force_bold=is_header)
+            cell_height = sum(line.height for line in wrapped)
+            row_text_height = max(row_text_height, cell_height)
+            measured_cells.append(MeasuredTableCell(lines=wrapped, alignment=alignment))
+        return MeasuredTableRow(
+            cells=tuple(measured_cells), height=row_text_height + 2 * cell_pad_y
+        )
+
+    measured_header = _measure_row(block.headers, is_header=True)
+    measured_rows = tuple(_measure_row(row, is_header=False) for row in block.rows)
+    total_height = 1 + measured_header.height + sum(row.height + 1 for row in measured_rows) + 1
+    return MeasuredTable(
+        column_widths=tuple(column_widths),
+        header=measured_header,
+        rows=measured_rows,
+        height=total_height,
+    )
+
+
+def measure_markdown(
+    painter: Painter,
+    blocks: Sequence[MarkdownBlock],
+    max_width: int,
+    *,
+    wrap_cache: WrapCache | None = None,
+) -> MeasuredMarkdown:
+    safe_width = max(40, max_width)
+    active_cache = wrap_cache if wrap_cache is not None else {}
+    block_gap = painter.scaled_pixels(8)
+    list_item_gap = painter.scaled_pixels(3)
+    indent_step = painter.scaled_pixels(16)
+    quote_bar_width = painter.scaled_pixels(3)
+    quote_pad_left = painter.scaled_pixels(10)
+    quote_pad_right = painter.scaled_pixels(8)
+    quote_pad_y = painter.scaled_pixels(6)
+
+    measured_blocks: list[MeasuredBlock] = []
+    total_height = 0
+
+    for block_index, block in enumerate(blocks):
+        if block_index > 0:
+            total_height += block_gap
+
+        if isinstance(block, HeadingBlock):
+            lines = _wrap_spans(
+                painter, block.spans, safe_width, heading_level=block.level, wrap_cache=active_cache
+            )
+            height = sum(line.height for line in lines)
+            if block.level == 1:
+                height += painter.scaled_pixels(5)
+            measured_blocks.append(MeasuredHeading(level=block.level, lines=lines, height=height))
+            total_height += height
+
+        elif isinstance(block, ParagraphBlock):
+            all_lines: list[MeasuredLine] = []
+            for source_line in block.lines:
+                all_lines.extend(
+                    _wrap_spans(painter, source_line, safe_width, wrap_cache=active_cache)
+                )
+            lines_tuple = tuple(all_lines)
+            height = sum(line.height for line in lines_tuple)
+            measured_blocks.append(MeasuredParagraph(lines=lines_tuple, height=height))
+            total_height += height
+
+        elif isinstance(block, CodeBlock):
+            code_lines = block.lines
+            precomputed_tokens = tuple(
+                tokenize(code_line, block.language) for code_line in code_lines
+            )
+            height = measure_code_block_height(painter, len(code_lines))
+            measured_blocks.append(
+                MeasuredCode(
+                    language=block.language,
+                    display_language=block.display_language,
+                    lines=code_lines,
+                    tokens=precomputed_tokens,
+                    height=height,
+                )
+            )
+            total_height += height
+
+        elif isinstance(block, ListBlock):
+            measured_items: list[MeasuredListItem] = []
+            list_height = 0
+            for item_index, item in enumerate(block.items):
+                if item_index > 0:
+                    list_height += list_item_gap
+                indent_px = item.indent * indent_step
+                if item.checked is not None:
+                    marker_text = ''
+                    marker_width = painter.scaled_pixels(18)
+                elif item.marker in ('-', '*', '+'):
+                    marker_text = _BULLET_GLYPHS[item.indent % len(_BULLET_GLYPHS)]
+                    marker_width = painter.scaled_pixels(14)
+                else:
+                    marker_text = item.marker
+                    marker_width = max(
+                        painter.scaled_pixels(20),
+                        painter.text_width(marker_text, small=True) + painter.scaled_pixels(6),
+                    )
+                available_text_width = max(24, safe_width - indent_px - marker_width)
+                wrapped = _wrap_spans(painter, item.spans, available_text_width)
+                item_height = sum(line.height for line in wrapped)
+                measured_items.append(
+                    MeasuredListItem(
+                        marker=marker_text,
+                        indent=item.indent,
+                        checked=item.checked,
+                        marker_width=marker_width,
+                        lines=wrapped,
+                        height=item_height,
+                    )
+                )
+                list_height += item_height
+            measured_blocks.append(MeasuredList(items=tuple(measured_items), height=list_height))
+            total_height += list_height
+
+        elif isinstance(block, QuoteBlock):
+            inner_width = max(24, safe_width - quote_bar_width - quote_pad_left - quote_pad_right)
+            inner_measured = measure_markdown(painter, block.blocks, inner_width)
+            height = inner_measured.height + 2 * quote_pad_y
+            measured_blocks.append(MeasuredQuote(inner=inner_measured, height=height))
+            total_height += height
+
+        elif isinstance(block, RuleBlock):
+            height = painter.scaled_pixels(10)
+            measured_blocks.append(MeasuredRule(height=height))
+            total_height += height
+
+        elif isinstance(block, TableBlock):
+            measured_table = _measure_table(painter, block, safe_width)
+            measured_blocks.append(measured_table)
+            total_height += measured_table.height
+
+    return MeasuredMarkdown(blocks=tuple(measured_blocks), height=total_height)

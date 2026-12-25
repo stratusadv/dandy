@@ -2,15 +2,17 @@
 
 The agent subsystem is where Dandy's single-shot [Bots](../user_guide/bots.md) become
 stateful, looping, project-aware workers: a base `Agent` that owns a conversation and
-drives the [tool-calling loop](../user_guide/tool_calling.md), and the CLI's
-`CliAgent`, the framework's own built-in agent.
+drives the [tool-calling loop](../user_guide/tool_calling.md), and `CodingAgent`, the
+framework's built-in coding-agent runtime (also powering
+[Dandy IDE](../getting_started/dandy_ide.md)).
 
-**Lives in:** `dandy/application/agent/` (the use case: the base `agent.py`, the
-universal toolset in `intelligence/tools/`, sessions in `session.py` /
-`session_store.py` / `intel.py`, and the CLI's `CliAgent` in `cli/` with its bots and
-prompts in `cli/intelligence/`) and `dandy/interfaces/cli/` (the front end that drives
-it). It is its own [bounded context](../domain_model/contexts.md#5-the-cli-agent-own-context)
-that consumes the core LLM context — the core stays free of CLI concerns.
+**Lives in:** `dandy/application/agent/` (the generic `Agent` base class, the universal
+toolset in `intelligence/tools/`, attachments in `attachments/`, and sessions in
+`session.py` / `session_store.py` / `intel.py`) and `dandy/application/coding/`
+(`CodingAgent`, `AGENTS.md` helpers, environment snapshots, and its bots and prompts in
+`intelligence/`). It is its own
+[bounded context](../domain_model/contexts.md#5-the-coding-agent-own-context) that
+consumes the core LLM context — the core stays free of coding-workflow concerns.
 
 ## The vocabulary
 
@@ -21,8 +23,8 @@ that consumes the core LLM context — the core stays free of CLI concerns.
 | **tool round** | one cycle of the model calling tools and the framework feeding results back |
 
 A `run` is made of `turn`s; a `turn` is made of `tool round`s. Interactive use — a
-human feeding one message at a time, like the CLI REPL — is a sequence of `turn`s;
-the [CLI agent](../user_guide/cli_agent.md)'s `turn` is one such interactive turn.
+human or UI feeding one message at a time — is a sequence of `turn`s;
+the [Coding Agent](../user_guide/coding_agent.md)'s `turn` is one such interactive turn.
 
 ## Anatomy of a turn
 
@@ -30,7 +32,7 @@ the [CLI agent](../user_guide/cli_agent.md)'s `turn` is one such interactive tur
 
 ```text
 turn(message)
-  │  1. stop-signal check (double-escape) → RunStoppedError
+  │  1. cancellation check (scoped CancellationToken) → RunStoppedError
   │  2. _prepare_message(message)          ← subclass hook (a plain pass-through
   │                                          for the coding agent)
   │  3. _compact_history_for_next_message  ← history over 80% of the window?
@@ -146,23 +148,21 @@ with a name and created/updated timestamps. `for_project(path)` targets
 `<path>/.dandy/agent/sessions/` — agent-neutral, so any agent over the same project
 shares the location. It also gives `list_sessions()`, `latest()`, `delete(name)`, and
 `new_name(text)`, which derives a fresh non-colliding `YYYY-MM-DD-HH-MM-<slug>` name (40-char
-slug, `-2`/`-3` on collision) from a piece of request text. The CLI keeps this state
-out of version control: before any mode it ensures a git project's `.gitignore`
-contains `.dandy/` (`ensure_dandy_gitignore` in `dandy/interfaces/cli/project_maintenance.py`),
-appending the entry when missing; non-git directories are untouched.
+slug, `-2`/`-3` on collision) from a piece of request text.
 
-## The CliAgent
+## The CodingAgent
 
-`CliAgent` (`dandy/application/agent/cli/cli_agent.py`) is the CLI's child of
-`Agent`: `bot=CodingBot()`, `tools=AGENT_TOOLS` plus the `question` tool,
+`CodingAgent` (`dandy/application/coding/coding_agent.py`) is the built-in child of
+`Agent`: `bot=CodingBot()`, `tools=AGENT_TOOLS` plus `BROWSER_TOOLS` / `WEB_TOOLS`
+(and optional `VISION_TOOLS` / `AUDIO_TOOLS` / `QuestionTool`),
 `intel_class=DefaultIntel`. It is a plain child — the turn (compaction, the fit check,
 the tool loop) and session save/load come from the base class unchanged. Two methods
 manage the project's `AGENTS.md`:
 
 - **`reload_agents_md()`** — re-reads the file and re-syncs it into the running
-  conversation: rebuilds the bot's guidelines, the connector's system message, and the
-  history's leading system message, so a regenerated file applies to the next turn
-  without a `/new`.
+  conversation when changed: rebuilds the bot's guidelines, the connector's system
+  message, and the history's leading system message, while skipping unchanged files to
+  preserve prompt-cache prefixes.
 - **`run_init_pass()`** — a fresh `InitBot` conversation that explores the project and
   writes (or refreshes) `AGENTS.md` at the project root, inlining the existing file
   into its prompt when one exists. It verifies the file was actually written (returns
@@ -171,21 +171,21 @@ manage the project's `AGENTS.md`:
 
 ## The bots
 
-Three `Bot` subclasses in `dandy/application/agent/cli/intelligence/bots/`, each a plain class-attribute
+Three `Bot` subclasses in `dandy/application/coding/intelligence/bots/`, each a plain class-attribute
 configuration of the [service pattern](service_pattern.md):
 
 | Bot | Role | LLM config | Purpose |
 |---|---|---|---|
-| `CodingBot` | Senior Software Engineer | `CODING` | the workhorse: implements the request with `AGENT_TOOLS` |
+| `CodingBot` | Autonomous coding agent | `CODING` | the workhorse: implements the request with `AGENT_TOOLS` |
 | `InitBot` | Project Documentation Engineer | `CODING` | the AGENTS.md generation pass |
-| `SessionNamingBot` | Session Naming Assistant | `SIMPLE` | 8–10 word session titles (`SessionNameIntel`) |
+| `SessionNamingBot` | Session Naming Assistant | `SIMPLE` | 6–10 word session titles (`SessionNameIntel`) |
 
-Config names resolve through `get_cli_llm_config` (the settings `CLI_CONFIG` map,
-falling back to `DEFAULT`). The CLI system prompt is a fixed six-section document —
-`## Role`, `## Task`, `## Guidelines`, `## Project Instructions`, `## Environment`,
-then the `## Skills` section appended by `LlmService.build_system_prompt`.
+Config names resolve through `get_agent_llm_config` (the settings `AGENT_CONFIG` map,
+falling back to `DEFAULT`). The coding system prompt (`coding_system_prompt`) is a fixed
+six-section document — `## Role`, `## Task`, `## Guidelines`, `## Project Instructions`,
+`## Environment`, then the `## Skills` section appended by `LlmService.build_system_prompt`.
 `CodingBot` folds the project's `AGENTS.md` into that template as the
-**Project Instructions** section (`dandy/application/agent/cli/agents_md.py`:
+**Project Instructions** section (`dandy/application/coding/agents_md.py`:
 `read_agents_md` + `agents_md_section`, which strips the document's leading H1
 title and demotes its headings two levels — fence-aware — so the embedded tree can
 only nest under its section). `InitBot` deliberately does not
@@ -217,10 +217,10 @@ AGENT_TOOLS = [
 | `CLOCK_TOOLS` | `get_time` (local date and time, or a named IANA timezone such as `UTC`) |
 
 Groups beyond `AGENT_TOOLS` stay opt-in so a library agent (and the `InitBot`
-pass) gets exactly the set above: `CliAgent` adds `BROWSER_TOOLS` and
+pass) gets exactly the set above: `CodingAgent` adds `BROWSER_TOOLS` and
 `WEB_TOOLS` (`web_fetch` — plain-HTTP page reads with the chrome scrubbed out,
 markdown or text, optional `select` element filter) to its own tool list, and
-`VISION_TOOLS`/`AUDIO_TOOLS` only when a `VISION`/`AUDIO` CLI config resolves.
+`VISION_TOOLS`/`AUDIO_TOOLS` only when a `VISION`/`AUDIO` entry in `AGENT_CONFIG` resolves.
 The HTML extraction `web_fetch` uses lives in
 `intelligence/tools/web/extract/`, and the browser tool's no-browser fallback
 is a thin caller of it, so the repo has one HTML reader.
@@ -238,13 +238,12 @@ Three rules make the toolset safe to run unattended:
   `self.run_subprocess(...)` (the shared kernel's subprocess helper): exit-code line,
   a 20,000-character output cap that keeps the first and last lines around an
   omission marker (failure summaries live at the end of long output), and
-  `stop_signal` polling so a double-escape interrupts a
-  running command.
+  `CancellationToken` polling so a host stop request interrupts a running command.
 
 Every tool also sets an `action_label` plus an
-`action_output(**args)` override, which is what the TUI's story renders — "Reading
-src/foo.py lines 1-10", "Executing pytest -q" — so the user sees exactly what each
-round is doing.
+`action_output(**args)` override, which is what UIs (such as Dandy IDE's Agent Console)
+render — "Reading src/foo.py lines 1-10", "Executing pytest -q" — so the user sees
+exactly what each round is doing.
 
 ## Sessions on disk
 
@@ -259,78 +258,35 @@ The pieces, from `dandy/application/agent/intel.py` and `session.py`:
 - **`SessionRecord`** — the on-disk shape: a named, timestamped `AgentSession`
   (one JSON file per session under `.dandy/agent/sessions/`, written atomically).
 - **`SessionNameIntel`** — the AI-generated title used to name a new session.
-- **`DandyCliSession`** (`session.py`) — the module-level `session` singleton holding
-  `project_base_path` (set by the CLI entry point from the working directory) and
-  derived paths (`agents_md_path`, the `.dandy` directory). This is the sandbox root
+- **`DandySession`** (`session.py`) — the module-level `session` singleton holding
+  `project_base_path` (overridden per thread/task by `project_context_scope`) and
+  derived paths (`agents_md_path`, the `.dandy` directory). This is the project root
   the tools resolve against.
 
-## The CLI wiring
+## Host wiring (Dandy IDE & custom hosts)
 
-`DandyCli` (`dandy/interfaces/cli/cli.py`) is the front end: it owns a `CliAgent`,
-a `SessionNamingBot`, and a `SessionStore.for_project(session.project_base_path)`.
-Every non-command message is exactly one `agent.turn`:
+Hosts (such as [Dandy IDE](../getting_started/dandy_ide.md) or custom Python apps) drive
+`CodingAgent` inside `project_context_scope(project_root)` and
+`cancellation_scope(token)`:
 
-```text
-user input
-  │  '/' → command handler
-  ▼
-process_agent_input
-  │  stop_signal.clear()
-  │  agent.turn(user_input, progress_callback=story update, verbose_callback=DEBUG)
-  │      success → final answer through MarkdownRenderer
-  │      RunStoppedError → "Run stopped."
-  │      other error → printed, turn marked failed
-  ▼
-finally: _save_session_after_turn
-  │  first turn: name the session — SessionNamingBot title (falls back to the
-  │  request text), then SessionStore.new_name → YYYY-MM-DD-HH-MM-<slug>
-  │  every turn: store.save(active_name, agent.save_session())
-  ▼
-next prompt
-```
-
-The save is in a `finally` block on purpose: a turn saves regardless of outcome
-(success, stop, or error), so the conversation always survives the process.
-
-- **Commands:** `/init` (the AGENTS.md generation pass), `/new [name]` (fresh
-  conversation, optionally pre-naming its session), `/sessions [name]` (a
-  numbered table of session names, most recently updated last so the newest
-  session is on the bottom row, or — with a name — loads that session),
-  `/resume [name]` (the most recently saved session if no name is given),
-  `/delete <name>`,
-  `/quit`/`/exit` (anything else reports "Unknown command"); every command also
-  has a one-letter short (`/i`, `/n`, `/s`, `/r`, `/d`, `/q`), all read from the
-  shared `CLI_COMMANDS` registry in `dandy/interfaces/cli/commands.py`.
-- **One-shot mode:** `dandy "<request>"` runs the same `process_user_input` path for a
-  single turn (auto-saving a new session named from the request); the process exits
-  with code 1 when the turn failed. `dandy -r "<request>"` loads the most
-  recently saved session, runs the one turn inside it, and re-saves it under the same
-  name. `dandy -s` lists the saved sessions, `dandy -s <name>` opens the REPL on that
-  session, `dandy -r` opens the REPL on the most recently saved session, and
-  `dandy -s <name> "<request>"` runs the one turn inside it (the other
-  commands have long and short flags too: `--new`/`-n`, `--resume`/`-r`,
-  `--delete`/`-d`, `--init`/`-i`). `dandy --init` runs the AGENTS.md pass and exits 1 when the file was not
-  written.
-- **Stopping:** pressing **escape twice within one second** sets the shared
-  `stop_signal`; the agent, the tool loop, the LLM connector, and any running
-  subprocess all poll it at safe checkpoints and stop (a request already on the
-  wire runs to its next checkpoint). At the prompt, the same gesture exits the REPL.
-- **The TUI:** story beats from the `progress_callback` render the running narrative
-  (compaction, each tool execution); the final answer renders through the
-  dependency-free `MarkdownRenderer`. `DEBUG = True` in settings adds one verbose line
-  per tool-round event.
+- Pass `progress_callback` to stream `StoryBeat` events into a UI or log.
+- Persist conversations after each turn via `SessionStore.for_project(project_root)` and
+  `agent.save_session()` / `agent.load_session()`.
+- Cancel in-flight turns cleanly via `CancellationToken.cancel()` without affecting
+  sibling runs.
 
 ## Where to read next
 
 - [Agent](../user_guide/agent.md) — the user-facing API for `turn`, `run`, and
   sessions.
-- [The CLI Agent](../user_guide/cli_agent.md) — the CLI from the user's side:
-  commands, the TUI, sessions.
+- [Coding Agent](../user_guide/coding_agent.md) — `CodingAgent`, tools, skills, and
+  `AGENTS.md`.
+- [Dandy IDE](../getting_started/dandy_ide.md) — the desktop IDE built on `CodingAgent`.
 - [Tool Calling](../user_guide/tool_calling.md) — the execute-and-loop mechanics the
   agent's tool rounds run on.
 - [Options and Context](../user_guide/options_and_context.md) — `CONTEXT_SIZE`,
   token estimation, and compaction.
 - [Anatomy of an LLM Call](data_flow.md) — what happens inside each LLM call of a
   tool round.
-- [Bounded Contexts](../domain_model/contexts.md#5-the-cli-agent-own-context) —
-  why the CLI agent is its own context.
+- [Bounded Contexts](../domain_model/contexts.md#5-the-coding-agent-own-context) —
+  why the coding agent is its own context.

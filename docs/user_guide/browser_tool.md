@@ -1,6 +1,6 @@
 # The Browser Tool
 
-The CLI agent ships one browser tool, `browser`, that drives a real
+The [Coding Agent](coding_agent.md) ships one browser tool, `browser`, that drives a real
 Chrome/Chromium/Edge/Brave installation through the DevTools protocol. It is
 built for the full agentic loop: open a page, snapshot it, click and type,
 screenshot what came back and *look at it*, then close the session — all
@@ -48,7 +48,7 @@ profile under `<project>/.dandy/browser/`. Every action refreshes its activity
 stamp; a session idle for more than `BROWSER_IDLE_TIMEOUT_SECONDS` (300) is
 reaped — process killed, profile deleted — before the next action starts a
 fresh one. A browser that died on its own is detected and restarted rather
-than hanging the turn. `/new` (any `Agent.clear()`) closes the session
+than hanging the turn. `Agent.clear()` / `CodingAgent.close()` closes the session
 immediately, and `close` does it on request.
 
 ## Headed mode and picking the executable
@@ -76,7 +76,7 @@ back to a plain HTTP fetch with a dependency-free text extraction, every
 result prefixed with a notice that no browser is installed and no JavaScript
 ran. Interactive actions (click, type, screenshot, evaluate, ...) report that
 a real browser is required and name `DANDY_BROWSER_PATH` so the fix is obvious.
-That extraction is the same reader [web_fetch](cli_agent.md) uses — page chrome
+That extraction is the same reader [web_fetch](coding_agent.md#the-toolset) uses — page chrome
 (`nav`, `header`, `footer`, `aside`, forms) and payloads (`script`, `style`,
 `iframe`) scrubbed out, headings kept as markdown — so the two tools read a
 page identically; if you only need to *read* a URL, `web_fetch` is the cheaper
@@ -84,9 +84,18 @@ call even when a browser is installed.
 
 ## Example
 
-```text
-dandy "Open https://example.com in the browser, tell me the page title,
-       then screenshot the page."
+```python
+from dandy.application.coding.coding_agent import CodingAgent
+
+agent = CodingAgent()
+try:
+    result = agent.turn(
+        'Open https://example.com in the browser, tell me the page title, '
+        'then screenshot the page.'
+    )
+    print(result.text)
+finally:
+    agent.close()
 ```
 
 The story shows `Browsing` beats, the agent reports `Example Domain`, a PNG

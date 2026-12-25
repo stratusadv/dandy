@@ -1,7 +1,8 @@
 # Layering and Dependency Rules
 
-The physical architecture: five top-level packages under `dandy/`, a shared kernel plus
-four layers, with the dependency rules enforced by import-linter contracts in CI.
+The physical architecture: four top-level packages under `core/dandy/`, a shared kernel
+plus three layers, with the dependency rules enforced by import-linter contracts in CI
+(and four additional contracts for the companion `ide/dandy_ide/` package).
 
 ## The layout
 
@@ -11,7 +12,6 @@ dandy/
 ├── domain/            # domain layer (pure)
 ├── application/       # application layer (use cases)
 ├── infrastructure/    # infrastructure layer (adapters)
-├── interfaces/        # interface layer (entry points)
 └── __init__.py        # composition root (the public API)
 ```
 
@@ -22,38 +22,32 @@ dotted arrow is the frozen set of [documented seams](#documented-seams).
 
 ```mermaid
 flowchart TB
-    You["Your code (imports dandy)"]
-    Operator["Terminal user (runs dandy)"]
+    You["Your code / Dandy IDE (imports dandy)"]
     LLM["OpenAI-compatible LLM endpoint"]
     FS["Filesystem"]
     DB["SQLite cache database"]
 
     subgraph Dandy["the dandy package"]
         Root["__init__.py — composition root (the public API)"]
-        Interfaces["interfaces/ — CLI entry point, TUI"]
-        Application["application/ — Bot, the LLM / tool / decision services, the coding agent"]
-        Domain["domain/ — Intel, Prompt, Message, BaseTool"]
-        Infra["infrastructure/ — LlmConnector, HTTP, file, cache, recorder, futures"]
-        Kernel["shared/ — shared kernel (service / connector ABCs, settings, files, media)"]
+        Application["application/ — Bot, LLM / tool / decision / skill / MCP services, Agent, CodingAgent"]
+        Domain["domain/ — Intel, Prompt, Message, BaseTool, BaseSkill, Guard"]
+        Infra["infrastructure/ — LlmConnector, HTTP, file, cache, recorder, futures, McpHub"]
+        Kernel["shared/ — shared kernel (service / connector ABCs, settings, paths, cancellation, context)"]
 
-        Root --> Interfaces
         Root --> Application
         Root --> Domain
         Root --> Infra
         Root --> Kernel
 
-        Interfaces --> Application
-        Interfaces --> Kernel
         Application --> Domain
         Application --> Kernel
-        Application -. "documented seams (21 edges)" .-> Infra
+        Application -. "documented seams" .-> Infra
         Infra --> Domain
         Infra --> Kernel
         Domain --> Kernel
     end
 
     You --> Root
-    Operator --> Interfaces
     Infra --> LLM
     Infra --> FS
     Infra --> DB
@@ -70,7 +64,7 @@ The bottom of the graph. Imports **nothing** from any layer.
 - `service/` — `BaseService` / `BaseServiceMixin` / `BaseConnector` ABCs (the service
   pattern, below).
 - `settings/` — `DandySettings` singleton, the `dandy.json` fallback loader,
-  `get_cli_llm_config`.
+  `get_agent_llm_config` / `has_agent_llm_config`.
 - `files/` (package), `media.py` — filesystem primitives; base64 media detection.
 - `subprocess.py` — the `run_subprocess` command-execution primitive that
   `BaseTool.run_subprocess` delegates to (lives here, not in the domain, so the
@@ -111,34 +105,30 @@ Use cases: orchestration of domain objects against the outside world.
 - `diligence/` — diligence handlers.
 - `agent/` — the base `Agent` (turns, runs, session save/load), the universal agent
   toolset (`intelligence/tools/`), `SessionStore` (named conversation files under
-  `.dandy/agent/sessions/`), session state, and the CLI's `CliAgent` child of the
-  base `Agent` (`cli/`, with its bots and prompts in `cli/intelligence/`).
+  `.dandy/agent/sessions/`), `DandySession`, and turn attachments.
+- `coding/` — `CodingAgent` (child of `Agent`), `AGENTS.md` folding, environment
+  snapshots, and `CodingBot` / `InitBot` / `SessionNamingBot`.
 
 ### `dandy/infrastructure/` — infrastructure
 
 Adapters: everything that touches a network, disk, or thread.
 
 - `llm/` — `LlmConnector`, `LlmConfig`.
-- `http/` — `HttpConnector` (retries).
+- `http/` — `HttpConnector` (retries, SSE streaming).
 - `file/` — `FileService` + `FileServiceMixin`.
 - `cache/` — `MemoryCache`, `SqliteCache`, decorators, key hashing.
-- `recorder/` — `Recorder`, renderers, `*_events.py` builders.
-- `future/` — `AsyncFuture` thread pool.
-
-### `dandy/interfaces/` — interfaces
-
-Entry points: `cli/` holds the `dandy` console script, the TUI, and the
-markdown-to-terminal renderer.
+- `recorder/` — `Recorder`, renderers, flight buffer, `*_events.py` builders.
+- `mcp/` — `McpHub` event-loop thread over the optional `mcp` SDK.
+- `future/` — `DaemonThreadPool`, `AsyncFuture`.
 
 ## The rules
 
 | Layer | May import | May NOT import |
 |---|---|---|
-| `domain` | `shared` | application, infrastructure, interfaces |
+| `domain` | `shared` | application, infrastructure |
 | `shared` | — | everything |
-| `application` | `domain`, `shared` | infrastructure*, interfaces |
-| `infrastructure` | `domain`, `shared` | application*, interfaces |
-| `interfaces` | `application`, `shared` | infrastructure* |
+| `application` | `domain`, `shared` | infrastructure* |
+| `infrastructure` | `domain`, `shared` | application* |
 
 \* except the documented seams below.
 
@@ -154,16 +144,15 @@ points**: each permitted cross-layer import is an individual, exact
 `source.module -> imported.module` edge in the contract's `ignore_imports`. The full set
 today:
 
-- **application → infrastructure (21 edges):** `Bot` composing the file/http mixins,
+- **application → infrastructure (23 edges):** `Bot` composing the file/http mixins,
   futures, and the recorder wrapper; `LlmService`, `Decision`, `ToolService` reaching
-  `LlmConnector`, `LlmConfig`, futures, and the recorder `*_events` builders; five
-  diligence modules annotating `LlmConnector` (type-checking only).
+  `LlmConnector`, `LlmConfig`, futures, and the recorder `*_events` builders;
+  `McpService` wiring to `McpHub`; five diligence modules annotating `LlmConnector`
+  (type-checking only).
 - **infrastructure → application (3 edges):** type-checking-only annotations where event
   builders and the connector reference the objects they record or diligence
   (`bot_events` → `Bot`, `decision_events` → `Decision`, `LlmConnector` →
   `DiligenceHandler`).
-- **interfaces → infrastructure (2 edges):** the welcome banner resolving the CODING
-  config's model name, and the CLI entry point (which reaches the seams transitively).
 
 !!! warning
 
@@ -180,8 +169,8 @@ today:
 | A value object, schema, or prompt text | `domain/` |
 | A use case, orchestrator, or bot behavior | `application/` |
 | Anything touching HTTP, disk, a DB, or threads | `infrastructure/` |
-| A CLI command, TUI widget, or other entry point | `interfaces/` |
 | A utility that three or more layers need | `shared/` — the last resort, not the first |
+| Desktop IDE UI or MCP server entry points | `ide/dandy_ide/` (own 4-contract DDD hierarchy) |
 
 If that table does not answer where something goes, the design is not ready. That is the
 point of the exercise.
@@ -192,4 +181,5 @@ point of the exercise.
 just lint-imports
 ```
 
-Six contracts, all expected to report KEPT. CI runs the same check after the test suite.
+Eight contracts across the workspace (four in `core/pyproject.toml`, four in
+`ide/pyproject.toml`), all expected to report KEPT. CI runs the same check.

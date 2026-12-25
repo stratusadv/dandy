@@ -1,0 +1,167 @@
+import time
+
+import pygame
+
+from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.events import FeedbackEvent
+from dandy_ide.domain.repositories import Clipboard
+from dandy_ide.presentation.input_routing.outcome import HandledClick, RoutingOutcome
+from dandy_ide.presentation.input_routing.text_entry import sanitize_pasted_text
+
+
+def handle_editor_key(
+    event: pygame.event.Event,
+    service: IdeService,
+    *,
+    clipboard: Clipboard,
+    typed_character: str | None = None,
+    is_repeat: bool = False,
+    now: float | None = None,
+    visible_lines: int = 24,
+    visible_columns: int = 80,
+) -> tuple[RoutingOutcome, str]:
+    """Handle a KEYDOWN inside Explore Quick Edit.
+
+    Returns ``(outcome, emitted_text)`` where ``emitted_text`` is non-empty when
+    a printable character was inserted from KEYDOWN so WorkspaceApp can deduplicate
+    the follow-up SDL2 TEXTINPUT event.
+    """
+    explorer = service.explorer.explorer
+    explorer.notify_editor_activity()
+    ts = time.monotonic() if now is None else now
+    ctrl = bool(event.mod & pygame.KMOD_CTRL)
+    alt = bool(event.mod & pygame.KMOD_ALT)
+    shift = bool(event.mod & pygame.KMOD_SHIFT)
+
+    if event.key == pygame.K_ESCAPE and not ctrl and not alt:
+        if is_repeat:
+            return HandledClick(), ''
+        if explorer.in_file_search.open:
+            service.explorer_close_find()
+            return HandledClick(), ''
+        if explorer.goto_line.open:
+            service.explorer_close_goto_line()
+            return HandledClick(), ''
+        if explorer.pending_unsaved_action is not None:
+            service.explorer_resolve_unsaved('cancel')
+            return HandledClick(), ''
+        if explorer.has_viewer_selection:
+            explorer.clear_viewer_selection()
+            return HandledClick(), ''
+        service.explorer_request_exit_edit()
+        return HandledClick(), ''
+
+    if ctrl and not alt:
+        if event.key == pygame.K_s and not shift:
+            if not is_repeat:
+                service.explorer_save_file()
+            return HandledClick(), ''
+        if event.key == pygame.K_z and not shift:
+            if explorer.edit_undo():
+                explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if (event.key == pygame.K_z and shift) or (event.key == pygame.K_y and not shift):
+            if explorer.edit_redo():
+                explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_a and not shift:
+            explorer.select_all_viewer_lines()
+            service.emit(FeedbackEvent.SELECT)
+            return HandledClick(), ''
+        if event.key == pygame.K_c and not shift:
+            if explorer.has_viewer_selection:
+                payload = explorer.selected_viewer_text()
+                notice = 'Copied selection'
+            elif explorer.lines:
+                cur_line = max(0, min(explorer.editor_cursor.line, len(explorer.lines) - 1))
+                payload = explorer.lines[cur_line]
+                notice = 'Copied line'
+            else:
+                payload = ''
+                notice = ''
+            if payload:
+                clipboard.set_text(payload)
+                service.emit(FeedbackEvent.SELECT)
+                service.show_notice(notice)
+            return HandledClick(), ''
+        if event.key == pygame.K_x and not shift:
+            cut_text = explorer.edit_cut(now=ts)
+            if cut_text:
+                clipboard.set_text(cut_text)
+                service.emit(FeedbackEvent.SELECT)
+                service.show_notice('Cut to clipboard')
+                explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_v and not shift:
+            pasted = sanitize_pasted_text(clipboard.get_text(), multiline=True)
+            if pasted and explorer.edit_insert_text(pasted, now=ts):
+                explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_HOME:
+            explorer.edit_move_cursor(edge='doc_start', extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_END:
+            explorer.edit_move_cursor(edge='doc_end', extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+
+    if not alt:
+        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and not ctrl:
+            explorer.edit_insert_newline(now=ts)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_TAB and not ctrl:
+            explorer.edit_indent(dedent=shift, now=ts)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_BACKSPACE:
+            explorer.edit_backspace(by_word=ctrl, now=ts)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_DELETE:
+            explorer.edit_delete_forward(by_word=ctrl, now=ts)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_LEFT:
+            explorer.edit_move_cursor(delta_col=-1, by_word=ctrl, extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_RIGHT:
+            explorer.edit_move_cursor(delta_col=1, by_word=ctrl, extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_UP and not ctrl:
+            explorer.edit_move_cursor(delta_line=-1, extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_DOWN and not ctrl:
+            explorer.edit_move_cursor(delta_line=1, extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_HOME and not ctrl:
+            explorer.edit_move_cursor(edge='line_start', extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_END and not ctrl:
+            explorer.edit_move_cursor(edge='line_end', extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_PAGEUP and not ctrl:
+            page = max(4, visible_lines - 2)
+            explorer.edit_move_cursor(delta_line=-page, extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+        if event.key == pygame.K_PAGEDOWN and not ctrl:
+            page = max(4, visible_lines - 2)
+            explorer.edit_move_cursor(delta_line=page, extend_selection=shift)
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+            return HandledClick(), ''
+
+    character = typed_character if typed_character is not None else getattr(event, 'unicode', '')
+    if character and character.isprintable() and not ctrl and not alt:
+        if explorer.edit_insert_text(character, now=ts):
+            explorer.ensure_cursor_visible(visible_lines, visible_columns)
+        return HandledClick(), character
+
+    return HandledClick(), ''

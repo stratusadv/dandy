@@ -23,12 +23,15 @@
 pip install dandy
 ```
 
-The runtime footprint is deliberately five small packages: `pydantic`, `requests`,
-`typing-extensions`, `blessed` (CLI TUI), `python-dotenv`.
+The runtime footprint is deliberately four small packages: `pydantic`, `requests`,
+`typing-extensions`, and `python-dotenv`.
 
-The MCP client is optional: install `dandy[mcp]` to let the agent consume MCP
-servers. A plain install never loads the MCP SDK stack, and asking for a
-configured server without the extra answers with an install hint.
+Optional extras:
+
+- `pip install "dandy[mcp]"` — adds the MCP client so agents can consume external MCP
+  servers (a plain install never loads the MCP SDK stack).
+- `pip install "dandy[ide]"` — installs [Dandy IDE](dandy_ide.md) (`dandy-ide` desktop
+  GUI and `dandy-ide mcp` headless server).
 
 ## From source
 

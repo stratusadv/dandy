@@ -1,0 +1,86 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dandy-ide"
+version = "3.0.0"
+description = "Dandy IDE — hands-first AI software crafting built with pygame-ce"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "dandy>=3.0.0,<4",
+    "pygame-ce>=2.5",
+    "moderngl>=5.10",
+    "mcp>=2.3,<3",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+dandy-ide = "dandy_ide.presentation.launcher:main"
+
+[tool.uv.sources]
+dandy = { workspace = true }
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["dandy_ide*"]
+
+[tool.setuptools.package-data]
+dandy_ide = [
+    "assets/defaults/*.json",
+    "assets/logos/*",
+    "assets/fonts/*",
+    "assets/icons/*.json",
+    "assets/icons/*/*.svg",
+]
+
+[tool.importlinter]
+root_packages = ["dandy_ide"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "IDE shared kernel must not import any layer"
+type = "forbidden"
+source_modules = ["dandy_ide.shared"]
+forbidden_modules = [
+    "dandy_ide.domain",
+    "dandy_ide.application",
+    "dandy_ide.infrastructure",
+    "dandy_ide.presentation",
+]
+
+[[tool.importlinter.contracts]]
+name = "IDE domain layer must not import outer layers or pygame"
+type = "forbidden"
+source_modules = ["dandy_ide.domain"]
+forbidden_modules = [
+    "dandy_ide.application",
+    "dandy_ide.infrastructure",
+    "dandy_ide.presentation",
+    "pygame",
+]
+
+[[tool.importlinter.contracts]]
+name = "IDE application layer must not import outer layers or pygame"
+type = "forbidden"
+source_modules = ["dandy_ide.application"]
+forbidden_modules = [
+    "dandy_ide.infrastructure",
+    "dandy_ide.presentation",
+    "pygame",
+]
+
+[[tool.importlinter.contracts]]
+name = "IDE infrastructure layer must not import presentation layer"
+type = "forbidden"
+source_modules = ["dandy_ide.infrastructure"]
+forbidden_modules = [
+    "dandy_ide.presentation",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

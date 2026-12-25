@@ -1,0 +1,478 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from dandy_ide.domain.agent import DiscoverWorkspaceAction
+    from dandy_ide.application.ide_service import IdeService
+
+from dandy_ide.domain.discover import IdeLink
+from dandy_ide.domain.exceptions import DandyExternalError, DandyUsageError
+from dandy_ide.domain.planning import Plan, Specification, WorkStatus
+
+MAX_CONSOLE_SNAPSHOT_ENTRIES = 40
+MAX_TASK_OUTPUT_CHARS = 1200
+
+
+def _relative_or_raw(path: str | None, root: str) -> str | None:
+    if not path:
+        return None
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except (OSError, ValueError):
+        return path
+
+
+# Dynamic seam: serialized IDE state snapshots are JSON-compatible dicts passed to Discover tools.
+
+
+def _serialize_plan(plan: Plan, *, selected_plan_id: str | None) -> dict[str, Any]:
+    tasks_data: list[dict[str, Any]] = []
+    for task in plan.tasks:
+        output_text = task.output.strip()
+        if len(output_text) > MAX_TASK_OUTPUT_CHARS:
+            output_text = (
+                output_text[: MAX_TASK_OUTPUT_CHARS - 24].rstrip() + '\n… (output truncated)'
+            )
+        tasks_data.append(
+            {
+                'id': task.id,
+                'instructions': task.instructions,
+                'status': task.status.value,
+                'status_label': task.status.label,
+                'archived': task.archived,
+                'scouting': task.scouting,
+                'output': output_text,
+                'deviations': [
+                    {'id': dev.id, 'summary': dev.summary, 'acknowledged': dev.acknowledged}
+                    for dev in task.deviations
+                ],
+            }
+        )
+    return {
+        'id': plan.id,
+        'name': plan.name,
+        'planned_state': plan.planned_state,
+        'status': plan.status.value,
+        'status_label': plan.status.label,
+        'archived': plan.archived,
+        'selected': plan.id == selected_plan_id,
+        'verifying': plan.verifying,
+        'checkpoint_sha': plan.checkpoint_sha or '',
+        'sentinel_summary': plan.sentinel_summary,
+        'approval_countdown': round(plan.approval_countdown, 1),
+        'steering_notes': list(plan.steering_notes),
+        'completed_task_count': plan.completed_task_count,
+        'active_task_count': len(plan.active_tasks),
+        'unacknowledged_deviation_count': len(plan.unacknowledged_deviations),
+        'tasks': tasks_data,
+    }
+
+
+def _serialize_spec(spec: Specification, *, selected_spec_id: str | None) -> dict[str, Any]:
+    return {
+        'id': spec.id,
+        'name': spec.name,
+        'title': spec.title,
+        'kind': spec.kind.value,
+        'status': spec.status.value,
+        'status_label': spec.status.label,
+        'archived': spec.archived,
+        'selected': spec.id == selected_spec_id,
+        'end_state': spec.end_state,
+        'context': spec.context,
+        'source_chat_id': spec.source_chat_id or '',
+        'zero_state': list(spec.zero_state),
+        'zero_state_ready': spec.zero_state_ready,
+        'zero_state_working': spec.zero_state_working,
+        'classifying': spec.classifying,
+        'asking_questions': spec.asking_questions,
+        'suggesting_criteria': spec.suggesting_criteria,
+        'generating_plans': spec.generating_plans,
+        'validating_criteria': spec.validating_criteria,
+        'can_revise': spec.can_revise,
+        'can_validate_criteria': spec.can_validate_criteria,
+        'all_plans_complete': spec.all_plans_complete,
+        'all_criteria_complete': spec.all_criteria_complete,
+        'unanswered_question_count': spec.unanswered_question_count,
+        'unacknowledged_deviation_count': spec.unacknowledged_deviation_count,
+        'criteria': [
+            {'index': index, 'text': text, 'validated': spec.is_criterion_complete(index)}
+            for index, text in enumerate(spec.criteria)
+        ],
+        'questions': [
+            {
+                'id': item.id,
+                'question': item.question,
+                'context': item.context,
+                'options': list(item.options),
+                'answered': item.answered,
+                'answer': item.answer or '',
+            }
+            for item in spec.questions
+        ],
+        'plans': [
+            _serialize_plan(plan, selected_plan_id=spec.selected_plan_id) for plan in spec.plans
+        ],
+    }
+
+
+def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
+    """Build a compact prompt header plus a thread-safe full IDE state snapshot."""
+    library = ide.planning.library
+    selected_spec = library.selected_spec
+    selected_plan = library.selected_plan
+    selected_spec_id = selected_spec.id if selected_spec is not None else None
+    selected_plan_id = selected_plan.id if selected_plan is not None else None
+
+    specs_ordered = library.visible_specs(include_archived=True)
+    serialized_specs = [
+        _serialize_spec(spec, selected_spec_id=selected_spec_id) for spec in specs_ordered
+    ]
+
+    git_changes = ide.explorer.explorer.git_changes
+    changed_files = [
+        {'path': item.path, 'status': item.status_code, 'scope': item.scope}
+        for item in git_changes.items[:60]
+    ]
+    open_file = _relative_or_raw(ide.explorer.explorer.selected_file, ide.project.root)
+
+    active_task_info: dict[str, str] | None = None
+    active_ctx = ide.planning.active_task_context()
+    if active_ctx is not None:
+        plan_name, instructions, _session = active_ctx
+        active_task_info = {'plan_name': plan_name, 'instructions': instructions}
+
+    recent_console = [
+        {
+            'timestamp': entry.timestamp,
+            'kind': entry.kind.value,
+            'source': entry.source,
+            'message': entry.message,
+        }
+        for entry in ide.console.console.entries[-MAX_CONSOLE_SNAPSHOT_ENTRIES:]
+    ]
+
+    active_chats = [
+        {
+            'id': chat.id,
+            'title': chat.title,
+            'running': chat.running,
+            'message_count': len(chat.messages),
+        }
+        for chat in ide.discover.library.active_chats[:20]
+    ]
+
+    open_specs_count = len(library.open_specs)
+    completed_specs_count = len(library.completed_specs)
+    unanswered_questions = sum(spec.unanswered_question_count for spec in library.active_specs)
+    unack_deviations = sum(spec.unacknowledged_deviation_count for spec in library.active_specs)
+
+    snapshot: dict[str, Any] = {
+        'project': {
+            'name': ide.project.name,
+            'root': ide.project.root,
+            'git_branch': ide.project.git_branch or '',
+            'is_git_repo': git_changes.is_git_repo,
+            'ahead': git_changes.ahead_behind.ahead,
+            'behind': git_changes.ahead_behind.behind,
+            'dirty_change_count': len(git_changes.items),
+            'changed_files': changed_files,
+        },
+        'workspace': {
+            'active_panel': ide.workspace.active_panel,
+            'open_file': open_file or '',
+            'explorer_mode': ide.explorer.explorer.mode,
+            'agent_running': ide.planning.is_agent_running,
+            'active_task': active_task_info,
+            'queued_task_count': ide.planning.queued_task_count,
+            'active_worker_count': (
+                ide.planning.active_worker_count + ide.discover.active_worker_count
+            ),
+            'resumable_plan_id': ide.planning.resumable_plan_id or '',
+            'selected_spec_id': selected_spec_id or '',
+            'selected_plan_id': selected_plan_id or '',
+            'open_spec_count': open_specs_count,
+            'completed_spec_count': completed_specs_count,
+            'archived_spec_count': library.archived_spec_count,
+            'unanswered_question_count': unanswered_questions,
+            'unacknowledged_deviation_count': unack_deviations,
+        },
+        'specs': serialized_specs,
+        'console': recent_console,
+        'chats': active_chats,
+    }
+
+    summary_parts = [f'Project: {ide.project.name} ({ide.project.root})']
+    if ide.project.git_branch:
+        summary_parts.append(f'Branch: {ide.project.git_branch} ({len(git_changes.items)} dirty)')
+    if open_file:
+        summary_parts.append(f'Open file: {open_file}')
+    summary_parts.append(f'Specs: {open_specs_count} open, {completed_specs_count} completed')
+    if selected_spec is not None:
+        summary_parts.append(
+            f"Selected spec: '{selected_spec.title}' [id={selected_spec.id}, {selected_spec.kind.value}, {selected_spec.status.label}]"
+        )
+    else:
+        summary_parts.append('Selected spec: none')
+    if selected_plan is not None:
+        summary_parts.append(
+            f"Selected plan: '{selected_plan.name}' [id={selected_plan.id}, {selected_plan.status.label}, {selected_plan.completed_task_count}/{len(selected_plan.active_tasks)} tasks]"
+        )
+    else:
+        summary_parts.append('Selected plan: none')
+    if active_task_info is not None:
+        summary_parts.append(
+            f"Active coding task: '{active_task_info['plan_name']}' — {active_task_info['instructions'][:80]}"
+        )
+    if unanswered_questions:
+        summary_parts.append(f'Pending spec questions: {unanswered_questions}')
+    if unack_deviations:
+        summary_parts.append(f'Unacknowledged deviations: {unack_deviations}')
+
+    return '; '.join(summary_parts), snapshot
+
+
+def resolve_spec_reference(ide: IdeService, raw_ref: str) -> Specification | None:
+    library = ide.planning.library
+    cleaned = raw_ref.strip()
+    if not cleaned:
+        return library.selected_spec
+    for spec in library.specifications:
+        if spec.id == cleaned:
+            return spec
+    lowered = cleaned.casefold()
+    for spec in library.visible_specs(include_archived=True):
+        if spec.title.casefold() == lowered or spec.name.casefold() == lowered:
+            return spec
+    for spec in library.visible_specs(include_archived=True):
+        if lowered in spec.title.casefold() or lowered in spec.end_state.casefold():
+            return spec
+    return None
+
+
+def resolve_plan_reference(ide: IdeService, raw_ref: str) -> tuple[Specification, Plan] | None:
+    library = ide.planning.library
+    cleaned = raw_ref.strip()
+    if not cleaned:
+        spec = library.selected_spec
+        plan = library.selected_plan
+        return (spec, plan) if spec is not None and plan is not None else None
+    for spec in library.specifications:
+        for plan in spec.plans:
+            if plan.id == cleaned:
+                return spec, plan
+    lowered = cleaned.casefold()
+    for spec in library.visible_specs(include_archived=True):
+        for plan in spec.plans:
+            if plan.name.casefold() == lowered:
+                return spec, plan
+    for spec in library.visible_specs(include_archived=True):
+        for plan in spec.plans:
+            if lowered in plan.name.casefold():
+                return spec, plan
+    return None
+
+
+def apply_discover_workspace_actions(
+    ide: IdeService, actions: tuple[DiscoverWorkspaceAction, ...]
+) -> tuple[int, list[IdeLink]]:
+    """Apply queued Discover workspace intents safely on the main IDE thread."""
+    applied = 0
+    links: list[IdeLink] = []
+
+    for item in actions:
+        kind = item.action.strip().lower()
+        try:
+            if kind == 'update_spec':
+                spec = resolve_spec_reference(ide, item.spec_id)
+                if spec is None:
+                    continue
+                did_change = False
+                if item.convert_to_full and spec.is_quick and not spec.archived:
+                    ide.convert_spec_to_full(spec.id)
+                    did_change = True
+                update_kwargs: dict[str, str] = {}
+                if item.name.strip():
+                    update_kwargs['name'] = item.name.strip()
+                if item.end_state.strip() and spec.can_revise:
+                    update_kwargs['end_state'] = item.end_state.strip()
+                if item.context.strip():
+                    update_kwargs['context'] = item.context.strip()
+                if update_kwargs:
+                    ide.update_spec(spec_id=spec.id, **update_kwargs)
+                    did_change = True
+                for criterion_idx in sorted(set(item.remove_criteria_indices), reverse=True):
+                    if 0 <= criterion_idx < len(spec.criteria):
+                        ide.remove_criterion(criterion_idx, spec_id=spec.id)
+                        did_change = True
+                for criterion in item.add_criteria:
+                    if criterion.strip():
+                        ide.add_criterion(criterion.strip(), spec_id=spec.id)
+                        did_change = True
+                if did_change:
+                    applied += 1
+                    links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+
+            elif kind == 'manage_plan':
+                located = resolve_plan_reference(ide, item.plan_id)
+                if located is None:
+                    continue
+                _spec, plan = located
+                op = (item.operation or 'update').strip().lower()
+                did_change = False
+                if op == 'promote':
+                    did_change = bool(ide.promote_plan(plan.id))
+                elif op == 'demote':
+                    did_change = bool(ide.demote_plan(plan.id))
+                elif op == 'archive':
+                    ide.set_plan_archived(True, plan.id)
+                    did_change = True
+                elif op == 'unarchive':
+                    ide.set_plan_archived(False, plan.id)
+                    did_change = True
+                else:
+                    if item.name.strip() or item.planned_state.strip():
+                        ide.update_plan(
+                            name=item.name.strip() or None,
+                            planned_state=item.planned_state.strip() or None,
+                            plan_id=plan.id,
+                        )
+                        did_change = True
+                    for task_text in item.add_tasks:
+                        if task_text.strip():
+                            ide.create_task(task_text.strip(), plan_id=plan.id)
+                            did_change = True
+                    if item.steer_note.strip():
+                        ide.steer_plan(item.steer_note.strip(), plan_id=plan.id)
+                        did_change = True
+                if did_change:
+                    applied += 1
+                    links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
+
+            elif kind == 'validate_criteria':
+                spec = resolve_spec_reference(ide, item.spec_id)
+                if spec is not None and ide.validate_spec_criteria(spec.id) is not None:
+                    applied += 1
+                    links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+
+            elif kind == 'generate_plans':
+                spec = resolve_spec_reference(ide, item.spec_id)
+                if spec is not None and spec.is_valid and not spec.archived:
+                    ide.generate_plans_and_tasks(spec.id)
+                    applied += 1
+                    links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+
+            elif kind == 'answer_question':
+                if item.question_id.strip() and item.answer.strip():
+                    ide.answer_spec_question(
+                        item.question_id.strip(),
+                        item.answer.strip(),
+                        spec_id=item.spec_id.strip() or None,
+                    )
+                    applied += 1
+                    spec = resolve_spec_reference(ide, item.spec_id)
+                    if spec is not None:
+                        links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+
+            elif kind == 'acknowledge_deviation':
+                if item.deviation_id.strip():
+                    ide.acknowledge_deviation(item.deviation_id.strip())
+                    applied += 1
+                    links.append(
+                        IdeLink(
+                            label='Deviation', kind='deviation', target=item.deviation_id.strip()
+                        )
+                    )
+                elif item.plan_id.strip():
+                    located = resolve_plan_reference(ide, item.plan_id)
+                    if located is not None:
+                        _spec, plan = located
+                        acked_any = False
+                        for dev in list(plan.unacknowledged_deviations):
+                            ide.acknowledge_deviation(dev.id)
+                            acked_any = True
+                        if acked_any:
+                            applied += 1
+                            links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
+
+            elif kind == 'approve_plan':
+                located = resolve_plan_reference(ide, item.plan_id)
+                if located is not None:
+                    _spec, plan = located
+                    if not plan.archived and plan.status != WorkStatus.COMPLETE:
+                        ide.approve_plan(plan.id)
+                        applied += 1
+                        links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
+
+            elif kind == 'cancel_approval':
+                located = resolve_plan_reference(ide, item.plan_id)
+                if located is not None:
+                    _spec, plan = located
+                    ide.cancel_plan_approval(plan.id)
+                    applied += 1
+                    links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
+
+            elif kind == 'halt_agent':
+                if ide.halt_agent():
+                    applied += 1
+
+            elif kind == 'resume_plan':
+                located = (
+                    resolve_plan_reference(ide, item.plan_id) if item.plan_id.strip() else None
+                )
+                target_plan_id = located[1].id if located is not None else None
+                if ide.resume_plan(target_plan_id) > 0:
+                    applied += 1
+                    if located is not None:
+                        links.append(
+                            IdeLink(label=located[1].name, kind='plan', target=located[1].id)
+                        )
+
+            elif kind in ('promote_spec', 'demote_spec', 'archive_spec', 'unarchive_spec'):
+                spec = resolve_spec_reference(ide, item.spec_id)
+                if spec is None:
+                    continue
+                if (kind == 'promote_spec' and ide.promote_spec(spec.id)) or (
+                    kind == 'demote_spec' and ide.demote_spec(spec.id)
+                ):
+                    applied += 1
+                elif kind == 'archive_spec':
+                    ide.set_spec_archived(True, spec.id)
+                    applied += 1
+                elif kind == 'unarchive_spec':
+                    ide.set_spec_archived(False, spec.id)
+                    applied += 1
+                links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+
+            elif kind == 'navigate':
+                if item.file_path.strip():
+                    if ide.open_ide_link(
+                        IdeLink(
+                            label=Path(item.file_path.strip()).name,
+                            kind='file',
+                            target=item.file_path.strip(),
+                            line=item.line,
+                        )
+                    ):
+                        applied += 1
+                elif item.plan_id.strip():
+                    located = resolve_plan_reference(ide, item.plan_id)
+                    if located is not None:
+                        spec, plan = located
+                        ide.select_plan(plan.id, spec_id=spec.id)
+                        ide.select_panel('plan')
+                        applied += 1
+                        links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
+                elif item.spec_id.strip():
+                    spec = resolve_spec_reference(ide, item.spec_id)
+                    if spec is not None:
+                        ide.select_spec(spec.id)
+                        ide.select_panel('spec')
+                        applied += 1
+                        links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+        except (DandyUsageError, DandyExternalError, ValueError, IndexError):
+            continue
+
+    return applied, links

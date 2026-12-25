@@ -20,11 +20,9 @@ jobs:
         python-version: ['3.11', '3.12', '3.13', '3.14']
     name: hermetic (python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
 
     env:
-      PYTHONPATH: .
-      DANDY_SETTINGS_MODULE: tests.dandy_settings
       AI_API_KEY: placeholder
 
     steps:
@@ -37,23 +35,49 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          pip install -e .[development]
+          pip install -e ./core[development]
 
-      - name: Package Tests (unittest)
+      - name: Core Tests (unittest)
+        env:
+          PYTHONPATH: core
+          DANDY_SETTINGS_MODULE: tests.dandy_settings
         run: |
-          python -m unittest discover -v -t . ./tests
+          python -m unittest discover -v -t core ./core/tests
 
-      - name: Package Tests (pytest) + Coverage Gate
+      - name: Core Tests (pytest) + Coverage Gate
         run: |
-          python -m pytest tests -q -n auto --cov=dandy --cov-report=term --cov-fail-under=90
+          cd core && python -m pytest tests -q -n auto --cov=dandy --cov-config=pyproject.toml --cov-report=term --cov-fail-under=90
+
+  ide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install Dependencies
+        run: |
+          pip install -e ./core -e ./ide[dev]
+
+      - name: IDE Smoke
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: |
+          python -m dandy_ide.presentation.smoke
+
+      - name: IDE Tests (pytest)
+        run: |
+          cd ide && python -m pytest -q
 
   architecture:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-
-    env:
-      PYTHONPATH: .
-      DANDY_SETTINGS_MODULE: tests.dandy_settings
 
     steps:
       - uses: actions/checkout@v4
@@ -65,16 +89,21 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          pip install -e .[development]
+          pip install -e ./core[development] -e ./ide
 
       - name: Architecture Tests
         run: |
-          lint-imports
+          cd core && lint-imports
+          cd ../ide && lint-imports
+
+      - name: IDE Layer Purity
+        run: |
+          ! grep -rnE "pygame|infrastructure|presentation" ide/dandy_ide/domain ide/dandy_ide/application
 
       - name: Lint
         run: |
-          ruff check .
-          ruff format --check .
+          ruff check core/ ide/dandy_ide/
+          ruff format --check core/ ide/dandy_ide/
 
   package-build:
     runs-on: ubuntu-latest
@@ -90,11 +119,12 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          pip install -e .[development]
+          pip install -e ./core[development]
 
       - name: Package Build Check
         run: |
-          python -m build --no-isolation
+          python -m build --no-isolation --outdir dist core
+          python -m build --no-isolation --outdir dist ide
           twine check dist/*
 
   live-llm:
@@ -103,7 +133,7 @@ jobs:
     timeout-minutes: 20
 
     env:
-      PYTHONPATH: .
+      PYTHONPATH: core
       AI_API_HOST: ${{ secrets.AI_API_HOST }}
       AI_API_KEY: ${{ secrets.AI_API_KEY }}
       DANDY_SETTINGS_MODULE: ${{ secrets.DANDY_SETTINGS_MODULE }}
@@ -124,18 +154,18 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          pip install -e .[development]
+          pip install -e ./core[development]
 
       - name: Live LLM Tests
         run: |
-          python -m unittest discover -v -t . ./tests
+          python -m unittest discover -v -t core ./core/tests
 
   documentation-testing:
     needs: hermetic
     runs-on: ubuntu-latest
 
     env:
-      PYTHONPATH: .
+      PYTHONPATH: core
       DANDY_SETTINGS_MODULE: tests.dandy_settings
 
     steps:
@@ -148,7 +178,7 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          pip install -e ".[documentation,mcp]"
+          pip install -e "./core[documentation,mcp]"
 
       - name: Build Documentation
         run: |
@@ -162,7 +192,7 @@ jobs:
     timeout-minutes: 30
 
     env:
-      PYTHONPATH: .
+      PYTHONPATH: core
       DANDY_SETTINGS_MODULE: ${{ secrets.DANDY_SETTINGS_MODULE }}
       AI_API_HOST: ${{ secrets.AI_API_HOST }}
       AI_API_KEY: ${{ secrets.AI_API_KEY }}
@@ -184,8 +214,8 @@ jobs:
 
       - name: Install Dependencies
         run: |
-          pip install -e .[development]
+          pip install -e ./core[development]
 
       - name: Nines + Example Project
         run: |
-          python -m unittest discover -v -t . ./tests
+          python -m unittest discover -v -t core ./core/tests

@@ -1,0 +1,881 @@
+import pygame
+import pytest
+
+from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.agent import ActivityBeat, AgentResult, BotResult
+from dandy_ide.domain.explorer import FileNode
+from dandy_ide.domain.workspace import SystemStats
+from dandy_ide.infrastructure.ui_shaders import (
+    FLAME_FRAGMENT_SHADER_SOURCE,
+    FLAME_VERTEX_SHADER_SOURCE,
+    ShaderEffect,
+    apply_shader_effects_cpu,
+    collect_workspace_shader_effects,
+    flame_quad_rect,
+)
+from dandy_ide.infrastructure.workspace_renderer.layout import layout
+from tests.fakes import (
+    StubAgentRunner,
+    StubBotRunner,
+    StubDocumentRepository,
+    StubFileTreeRepository,
+)
+
+
+class _FakeStats:
+    def read(self) -> SystemStats:
+        return SystemStats(memory=25.0, processor_percent=10.0)
+
+
+class _FakeTree(StubFileTreeRepository):
+    def build_tree(self, path: str, *, expanded_paths=()) -> FileNode:
+        return FileNode(name='project', path=path, is_dir=True, children=())
+
+
+class _FakeDocs(StubDocumentRepository):
+    pass
+
+
+class _FakeAgent(StubAgentRunner):
+    pass
+
+
+class _FakeBot(StubBotRunner):
+    pass
+
+
+def _make_ide(tmp_path) -> IdeService:
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=_FakeStats(),
+        tree_repository=_FakeTree(),
+        document_repository=_FakeDocs(),
+        agent_runner=_FakeAgent(),
+        bot_runner=_FakeBot(),
+    )
+    ide.settings.animations = False
+    return ide
+
+
+def test_collect_workspace_shader_effects_is_empty_by_default(tmp_path) -> None:
+    ide = _make_ide(tmp_path)
+    ide.create_discover_chat('Shader test')
+
+    for panel in ('explore', 'discover', 'spec', 'plan'):
+        ide.select_panel(panel)
+        rects = layout((1280, 800), ide)
+        assert collect_workspace_shader_effects(rects, ide) == ()
+
+
+def test_cpu_flame_renderer_draws_flames_above_button_and_respects_clip() -> None:
+    surface = pygame.Surface((240, 140))
+    surface.fill((18, 20, 26))
+    button = pygame.Rect(80, 76, 80, 32)
+    pygame.draw.rect(surface, (40, 150, 175), button, border_radius=6)
+    clip = pygame.Rect(0, 0, 168, 140)
+    effect = ShaderEffect(
+        kind='flame', rect=button, intensity=1.0, radius=6.0, time=1.25, scale=1.0, clip_rect=clip
+    )
+
+    apply_shader_effects_cpu(surface, (effect,))
+
+    warm_pixels = 0
+    for y in range(button.top - 16, button.top - 1):
+        for x in range(button.left + 8, button.right - 8):
+            r, g, b, _ = surface.get_at((x, y))
+            if r > 120 and r > b + 40:
+                warm_pixels += 1
+    assert warm_pixels > 25
+
+    quad = flame_quad_rect(effect)
+    assert quad.right > clip.right
+    assert surface.get_at((clip.right + 2, button.centery))[:3] == (18, 20, 26)
+
+    assert surface.get_at(button.center)[:3] == (40, 150, 175)
+
+
+def test_flame_glsl_shader_compiles_with_expected_uniforms() -> None:
+    moderngl = pytest.importorskip('moderngl')
+    try:
+        ctx = moderngl.create_standalone_context(require=330)
+    except Exception:
+        pytest.skip('No standalone OpenGL 3.3 context available')
+    try:
+        program = ctx.program(
+            vertex_shader=FLAME_VERTEX_SHADER_SOURCE, fragment_shader=FLAME_FRAGMENT_SHADER_SOURCE
+        )
+        for name in (
+            'u_resolution',
+            'u_quad_rect',
+            'u_button_rect',
+            'u_radius',
+            'u_time',
+            'u_intensity',
+            'u_scale',
+            'u_is_light',
+        ):
+            assert name in program
+    finally:
+        ctx.release()
+
+
+def test_rain_effect_collects_ledges_and_renders_cpu_streaks_and_splashes(tmp_path) -> None:
+    ide = _make_ide(tmp_path)
+    ide.select_panel('spec')
+    ide.settings.rain_effect = 'normal'
+    rects = layout((1280, 800), ide)
+
+    effects = collect_workspace_shader_effects(rects, ide, time_seconds=2.4)
+    assert len(effects) == 1
+    effect = effects[0]
+    assert effect.kind == 'rain'
+    assert effect.level == 'normal'
+    assert len(effect.ledges) >= 2
+
+    def _count_changed_pixels(level: str) -> int:
+        surface = pygame.Surface((320, 220))
+        surface.fill((16, 20, 28))
+        test_effect = ShaderEffect(
+            kind='rain',
+            rect=pygame.Rect(0, 0, 320, 220),
+            level=level,
+            time=2.4,
+            scale=1.0,
+            light_mode=False,
+            ledges=((20.0, 300.0, 120.0, 0.95), (0.0, 320.0, 218.0, 0.95)),
+        )
+        apply_shader_effects_cpu(surface, (test_effect,))
+        changed = 0
+        for y in range(0, 220, 2):
+            for x in range(0, 320, 2):
+                if surface.get_at((x, y))[:3] != (16, 20, 28):
+                    changed += 1
+        return changed
+
+    light_pixels = _count_changed_pixels('light')
+    storm_pixels = _count_changed_pixels('storm')
+    assert light_pixels > 20
+    assert storm_pixels > light_pixels
+
+
+def test_rain_effect_includes_discover_user_message_bubble_ledges(tmp_path) -> None:
+    from dandy_ide.infrastructure.workspace_renderer import WorkspaceRenderer
+
+    pygame.font.init()
+    ide = _make_ide(tmp_path)
+    chat = ide.create_discover_chat('Rain on chat bubbles')
+    chat.add_user_message('Can raindrops splash right off the top of my user messages?')
+    chat.add_assistant_message('Yes — every visible user request bubble registers a rain ledge.')
+    chat.add_user_message("Awesome, let's check multiple bubbles too!")
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.settings.rain_effect = 'heavy'
+
+    surface = pygame.Surface((1280, 800))
+    rendered_rects = WorkspaceRenderer(surface).render(ide)
+    user_bubbles = rendered_rects['widgets']['discover']['user_message_rects']
+    assert len(user_bubbles) == 2
+
+    effects = collect_workspace_shader_effects(rendered_rects, ide, time_seconds=2.4)
+    assert len(effects) == 1
+    ledges = effects[0].ledges
+    for bubble in user_bubbles:
+        assert any(
+            abs(top - float(bubble.top)) <= 6.0
+            and left <= float(bubble.left) + 8.0
+            and right >= float(bubble.right) - 8.0
+            for left, right, top, _weight in ledges
+        ), f'Expected rain ledge for Discover user bubble {bubble}, got {ledges}'
+
+
+def test_rain_glsl_shader_compiles_and_renders_with_ledges() -> None:
+    from dandy_ide.infrastructure.rain_effect import (
+        RAIN_FRAGMENT_SHADER_SOURCE,
+        RAIN_VERTEX_SHADER_SOURCE,
+        pack_rain_ledges,
+        rain_preset_for_level,
+    )
+
+    moderngl = pytest.importorskip('moderngl')
+    try:
+        ctx = moderngl.create_standalone_context(require=330)
+    except Exception:
+        pytest.skip('No standalone OpenGL 3.3 context available')
+    try:
+        program = ctx.program(
+            vertex_shader=RAIN_VERTEX_SHADER_SOURCE, fragment_shader=RAIN_FRAGMENT_SHADER_SOURCE
+        )
+        for name in (
+            'u_resolution',
+            'u_time',
+            'u_scale',
+            'u_is_light',
+            'u_density',
+            'u_speed',
+            'u_wind',
+            'u_streak_len',
+            'u_splash_scale',
+            'u_opacity',
+            'u_storm',
+            'u_ledge_count',
+            'u_ledges',
+        ):
+            assert name in program
+        preset = rain_preset_for_level('storm')
+        assert preset is not None
+        vao = ctx.vertex_array(program, [])
+        fbo = ctx.simple_framebuffer((128, 96))
+        fbo.use()
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        count, packed = pack_rain_ledges(((10.0, 118.0, 48.0, 0.95),))
+        program['u_resolution'].value = (128.0, 96.0)
+        program['u_time'].value = 2.4
+        program['u_scale'].value = 1.0
+        program['u_is_light'].value = 0
+        program['u_density'].value = preset.density
+        program['u_speed'].value = preset.speed
+        program['u_wind'].value = preset.wind
+        program['u_streak_len'].value = preset.streak_len
+        program['u_splash_scale'].value = preset.splash_scale
+        program['u_opacity'].value = preset.opacity
+        program['u_storm'].value = preset.storm
+        program['u_ledge_count'].value = count
+        program['u_ledges'].write(packed)
+        vao.render(moderngl.TRIANGLES, vertices=3)
+        raw = fbo.read(components=4)
+        assert any(b > 0 for b in raw)
+        fbo.release()
+        vao.release()
+        program.release()
+    finally:
+        ctx.release()
+
+
+def test_new_creative_effects_render_on_cpu_and_collect_cleanly(tmp_path) -> None:
+    from dandy_ide.infrastructure.screen_effects import TubeTvCpuEffect, apply_blueprint_cpu
+
+    ide = _make_ide(tmp_path)
+    ide.select_panel('spec')
+    ide.settings.desk_moths = 'flock'
+    ide.settings.caustics = 'lagoon'
+    ide.settings.koi_pond = 'lively'
+    rects = layout((1280, 800), ide)
+
+    effects = collect_workspace_shader_effects(rects, ide, mouse_pos=(640, 400), time_seconds=2.4)
+    assert [e.kind for e in effects] == ['caustics', 'koi_pond', 'desk_moths']
+    assert effects[2].mouse is not None
+    assert effects[2].mouse != (640.0, 400.0)
+
+    for effect in effects:
+        surf = pygame.Surface((320, 220))
+        surf.fill((18, 22, 30))
+        apply_shader_effects_cpu(surf, (effect,))
+        changed = sum(
+            1
+            for y in range(0, 220, 4)
+            for x in range(0, 320, 4)
+            if surf.get_at((x, y))[:3] != (18, 22, 30)
+        )
+        assert changed > 10, f'CPU renderer produced no visible pixels for {effect.kind}'
+
+    bp_surf = pygame.Surface((160, 120))
+    bp_surf.fill((22, 24, 30))
+    pygame.draw.rect(bp_surf, (220, 230, 240), pygame.Rect(40, 30, 80, 60))
+    apply_blueprint_cpu(bp_surf, 'classic', scale=1.0, light_mode=False)
+    bg_r, bg_g, bg_b = bp_surf.get_at((4, 4))[:3]
+    assert bg_b > bg_r + 40
+
+    tv_surf = pygame.Surface((240, 160))
+    tv_surf.fill((140, 150, 165))
+    TubeTvCpuEffect().apply(tv_surf, 'vintage', time_seconds=1.2)
+    assert tv_surf.get_at((1, 1))[:3] == (7, 8, 10)
+    assert tv_surf.get_at((120, 80))[:3] != (7, 8, 10)
+
+
+def test_map_tube_tv_pointer_tracks_curved_screen_coordinates() -> None:
+    from dandy_ide.infrastructure.screen_effects import map_tube_tv_pointer
+
+    size = (1280, 800)
+    assert map_tube_tv_pointer((40, 20), size, 'off') == (40, 20)
+    assert map_tube_tv_pointer((640, 400), size, 'vintage', gpu_accelerated=True) == (640, 400)
+    assert map_tube_tv_pointer((640, 400), size, 'vintage', gpu_accelerated=False) == (640, 400)
+
+    mapped_gpu = map_tube_tv_pointer((60, 40), size, 'vintage', gpu_accelerated=True)
+    assert mapped_gpu[0] < 60 and mapped_gpu[1] < 40
+    mapped_cpu = map_tube_tv_pointer((60, 40), size, 'vintage', gpu_accelerated=False)
+    assert mapped_cpu[0] < 60 and mapped_cpu[1] < 40
+
+
+def test_desk_moths_follow_keyboard_selected_list_items(tmp_path) -> None:
+    from dandy_ide.infrastructure.ambient_effects import resolve_moth_focus_target
+
+    ide = _make_ide(tmp_path)
+    spec_a = ide.create_spec('First spec', name='Spec Alpha')
+    spec_b = ide.create_spec('Second spec', name='Spec Beta')
+    spec_b.complete_zero_state(['Uses pure Python domain'])
+    ide.add_criterion('Tasks complete cleanly', spec_b.id)
+    plan = ide.create_plan('Plan One', 'Finish tasks', spec_id=spec_b.id)
+    task_1 = ide.create_task('Task 1', plan_id=plan.id)
+    task_2 = ide.create_task('Task 2', plan_id=plan.id)
+
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('list')
+    ide.select_spec(spec_b.id)
+    rects_b = layout((1280, 800), ide)
+    target_b = resolve_moth_focus_target(rects_b, ide)
+
+    ide.select_spec(spec_a.id)
+    rects_a = layout((1280, 800), ide)
+    target_a = resolve_moth_focus_target(rects_a, ide)
+    assert target_a is not None and target_b is not None
+    assert target_a[1] > target_b[1]
+
+    ide.select_spec(spec_b.id)
+    ide.select_panel('plan')
+    ide.set_plan_focus_area('tasks')
+    ide.select_task(task_1.id)
+    rects_t1 = layout((1280, 800), ide)
+    target_t1 = resolve_moth_focus_target(rects_t1, ide)
+
+    ide.select_task(task_2.id)
+    rects_t2 = layout((1280, 800), ide)
+    target_t2 = resolve_moth_focus_target(rects_t2, ide)
+    assert target_t1 is not None and target_t2 is not None
+    assert target_t2[1] > target_t1[1]
+
+
+def test_all_new_effect_glsl_shaders_compile_and_render() -> None:
+    from dandy_ide.infrastructure.ambient_effects import (
+        AMBIENT_VERTEX_SHADER_SOURCE,
+        CAUSTICS_FRAGMENT_SHADER_SOURCE,
+        DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
+        KOI_POND_FRAGMENT_SHADER_SOURCE,
+    )
+    from dandy_ide.infrastructure.screen_effects import (
+        SCREEN_FRAGMENT_SHADER_SOURCE,
+        SCREEN_VERTEX_SHADER_SOURCE,
+    )
+
+    moderngl = pytest.importorskip('moderngl')
+    try:
+        ctx = moderngl.create_standalone_context(require=330)
+    except Exception:
+        pytest.skip('No standalone OpenGL 3.3 context available')
+    try:
+        fbo = ctx.simple_framebuffer((128, 96))
+        fbo.use()
+
+        p_moths = ctx.program(
+            vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
+            fragment_shader=DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
+        )
+        v_moths = ctx.vertex_array(p_moths, [])
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        p_moths['u_resolution'].value = (128.0, 96.0)
+        p_moths['u_time'].value = 2.4
+        p_moths['u_scale'].value = 1.0
+        p_moths['u_is_light'].value = 0
+        p_moths['u_count'].value = 5
+        p_moths['u_glow'].value = 1.0
+        p_moths['u_size'].value = 1.0
+        p_moths['u_mouse'].value = (64.0, 48.0)
+        p_moths['u_mouse_active'].value = 1
+        v_moths.render(moderngl.TRIANGLES, vertices=3)
+        assert any(b > 0 for b in fbo.read(components=4))
+
+        p_caustics = ctx.program(
+            vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
+            fragment_shader=CAUSTICS_FRAGMENT_SHADER_SOURCE,
+        )
+        v_caustics = ctx.vertex_array(p_caustics, [])
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        p_caustics['u_resolution'].value = (128.0, 96.0)
+        p_caustics['u_time'].value = 2.4
+        p_caustics['u_scale'].value = 1.0
+        p_caustics['u_is_light'].value = 0
+        p_caustics['u_intensity'].value = 0.45
+        p_caustics['u_speed'].value = 1.0
+        v_caustics.render(moderngl.TRIANGLES, vertices=3)
+        assert any(b > 0 for b in fbo.read(components=4))
+
+        p_koi = ctx.program(
+            vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
+            fragment_shader=KOI_POND_FRAGMENT_SHADER_SOURCE,
+        )
+        v_koi = ctx.vertex_array(p_koi, [])
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        p_koi['u_resolution'].value = (128.0, 96.0)
+        p_koi['u_time'].value = 2.4
+        p_koi['u_scale'].value = 1.0
+        p_koi['u_is_light'].value = 0
+        p_koi['u_count'].value = 7
+        p_koi['u_opacity'].value = 0.44
+        p_koi['u_speed'].value = 1.0
+        v_koi.render(moderngl.TRIANGLES, vertices=3)
+        assert any(b > 0 for b in fbo.read(components=4))
+
+        from dandy_ide.infrastructure.retro_neon import (
+            RETRO_NEON_FRAGMENT_SHADER_SOURCE,
+            render_retro_neon_cpu,
+        )
+
+        p_neon = ctx.program(
+            vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
+            fragment_shader=RETRO_NEON_FRAGMENT_SHADER_SOURCE,
+        )
+        v_neon = ctx.vertex_array(p_neon, [])
+        for mode_code, intensity in ((1, 0.52), (2, 0.76), (3, 0.92)):
+            ctx.clear(0.0, 0.0, 0.0, 0.0)
+            p_neon['u_resolution'].value = (128.0, 96.0)
+            p_neon['u_time'].value = 2.4
+            p_neon['u_scale'].value = 1.0
+            p_neon['u_is_light'].value = 0
+            p_neon['u_intensity'].value = intensity
+            p_neon['u_speed'].value = 1.15
+            p_neon['u_mode'].value = mode_code
+            p_neon['u_focus_rect'].value = (12.0, 10.0, 80.0, 64.0)
+            v_neon.render(moderngl.TRIANGLES, vertices=3)
+            assert any(b > 0 for b in fbo.read(components=4))
+
+        neon_cpu_surf = pygame.Surface((160, 100), pygame.SRCALPHA)
+        render_retro_neon_cpu(
+            neon_cpu_surf,
+            level='cyberpunk',
+            time_seconds=2.4,
+            scale=1.0,
+            light_mode=False,
+            focus_rect=pygame.Rect(16, 12, 96, 72),
+        )
+        assert any(b > 0 for b in pygame.image.tobytes(neon_cpu_surf, 'RGBA'))
+
+        p_screen = ctx.program(
+            vertex_shader=SCREEN_VERTEX_SHADER_SOURCE, fragment_shader=SCREEN_FRAGMENT_SHADER_SOURCE
+        )
+        v_screen = ctx.vertex_array(p_screen, [])
+        tex = ctx.texture((128, 96), 4, bytes([90, 120, 160, 255] * (128 * 96)))
+        tex.use(location=0)
+        p_screen['u_frame'].value = 0
+        p_screen['u_resolution'].value = (128.0, 96.0)
+        p_screen['u_time'].value = 2.4
+        p_screen['u_scale'].value = 1.0
+        p_screen['u_is_light'].value = 0
+        p_screen['u_crt'].value = 1
+        p_screen['u_tube_curve'].value = 0.25
+        p_screen['u_tube_corner'].value = 0.16
+        p_screen['u_tube_pad'].value = 0.04
+        p_screen['u_tube_chroma'].value = 0.004
+        p_screen['u_tube_scanline'].value = 0.45
+        p_screen['u_tube_bloom'].value = 0.35
+        p_screen['u_tube_vignette'].value = 0.55
+        p_screen['u_tube_glint'].value = 0.14
+        p_screen['u_tube_jitter'].value = 0.5
+        p_screen['u_tube_warmth'].value = 0.15
+        p_screen['u_blueprint_mode'].value = 2
+        v_screen.render(moderngl.TRIANGLES, vertices=3)
+        raw = fbo.read(components=3)
+        assert len(raw) == 128 * 96 * 3
+        assert raw[0] < 35 and raw[1] < 35 and raw[2] < 40
+
+        text_surf = pygame.Surface((64, 32), depth=32)
+        text_surf.fill((18, 22, 28))
+        pygame.draw.line(text_surf, (235, 240, 248), (30, 8), (30, 24), 1)
+        bp_tex = ctx.texture((64, 32), 4)
+        bp_tex.swizzle = 'BGRA'
+        bp_tex.write(text_surf.get_buffer())
+        bp_tex.filter = (moderngl.NEAREST, moderngl.NEAREST)
+        bp_fbo = ctx.simple_framebuffer((64, 32))
+        bp_fbo.use()
+        bp_tex.use(location=0)
+        p_screen['u_resolution'].value = (64.0, 32.0)
+        p_screen['u_crt'].value = 0
+        p_screen['u_is_light'].value = 0
+        p_screen['u_blueprint_mode'].value = 2
+        v_screen.render(moderngl.TRIANGLES, vertices=3)
+        bp_raw = bp_fbo.read(components=3)
+        # provider-documented: OpenGL framebuffer origin is bottom-left so flip y.
+        row_y = 31 - 16
+
+        def _px(x: int) -> tuple[int, int, int]:
+            idx = (row_y * 64 + x) * 3
+            return (bp_raw[idx], bp_raw[idx + 1], bp_raw[idx + 2])
+
+        stem = _px(30)
+        left_bg = _px(29)
+        right_bg = _px(31)
+        assert stem[2] > 210 and stem[0] > 180
+        assert left_bg[0] < 50 and right_bg[0] < 50
+        bp_fbo.release()
+        bp_tex.release()
+
+        for res in (
+            tex,
+            v_screen,
+            p_screen,
+            v_neon,
+            p_neon,
+            v_koi,
+            p_koi,
+            v_caustics,
+            p_caustics,
+            v_moths,
+            p_moths,
+            fbo,
+        ):
+            res.release()
+    finally:
+        ctx.release()
+
+
+def test_shader_time_seconds_preserves_float32_precision_after_long_uptime(monkeypatch) -> None:
+    import struct
+
+    from dandy_ide.infrastructure import ui_shaders
+
+    # Simulate a Linux host with 10 days of monotonic uptime: raw monotonic() loses
+    # ~125ms float32 precision, whereas origin-relative shader_time_seconds() stays exact.
+    monkeypatch.setattr(ui_shaders, '_SHADER_TIME_ORIGIN', 864_000.0)
+    monkeypatch.setattr(ui_shaders.time, 'monotonic', lambda: 864_012.345)
+
+    t = ui_shaders.shader_time_seconds()
+    assert 0.0 <= t < 60.0
+    f_now = struct.unpack('f', struct.pack('f', t))[0]
+    f_prev = struct.unpack('f', struct.pack('f', t - 0.04))[0]
+    assert abs((f_now - f_prev) - 0.04) < 1e-5
+
+
+def test_desk_moths_resolve_focus_targets_and_smooth_edge_orbits(tmp_path) -> None:
+    from dandy_ide.infrastructure.ambient_effects.desk_moths import (
+        _moth_position_cpu,
+        resolve_moth_focus_target,
+    )
+
+    ide = _make_ide(tmp_path)
+    spec = ide.create_spec('Smooth desk moths', name='Moths')
+    spec.complete_zero_state(['Ready'])
+    ide.add_criterion('Moths fly smoothly', spec.id)
+    plan_a = ide.create_plan('Plan A', 'First plan', spec_id=spec.id)
+    plan_b = ide.create_plan('Plan B', 'Second plan', spec_id=spec.id)
+    ide.select_spec(spec.id)
+    ide.select_plan(plan_b.id)
+
+    search_rect = pygame.Rect(10, 40, 200, 28)
+    criterion_rect = pygame.Rect(300, 600, 400, 28)
+    task_input_rect = pygame.Rect(420, 640, 400, 28)
+    plan_a_rect = pygame.Rect(240, 80, 180, 42)
+    plan_b_rect = pygame.Rect(240, 130, 180, 42)
+
+    ide.select_panel('explore')
+    assert resolve_moth_focus_target(
+        {'widgets': {'explore': {'search': search_rect}}}, ide, active_field='explore_search'
+    ) == (float(search_rect.centerx), float(search_rect.centery))
+
+    ide.select_panel('spec')
+    assert resolve_moth_focus_target(
+        {'widgets': {'spec': {'criterion_field': criterion_rect}}},
+        ide,
+        active_field='spec_criterion',
+    ) == (float(criterion_rect.centerx), float(criterion_rect.centery))
+
+    ide.select_panel('plan')
+    ide.set_plan_focus_area('plans')
+    assert resolve_moth_focus_target(
+        {
+            'widgets': {
+                'plan': {
+                    'new_task_input': task_input_rect,
+                    'plan_rows': [
+                        (plan_a.id, plan_a_rect, pygame.Rect(0, 0, 1, 1), pygame.Rect(0, 0, 1, 1)),
+                        (plan_b.id, plan_b_rect, pygame.Rect(0, 0, 1, 1), pygame.Rect(0, 0, 1, 1)),
+                    ],
+                }
+            }
+        },
+        ide,
+    ) == (float(plan_b_rect.centerx), float(plan_b_rect.centery))
+    assert resolve_moth_focus_target(
+        {'widgets': {'plan': {'new_task_input': task_input_rect}}},
+        ide,
+        active_field='plan_task_input',
+    ) == (float(task_input_rect.centerx), float(task_input_rect.centery))
+
+    # Near the top-left corner, soft anchor padding prevents moths from flattening on x=edge.
+    edge_xs = [
+        _moth_position_cpu(0, step * 0.25, (1440, 900), 1.0, (12.0, 12.0))[0] for step in range(24)
+    ]
+    assert min(edge_xs) > 18.0
+    assert max(edge_xs) - min(edge_xs) > 40.0
+
+
+def test_retro_neon_resolves_current_modal_and_dropdown_keys(tmp_path) -> None:
+    from dandy_ide.infrastructure.retro_neon import resolve_retro_neon_focus_rect
+
+    ide = _make_ide(tmp_path)
+    for key in (
+        'palette',
+        'repo_search',
+        'question_inspector',
+        'deviation_inspector',
+        'settings',
+        'keymap',
+        'project_dropdown',
+        'branch_dropdown',
+        'connection_dropdown',
+        'system_dropdown',
+    ):
+        modal_rect = pygame.Rect(120, 90, 480, 320)
+        assert resolve_retro_neon_focus_rect({key: {'rect': modal_rect}}, ide) == modal_rect
+
+
+def test_rain_ledges_include_current_spec_plan_widgets_and_cache_unchanged_layout(
+    tmp_path, monkeypatch
+) -> None:
+    from dandy_ide.infrastructure import ui_shaders
+    from dandy_ide.infrastructure.rain_effect import extract_rain_ledges
+
+    ide = _make_ide(tmp_path)
+    ide.settings.rain_effect = 'normal'
+
+    criterion_rect = pygame.Rect(300, 620, 400, 30)
+    approve_rect = pygame.Rect(780, 70, 90, 24)
+    new_task_rect = pygame.Rect(420, 680, 380, 30)
+    plan_row_rect = pygame.Rect(240, 140, 180, 42)
+    rects: dict[str, object] = {
+        'panels': {'plan': pygame.Rect(0, 0, 1280, 800)},
+        'widgets': {
+            'spec': {'criterion_field': criterion_rect},
+            'plan': {
+                'approve_btn': approve_rect,
+                'new_task_input': new_task_rect,
+                'plan_rows': [
+                    ('p1', plan_row_rect, pygame.Rect(0, 0, 1, 1), pygame.Rect(0, 0, 1, 1))
+                ],
+            },
+        },
+    }
+
+    ledges = extract_rain_ledges(rects, (1280, 800), scale=1.0)
+    ledge_tops = {round(top) for _left, _right, top, _weight in ledges}
+    assert {620, 70, 680, 140}.issubset(ledge_tops)
+
+    calls = 0
+    real_extract = ui_shaders.extract_rain_ledges
+
+    def counting_extract(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_extract(*args, **kwargs)
+
+    monkeypatch.setattr(ui_shaders, '_RAIN_LEDGE_CACHE', None)
+    monkeypatch.setattr(ui_shaders, 'extract_rain_ledges', counting_extract)
+
+    first = ui_shaders.collect_workspace_shader_effects(rects, ide, time_seconds=1.0)
+    second = ui_shaders.collect_workspace_shader_effects(rects, ide, time_seconds=1.1)
+    assert calls == 1
+    assert first[0].ledges is second[0].ledges
+
+
+def test_synapse_tracker_routing_packing_theme_palette_and_cpu_render(tmp_path) -> None:
+    from dandy_ide.infrastructure.ambient_effects.synapse import (
+        MAX_SYNAPSE_SEGMENTS,
+        SynapseBolt,
+        SynapseTracker,
+        expand_synapse_segments,
+        pack_synapse_segments,
+        render_synapse_cpu,
+        route_synapse_polyline,
+        synapse_preset_for_level,
+        synapse_theme_palette,
+    )
+    from dandy_ide.infrastructure.ui_shaders import collect_workspace_shader_effects
+
+    tracker = SynapseTracker()
+    assert tracker.step((120.0, 200.0), now=1.0, level='pulse') == ()
+    assert tracker.has_live_bolts(1.0) is False
+
+    # Small jitter under jump threshold does not spawn a bolt.
+    assert tracker.step((126.0, 204.0), now=1.05, level='pulse') == ()
+
+    # Genuine focus jump spawns a bolt from previous anchor to new target.
+    bolts = tracker.step((520.0, 340.0), now=1.10, level='circuit')
+    assert len(bolts) == 1
+    assert bolts[0].origin == (126.0, 204.0)
+    assert bolts[0].target == (520.0, 340.0)
+    assert tracker.has_live_bolts(1.20) is True
+
+    # Chained second jump keeps both bolts alive until expiration.
+    bolts2 = tracker.step((860.0, 220.0), now=1.25, level='circuit')
+    assert len(bolts2) == 2
+    assert tracker.has_live_bolts(3.50) is False
+
+    # Circuit routing creates a 45-degree chamfered 3-point polyline.
+    pts = route_synapse_polyline((100.0, 100.0), (420.0, 220.0), mode=2)
+    assert len(pts) == 3
+    assert pts[0] == (100.0, 100.0)
+    assert pts[-1] == (420.0, 220.0)
+    assert abs((pts[2][0] - pts[1][0]) - (pts[2][1] - pts[1][1])) < 1e-3
+
+    # Packing fills exact uniform buffer byte sizes for GLSL.
+    preset = synapse_preset_for_level('surge')
+    assert preset is not None
+    segs = expand_synapse_segments(bolts2, now=1.35, preset=preset)
+    count, packed_segs, packed_meta = pack_synapse_segments(segs)
+    assert count == len(segs)
+    assert len(packed_segs) == MAX_SYNAPSE_SEGMENTS * 4 * 4
+    assert len(packed_meta) == MAX_SYNAPSE_SEGMENTS * 4 * 4
+
+    # Follows active theme accent color.
+    ide = _make_ide(tmp_path)
+    ide.settings.theme_choice = 'rose_pine'
+    ide.settings.synapse = 'surge'
+    collected = collect_workspace_shader_effects(
+        {'panels': {'explore': pygame.Rect(0, 0, 1280, 800)}},
+        ide,
+        synapse_bolts=bolts2,
+        time_seconds=1.35,
+    )
+    assert len(collected) == 1
+    assert collected[0].kind == 'synapse'
+    assert collected[0].accent_color == ide.theme.accent
+
+    # CPU renderer paints visible theme-colored laser pixels on dark and light surfaces.
+    for level, light_mode in (('pulse', False), ('circuit', True), ('surge', False)):
+        bg = (248, 249, 251) if light_mode else (18, 20, 26)
+        surf = pygame.Surface((480, 320))
+        surf.fill(bg)
+        render_synapse_cpu(
+            surf,
+            level=level,
+            bolts=(SynapseBolt(origin=(60.0, 80.0), target=(380.0, 220.0), born_at=1.0, duration=0.8),),
+            time_seconds=1.22,
+            scale=1.0,
+            light_mode=light_mode,
+            accent_color=ide.theme.accent,
+            focus_pos=(380.0, 220.0),
+        )
+        # Midpoint pixel differs from untouched background.
+        changed = sum(
+            1
+            for y in range(60, 240, 4)
+            for x in range(50, 400, 4)
+            if surf.get_at((x, y))[:3] != bg
+        )
+        assert changed > 25
+
+    primary_dark, core_dark = synapse_theme_palette((235, 111, 146), light_mode=False)
+    primary_light, core_light = synapse_theme_palette((235, 111, 146), light_mode=True)
+    assert core_dark[0] > primary_dark[0] * 0.85
+    assert primary_light[0] < primary_dark[0]
+
+
+def test_synapse_panel_slide_fires_single_bolt_to_settled_position_without_chasing(
+    tmp_path,
+) -> None:
+    from dandy_ide.infrastructure.ambient_effects.synapse import (
+        SynapseTracker,
+        resolve_synapse_focus,
+    )
+    from dandy_ide.infrastructure.workspace_renderer import layout
+
+    ide = _make_ide(tmp_path)
+    ide.settings.animations = True
+    ide.settings.synapse = 'pulse'
+    ide.select_panel('explore')
+    ide.tick(1.0)
+
+    tracker = SynapseTracker()
+    rects0 = layout((1440, 900), ide)
+    key0, pos0 = resolve_synapse_focus(rects0, ide)
+    assert pos0 is not None
+    assert tracker.step(pos0, now=1.0, level='pulse', focus_key=key0) == ()
+
+    # Switch panel to Plan with slide animation active: frame 1 spawns ONE bolt to resting target.
+    ide.select_panel('plan')
+    assert ide.workspace.is_panel_transitioning is True
+    rects_slide_1 = layout((1440, 900), ide)
+    key1, pos1 = resolve_synapse_focus(rects_slide_1, ide)
+    assert key1 != key0
+    assert pos1 is not None
+    bolts_after_switch = tracker.step(pos1, now=1.02, level='pulse', focus_key=key1)
+    assert len(bolts_after_switch) == 1
+
+    # Advancing the slide animation across multiple frames must NOT spawn chasing bolts!
+    for step_idx in range(1, 10):
+        ide.tick(0.03)
+        rects_mid = layout((1440, 900), ide)
+        mid_key, mid_pos = resolve_synapse_focus(rects_mid, ide)
+        assert mid_key == key1
+        bolts_mid = tracker.step(
+            mid_pos, now=1.02 + step_idx * 0.03, level='pulse', focus_key=mid_key
+        )
+        assert len(bolts_mid) == 1
+        assert bolts_mid[0] == bolts_after_switch[0]
+
+    # Resting position after slide finishes should closely match where the single bolt targeted.
+    ide.tick(1.0)
+    assert ide.workspace.is_panel_transitioning is False
+    rects_settled = layout((1440, 900), ide)
+    _, settled_pos = resolve_synapse_focus(rects_settled, ide)
+    assert settled_pos is not None
+    assert abs(bolts_after_switch[0].target[0] - settled_pos[0]) < 90.0
+
+
+def test_synapse_glsl_shader_compiles_and_renders_when_gl_available() -> None:
+    try:
+        import moderngl
+    except ImportError:
+        pytest.skip('moderngl not installed')
+    try:
+        ctx = moderngl.create_standalone_context(require=330)
+    except Exception:
+        pytest.skip('No standalone OpenGL 3.3 context available')
+
+    from dandy_ide.infrastructure.ambient_effects.synapse import (
+        SYNAPSE_FRAGMENT_SHADER_SOURCE,
+        SynapseBolt,
+        expand_synapse_segments,
+        pack_synapse_segments,
+        synapse_preset_for_level,
+        synapse_theme_palette,
+    )
+    from dandy_ide.infrastructure.ambient_effects.desk_moths import AMBIENT_VERTEX_SHADER_SOURCE
+
+    try:
+        fbo = ctx.simple_framebuffer((160, 120))
+        fbo.use()
+        fbo.clear(0.0, 0.0, 0.0, 0.0)
+        prog = ctx.program(
+            vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
+            fragment_shader=SYNAPSE_FRAGMENT_SHADER_SOURCE,
+        )
+        vao = ctx.vertex_array(prog, [])
+        preset = synapse_preset_for_level('surge')
+        assert preset is not None
+        bolt = SynapseBolt(origin=(20.0, 30.0), target=(140.0, 90.0), born_at=1.0, duration=0.8)
+        segs = expand_synapse_segments((bolt,), now=1.22, preset=preset)
+        seg_count, packed_segs, packed_meta = pack_synapse_segments(segs)
+        accent_rgb, core_rgb = synapse_theme_palette((96, 165, 250), light_mode=False)
+
+        prog['u_resolution'].value = (160.0, 120.0)
+        prog['u_time'].value = 1.22
+        prog['u_scale'].value = 1.0
+        prog['u_is_light'].value = 0
+        prog['u_mode'].value = preset.mode
+        prog['u_intensity'].value = preset.intensity
+        prog['u_glow'].value = preset.glow
+        prog['u_accent'].value = accent_rgb
+        prog['u_core'].value = core_rgb
+        prog['u_focus'].value = (140.0, 90.0)
+        prog['u_focus_active'].value = 1
+        prog['u_segment_count'].value = seg_count
+        prog['u_segments'].write(packed_segs)
+        prog['u_seg_meta'].write(packed_meta)
+
+        vao.render(moderngl.TRIANGLES, vertices=3)
+        raw = fbo.read(components=4)
+        lit_pixels = sum(1 for idx in range(3, len(raw), 4) if raw[idx] > 20)
+        assert lit_pixels > 40
+        vao.release()
+        prog.release()
+        fbo.release()
+    finally:
+        ctx.release()

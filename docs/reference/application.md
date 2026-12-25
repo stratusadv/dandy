@@ -3,8 +3,8 @@
 The application layer orchestrates: it composes domain objects with infrastructure to
 execute use cases. `Bot` is the entry point; the LLM, tool, decision, and diligence
 services are the use-case services that hang off it; `Agent` is the stateful, looped
-generalization of a Bot; the coding agent is the framework's own in-house use case
-(the CLI's brain).
+generalization of a Bot; the coding agent is the framework's built-in coding
+runtime (powering Dandy IDE and custom agent hosts).
 
 The application layer may depend on the [domain](domain.md) and the
 [shared kernel](shared.md). It is allowed to depend on the [infrastructure layer](infrastructure.md)
@@ -83,18 +83,14 @@ any skill still has an unread prompt or gated tools. Access via `bot.llm.skills`
 
 ### Skill file loader
 
-Loads the built-in CLI skills plus prompt-only skills from `SKILL.md` files (the CLI skill directories, see
-[The CLI Agent - Skills](../user_guide/cli_agent.md#skills)):
+Loads prompt-only skills from `SKILL.md` files (global `~/.config/dandy/skills/` and
+project `<project>/.dandy/skills/`, see [Coding Agent - Skills](../user_guide/coding_agent.md#skills)):
 
 ::: dandy.application.skill.loader.load_skill_files
 
-::: dandy.application.skill.loader.load_cli_skills
+::: dandy.application.skill.loader.load_project_skills
 
 ::: dandy.application.skill.loader.parse_skill_file
-
-::: dandy.application.agent.cli.intelligence.skills.cli_usage_skill.CliUsageSkill
-    options:
-        members: []
 
 ## MCP service
 
@@ -244,30 +240,30 @@ Documented in [Agent](../user_guide/agent.md).
 
 ::: dandy.application.agent.exceptions.AgentExternalError
 
-## The CLI agent
+## Coding Agent
 
-The framework's own agentic use case: a child of `Agent` over a persistent history
-with tools and context-window compaction. It also reads the project's `AGENTS.md`
-into the agent system prompt and runs the `/init` generation pass. The CLI is a thin
-interface on top of it; see [The CLI Agent](../user_guide/cli_agent.md).
+The framework's built-in coding-agent use case: a child of `Agent` over a persistent
+history with project-aware tools and context-window compaction. It also reads the
+project's `AGENTS.md` into the agent system prompt and runs the `run_init_pass()`
+generation pass; see [Coding Agent](../user_guide/coding_agent.md).
 
-::: dandy.application.agent.cli.cli_agent.CliAgent
+::: dandy.application.coding.coding_agent.CodingAgent
     options:
         members:
             - clear
             - reload_agents_md
             - run_init_pass
 
-::: dandy.application.agent.session.DandyCliSession
+::: dandy.application.agent.session.DandySession
 
-::: dandy.application.agent.cli.agents_md.read_agents_md
+::: dandy.application.coding.agents_md.read_agents_md
 
-::: dandy.application.agent.cli.agents_md.agents_md_section
+::: dandy.application.coding.agents_md.agents_md_section
 
-::: dandy.application.agent.cli.agents_md.strip_leading_title
+::: dandy.application.coding.agents_md.strip_leading_title
 
-::: dandy.application.agent.cli.agents_md.demote_markdown_headings
+::: dandy.application.coding.agents_md.demote_markdown_headings
 
-::: dandy.application.agent.cli.intelligence.bots.coding_bot.CodingBot
+::: dandy.application.coding.intelligence.bots.coding_bot.CodingBot
 
-::: dandy.application.agent.cli.intelligence.bots.init_bot.InitBot
+::: dandy.application.coding.intelligence.bots.init_bot.InitBot

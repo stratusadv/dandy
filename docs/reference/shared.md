@@ -6,8 +6,8 @@ the [service pattern](../architecture/service_pattern.md) base classes, the sett
 loader, file and media utilities, the typing bridge that turns Python signatures into
 Intel classes, and the version constants.
 
-Rules for the kernel: it may not import from `domain`, `application`, `infrastructure`,
-or `interfaces`. If a type you want to share is specific to one context, it does not
+Rules for the kernel: it may not import from `domain`, `application`, or
+`infrastructure`. If a type you want to share is specific to one context, it does not
 belong here.
 
 ## Public API
@@ -61,7 +61,8 @@ for the full resolution order.
     options:
         members:
             - get_settings_module_name
-            - get_cli_llm_config
+            - get_agent_llm_config
+            - has_agent_llm_config
             - get_mcp_servers
             - find_settings_json_file
             - load_settings_from_json_file

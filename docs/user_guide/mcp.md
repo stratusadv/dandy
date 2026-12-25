@@ -74,8 +74,9 @@ while servers are configured:
 
 A server that will not answer does not fail the turn: the activation result names the
 reason, and the model can retry later or answer without it. The same is true of an
-unknown server name. `/mcp` in the REPL reports each server as `connected (N tools, N
-prompts, N resources)`, `failed (<reason>)`, or `configured, not activated`.
+unknown server name. `bot.llm.mcp.status_lines()` reports each server as
+`connected (N tools, N prompts, N resources)`, `failed (<reason>)`, or
+`configured, not activated`.
 
 ## Tool names
 
@@ -101,22 +102,18 @@ same way the built-in tools do.
     affect the system. Configure servers you trust, and prefer `description` text that
     scopes what the server is for.
 
-## The CLI surface
+## Session persistence & lifecycle
 
-- The welcome banner gains `MCP Servers  : 2 configured (docs, sentry) - activate with /mcp or ask me to use them · 1 connected` (the line is absent when nothing is configured).
-- `/mcp` (`/m`) lists the servers; `/mcp <name>` activates one and prints what it offers.
-- `dandy --mcp <name>` / `dandy -m <name>` does the same outside the REPL, and
-  `dandy -m <name> "<request>"` runs one turn with that server activated.
 - Activated servers are saved in the session file (`activated_mcp_servers`) and
   re-connected when the session is resumed, so a resumed conversation keeps the tools its
   own history says are live.
-- `/new` (any `Agent.clear()`) disconnects every server, and downloaded resource blobs
-  age out with the other `.dandy/` artifacts (`ARTIFACT_MAX_AGE_DAYS`).
+- `Agent.clear()` and `CodingAgent.close()` disconnect every server opened during the
+  session.
 
 ## Using MCP from library code
 
 Servers register on the LLM service from settings automatically, so any `Bot` (and any
-`Agent` over it) gets the same behaviour the CLI has:
+`Agent` over it) gets the same on-demand MCP behaviour:
 
 ```python
 from dandy import Agent, Bot
@@ -136,8 +133,9 @@ each round, tools appear mid-conversation without rebuilding the agent.
 
 `McpHub` (`dandy/infrastructure/mcp/hub.py`) owns one private asyncio event-loop thread and
 one connection per server name: every call is submitted to that loop and the calling
-thread waits on it while polling `stop_signal`, so double-escape aborts a hung server
-call the way it aborts any other tool. A failed connect closes and forgets the connection
+thread waits on it while polling the active `CancellationToken`, so cancelling the
+run aborts a hung server call the way it aborts any other tool. A failed connect closes
+and forgets the connection
 (a spawned process is terminated, never left half-open), a timed-out call leaves the
 connection usable, and `close()`/`shutdown()` unwind everything — including on process
 exit. The SDK's pydantic results are translated into Dandy Intels at that seam, so no SDK

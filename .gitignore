@@ -1,7 +1,7 @@
 __pycache__/
 .coverage
 .dandy/*
-*/.dandy/*
+**/.dandy/*
 .idea/
 .import_linter_cache/
 .junie/
@@ -18,7 +18,7 @@ site/
 /skills/
 dist/
 *jupyter/
-dandy.egg-info/
+*.egg-info/
 inspectionProfiles/
 
 
@@ -36,5 +36,4 @@ example_project_book.md
 
 example_book.md
 
-evals/runs/**
 !.dandy/skills/

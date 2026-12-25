@@ -18,8 +18,8 @@ come back, the model works again. Dandy names the levels of that loop precisely:
 | **tool round** | one cycle of the model calling tools and the framework feeding results back ([tool calling](tool_calling.md)) |
 
 A `run` is made of `turn`s; a `turn` is made of `tool round`s. Interactive use — a
-human feeding one message at a time, like the CLI REPL — is a sequence of `turn`s;
-the [CLI agent](cli_agent.md)'s `turn` is one such interactive turn.
+human or UI feeding one message at a time — is a sequence of `turn`s;
+the [Coding Agent](coding_agent.md)'s `turn` is one such interactive turn.
 
 ## The base class
 
@@ -194,14 +194,14 @@ restores the history and that outcome metadata into a fresh
   names (empty, `.`/`..`, or containing path separators) raise
   `AgentUsageError`.
 
-The [CLI agent](cli_agent.md)'s REPL is the built-in consumer: it auto-saves
-after every turn and exposes the store through the `/new`, `/sessions`, `/resume`,
-and `/delete` commands plus the one-shot `dandy -r "<request>"` form.
+[Dandy IDE](../getting_started/dandy_ide.md) and custom hosts built on
+[Coding Agent](coding_agent.md) use `SessionStore` to auto-save conversations
+after every turn and resume them across runs.
 
-## Relationship to Bot and to the CLI agent
+## Relationship to Bot and to CodingAgent
 
 A Bot is one use case: in, work, out, stateless across calls. An Agent is the
-same composition made stateful and loopable. The [CLI agent](cli_agent.md)
-is the framework's own agent: a coding bot over a persistent history — an
-interactive agent (you drive the turns); a base `Agent.run` is an
-autonomous one (the agent drives them).
+same composition made stateful and loopable. [CodingAgent](coding_agent.md)
+is the framework's built-in coding agent: a coding bot over a persistent
+history — an interactive agent (the caller drives the turns); a base
+`Agent.run` is an autonomous one (the agent drives them).

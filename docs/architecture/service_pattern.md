@@ -47,7 +47,7 @@ the one enforced exception list.
 
 `Bot.reset()` walks the MRO and resets every composed service: `llm`, `http`, `intel`,
 `file`. For the LLM service, reset clears the message history and re-applies options
-from settings — this is what the CLI's `/new` command (via `Agent.clear()`) does.
+from settings — this is what `Agent.clear()` calls when starting a fresh conversation.
 
 - Subclasses that override `reset()` must call `super().reset()` — the chain relies on
   it.

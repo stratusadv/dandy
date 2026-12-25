@@ -1,0 +1,594 @@
+from typing import TYPE_CHECKING
+
+import pygame
+
+from dandy_ide.domain.planning import SpecificationLibrary, Task, WorkStatus
+from dandy_ide.domain.workspace import PanelViewState
+from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
+    EXPLORE_ROW_GAP,
+    EXPLORE_ROW_HEIGHT,
+    PANEL_LIST_PADDING,
+)
+from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
+
+if TYPE_CHECKING:
+    from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
+
+
+def task_crew_tag(task: Task) -> tuple[str, bool]:
+    """Return (label, is_active) for the optional pit-crew scouting tag on a task row."""
+    if task.archived or task.status in (WorkStatus.COMPLETE, WorkStatus.IN_PROGRESS):
+        return '', False
+    if task.scouting:
+        return 'Scouting…', True
+    if task.brief is not None:
+        return 'Scouted', False
+    return '', False
+
+
+def wrap_task_text(
+    text: str, max_width: int, metrics: Metrics, painter: 'Painter | None' = None
+) -> tuple[list[str], int]:
+    """Return (wrapped_lines, line_height) for a Plan task row."""
+    effective_width = max(20, max_width)
+    if painter is not None:
+        font = painter.small_font
+        line_height = font.get_height() + painter.scaled_pixels(3)
+        lines = painter._wrap(text, effective_width, font, max_lines=None)
+        return lines or [''], line_height
+    char_w = max(5, metrics.scaled_pixels(7))
+    line_height = max(14, metrics.scaled_pixels(20))
+    max_chars = max(1, effective_width // char_w)
+    lines: list[str] = []
+    for paragraph in text.split('\n'):
+        current = ''
+        for word in paragraph.split(' '):
+            candidate = word if not current else f'{current} {word}'
+            if len(candidate) <= max_chars or not current:
+                current = candidate
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+    return lines or [''], line_height
+
+
+def _compact_widgets(
+    panel_rect: pygame.Rect,
+    view_state: PanelViewState,
+    library: SpecificationLibrary,
+    metrics: Metrics,
+) -> PanelWidgets:
+    pad_x = min(metrics.scaled_pixels(PANEL_LIST_PADDING), max(0, panel_rect.width // 2))
+    pad_y = min(metrics.scaled_pixels(PANEL_LIST_PADDING), max(0, panel_rect.height // 2))
+    inner_left = panel_rect.left + pad_x
+    inner_width = max(0, panel_rect.width - 2 * pad_x)
+
+    compact_area = pygame.Rect(
+        inner_left, panel_rect.top + pad_y, inner_width, max(0, panel_rect.height - 2 * pad_y)
+    )
+
+    spec = library.selected_spec
+    active_plans = spec.active_plans if spec is not None else []
+    row_height = metrics.scaled_pixels(EXPLORE_ROW_HEIGHT)
+    row_gap = metrics.scaled_pixels(EXPLORE_ROW_GAP)
+    rows: list[tuple[str, pygame.Rect]] = []
+    cursor_y = compact_area.top
+    for plan in active_plans:
+        if cursor_y + row_height > compact_area.bottom:
+            break
+        rows.append((plan.id, pygame.Rect(inner_left, cursor_y, inner_width, row_height)))
+        cursor_y += row_height + row_gap
+
+    return {'view_state': view_state, 'compact_area': compact_area, 'compact_rows': rows}
+
+
+def _build_plan_list_geometry(
+    container: pygame.Rect, plan_ids: list[str], metrics: Metrics, scroll: int
+) -> tuple[list[tuple[str, pygame.Rect]], pygame.Rect, int, int, int]:
+    pad_x = metrics.scaled_pixels(PANEL_LIST_PADDING)
+    pad_top = metrics.scaled_pixels(PANEL_LIST_PADDING)
+    pad_bottom = metrics.scaled_pixels(PANEL_LIST_PADDING)
+    row_height = metrics.card_height
+    row_gap = metrics.card_gap
+    step = row_height + row_gap
+    list_area = pygame.Rect(
+        container.left + pad_x,
+        container.top + pad_top,
+        max(20, container.width - 2 * pad_x),
+        max(0, container.height - pad_top - pad_bottom),
+    )
+    capacity = (
+        max(0, (list_area.height + row_gap) // max(1, step))
+        if list_area.height >= row_height
+        else 0
+    )
+    total = len(plan_ids)
+    clamped_scroll = max(0, min(scroll, max(0, total - max(1, capacity))))
+    needs_scrollbar = capacity > 0 and total > capacity
+    row_width = max(20, list_area.width - (metrics.scaled_pixels(10) if needs_scrollbar else 0))
+    rects: list[tuple[str, pygame.Rect]] = []
+    cursor_y = list_area.top
+    for plan_id in plan_ids[clamped_scroll : clamped_scroll + capacity]:
+        if cursor_y + row_height > list_area.bottom:
+            break
+        rects.append((plan_id, pygame.Rect(list_area.left, cursor_y, row_width, row_height)))
+        cursor_y += step
+    return rects, list_area, total, capacity, clamped_scroll
+
+
+def widgets(
+    panel_rect: pygame.Rect,
+    header_rect: pygame.Rect,
+    view_state: PanelViewState,
+    library: SpecificationLibrary,
+    metrics: Metrics,
+    creating_plan: bool = False,
+    agent_running: bool = False,
+    show_archived: bool = False,
+    show_archived_tasks: bool = False,
+    target_panel_width: int | None = None,
+    list_scroll: int = 0,
+    tasks_scroll: int = 0,
+    steering_open: bool = False,
+    active_field: str | None = None,
+    pending_rollback_plan_id: str | None = None,
+    painter: 'Painter | None' = None,
+) -> PanelWidgets:
+    padding = metrics.padding
+    gap = metrics.gap
+    out: PanelWidgets = {'view_state': view_state}
+    specification = library.selected_spec
+
+    if view_state == PanelViewState.COMPACT:
+        return _compact_widgets(panel_rect, view_state, library, metrics)
+
+    visible_plans = (
+        specification.visible_plans(include_archived=show_archived)
+        if specification is not None
+        else []
+    )
+    plan_ids = [plan.id for plan in visible_plans]
+
+    if view_state == PanelViewState.INFO:
+        cards, list_area, total, capacity, _ = _build_plan_list_geometry(
+            panel_rect, plan_ids, metrics, list_scroll
+        )
+        effective_target_width = (
+            max(panel_rect.width, target_panel_width)
+            if target_panel_width is not None
+            else panel_rect.width
+        )
+        out.update(
+            {
+                'list_area': list_area,
+                'list_total': total,
+                'list_capacity': capacity,
+                'cards': cards,
+                'target_card_width': max(
+                    20, effective_target_width - 2 * metrics.scaled_pixels(PANEL_LIST_PADDING)
+                ),
+            }
+        )
+        return out
+
+    if specification is None or not specification.is_valid:
+        out['locked'] = True
+        btn_w = metrics.scaled_pixels(112)
+        btn_h = metrics.button_height
+        out['open_spec'] = pygame.Rect(
+            panel_rect.centerx - btn_w // 2,
+            panel_rect.centery + metrics.scaled_pixels(18),
+            btn_w,
+            btn_h,
+        )
+        return out
+
+    cell_width = header_rect.height
+    new_plan_button = pygame.Rect(
+        header_rect.right - cell_width, header_rect.top, cell_width, header_rect.height
+    )
+    out['new_plan'] = new_plan_button
+
+    archived_count = specification.archived_plan_count
+    if archived_count > 0 or show_archived:
+        out['toggle_archived'] = pygame.Rect(
+            new_plan_button.left - cell_width, header_rect.top, cell_width, header_rect.height
+        )
+
+    list_width = max(
+        metrics.scaled_pixels(172), min(metrics.scaled_pixels(236), int(panel_rect.width * 0.30))
+    )
+    list_pane = pygame.Rect(panel_rect.left, panel_rect.top, list_width, panel_rect.height)
+    detail_pane = pygame.Rect(
+        list_pane.right + 1,
+        panel_rect.top,
+        max(0, panel_rect.right - list_pane.right - 1),
+        panel_rect.height,
+    )
+    out['list_pane'] = list_pane
+    out['detail_pane'] = detail_pane
+
+    effective_target_width = (
+        max(panel_rect.width, target_panel_width)
+        if target_panel_width is not None
+        else panel_rect.width
+    )
+    target_list_width = max(
+        metrics.scaled_pixels(172),
+        min(metrics.scaled_pixels(236), int(effective_target_width * 0.30)),
+    )
+    target_detail_width = max(0, effective_target_width - target_list_width - 1)
+    out['target_inner_width'] = max(40, target_detail_width - 2 * padding)
+    out['target_card_width'] = max(
+        20, target_list_width - 2 * metrics.scaled_pixels(PANEL_LIST_PADDING)
+    )
+
+    base_rows, list_area, total, capacity, _ = _build_plan_list_geometry(
+        list_pane, plan_ids, metrics, list_scroll
+    )
+    btn_size = metrics.scaled_pixels(16)
+    btn_gap = metrics.scaled_pixels(2)
+    btn_bottom_pad = metrics.scaled_pixels(4)
+    plan_rows: list[tuple[str, pygame.Rect, pygame.Rect, pygame.Rect]] = []
+    for plan_id, row_rect in base_rows:
+        btn_y = row_rect.bottom - btn_bottom_pad - btn_size
+        demote_rect = pygame.Rect(
+            row_rect.right - btn_size - metrics.scaled_pixels(4), btn_y, btn_size, btn_size
+        )
+        promote_rect = pygame.Rect(demote_rect.left - btn_size - btn_gap, btn_y, btn_size, btn_size)
+        plan_rows.append((plan_id, row_rect, promote_rect, demote_rect))
+    out.update(
+        {
+            'list_area': list_area,
+            'list_total': total,
+            'list_capacity': capacity,
+            'plan_rows': plan_rows,
+        }
+    )
+
+    detail_header = pygame.Rect(
+        detail_pane.left, detail_pane.top, detail_pane.width, metrics.detail_header_height
+    )
+    out['detail_header'] = detail_header
+
+    inner_x = detail_pane.left + padding
+    inner_width = max(40, detail_pane.width - 2 * padding)
+    selected_plan = specification.selected_plan
+    if selected_plan is not None and selected_plan.archived and not show_archived:
+        selected_plan = None
+
+    if creating_plan or (selected_plan is None and archived_count == 0):
+        name_header_top = detail_header.bottom + metrics.section_gap + metrics.scaled_pixels(4)
+        out['new_plan_name_header'] = pygame.Rect(
+            inner_x, name_header_top, inner_width, metrics.section_header_height
+        )
+        name_field = pygame.Rect(
+            inner_x,
+            name_header_top + metrics.section_header_height + metrics.section_label_gap,
+            inner_width,
+            metrics.input_height,
+        )
+        state_header_top = name_field.bottom + metrics.section_gap
+        out['new_plan_state_header'] = pygame.Rect(
+            inner_x, state_header_top, inner_width, metrics.section_header_height
+        )
+        state_field_top = (
+            state_header_top + metrics.section_header_height + metrics.section_label_gap
+        )
+        max_new_state_h = max(
+            metrics.scaled_pixels(72),
+            detail_pane.bottom
+            - padding
+            - metrics.button_height
+            - metrics.section_gap
+            - state_field_top,
+        )
+        state_field = pygame.Rect(
+            inner_x, state_field_top, inner_width, min(metrics.scaled_pixels(156), max_new_state_h)
+        )
+        submit_button = pygame.Rect(
+            inner_x,
+            state_field.bottom + metrics.section_gap,
+            metrics.scaled_pixels(116),
+            metrics.button_height,
+        )
+        out['new_plan_name'] = name_field
+        out['new_plan_state'] = state_field
+        out['submit_plan'] = submit_button
+        return out
+
+    if selected_plan is None:
+        out['all_archived'] = True
+        return out
+
+    ctrl_h = metrics.scaled_pixels(22)
+    ctrl_y = detail_header.centery - ctrl_h // 2
+    ctrl_gap = metrics.scaled_pixels(6)
+    right_cursor = detail_header.right - padding
+    title_min_width = metrics.scaled_pixels(84)
+    title_left = inner_x
+
+    archive_width = (
+        metrics.scaled_pixels(88) if selected_plan.archived else metrics.scaled_pixels(26)
+    )
+    if right_cursor - archive_width >= title_left + title_min_width:
+        arch_rect = pygame.Rect(right_cursor - archive_width, ctrl_y, archive_width, ctrl_h)
+        out['archive_btn'] = arch_rect
+        right_cursor = arch_rect.left - ctrl_gap
+
+    if not selected_plan.archived and selected_plan.is_valid:
+        has_tasks = bool(selected_plan.active_tasks)
+        avail_gen = right_cursor - (title_left + title_min_width)
+        if not has_tasks and avail_gen >= metrics.scaled_pixels(92):
+            gen_w = metrics.scaled_pixels(92)
+        elif avail_gen >= metrics.scaled_pixels(26):
+            gen_w = metrics.scaled_pixels(26)
+        else:
+            gen_w = 0
+        if gen_w > 0:
+            gen_rect = pygame.Rect(right_cursor - gen_w, ctrl_y, gen_w, ctrl_h)
+            out['generate_tasks'] = gen_rect
+            right_cursor = gen_rect.left - ctrl_gap
+
+    in_countdown = (
+        selected_plan.status == WorkStatus.APPROVED and selected_plan.approval_countdown > 0.0
+    )
+    is_running = agent_running or selected_plan.status == WorkStatus.IN_PROGRESS
+    if is_running:
+        halt_w = metrics.scaled_pixels(58)
+        if right_cursor - halt_w >= title_left + title_min_width:
+            out['halt_agent'] = pygame.Rect(right_cursor - halt_w, ctrl_y, halt_w, ctrl_h)
+            right_cursor = out['halt_agent'].left - ctrl_gap
+    elif in_countdown:
+        cancel_w = metrics.scaled_pixels(84)
+        if right_cursor - cancel_w >= title_left + title_min_width:
+            out['cancel_approval_btn'] = pygame.Rect(
+                right_cursor - cancel_w, ctrl_y, cancel_w, ctrl_h
+            )
+            right_cursor = out['cancel_approval_btn'].left - ctrl_gap
+    elif not selected_plan.archived and selected_plan.status != WorkStatus.COMPLETE:
+        approve_w = metrics.scaled_pixels(70)
+        if right_cursor - approve_w >= title_left + title_min_width:
+            out['approve_btn'] = pygame.Rect(right_cursor - approve_w, ctrl_y, approve_w, ctrl_h)
+            right_cursor = out['approve_btn'].left - ctrl_gap
+
+    pill_h = metrics.scaled_pixels(22)
+    pill_w = metrics.scaled_pixels(86)
+    if right_cursor - pill_w >= title_left + title_min_width:
+        out['status_btn'] = pygame.Rect(
+            right_cursor - pill_w, detail_header.centery - pill_h // 2, pill_w, pill_h
+        )
+        right_cursor = out['status_btn'].left - ctrl_gap
+
+    out['edit_plan_name'] = pygame.Rect(
+        title_left, ctrl_y, max(36, right_cursor - title_left), ctrl_h
+    )
+
+    section_gap = metrics.scaled_pixels(12)
+    section_header_height = metrics.section_header_height
+    section_label_gap = metrics.section_label_gap
+
+    state_header_top = detail_header.bottom + metrics.scaled_pixels(10)
+    plan_state_header = pygame.Rect(inner_x, state_header_top, inner_width, section_header_height)
+    out['plan_state_header'] = plan_state_header
+    if selected_plan.checkpoint_sha and not selected_plan.archived:
+        chk_btn_h = max(metrics.scaled_pixels(18), section_header_height)
+        chk_btn_y = plan_state_header.centery - chk_btn_h // 2
+        chk_gap = metrics.scaled_pixels(4)
+        rb_w = metrics.scaled_pixels(62)
+        diff_w = metrics.scaled_pixels(44)
+        chk_right = plan_state_header.right
+        if chk_right - rb_w - diff_w - chk_gap >= plan_state_header.left + metrics.scaled_pixels(
+            120
+        ):
+            rb_rect = pygame.Rect(chk_right - rb_w, chk_btn_y, rb_w, chk_btn_h)
+            diff_rect = pygame.Rect(rb_rect.left - chk_gap - diff_w, chk_btn_y, diff_w, chk_btn_h)
+            out['checkpoint_rollback'] = rb_rect
+            out['checkpoint_diff'] = diff_rect
+    state_y = state_header_top + section_header_height + section_label_gap
+    body_available = max(120, detail_pane.bottom - padding - state_y)
+    state_height = max(
+        metrics.scaled_pixels(48), min(metrics.scaled_pixels(156), int(body_available * 0.36))
+    )
+    if active_field == 'plan_edit_state':
+        state_height = max(
+            state_height, min(metrics.scaled_pixels(172), int(body_available * 0.42))
+        )
+    out['edit_plan_state'] = pygame.Rect(inner_x, state_y, inner_width, state_height)
+
+    out['divider_state_tasks_y'] = out['edit_plan_state'].bottom + section_gap // 2
+
+    bottom_cursor = detail_pane.bottom - padding
+
+    add_task_width = metrics.scaled_pixels(58)
+    new_task_input = pygame.Rect(
+        inner_x,
+        bottom_cursor - metrics.input_height,
+        max(40, inner_width - add_task_width - gap),
+        metrics.input_height,
+    )
+    add_task_button = pygame.Rect(
+        new_task_input.right + gap, new_task_input.top, add_task_width, metrics.input_height
+    )
+    out['new_task_input'] = new_task_input
+    out['add_task'] = add_task_button
+    bottom_cursor = new_task_input.top - gap
+
+    steering_visible = (
+        steering_open
+        or is_running
+        or in_countdown
+        or bool(selected_plan.steering_notes)
+        or active_field == 'plan_steer'
+    )
+    out['steering_visible'] = steering_visible
+    if steering_visible:
+        steer_send_width = metrics.scaled_pixels(58)
+        steer_input = pygame.Rect(
+            inner_x,
+            bottom_cursor - metrics.input_height,
+            max(40, inner_width - steer_send_width - gap),
+            metrics.input_height,
+        )
+        steer_send = pygame.Rect(
+            steer_input.right + gap, steer_input.top, steer_send_width, metrics.input_height
+        )
+        out['steer_input'] = steer_input
+        out['steer_send'] = steer_send
+        bottom_cursor = steer_input.top - metrics.scaled_pixels(4)
+        if selected_plan.steering_notes:
+            notes_h = metrics.scaled_pixels(18)
+            out['steer_notes_rect'] = pygame.Rect(
+                inner_x, bottom_cursor - notes_h, inner_width, notes_h
+            )
+            bottom_cursor -= notes_h + metrics.scaled_pixels(4)
+        bottom_cursor -= metrics.scaled_pixels(4)
+
+    selected_task = selected_plan.selected_task
+    tasks_header_top = out['edit_plan_state'].bottom + section_gap
+    min_tasks_area = metrics.scaled_pixels(72)
+    headroom = bottom_cursor - (tasks_header_top + section_header_height + section_label_gap)
+
+    if (
+        pending_rollback_plan_id == selected_plan.id
+        and selected_plan.checkpoint_sha
+        and headroom >= min_tasks_area + metrics.scaled_pixels(48)
+    ):
+        rb_h = metrics.scaled_pixels(44)
+        rb_banner = pygame.Rect(inner_x, bottom_cursor - rb_h, inner_width, rb_h)
+        rb_btn_h = metrics.scaled_pixels(22)
+        rb_btn_y = rb_banner.centery - rb_btn_h // 2
+        rb_confirm_w = metrics.scaled_pixels(124)
+        rb_cancel_w = metrics.scaled_pixels(56)
+        rb_gap = metrics.scaled_pixels(6)
+        rb_confirm = pygame.Rect(
+            rb_banner.right - metrics.scaled_pixels(6) - rb_confirm_w,
+            rb_btn_y,
+            rb_confirm_w,
+            rb_btn_h,
+        )
+        rb_cancel = pygame.Rect(
+            rb_confirm.left - rb_gap - rb_cancel_w, rb_btn_y, rb_cancel_w, rb_btn_h
+        )
+        out['rollback_banner'] = rb_banner
+        out['rollback_cancel'] = rb_cancel
+        out['rollback_confirm'] = rb_confirm
+        bottom_cursor = rb_banner.top - gap
+        headroom -= rb_h + gap
+
+    if (
+        selected_task is not None
+        and selected_task.deviations
+        and headroom >= min_tasks_area + metrics.scaled_pixels(46)
+    ):
+        dev_h = metrics.scaled_pixels(38)
+        dev_rect = pygame.Rect(inner_x, bottom_cursor - dev_h, inner_width, dev_h)
+        ack_w = metrics.scaled_pixels(52)
+        ack_rect = pygame.Rect(
+            dev_rect.right - metrics.scaled_pixels(6) - ack_w,
+            dev_rect.centery - metrics.scaled_pixels(11),
+            ack_w,
+            metrics.scaled_pixels(22),
+        )
+        out['deviation_banner'] = dev_rect
+        out['deviation_ack'] = ack_rect
+        bottom_cursor = dev_rect.top - gap
+        headroom -= dev_h + gap
+
+    tasks_header = pygame.Rect(inner_x, tasks_header_top, inner_width, section_header_height)
+    out['tasks_header'] = tasks_header
+
+    th_right = tasks_header.right
+    if selected_plan.archived_task_count > 0 or show_archived_tasks:
+        arch_t_w = metrics.scaled_pixels(22)
+        out['toggle_archived_tasks'] = pygame.Rect(
+            th_right - arch_t_w, tasks_header.top, arch_t_w, section_header_height
+        )
+        th_right = out['toggle_archived_tasks'].left - metrics.scaled_pixels(4)
+
+    steer_label_w = (
+        metrics.scaled_pixels(74) if selected_plan.steering_notes else metrics.scaled_pixels(54)
+    )
+    if th_right - steer_label_w >= tasks_header.left + metrics.scaled_pixels(110):
+        out['toggle_steer'] = pygame.Rect(
+            th_right - steer_label_w, tasks_header.top, steer_label_w, section_header_height
+        )
+
+    tasks_list_top = tasks_header.bottom + section_label_gap
+    tasks_list_area = pygame.Rect(
+        inner_x, tasks_list_top, inner_width, max(24, bottom_cursor - tasks_list_top)
+    )
+    out['tasks_list_area'] = tasks_list_area
+
+    visible_tasks = selected_plan.visible_tasks(include_archived=show_archived_tasks)
+    selected_task_id = selected_task.id if selected_task is not None else None
+    pad_left = metrics.scaled_pixels(8)
+    pad_right = metrics.scaled_pixels(8)
+    pad_top = metrics.scaled_pixels(5)
+    pad_bottom = metrics.scaled_pixels(5)
+    meta_gap = metrics.scaled_pixels(2)
+    meta_height = metrics.scaled_pixels(15)
+    task_row_gap = metrics.scaled_pixels(4)
+
+    def _measure_tasks(row_width: int) -> tuple[list[tuple[Task, list[str], int, int, int]], int]:
+        measured: list[tuple[Task, list[str], int, int, int]] = []
+        total_h = 0
+        text_width = max(40, row_width - pad_left - pad_right - metrics.scaled_pixels(4))
+        for index, task in enumerate(visible_tasks):
+            is_editing_task = task.id == selected_task_id and active_field == 'plan_edit_task'
+            lines, line_height = wrap_task_text(
+                task.instructions, text_width, metrics, painter=painter
+            )
+            text_block_h = len(lines) * line_height
+            if is_editing_task:
+                text_block_h = max(text_block_h, metrics.scaled_pixels(36))
+            row_height = pad_top + text_block_h + meta_gap + meta_height + pad_bottom
+            measured.append((task, lines, line_height, text_block_h, row_height))
+            total_h += row_height
+            if index > 0:
+                total_h += task_row_gap
+        return measured, total_h
+
+    target_list_width = max(40, int(out.get('target_inner_width', tasks_list_area.width)))
+    measured_tasks, total_height = _measure_tasks(target_list_width)
+    needs_task_sb = total_height > tasks_list_area.height
+    if needs_task_sb:
+        target_list_width = max(40, target_list_width - metrics.scaled_pixels(10))
+        measured_tasks, total_height = _measure_tasks(target_list_width)
+    row_width = max(40, tasks_list_area.width - (metrics.scaled_pixels(10) if needs_task_sb else 0))
+
+    max_scroll = max(0, total_height - tasks_list_area.height)
+    clamped_tasks_scroll = max(0, min(tasks_scroll, max_scroll))
+
+    task_rows: list[tuple[str, pygame.Rect, pygame.Rect]] = []
+    task_row_lines: dict[str, tuple[list[str], int, int]] = {}
+    cursor_y = tasks_list_area.top - clamped_tasks_scroll
+    for task, lines, line_height, text_block_h, row_height in measured_tasks:
+        row_rect = pygame.Rect(tasks_list_area.left, cursor_y, row_width, row_height)
+        if row_rect.bottom > tasks_list_area.top and row_rect.top < tasks_list_area.bottom:
+            status_label = 'Archived' if task.archived else task.status.label
+            status_w = (
+                painter._measure_text(painter.hint_font, status_label)
+                if painter is not None
+                else len(status_label) * metrics.scaled_pixels(6)
+            )
+            meta_y = row_rect.top + pad_top + text_block_h + meta_gap
+            max_status_w = max(24, row_rect.width - pad_left - pad_right)
+            status_rect = pygame.Rect(
+                row_rect.left + pad_left,
+                meta_y,
+                min(max(24, status_w + metrics.scaled_pixels(4)), max_status_w),
+                meta_height,
+            )
+            task_rows.append((task.id, row_rect, status_rect))
+            task_row_lines[task.id] = (lines, line_height, pad_top)
+        cursor_y += row_height + task_row_gap
+
+    out['task_rows'] = task_rows
+    out['task_row_lines'] = task_row_lines
+    out['tasks_total'] = total_height
+    out['tasks_capacity'] = tasks_list_area.height
+    out['tasks_scroll'] = clamped_tasks_scroll
+    return out

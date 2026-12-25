@@ -1,0 +1,4880 @@
+from __future__ import annotations
+
+
+from dandy_ide.domain.agent import ActivityBeat
+from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
+from dandy_ide.domain.discover import parse_ide_links
+from dandy_ide.domain.palette import PaletteCategory
+from dandy_ide.domain.planning import TaskBrief, WorkStatus
+from dandy_ide.domain.workspace import SystemStats
+from dandy_ide.infrastructure.noop_runners import NoopCodeRepository
+from dandy_ide.infrastructure.visual_matrix.fixtures import _make_ide, _seed_rich_workspace
+from dandy_ide.infrastructure.visual_matrix.models import RenderContext, VisualScenario
+from dandy_ide.infrastructure.workspace_renderer import layout
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from dandy_ide.domain.explorer import GitStatusResult
+    from dandy_ide.application.ide_service import IdeService
+    from pathlib import Path
+
+
+def _s01_explore_tree_focus(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'tree'
+    ide.tick(1.0)
+    return RenderContext(ide=ide, mouse_pos=(120, 260))
+
+
+def _s02_explore_viewer_focus(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s03_explore_filter_active(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.set_search('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='explore_search', buffer='plan')
+
+
+def _s04_explore_unreadable(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    ide.explorer.explorer.show_unavailable('assets/logo.bin')
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s05_spec_empty(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s06_spec_new_form(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide,
+        active_field='spec_end_state',
+        buffer='Build instant fuzzy symbol jump across Python modules',
+        creating_spec=True,
+    )
+
+
+def _s07_spec_discovering(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    spec = ide.create_spec(
+        'Hands-First Instrument Experience: every panel responds instantaneously to keyboard shortcuts.'
+    )
+    ide.add_criterion('Zero mouse friction across all four panels', spec.id)
+    ide.add_criterion('Reading view displays crisp indent guides', spec.id)
+    spec.begin_zero_state()
+    ide.select_panel('spec')
+    ide.tick(0.55)
+    return RenderContext(ide=ide)
+
+
+def _s08_spec_populated(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s09_plan_locked(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    spec = ide.create_spec('Incomplete spec without completed zero state yet.')
+    spec.begin_zero_state()
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s10_plan_new_form(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide,
+        active_field='plan_new_name',
+        buffer='Visual Regression Harness',
+        creating_plan=True,
+    )
+
+
+def _s11_plan_populated(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s12_task_locked(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    ide.select_panel('task')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s13_task_live_running(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.select_task(t4_id)
+    ide.select_panel('task')
+    ide.tick(0.45)
+    ide.planning._active_task = (spec_id, plan_id, t4_id, 'live-run')
+    ide.planning.activity.append(
+        ActivityBeat(
+            label='Editing', description='dandy_ide/infrastructure/workspace_renderer/task.py'
+        )
+    )
+    return RenderContext(ide=ide)
+
+
+def _s14_task_completed(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _spec_id, _plan_id, t3_id, _t4_id = _seed_rich_workspace(ide, root)
+    ide.select_task(t3_id)
+    ide.select_panel('task')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s15_palette_empty_query(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    ide.open_command_palette()
+    ide.tick(0.25)
+    return RenderContext(ide=ide, active_field='palette', buffer='')
+
+
+def _s16_palette_filtered_matches(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('task')
+    ide.tick(1.0)
+    ide.open_command_palette()
+    ide.palette_set_query('plan')
+    ide.palette_move(1)
+    ide.tick(0.20)
+    return RenderContext(ide=ide, active_field='palette', buffer='plan')
+
+
+def _s17_palette_no_matches(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.tick(1.0)
+    ide.open_command_palette()
+    ide.palette_set_query('zzzz_nonexistent_xyz')
+    ide.tick(0.25)
+    return RenderContext(ide=ide, active_field='palette', buffer='zzzz_nonexistent_xyz')
+
+
+def _s18_palette_impact_pulse(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('task')
+    ide.tick(1.0)
+    ide.open_command_palette()
+    ide.palette_set_query('plan')
+    ide.palette_move(1)
+    ide.execute_palette_item()
+    ide.show_notice('Opened plan.py via Command Palette')
+    ide.tick(0.06)
+    return RenderContext(ide=ide)
+
+
+def _s19_connection_dropdown(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.toggle_connection_dropdown()
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s20_settings_appearance(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.toggle_settings()
+    ide.settings.open_group('appearance')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s22_keymap_overlay(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.open_keymap_panel()
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s23_keymap_capturing(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.open_keymap_panel()
+    ide.begin_rebind('command_palette')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s25_light_explore_populated(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s26_light_palette_overlay(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    ide.open_command_palette()
+    ide.palette_set_query('plan')
+    ide.palette_move(1)
+    ide.tick(0.25)
+    return RenderContext(ide=ide, active_field='palette', buffer='plan')
+
+
+def _s27_crt_effect(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s28_hidpi_150_scale(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark', ui_scale=1.5)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s29_compact_viewport(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark', ui_scale=1.0)
+    spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.select_task(t4_id)
+    ide.select_panel('task')
+    ide.tick(0.6)
+    ide.planning._active_task = (spec_id, plan_id, t4_id, 'compact-run')
+    ide.planning.activity.append(
+        ActivityBeat(label='Running', description='pytest tests/domain/test_planning.py')
+    )
+    return RenderContext(ide=ide)
+
+
+def _s30_task_errored(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _spec_id, _plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.select_task(t4_id)
+    ide.set_task_status(WorkStatus.ERRORED, t4_id)
+    task = ide.planning.library.selected_task
+    assert task is not None
+    task.output = 'AssertionError: expected pulse intensity > 0.0 after tick(0.05)'
+    ide.select_panel('task')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s37_settings_app_controls(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('task')
+    ide.toggle_settings()
+    ide.settings.open_group('app_controls')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s38_settings_app_controls_repeat_off(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('task')
+    ide.toggle_settings()
+    ide.settings.open_group('app_controls')
+    ide.settings.toggle('key_repeat')
+    ide.settings.cycle('key_repeat_speed')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s55_text_editor_mid_cursor_wrapped(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    text = (
+        'All text editors support held-key repeat for characters, Backspace, Delete, '
+        'and word navigation while keeping Escape, Enter, and toggles debounced.'
+    )
+    return RenderContext(
+        ide=ide, active_field='plan_edit_state', buffer=text, cursor=text.index('Delete')
+    )
+
+
+def _s56_text_editor_scrolled_field_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('task')
+    ide.tick(1.0)
+    long_instructions = (
+        'Verify held-key repeat across single-line fields, command palette queries, '
+        'wrapped spec/plan editors, and horizontal caret tracking when typing past '
+        'the visible right edge of the composer box'
+    )
+    return RenderContext(
+        ide=ide,
+        active_field='task_instructions',
+        buffer=long_instructions,
+        cursor=len(long_instructions) - 12,
+    )
+
+
+def _s31_explore_horizontal_scroll(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.open_file(str(root / 'long_lines_demo.py'))
+    ide.explorer.explorer.set_content(
+        "def compute_workspace_geometry(viewport_width: int, viewport_height: int, scale_factor: float, active_panel: str, creating_spec: bool = False) -> dict[str, int]:\n    description = \"This intentionally long source line exercises smooth horizontal panning, left-edge token clipping against the gutter, and the horizontal scrollbar thumb.\"\n    if viewport_width > 0 and viewport_height > 0:\n        normalized_ratio = (viewport_width / max(1.0, float(viewport_height))) * scale_factor  # trailing comment visible only when scrolled horizontally to the right edge\n        return {'width': viewport_width, 'height': viewport_height, 'ratio': int(normalized_ratio * 100)}\n    return {}"
+    )
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.explorer.jump_horizontal(38, animated=False)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _seed_console_entries(ide: IdeService, plan_id: str, task_id: str) -> None:
+    ide.console.clear()
+    session_key = f'plan-{plan_id}'
+    samples = [
+        ConsoleEntry(
+            '11:14:02',
+            ConsoleEntryKind.BOT,
+            'Zero State',
+            'Ready for Hands-First Instrument Experience (3 facts)',
+        ),
+        ConsoleEntry(
+            '11:14:15',
+            ConsoleEntryKind.TASK,
+            'Tactile Audio & Living Visuals',
+            'Started: Add pulsing live beacon & breathing stripe on active Task cards.',
+            plan_id=plan_id,
+            task_id=task_id,
+            session_key=session_key,
+        ),
+        ConsoleEntry(
+            '11:14:18',
+            ConsoleEntryKind.TOOL,
+            'read_file',
+            'dandy_ide/infrastructure/workspace_renderer/task.py (lines 1-180)',
+            plan_id=plan_id,
+            task_id=task_id,
+            session_key=session_key,
+        ),
+        ConsoleEntry(
+            '11:14:21',
+            ConsoleEntryKind.NARRATION,
+            'Agent',
+            'Inspecting task card stripe geometry and pulse_clock phase before editing.',
+            plan_id=plan_id,
+            task_id=task_id,
+            session_key=session_key,
+        ),
+        ConsoleEntry(
+            '11:14:25',
+            ConsoleEntryKind.WRITE,
+            'edit_file',
+            'dandy_ide/infrastructure/workspace_renderer/task.py (+18 / -4 lines)',
+            plan_id=plan_id,
+            task_id=task_id,
+            session_key=session_key,
+            can_mutate_state=True,
+        ),
+        ConsoleEntry(
+            '11:14:27',
+            ConsoleEntryKind.SHELL,
+            'run_tests',
+            'tests/infrastructure/test_task_stripe.py',
+            plan_id=plan_id,
+            task_id=task_id,
+            session_key=session_key,
+            is_dangerous=True,
+        ),
+        ConsoleEntry(
+            '11:14:29',
+            ConsoleEntryKind.SHELL,
+            'bash',
+            ".venv/bin/python - <<'EOF'\nimport pygame\npygame.font.init()\nprint('ok')\nEOF",
+            plan_id=plan_id,
+            task_id=task_id,
+            session_key=session_key,
+        ),
+        ConsoleEntry(
+            '11:14:33',
+            ConsoleEntryKind.DEVIATION,
+            'Tactile Audio & Living Visuals',
+            'Added 2px focus rail in Explore viewer alongside breathing task indicator.',
+            plan_id=plan_id,
+            task_id=task_id,
+            session_key=session_key,
+        ),
+        ConsoleEntry(
+            '11:14:36',
+            ConsoleEntryKind.ERROR,
+            'bash',
+            'AssertionError: expected pulse intensity > 0.0 after tick(0.05)',
+            plan_id=plan_id,
+            task_id=task_id,
+            session_key=session_key,
+        ),
+    ]
+    for entry in samples:
+        ide.console.console.append(entry)
+
+
+def _s32_console_expanded_empty(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.console.clear()
+    ide.select_panel('explore')
+    ide.console.expand(animated=False)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s33_console_live_stream(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.workspace.select('plan', animate=False)
+    ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-live-demo')
+    ide.planning._task_queue = [(spec_id, plan_id, t4_id)]
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.console.expand(animated=False)
+    ide.workspace.pulse_clock = 0.8
+    return RenderContext(ide=ide)
+
+
+def _s34_console_filtered_deviations(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.select_panel('plan')
+    ide.console.expand(animated=False)
+    ide.set_agent_console_filter('deviations')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s35_console_light_theme(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.select_panel('explore')
+    ide.console.expand(animated=False)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s36_console_compact_viewport(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.workspace.select('plan', animate=False)
+    ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-compact')
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.console.expand(animated=False)
+    ide.workspace.pulse_clock = 0.5
+    return RenderContext(ide=ide)
+
+
+_SAMPLE_DIFF_EXPLORER = """diff --git a/dandy_ide/domain/explorer/explorer.py b/dandy_ide/domain/explorer/explorer.py
+index 4b12a0c..89d3e12 100644
+--- a/dandy_ide/domain/explorer/explorer.py
++++ b/dandy_ide/domain/explorer/explorer.py
+@@ -1,11 +1,22 @@
++from dandy_ide.domain.explorer.git_changes import (
++    EXPLORE_MODE_CHANGES,
++    EXPLORE_MODE_FILES,
++    GitChangesState,
++)
+ from dandy_ide.domain.explorer.tree import FileNode, FileTree
+ from dandy_ide.domain.explorer.viewer import DocumentViewer
+
+
+ class Explorer:
+     def __init__(self, tree_width: int = 260) -> None:
+         self._tree = FileTree(tree_width=tree_width)
+         self._viewer = DocumentViewer()
++        self.git_changes = GitChangesState()
++        self.mode: str = EXPLORE_MODE_FILES
+         self.focus_area: str = "tree"
++
++    @property
++    def is_showing_diff(self) -> bool:
++        return self.mode == EXPLORE_MODE_CHANGES and self.git_changes.show_diff
+@@ -158,12 +169,16 @@ class Explorer:
+     def jump_end(self, animated: bool = False) -> None:
+         self._viewer.jump_end(animated=animated)
+
+     def tick(self, dt: float, animated: bool = True) -> None:
+-        # Previously ticked only the document viewer
+         self._viewer.tick(dt, animated=animated)
++        self.git_changes.tick(dt, animated=animated)
+"""
+
+_SAMPLE_HEAD_DIFF_SOUND = """diff --git a/dandy_ide/infrastructure/sound.py b/dandy_ide/infrastructure/sound.py
+--- a/dandy_ide/infrastructure/sound.py
++++ b/dandy_ide/infrastructure/sound.py
+@@ -29,0 +30,3 @@
++    total_ms = max(note.onset_ms + note.duration_ms for note in notes)
++    total_samples = max(1, int(SAMPLE_RATE * total_ms / 1000.0))
++    mix = [0.0] * total_samples
+@@ -37,3 +37,3 @@
+-        attack_samples = max(1, int(SAMPLE_RATE * 0.003))
+-        click_samples = max(1, int(SAMPLE_RATE * 0.004))
+-        base_amp = max(0.0, min(note.volume, 0.30))
++        attack_samples = max(1, int(SAMPLE_RATE * 0.0022))
++        click_samples = max(1, int(SAMPLE_RATE * 0.0032))
++        base_amp = max(0.0, min(note.volume, 0.35))
+@@ -46,2 +45,0 @@
+-        # legacy clamp removed
+-        old_scale = 0.9
+@@ -48,1 +48,2 @@
+-        # Old tail taper
++        # Soft tail taper in last 10% so waveforms never pop
++        tail = (1.0 - progress) / 0.10 if progress > 0.90 else 1.0
+"""
+
+_SAMPLE_PORCELAIN = 'M  dandy_ide/domain/explorer/explorer.py\nA  dandy_ide/domain/explorer/git_changes.py\n M dandy_ide/application/explorer_service.py\n M DESIGN.md\n D dandy_ide/legacy_stub.py\n?? notes/release_checklist.md'
+
+
+class _SeededGitRepo(NoopCodeRepository):
+    def __init__(self, *, porcelain: str | None = _SAMPLE_PORCELAIN) -> None:
+        self._porcelain = porcelain
+
+    def current_branch(self) -> str | None:
+        return 'feat/explore-git-changes' if self._porcelain is not None else None
+
+    def status(self) -> str:
+        return self._porcelain or ''
+
+    def porcelain_status(self) -> str | None:
+        return self._porcelain
+
+    def diff(self, path: str | None = None, staged: bool = False) -> str:
+        return _SAMPLE_DIFF_EXPLORER
+
+    def diff_head(self, path: str) -> str:
+        if path == 'dandy_ide/infrastructure/sound.py':
+            return _SAMPLE_HEAD_DIFF_SOUND
+        return _SAMPLE_DIFF_EXPLORER
+
+    def read(self, path: str) -> str:
+        return ''
+
+
+def _attach_seeded_git(ide: IdeService, *, porcelain: str | None = _SAMPLE_PORCELAIN) -> None:
+    repo = _SeededGitRepo(porcelain=porcelain)
+    ide.explorer.set_code_repository(repo)
+    ide.project = ide.project.__class__(
+        root=ide.project.root, name=ide.project.name, git_branch=repo.current_branch()
+    )
+    ide.explorer.refresh_git_changes()
+
+
+def _s39_explore_git_changes_diff(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    _attach_seeded_git(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s40_explore_git_changes_source_view(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    _attach_seeded_git(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.explorer_toggle_change_view()
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s41_explore_git_changes_clean(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    _attach_seeded_git(ide, porcelain='')
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s42_explore_git_changes_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _attach_seeded_git(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s43_explore_git_changes_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    _attach_seeded_git(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.explorer.explorer.focus_area = 'tree'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s44_explore_files_git_badges(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    _attach_seeded_git(
+        ide,
+        porcelain='M  dandy_ide/infrastructure/git_code_repository.py\nA  dandy_ide/infrastructure/file_tree.py\n M dandy_ide/infrastructure/sound.py\n M dandy_ide/infrastructure/fonts.py\n?? dandy_ide/infrastructure/assets.py\n M DESIGN.md',
+    )
+    ide.select_panel('explore')
+    ide.explorer_set_mode('files')
+    ide.explorer.explorer.focus_area = 'tree'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s46_explore_files_git_gutter_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _attach_seeded_git(
+        ide,
+        porcelain='M  dandy_ide/infrastructure/git_code_repository.py\nA  dandy_ide/infrastructure/file_tree.py\n M dandy_ide/infrastructure/sound.py\n M dandy_ide/infrastructure/fonts.py\n?? dandy_ide/infrastructure/assets.py\n M DESIGN.md',
+    )
+    ide.select_panel('explore')
+    ide.explorer_set_mode('files')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s45_explore_svg_icons_light_hidpi(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light', ui_scale=1.5)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'tree'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+_LONG_DEVIATION_TEXT = (
+    'During task execution the agent discovered that the existing audio synthesizer '
+    'relied on a fixed 3.0ms attack envelope that produced faint clicks at 44.1 kHz '
+    'when switching panels rapidly under high CPU pressure.\n\n'
+    'Proposed adjustment applied:\n'
+    '1. Shortened the attack ramp from 3.0ms to 2.2ms with a cosine-smoothed onset '
+    'so rapid keyboard navigation stays crisp without clipping.\n'
+    '2. Added a 10% tail taper across all synthesized voices to prevent DC-offset pops '
+    'when two feedback events overlap.\n'
+    '3. Kept the public FeedbackEvent contract untouched so domain and application '
+    'layers remain 100% pure Python with zero pygame imports.\n\n'
+    'Verification notes:\n'
+    '- Ran full unit test suite (all audio and presentation tests pass under dummy SDL).\n'
+    '- Verified zero audible pops during rapid [ ] panel switching and Ctrl+P navigation.\n'
+    '- Please review the updated envelope constants in dandy_ide/infrastructure/sound.py '
+    'and acknowledge this deviation before marking the Plan complete.'
+)
+
+
+def _s47_deviation_inspector_long_text(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('task')
+    task = ide.planning.library.selected_task
+    assert task is not None
+    long_dev = ide.record_deviation(_LONG_DEVIATION_TEXT, task_id=task.id)
+    ide.record_deviation(
+        'Skipped legacy compatibility shim after verifying zero call sites remained in the repository.',
+        task_id=task.id,
+    )
+    ide.inspect_deviation(long_dev.id)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s48_deviation_inspector_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('task')
+    task = ide.planning.library.selected_task
+    assert task is not None
+    long_dev = ide.record_deviation(_LONG_DEVIATION_TEXT, task_id=task.id)
+    ide.acknowledge_deviation(long_dev.id)
+    ide.inspect_deviation(long_dev.id)
+    ide.scroll_deviation_inspector(4)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _seed_multi_spec_alignment_workspace(ide: IdeService, root: Path) -> None:
+    first_spec_id, _plan_id, _t3_id, _t4_id = _seed_rich_workspace(ide, root)
+    second_spec = ide.create_spec(
+        'Git Changes & Gutter Awareness: browse modified files and inline diff bars.'
+    )
+    ide.add_criterion('Gutter bars align with line numbers at every scale', second_spec.id)
+    second_spec.complete_zero_state(
+        ['Explorer renders syntax-highlighted code with line-number gutters.']
+    )
+    third_spec = ide.create_spec(
+        'Consistent Vertical Rhythm: Spec, Plan, and Task cards stay vertically locked.'
+    )
+    ide.add_criterion('Zero vertical jump when hopping between panels', third_spec.id)
+    third_spec.complete_zero_state(['Spec, Plan, and Task share CARD_HEIGHT and top padding.'])
+    ide.select_spec(first_spec_id)
+    ide.planning._zero_state_jobs.clear()
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+
+
+def _s49_panel_vertical_alignment_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_multi_spec_alignment_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s50_panel_vertical_alignment_spec_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_multi_spec_alignment_workspace(ide, root)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s51_explore_image_preview_png(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    logo_path = root / 'dandy_ide' / 'assets' / 'logos' / 'dandy_icon_256.png'
+    ide.explorer_open_file(str(logo_path))
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s52_explore_image_preview_zoom_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    logo_path = root / 'dandy_ide' / 'assets' / 'logos' / 'dandy_icon_white_256.png'
+    ide.explorer_open_file(str(logo_path))
+    ide.explorer_cycle_image_backdrop()
+    ide.explorer_zoom_image(1)
+    ide.explorer_zoom_image(1)
+    ide.explorer_pan_image(-30.0, 20.0, animated=False)
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s53_explore_image_preview_svg(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    svg_path = root / 'dandy_ide' / 'assets' / 'icons' / 'panels' / 'explore.svg'
+    ide.explorer_open_file(str(svg_path))
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s54_explore_image_preview_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    logo_path = root / 'dandy_ide' / 'assets' / 'logos' / 'dandy_icon_256.png'
+    ide.explorer_open_file(str(logo_path))
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _seed_recent_files(ide: IdeService, root: Path) -> list[str]:
+    all_file_nodes = ide.explorer.explorer.all_files()
+    init_files = [
+        file_node.path for file_node in all_file_nodes if file_node.name == '__init__.py'
+    ][:3]
+    other_files = [
+        file_node.path for file_node in all_file_nodes if file_node.name != '__init__.py'
+    ]
+    chosen_paths = (init_files + other_files)[:30]
+    ide.explorer.explorer.set_recent_files(chosen_paths)
+    if chosen_paths:
+        ide.explorer_open_file(chosen_paths[0])
+    return chosen_paths
+
+
+def _s68_explore_compact_recent_changes(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        CHANGE_SCOPE_STAGED,
+        CHANGE_SCOPE_UNSTAGED,
+        CHANGE_SCOPE_UNTRACKED,
+        EXPLORE_MODE_CHANGES,
+        GitChangeItem,
+    )
+
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.explorer.explorer.set_mode(EXPLORE_MODE_CHANGES)
+    changes = (
+        GitChangeItem(
+            path='dandy_ide/application/ide_service.py', status_code='M', scope=CHANGE_SCOPE_STAGED
+        ),
+        GitChangeItem(
+            path='dandy_ide/domain/explorer/explorer.py',
+            status_code='M',
+            scope=CHANGE_SCOPE_UNSTAGED,
+        ),
+        GitChangeItem(
+            path='dandy_ide/infrastructure/workspace_renderer/explore.py',
+            status_code='M',
+            scope=CHANGE_SCOPE_UNSTAGED,
+        ),
+        GitChangeItem(
+            path='dandy_ide/infrastructure/workspace_renderer/layout_explore.py',
+            status_code='M',
+            scope=CHANGE_SCOPE_UNSTAGED,
+        ),
+        GitChangeItem(
+            path='tests/application/test_ide_service.py', status_code='A', scope=CHANGE_SCOPE_STAGED
+        ),
+        GitChangeItem(
+            path='dandy_ide/infrastructure/new_adapter.py',
+            status_code='?',
+            scope=CHANGE_SCOPE_UNTRACKED,
+        ),
+        GitChangeItem(
+            path='dandy_ide/infrastructure/removed_helper.py',
+            status_code='D',
+            scope=CHANGE_SCOPE_UNSTAGED,
+        ),
+    )
+    ide.explorer.explorer.git_changes.set_changes(changes, is_git_repo=True)
+    ide.explorer.explorer.git_changes.select_key(changes[1].key)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    recent_rows = rects['widgets']['explore'].get('compact_recent_rows', [])
+    hover_position = recent_rows[2][1].center if len(recent_rows) > 2 else None
+    return RenderContext(ide=ide, mouse_pos=hover_position)
+
+
+def _s69_explore_compact_recent_changes_empty_light(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import EXPLORE_MODE_CHANGES
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.explorer.explorer.set_mode(EXPLORE_MODE_CHANGES)
+    ide.explorer.explorer.git_changes.set_changes((), is_git_repo=True)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s57_explore_compact_recent_files(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    _seed_recent_files(ide, root)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    recent_rows = rects['widgets']['explore'].get('compact_recent_rows', [])
+    hover_position = recent_rows[3][1].center if len(recent_rows) > 3 else None
+    return RenderContext(ide=ide, mouse_pos=hover_position)
+
+
+def _s58_explore_compact_recent_scrolled_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _seed_recent_files(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    initial_rects = layout((1024, 640), ide)
+    capacity = initial_rects['widgets']['explore'].get('compact_recent_capacity')
+    ide.explorer.scroll_recent_files(8, visible_count=capacity)
+    scrolled_rects = layout((1024, 640), ide)
+    recent_rows = scrolled_rects['widgets']['explore'].get('compact_recent_rows', [])
+    hover_position = recent_rows[2][1].center if len(recent_rows) > 2 else None
+    return RenderContext(ide=ide, mouse_pos=hover_position)
+
+
+def _s59_explore_compact_recent_empty(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.explorer.explorer.set_recent_files(())
+    ide.explorer.explorer._viewer.reset()
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s60_spec_archived_inline(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    archived_spec = ide.create_spec(
+        'Legacy Telemetry Export: stream structured metrics to local JSONL files.'
+    )
+    ide.add_criterion('Metrics flush cleanly on shutdown', archived_spec.id)
+    archived_spec.complete_zero_state(
+        ['Existing workspace persists JSON files inside .dandy/ide/.']
+    )
+    ide.set_spec_status(WorkStatus.COMPLETE, archived_spec.id)
+    ide.set_spec_archived(True, archived_spec.id)
+    ide.set_show_archived('spec', True)
+    ide.select_spec(archived_spec.id)
+    ide.select_panel('spec')
+    ide.planning._zero_state_jobs.clear()
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s61_spec_all_archived_hidden(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    first_id, _plan_id, _t3_id, _t4_id = _seed_rich_workspace(ide, root)
+    second_spec = ide.create_spec('Archive Migration: preserve legacy workspace states.')
+    ide.add_criterion('Legacy status migrates cleanly', second_spec.id)
+    second_spec.complete_zero_state(['Workspace state loads via JsonStateRepository.'])
+    ide.set_spec_status(WorkStatus.COMPLETE, first_id)
+    ide.set_spec_status(WorkStatus.REVIEWING, second_spec.id)
+    ide.set_spec_archived(True, first_id)
+    ide.set_spec_archived(True, second_spec.id)
+    ide.select_panel('spec')
+    ide.planning._zero_state_jobs.clear()
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s62_plan_archived_inline_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    spec_id, _p2_id, _t3_id, _t4_id = _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.find_spec(spec_id)
+    assert spec is not None
+    first_plan = spec.plans[0]
+    ide.set_plan_archived(True, first_plan.id)
+    ide.set_show_archived('plan', True)
+    ide.select_plan(first_plan.id, spec_id=spec_id)
+    ide.select_panel('plan')
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s63_task_archived_inline(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _spec_id, _plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.set_task_archived(True, t4_id)
+    ide.set_show_archived('task', True)
+    ide.select_task(t4_id)
+    ide.select_panel('task')
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s64_plan_toolbar_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    spec_id, p2_id, _t3_id, _t4_id = _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.find_spec(spec_id)
+    assert spec is not None
+    ide.set_plan_archived(True, spec.plans[0].id)
+    ide.select_plan(p2_id, spec_id=spec_id)
+    ide.select_panel('plan')
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s65_system_pressure_dropdown_nominal(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.toggle_system_dropdown()
+    ide.workspace_service.stats = SystemStats(
+        memory=32.0,
+        processor_percent=18.5,
+        network=42.4,
+        network_down=36.2,
+        network_up=6.2,
+        memory_used_gb=5.1,
+        memory_total_gb=16.0,
+        load_average=0.45,
+    )
+    ide.workspace.agent_metrics.load_totals(
+        total_turns=42, total_input_tokens=104_200, total_output_tokens=24_200
+    )
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s66_system_pressure_dropdown_high_active(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.toggle_system_dropdown()
+    ide.workspace_service.stats = SystemStats(
+        memory=91.2,
+        processor_percent=88.4,
+        network=2450.0,
+        network_down=1840.0,
+        network_up=610.0,
+        memory_used_gb=14.6,
+        memory_total_gb=16.0,
+        load_average=6.42,
+    )
+    ide.workspace.spinner.angle_degrees = 42.0
+    ide.workspace.spinner.current_tps = 2.4
+    ide.workspace.agent_metrics.load_totals(
+        total_turns=143, total_input_tokens=1_168_400, total_output_tokens=270_400
+    )
+    ide.workspace.agent_metrics.record(turns=5, input_tokens=8_960, output_tokens=2_240, snap=True)
+    ide.send_discover_message('Audit hot render paths')
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s67_system_pressure_dropdown_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.toggle_system_dropdown()
+    ide.workspace_service.stats = SystemStats(
+        memory=62.0,
+        processor_percent=56.5,
+        network=380.0,
+        network_down=295.4,
+        network_up=84.6,
+        memory_used_gb=9.9,
+        memory_total_gb=16.0,
+        load_average=2.15,
+    )
+    ide.workspace.agent_metrics.load_totals(
+        total_turns=16, total_input_tokens=36_380, total_output_tokens=9_100
+    )
+    ide.workspace.agent_metrics.record(turns=2, input_tokens=2_160, output_tokens=560, snap=True)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s70_spec_scrollable_overflow(root: Path, *, theme_mode: str = 'dark') -> RenderContext:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    long_end_state = (
+        'Build a hands-first, keyboard-driven crafting IDE where every panel responds '
+        'immediately to navigation and editing without visual jitter or clipped content.\n'
+        'Long specification end states and multi-fact zero-state inventories must scroll '
+        'smoothly with the mouse wheel, display a proportional scrollbar when overflowing, '
+        'and clamp cleanly at both top and bottom boundaries across Dark, Light, and HiDPI scales.'
+    )
+    spec = ide.create_spec(long_end_state)
+    spec.complete_zero_state(
+        [
+            'Workspace uses four DDD layers with pure Python domain and application packages.',
+            'Explore panel renders file tree, changes list, and compact recent lists with uniform 20px rows.',
+            'SVG icons are rasterized with pygame.image.load_sized_svg and cached per theme and scale.',
+            'Settings are schema-driven JSON nested under appearance and app_controls groups.',
+            'Keybindings are persisted in ~/.config/dandy/ide/keymap.json overlaid onto keymap.defaults.json.',
+            'Agent Console flattens multiline shell commands so rows never bleed vertically.',
+            'Spec panel End State and Zero State boxes support vertical mouse-wheel scrolling.',
+            'Visual matrix validates layout invariants across 70+ rendered states.',
+            'MCP server exposes the full IdeService facade over stdio and streamable HTTP.',
+            'CRT post-pass applies optional bloom, scanlines, and vignette per frame.',
+            'ProceduralSoundPlayer synthesizes 44.1 kHz micro-sounds safely under dummy SDL audio.',
+            'All end-user state persists under .dandy/ide/ and ~/.config/dandy/ide/ without polluting the repository root.',
+        ]
+    )
+    ide.add_criterion('End State box scrolls cleanly when text overflows', spec.id)
+    ide.add_criterion('Zero State box scrolls cleanly when facts overflow', spec.id)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    ide.scroll_spec_end_state(2)
+    ide.scroll_spec_zero_state(4)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s71_spec_scrollable_overflow_light(root: Path) -> RenderContext:
+    return _s70_spec_scrollable_overflow(root, theme_mode='light')
+
+
+def _s72_discover_full_with_links(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec = ide.create_spec('Refactor payment webhooks for idempotency')
+    spec.complete_zero_state(['Webhook endpoint in app/main.py', 'PostgreSQL storage'])
+    ide.add_criterion('Duplicate webhook deliveries are safely ignored', spec.id)
+    plan = ide.create_plan('Webhook Dedupe', 'Persist event IDs', spec.id)
+    ide.create_task('Add idempotency table', plan.id)
+
+    chat_running = ide.create_discover_chat('Investigate retries')
+    chat_running.add_user_message('How does retry backoff behave under load?')
+    chat_running.running = True
+
+    chat_unread = ide.create_discover_chat('Auth token lifecycle')
+    chat_unread.add_user_message('Where are refresh tokens rotated?')
+    chat_unread.add_assistant_message(
+        'Token rotation happens in [auth.py](ide://file/app/auth.py#L12).',
+        links=parse_ide_links('Token rotation happens in [auth.py](ide://file/app/auth.py#L12).'),
+        mark_unread=True,
+    )
+
+    chat_active = ide.create_discover_chat('Webhook Architecture')
+    chat_active.add_user_message('Walk me through the webhook handler and related plans.')
+    reply_text = (
+        'The webhook entry point lives in [main.py](ide://file/app/main.py#L4) '
+        'and current diffs are in [Changes](ide://changes). '
+        f'You can review [Payment Spec](ide://spec/{spec.id}), '
+        f'the active plan [Webhook Dedupe](ide://plan/{plan.id}), '
+        'or adjust [Theme Settings](ide://setting/appearance.theme).'
+    )
+    chat_active.add_assistant_message(
+        reply_text, links=parse_ide_links(reply_text), mark_unread=False
+    )
+    ide.select_discover_chat(chat_active.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(
+        ide=ide, active_field='discover_input', buffer='Should we also cap retry attempts at 5?'
+    )
+
+
+def _s73_discover_compact_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    c1 = ide.create_discover_chat('Startup profiling')
+    c1.add_user_message('Why does cold boot take 400ms?')
+    c1.add_assistant_message('Font rasterization dominates startup.', mark_unread=False)
+
+    c2 = ide.create_discover_chat('Schema migration notes')
+    c2.add_user_message('Check backwards compatibility for settings.')
+    c2.add_assistant_message('All new fields default cleanly.', mark_unread=True)
+
+    c3 = ide.create_discover_chat('Live GPU diagnostics')
+    c3.add_user_message('Inspect OpenGL context fallback.')
+    c3.running = True
+
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 1.05
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s74_plan_unified_countdown_steering(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec = ide.create_spec('Ship unified Plan panel with live steering')
+    ide.add_criterion('Approved plans auto-start after 5s countdown', spec.id)
+    ide.add_criterion('Steering notes steer subsequent agent turns', spec.id)
+    spec.complete_zero_state(['Domain layer is pure Python', '440+ tests passing'])
+
+    plan = ide.create_plan(
+        'Unified Execution Flow', 'Auto-run tasks after approval with live steering', spec.id
+    )
+    t1 = ide.create_task('Wire 5-second approval countdown', plan.id)
+    t1.status = WorkStatus.COMPLETE
+    t2 = ide.create_task('Stream task output & steering into Plan panel', plan.id)
+    t2.status = WorkStatus.IN_PROGRESS
+    t2.output = 'Updating layout_plan.py and plan.py...\nRunning unit checks...'
+    t2.record_deviation('Renamed legacy task_rows rect to unified plan task_rows')
+    ide.create_task('Auto-validate Spec criteria on completion', plan.id)
+    plan.selected_task_id = t2.id
+
+    plan.status = WorkStatus.APPROVED
+    plan.approval_countdown = 3.4
+    plan.add_steering_note('Keep row heights aligned with Spec INFO cards')
+
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    plan.approval_countdown = 3.4
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(
+        ide=ide, active_field='plan_steer', buffer='Prefer theme.accent for countdown pill'
+    )
+
+
+def _s75_spec_criteria_validated_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    spec = ide.create_spec('Automated criteria verification after plan completion')
+    spec.complete_zero_state(['All domain models serialized', 'BotRunner ready'])
+    ide.add_criterion('All unit tests pass without regressions', spec.id)
+    ide.add_criterion('Discover chats enforce 20-chat auto-archive', spec.id)
+    ide.add_criterion('Missing criteria generate an unapproved follow-up plan', spec.id)
+    spec.mark_criterion_complete(0, True)
+    spec.mark_criterion_complete(1, True)
+    spec.validating_criteria = True
+
+    p1 = ide.create_plan('Core Workflow', 'Merged Plan + Discover', spec.id)
+    p1.status = WorkStatus.COMPLETE
+    t1 = ide.create_task('Implement domain & services', p1.id)
+    t1.status = WorkStatus.COMPLETE
+
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s76_discover_long_chat_auto_scrolled(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    chat = ide.create_discover_chat('Deep Performance Audit')
+    for turn_index in range(1, 9):
+        chat.add_user_message(f'Turn {turn_index}: How does module {turn_index} handle state?')
+        chat.add_assistant_message(
+            f'Turn {turn_index} summary: state stays pure inside domain models and '
+            'flows outward to the renderer without blocking the UI thread.',
+            mark_unread=False,
+        )
+    chat.add_user_message('Show me the latest entry point and keep scrolled to bottom.')
+    chat.add_assistant_message(
+        'Latest reply pinned at bottom with [main.py](ide://file/app/main.py#L4) and [Changes](ide://changes).',
+        links=parse_ide_links(
+            'Latest reply pinned at bottom with [main.py](ide://file/app/main.py#L4) and [Changes](ide://changes).'
+        ),
+        mark_unread=False,
+    )
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s77_discover_markdown_code(root: Path, *, theme_mode: str = 'dark') -> RenderContext:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    chat = ide.create_discover_chat('Renderer Architecture Walkthrough')
+    chat.add_user_message(
+        'How does `code_view.py` share highlighting between **Explore** and *Discover*?'
+    )
+    assistant_reply = (
+        '# Shared Code Rendering\n\n'
+        'Both panels delegate to [`code_view.py`](ide://file/dandy_ide/infrastructure/workspace_renderer/code_view.py#L1) '
+        'so **Explore** improvements flow straight into *Discover* bubbles (replacing ~~plain wrapped code~~).\n\n'
+        '## Implementation Summary\n\n'
+        '- [x] Resolve fence languages via `language_for_fence()`\n'
+        '- [x] Share `draw_code_viewport()` for gutter numbers, indent guides, and syntax tokens\n'
+        '- [ ] Add optional copy button in future iteration\n\n'
+        '> Keeping a single code viewport renderer ensures consistent colors and metrics across views.\n\n'
+        '```python\n'
+        "def highlight_snippet(source: str, fence: str = 'py') -> list[str]:\n"
+        '    language = language_for_fence(fence)\n'
+        '    # Shared tokenizer used by Explore and Discover\n'
+        '    return [tokenize(line, language) for line in source.splitlines()]\n'
+        '```\n\n'
+        'Check [Changes](ide://changes) or [Theme](ide://setting/appearance.theme) for contrast.'
+    )
+    chat.add_assistant_message(
+        assistant_reply, links=parse_ide_links(assistant_reply), mark_unread=False
+    )
+    chat.follow_tail = False
+    chat.scroll_offset = 0.0
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s77_discover_markdown_code_dark(root: Path) -> RenderContext:
+    return _s77_discover_markdown_code(root, theme_mode='dark')
+
+
+def _s78_discover_markdown_code_light(root: Path) -> RenderContext:
+    return _s77_discover_markdown_code(root, theme_mode='light')
+
+
+def _s79_discover_markdown_tables_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    chat = ide.create_discover_chat('Layer & Language Matrix')
+    chat.add_user_message(
+        'Summarize the supported fence aliases and verify table wrapping:\n\n'
+        '```bash\n'
+        'just test && just smoke\n'
+        '```'
+    )
+    reply_text = (
+        '### Highlight Mapping\n\n'
+        '| Fence | Canonical | Notes |\n'
+        '| :--- | :---: | ---: |\n'
+        '| `py`, `python3` | `python` | Full keywords |\n'
+        '| `ts`, `tsx` | `javascript` | Shared JS/TS |\n'
+        '| `rs`, `cpp` | `clike` | C-family |\n\n'
+        '---\n\n'
+        '1. Parse Markdown purely in `domain/markdown/`\n'
+        '2. Measure and cache layouts in `_chat_layout_cache`\n'
+        '   - Zero per-frame reparsing during panel slides\n'
+        '3. Render code blocks through `code_view.draw_code_block`\n\n'
+        '```typescript\n'
+        'export interface PanelMetric {\n'
+        '    readonly width: number;\n'
+        '    readonly active: boolean;\n'
+        '}\n'
+        '```'
+    )
+    chat.add_assistant_message(reply_text, links=parse_ide_links(reply_text), mark_unread=False)
+    chat.follow_tail = False
+    chat.scroll_offset = 120.0
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s80_discover_compact_breathing_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    c1 = ide.create_discover_chat('Idle architecture notes')
+    c1.add_user_message('Summarize DDD layers.')
+    c1.add_assistant_message('Domain and application stay pure Python.', mark_unread=False)
+
+    c2 = ide.create_discover_chat('Unread review findings')
+    c2.add_user_message('Check test coverage gaps.')
+    c2.add_assistant_message('Added performance tests.', mark_unread=True)
+
+    c3 = ide.create_discover_chat('Active GPU shader audit')
+    c3.add_user_message('Inspect zero-copy texture upload.')
+    c3.running = True
+
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 1.05
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s81_spec_pre_plan_editable(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec = ide.create_spec(
+        'Support inline spec revision before plans exist: edit the spec name, '
+        'revise the end state, regenerate zero state facts, or remake from scratch.'
+    )
+    spec.apply_generated_name('Pre-Plan Spec Revision Workflow')
+    spec.complete_zero_state(
+        [
+            'Specification holds end_state, criteria, and zero_state in domain/planning.',
+            'DandyBotRunner gathers zero state facts and concise spec names in one turn.',
+            'No plans have been generated yet so revision controls remain unlocked.',
+        ]
+    )
+    ide.add_criterion('Users can edit spec name and end state before generating plans', spec.id)
+    ide.add_criterion('Regenerate refreshes zero state facts and spec name cleanly', spec.id)
+    ide.planning._zero_state_jobs.clear()
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s82_spec_editing_end_state(root: Path) -> RenderContext:
+    ctx = _s81_spec_pre_plan_editable(root)
+    spec = ctx.ide.planning.library.selected_spec
+    assert spec is not None
+    edited = spec.end_state + ' Preserve existing criteria while refreshing zero state.'
+    return RenderContext(
+        ide=ctx.ide, active_field='spec_edit_end_state', buffer=edited, cursor=len(edited)
+    )
+
+
+def _s83_spec_editing_name_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    spec = ide.create_spec(
+        'Allow revising spec name, end state, zero state, or remaking before plans exist.'
+    )
+    spec.apply_generated_name('Spec Revision Before Plans')
+    spec.complete_zero_state(
+        [
+            'Spec panel supports inline editing and regeneration before plans exist.',
+            'Compact viewport fits toolbar controls without overlap.',
+        ]
+    )
+    ide.add_criterion('Toolbar fits cleanly on 1024x640 viewports', spec.id)
+    ide.planning._zero_state_jobs.clear()
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    edited_name = 'Editable Pre-Plan Spec Flow'
+    return RenderContext(
+        ide=ide, active_field='spec_edit_name', buffer=edited_name, cursor=len(edited_name)
+    )
+
+
+def _s84_spec_remake_prefilled(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    draft_end_state = (
+        'Add keyboard-first spec revision controls so premature Enter presses\n'
+        'can be fixed immediately before generating plans.'
+    )
+    draft_name = 'Pre-Plan Spec Revision'
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    ide.notice = 'Remaking spec — revise end state or press Esc to discard'
+    ide._notice_remaining = 3.5
+    return RenderContext(
+        ide=ide,
+        active_field='spec_end_state',
+        buffer=draft_end_state,
+        cursor=len(draft_end_state),
+        creating_spec=True,
+        spec_draft_end_state=draft_end_state,
+        spec_draft_name=draft_name,
+    )
+
+
+def _s85_discover_full_thinking_animation(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    chat = ide.create_discover_chat('Trace GPU Texture Upload')
+    chat.add_user_message('Walk me through how the OpenGL presenter avoids RGB copies.')
+    chat.running = True
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 1.05
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s86_settings_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.toggle_settings()
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s87_settings_scrollable_overflow(root: Path) -> RenderContext:
+    from dandy_ide.domain.settings import WorkspaceSettings
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    rich_schema = {
+        'appearance': {
+            'type': 'object',
+            'title': 'Appearance',
+            'properties': {
+                'theme': {
+                    'type': 'string',
+                    'enum': ['system', 'light', 'dark'],
+                    'default': 'dark',
+                    'title': 'Theme',
+                },
+                'ui_scale': {
+                    'type': 'string',
+                    'enum': ['auto', '1', '1.25', '1.5', '2'],
+                    'default': 'auto',
+                    'title': 'UI scale',
+                },
+                'sound': {'type': 'boolean', 'default': True, 'title': 'Sound feedback'},
+                'animations': {'type': 'boolean', 'default': True, 'title': 'Animations'},
+                'crt_effect': {'type': 'boolean', 'default': False, 'title': 'CRT effect'},
+                'line_numbers': {'type': 'boolean', 'default': True, 'title': 'Line numbers'},
+                'indent_guides': {'type': 'boolean', 'default': True, 'title': 'Indent guides'},
+                'word_wrap': {'type': 'boolean', 'default': False, 'title': 'Word wrap'},
+                'smooth_scroll': {'type': 'boolean', 'default': True, 'title': 'Smooth scrolling'},
+                'cursor_style': {
+                    'type': 'string',
+                    'enum': ['bar', 'block', 'underline'],
+                    'default': 'bar',
+                    'title': 'Cursor style',
+                },
+                'tab_size': {
+                    'type': 'string',
+                    'enum': ['2', '4', '8'],
+                    'default': '4',
+                    'title': 'Tab size',
+                },
+                'minimap': {'type': 'boolean', 'default': False, 'title': 'Code minimap'},
+            },
+        },
+        'app_controls': {
+            'type': 'object',
+            'title': 'Application Controls',
+            'properties': {
+                'key_repeat': {'type': 'boolean', 'default': True, 'title': 'Key Repeat'},
+                'key_repeat_speed': {
+                    'type': 'string',
+                    'enum': ['slow', 'normal', 'fast'],
+                    'default': 'normal',
+                    'title': 'Repeat Speed',
+                },
+            },
+        },
+        'editor': {
+            'type': 'object',
+            'title': 'Editor',
+            'properties': {
+                'format_on_save': {'type': 'boolean', 'default': True, 'title': 'Format on save'}
+            },
+        },
+    }
+    ide.workspace_service.settings = WorkspaceSettings(
+        schema=rich_schema, detected_theme_mode='dark'
+    )
+    ide.select_panel('spec')
+    ide.toggle_settings()
+    ide.settings.scroll_by(92)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s88_settings_compact_viewport(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.toggle_settings()
+    ide.select_setting('app_controls')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s89_settings_typography(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.toggle_settings()
+    ide.select_setting('typography')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s90_settings_typography_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.interface_font = 'System Sans'
+    ide.settings.code_font = 'System Mono'
+    ide.settings.interface_font_size = 14
+    ide.settings.code_font_size = 15
+    ide.select_panel('explore')
+    ide.toggle_settings()
+    ide.select_setting('typography')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s91_typography_custom_code_font(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.interface_font = 'Iosevka Mono'
+    ide.settings.interface_font_size = 13
+    ide.settings.code_font = 'System Serif'
+    ide.settings.code_font_size = 16
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s92_discover_full_thinking_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    chat = ide.create_discover_chat('Trace GPU Texture Upload')
+    chat.add_user_message('Walk me through how the OpenGL presenter avoids RGB copies.')
+    chat.running = True
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 0.95
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _seed_git_tree_scenario(root: Path, *, theme_mode: str) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        CHANGE_SCOPE_STAGED,
+        CHANGE_SCOPE_UNSTAGED,
+        CHANGE_SCOPE_UNTRACKED,
+        GitChangeItem,
+    )
+
+    ide = _make_ide(root, theme_mode=theme_mode)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    for rel in (
+        'dandy_ide',
+        'dandy_ide/domain',
+        'dandy_ide/domain/icons',
+        'dandy_ide/infrastructure',
+        'dandy_ide/presentation',
+    ):
+        target = root / rel
+        if target.exists():
+            ide.explorer.explorer.expanded.add(str(target))
+    ide.explorer.explorer.git_changes.set_changes(
+        (
+            GitChangeItem(
+                path='dandy_ide/domain/icons/style.py',
+                status_code='?',
+                scope=CHANGE_SCOPE_UNTRACKED,
+            ),
+            GitChangeItem(
+                path='dandy_ide/domain/icons/manifest.py',
+                status_code='A',
+                scope=CHANGE_SCOPE_STAGED,
+            ),
+            GitChangeItem(
+                path='dandy_ide/infrastructure/fonts.py',
+                status_code='M',
+                scope=CHANGE_SCOPE_UNSTAGED,
+            ),
+            GitChangeItem(
+                path='dandy_ide/presentation/workspace_app.py',
+                status_code='D',
+                scope=CHANGE_SCOPE_UNSTAGED,
+            ),
+            GitChangeItem(path='AGENTS.md', status_code='M', scope=CHANGE_SCOPE_UNSTAGED),
+        ),
+        is_git_repo=True,
+    )
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s93_explore_tree_git_colors_dark(root: Path) -> RenderContext:
+    return _seed_git_tree_scenario(root, theme_mode='dark')
+
+
+def _s94_explore_tree_git_colors_light(root: Path) -> RenderContext:
+    return _seed_git_tree_scenario(root, theme_mode='light')
+
+
+def _s95_explore_compact_changes_footer_hover(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import CHANGE_SCOPE_UNSTAGED, GitChangeItem
+
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    _seed_recent_files(ide, root)
+    changes = tuple(
+        GitChangeItem(
+            path=f'dandy_ide/module_{index:03d}.py', status_code='M', scope=CHANGE_SCOPE_UNSTAGED
+        )
+        for index in range(130)
+    )
+    ide.explorer.explorer.git_changes.set_changes(changes, is_git_repo=True)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    footer_rect = rects['widgets']['explore'].get('compact_changes_footer')
+    hover_pos = footer_rect.center if footer_rect is not None else None
+    return RenderContext(ide=ide, mouse_pos=hover_pos)
+
+
+def _s96_project_dropdown_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.toggle_project_dropdown()
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s97_project_dropdown_confirm_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.toggle_project_dropdown()
+    ide.arm_workspace_reset()
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s98_project_dropdown_confirm_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.toggle_project_dropdown()
+    ide.arm_workspace_reset()
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s99_discover_chat_populated(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    chat = ide.create_discover_chat('Renderer deep dive')
+    chat.add_user_message('Explain how the Discover panel renders markdown, with an example.')
+    chat.add_assistant_message(
+        '## Parsing pipeline\n\n'
+        'Every message body is parsed once into immutable blocks by '
+        '`parse_markdown` in the **domain** layer, then measured and drawn by the '
+        'workspace renderer. Inline tokens like `code`, **bold**, and *italic* '
+        'survive the split into runs.\n\n'
+        '```python\n'
+        'blocks = parse_markdown(message.content)\n'
+        'for block in blocks:\n'
+        '    measured = measure_markdown(painter, blocks, width)\n'
+        '    draw_markdown(painter, measured, x, y, width, clip)\n'
+        '```\n\n'
+        'Streaming replies re-parse only the growing tail message because the '
+        'content-identity hash changes while older messages stay cached.',
+        mark_unread=False,
+    )
+    chat.add_user_message('What about lists and quotes?')
+    chat.add_assistant_message(
+        '### Supported blocks\n\n'
+        '- Headings wrap with their own font tiers\n'
+        '- Fenced code blocks tokenize per language\n'
+        '  - Nested bullets indent one step\n'
+        '- Blockquotes render behind a vertical bar\n\n'
+        '> Layout measurement is cached per chat, so steady-state frames never '
+        're-measure unchanged history.\n\n'
+        'Paragraph text after the quote keeps flowing normally underneath it.',
+        mark_unread=False,
+    )
+    chat.add_user_message('Any limits?')
+    chat.add_assistant_message(
+        'The renderer clamps bubble width to 86% of the message area and reserves '
+        'a scrollbar gutter, so wide tables and long monospace lines wrap or clip '
+        'inside the bubble instead of overflowing the panel.',
+        mark_unread=False,
+    )
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+class _ScriptedStatusWorker:
+    def __init__(self, poll_batches: list[list[GitStatusResult]]) -> None:
+        self._poll_batches = poll_batches
+        self._triggered = False
+
+    @property
+    def pending(self) -> bool:
+        return self._triggered
+
+    def trigger(self, root: str | Path) -> None:
+        self._triggered = True
+
+    def collect(self) -> list[GitStatusResult]:
+        if not self._triggered:
+            return []
+        self._triggered = False
+        batch = self._poll_batches.pop(0) if self._poll_batches else []
+        return sorted(batch, key=lambda result: result.sequence)
+
+
+def _s100_changes_mode_async(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        GitChangeItem,
+        GitStatusResult,
+        attach_modified_times,
+        parse_porcelain_status,
+    )
+
+    def items_for(porcelain: str) -> tuple[GitChangeItem, ...]:
+        return attach_modified_times(root, parse_porcelain_status(porcelain))
+
+    baseline = _SAMPLE_PORCELAIN
+    midflight = f'{baseline}\n M dandy_ide/infrastructure/visual_matrix.py'
+    fresh = f'{midflight}\n?? notes/async_delivery.md'
+    stale = '\n'.join(baseline.splitlines()[:5])
+
+    worker = _ScriptedStatusWorker(
+        [
+            [
+                GitStatusResult(
+                    sequence=1, timestamp=1.0, changes=items_for(midflight), root=str(root)
+                )
+            ],
+            [GitStatusResult(sequence=3, timestamp=2.0, changes=items_for(fresh), root=str(root))],
+            [GitStatusResult(sequence=2, timestamp=3.0, changes=items_for(stale), root=str(root))],
+        ]
+    )
+
+    ide = _make_ide(root, status_worker=worker)
+    _seed_rich_workspace(ide, root)
+    _attach_seeded_git(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.explorer.explorer.focus_area = 'tree'
+    ide.tick(1.0)
+
+    ide.trigger_git_refresh()
+    ide.poll()
+    assert len(ide.explorer.explorer.git_changes.items) == 7, (
+        'first background-worker result did not arrive through IdeService.poll'
+    )
+
+    ide.trigger_git_refresh()
+    ide.poll()
+
+    ide.trigger_git_refresh()
+    ide.poll()
+
+    paths = [change_item.path for change_item in ide.explorer.explorer.git_changes.items]
+    assert len(paths) == 8, f'fresh worker result missing from changes list: {paths}'
+    assert 'notes/async_delivery.md' in paths, (
+        f'stale worker result overwrote a newer change list: {paths}'
+    )
+    assert 'notes/release_checklist.md' in paths, (
+        f'stale worker result overwrote a newer change list: {paths}'
+    )
+
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s101_plan_tasks_focused_output(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    plan = ide.planning.library.selected_plan
+    if plan is not None and plan.active_tasks:
+        first_task = plan.active_tasks[0]
+        first_task.output = (
+            'Synthesized acoustic transient envelope (attack=2.2ms, decay=18ms) and '
+            'verified 0 clipping across 12 feedback events.'
+        )
+        ide.select_task(first_task.id)
+    ide.set_plan_focus_area('tasks')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s102_plan_steering_notes_queued(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.steer_plan('Keep secondary header buttons neutral ghost style')
+    ide.steer_plan('Prefer ui/warning SVG over ASCII [!]')
+    ide.workspace.plan_steering_open = True
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide, active_field='plan_steer', buffer='Also verify light mode contrast', cursor=31
+    )
+
+
+def _s103_spec_detail_focused_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s104_deviation_inspector_slide_transition(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    task = ide.planning.library.selected_task
+    assert task is not None
+    first_dev = ide.record_deviation(
+        'Adjusted hover padding on sidebar rows from 6px to 8px for visual parity.', task_id=task.id
+    )
+    ide.record_deviation(
+        'Skipped legacy compatibility shim after verifying zero call sites remained.',
+        task_id=task.id,
+    )
+    ide.inspect_deviation(first_dev.id)
+    ide.tick(1.0)
+    ide.acknowledge_inspected_deviation(advance=True)
+    ide.tick(0.06)
+    return RenderContext(ide=ide)
+
+
+def _s105_spec_new_mode_toggle_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('spec')
+    ide.set_spec_create_mode('quick')
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide,
+        creating_spec=True,
+        active_field='spec_end_state',
+        buffer='Fix the label typo in the compact Explore changes footer.',
+        cursor=57,
+    )
+
+
+def _s106_spec_quick_approved_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    quick = ide.create_spec(
+        'Remove the redundant "You" label from the top of Discover chat bubbles.',
+        name='Trim Discover Bubble Labels',
+        mode='quick',
+    )
+    quick.classification_reason = 'Single-file styling tweak with clear outcome.'
+    quick.plans[0].approval_countdown = 3.6
+    ide.select_panel('spec')
+    ide.tick(0.2)
+    return RenderContext(ide=ide)
+
+
+def _s107_spec_quick_approved_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    quick = ide.create_spec(
+        'Remove the redundant "You" label from the top of Discover chat bubbles.',
+        name='Trim Discover Bubble Labels',
+        mode='quick',
+    )
+    quick.classification_reason = 'Single-file styling tweak with clear outcome.'
+    quick.plans[0].approval_countdown = 3.6
+    ide.select_panel('spec')
+    ide.tick(0.2)
+    return RenderContext(ide=ide)
+
+
+def _s108_spec_classifying_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_rich_workspace(ide, root)
+    spec = ide.create_spec(
+        'Add a subtle hover state to the compact Explore changes footer.',
+        name='Hover State for Changes Footer',
+        mode='full',
+    )
+    spec.zero_state_working = False
+    spec.classifying = True
+    ide.select_panel('spec')
+    ide.tick(0.35)
+    return RenderContext(ide=ide)
+
+
+def _seed_full_git_state(ide: IdeService) -> None:
+    from dandy_ide.domain.explorer.git_models import GitAheadBehind, GitBranch, GitCommit
+
+    _attach_seeded_git(ide)
+    changes = ide.explorer.explorer.git_changes
+    changes.ahead_behind = GitAheadBehind(ahead=2, behind=1, has_upstream=True)
+    changes.branches = (
+        GitBranch('main', is_current=True, upstream='origin/main', ahead=2, behind=1),
+        GitBranch('spec/full-git-integration', upstream='origin/spec/full-git-integration'),
+        GitBranch('feat/quick-specs'),
+        GitBranch('fix/panel-scroll'),
+    )
+    changes.set_commits(
+        (
+            GitCommit(
+                'a1b2c3d4e5f6',
+                'a1b2c3d',
+                'feat: add git commit box and hunk staging',
+                'Nathan',
+                '4m ago',
+                unpushed=True,
+            ),
+            GitCommit(
+                'b2c3d4e5f6a1',
+                'b2c3d4e',
+                'feat: add top bar branch and sync dropdown',
+                'Nathan',
+                '22m ago',
+                unpushed=True,
+            ),
+            GitCommit(
+                'c3d4e5f6a1b2',
+                'c3d4e5f',
+                'feat: auto-detect quick specs with classification bot',
+                'Nathan',
+                '2h ago',
+                unpushed=False,
+            ),
+            GitCommit(
+                'd4e5f6a1b2c3',
+                'd4e5f6a',
+                'refactor: align spec and plan section spacing',
+                'Nathan',
+                '1d ago',
+                unpushed=False,
+            ),
+        )
+    )
+
+
+def _s109_git_branch_dropdown_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.workspace.branch_dropdown_open = True
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s110_git_branch_stash_confirm_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.workspace.branch_dropdown_open = True
+    ide.explorer.explorer.git_changes.pending_stash_switch_branch = 'feat/quick-specs'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s111_explore_changes_commit_box_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.explorer.explorer.git_changes.commit_message = 'feat: wire full git workflow'
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide, active_field='git_commit_message', buffer='feat: wire full git workflow', cursor=28
+    )
+
+
+def _s112_explore_changes_discard_confirm_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    selected = ide.explorer.explorer.git_changes.selected_item()
+    if selected is not None:
+        ide.explorer.explorer.git_changes.pending_discard_key = selected.key
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s113_explore_git_history_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer.git_changes import EXPLORE_MODE_HISTORY
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    changes = ide.explorer.explorer.git_changes
+    commit_diff = changes.active_diff
+    ide.explorer.explorer.mode = EXPLORE_MODE_HISTORY
+    changes.active_commit_diff = commit_diff
+    changes.active_commit_header = 'commit a1b2c3d4e5f6\nAuthor: Nathan'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s114_palette_category_filtered_scrolled(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.open_command_palette()
+    ide.palette_set_category(PaletteCategory.COMMAND)
+    for _ in range(11):
+        ide.palette_move(1, visible_rows=10)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s115_palette_compact_viewport(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('spec')
+    ide.open_command_palette()
+    ide.palette_set_category(PaletteCategory.FILE)
+    ide.palette_move(4, visible_rows=8)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s116_side_panel_footers_active_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    chat = ide.create_discover_chat('Explore layout metrics')
+    chat.running = True
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    spec.validating_criteria = True
+    plan = spec.selected_plan
+    assert plan is not None
+    plan.status = WorkStatus.IN_PROGRESS
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s117_side_panel_footers_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    chat = ide.create_discover_chat('Review git workflow')
+    chat.has_new_output = True
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    if len(spec.criteria) >= 2:
+        spec.completed_criteria = list(spec.criteria[:2])
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s118_side_panel_footers_aligned_strip_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.create_discover_chat('Investigate theme roles')
+    ide.create_discover_chat('Plan release checklist')
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    if spec.criteria:
+        spec.completed_criteria = [spec.criteria[0]]
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s119_agent_console_halted_resume_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    plan = spec.selected_plan
+    assert plan is not None
+    ide.run_plan(plan.id)
+    ide.halt_agent()
+    ide.toggle_agent_console(open_state=True)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s120_agent_console_halted_resume_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    plan = spec.selected_plan
+    assert plan is not None
+    ide.run_plan(plan.id)
+    ide.halt_agent()
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s121_spec_new_form_friendly_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='spec_end_state', buffer='', creating_spec=True)
+
+
+def _seed_spec_with_questions(ide: IdeService) -> None:
+    spec = ide.create_spec(
+        'Support offline-first workspace sync with automatic conflict resolution across devices.',
+        name='Offline Workspace Sync',
+        mode='full',
+    )
+    spec.complete_zero_state(
+        [
+            'Workspace state is persisted in .dandy/ide/workspace.json via JsonStateRepository.',
+            'Specifications, plans, tasks, and Discover chats are serialized per project root.',
+            'Settings and themes live in separate JSON files under ~/.config/dandy/ide/.',
+        ]
+    )
+    spec.add_criterion('Edits survive offline restarts without data loss')
+    q1 = spec.add_question(
+        'How should concurrent edits to the same Spec End State be resolved?',
+        context=(
+            'JsonStateRepository currently writes full workspace.json snapshots on every save, '
+            'so two devices editing the same spec offline will produce diverging snapshots.'
+        ),
+        options=(
+            'Three-way merge per spec/plan entity with conflict prompt',
+            'Last-write-wins by UTC timestamp with backup copy',
+            'Keep both versions as separate specs for manual review',
+        ),
+    )
+    q1.answer_with('Three-way merge per spec/plan entity with conflict prompt')
+    spec.add_question(
+        'Should Discover chat history sync alongside Specs and Plans?',
+        context=(
+            'Discover chats can grow up to 20 active threads with markdown payloads; syncing them '
+            'increases payload size but keeps research context available on every machine.'
+        ),
+        options=(
+            'Sync active Discover chats (exclude archived threads)',
+            'Sync Specs and Plans only — keep Discover chats local',
+            'Sync everything including archived chats',
+        ),
+    )
+    spec.add_question(
+        'What transport should trigger background sync when connectivity returns?',
+        context=(
+            'ConnectionMonitor already probes LLM reachability every 5 seconds on a calm timer.'
+        ),
+        options=(
+            'Git-backed branch sync via existing GitActionWorker',
+            'Dedicated HTTP sync endpoint configured in settings',
+        ),
+    )
+    spec.status = WorkStatus.ATTENTION
+
+
+def _s122_spec_questions_banner_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_spec_with_questions(ide)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s123_question_inspector_unanswered_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_spec_with_questions(ide)
+    ide.select_panel('spec')
+    ide.inspect_spec_question()
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide, active_field='question_answer', buffer='', cursor=0)
+
+
+def _s124_question_inspector_answered_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_spec_with_questions(ide)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    ide.select_panel('spec')
+    ide.inspect_spec_question(question_id=spec.questions[0].id)
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide, active_field='question_answer', buffer='', cursor=0)
+
+
+def _seed_theme_showcase(root: Path, *, theme_mode: str) -> RenderContext:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s125_theme_cyan_light(root: Path) -> RenderContext:
+    return _seed_theme_showcase(root, theme_mode='cyan_light')
+
+
+def _s126_theme_one_dark(root: Path) -> RenderContext:
+    return _seed_theme_showcase(root, theme_mode='one_dark')
+
+
+def _s127_theme_rose_pine(root: Path) -> RenderContext:
+    return _seed_theme_showcase(root, theme_mode='rose_pine')
+
+
+def _s128_explore_find_and_selection_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_open_find()
+    ide.explorer_set_find_query('def')
+    ide.explorer.explorer.select_viewer_line(4, extend=False)
+    ide.explorer.explorer.select_viewer_line(7, extend=True)
+    ide.explorer.explorer.reloaded_notice_remaining = 2.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='explore_find', buffer='def', cursor=3)
+
+
+def _s129_repo_search_modal_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import RepoSearchMatch
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.open_repo_search()
+    ide.explorer.explorer.repo_search.set_results(
+        'WorkspaceRenderer',
+        (
+            RepoSearchMatch(
+                path=str(root / 'dandy_ide' / 'infrastructure' / 'workspace_renderer' / 'frame.py'),
+                relative_path='dandy_ide/infrastructure/workspace_renderer/frame.py',
+                line_number=48,
+                column=7,
+                line_text='class WorkspaceRenderer:',
+                match_length=17,
+            ),
+            RepoSearchMatch(
+                path=str(root / 'dandy_ide' / 'presentation' / 'workspace_app.py'),
+                relative_path='dandy_ide/presentation/workspace_app.py',
+                line_number=157,
+                column=25,
+                line_text='        self.renderer = WorkspaceRenderer(self.screen, message_blocks=BlockCache())',
+                match_length=17,
+            ),
+            RepoSearchMatch(
+                path=str(root / 'dandy_ide' / 'infrastructure' / 'screenshot.py'),
+                relative_path='dandy_ide/infrastructure/screenshot.py',
+                line_number=24,
+                column=16,
+                line_text='    renderer = WorkspaceRenderer(surface)',
+                match_length=17,
+            ),
+        ),
+        files_searched=42,
+        truncated=False,
+    )
+    ide.explorer.explorer.repo_search.select_index(1)
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide, active_field='repo_search_query', buffer='WorkspaceRenderer', cursor=17
+    )
+
+
+def _s130_explore_goto_line_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_open_goto_line()
+    ide.explorer.explorer.goto_line.query = '42'
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='explore_goto_line', buffer='42', cursor=2)
+
+
+def _s131_plan_checkpoint_rollback_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    plan = ide.planning.library.selected_plan
+    if plan is not None:
+        plan.checkpoint_sha = 'a1b2c3d4e5f60718293a4b5c'
+        ide.arm_plan_rollback(plan.id)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s132_project_switcher_dropdown_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide._recent_projects = (
+        str(root),
+        str(root.parent / 'dandy'),
+        str(root.parent / 'pygame-experiments'),
+        str(root.parent / 'mcp-toolbox'),
+    )
+    ide.toggle_project_dropdown()
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='project_open_path', buffer='~/projects/', cursor=11)
+
+
+def _s133_connection_setup_form_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.toggle_connection_dropdown()
+    ide.workspace.connection_editing = True
+    ide.workspace.llm_draft_host = 'https://api.openai.com'
+    ide.workspace.llm_draft_api_key = 'sk-proj-secret-9876'
+    ide.workspace.llm_draft_default_model = 'gpt-4o-mini'
+    ide.workspace.llm_draft_thinking_model = 'o3-mini'
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='llm_default_model', buffer='gpt-4o-mini', cursor=11)
+
+
+def _seed_hidden_and_gitignored(root: Path, *, theme_mode: str) -> RenderContext:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.scroll_tree(-1000)
+    ide.explorer.explorer.expanded.clear()
+    if ide.explorer.explorer.root is not None:
+        ide.explorer.explorer.expanded.add(ide.explorer.explorer.root.path)
+        dandy_dir = str(root / '.dandy')
+        if (root / '.dandy').is_dir():
+            ide.explorer.explorer.expanded.add(dandy_dir)
+    ide.explorer.explorer.git_changes.set_ignored_paths(
+        (
+            '.dandy/',
+            '.crush/',
+            '.pytest_cache/',
+            '.venv/',
+            'build/',
+            'dist/',
+            'screenshots/',
+            'development.env',
+            'dandy_ide.egg-info/',
+        )
+    )
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s134_explore_hidden_and_gitignored_dark(root: Path) -> RenderContext:
+    return _seed_hidden_and_gitignored(root, theme_mode='dark')
+
+
+def _s135_explore_hidden_and_gitignored_light(root: Path) -> RenderContext:
+    return _seed_hidden_and_gitignored(root, theme_mode='light')
+
+
+def _s136_discover_clickable_file_line_links_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('discover')
+    chat = ide.discover.library.create_chat('Clickable File Line References')
+    chat.add_user_message('Where is the file tree built and where are audio voices synthesized?')
+    chat.add_assistant_message(
+        'The file tree walker lives in `dandy_ide/infrastructure/file_tree.py:28-49` '
+        'and audio voices are synthesized in dandy_ide/infrastructure/sound.py:27-38.\n\n'
+        'You can also check [explore.py:150](dandy_ide/infrastructure/workspace_renderer/explore.py#L150-L165) '
+        'for tree rendering.'
+    )
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _seed_plan_attention_deviations(ide: IdeService) -> None:
+    spec = ide.create_spec(
+        'Streamline workspace persistence with atomic writes and schema validation.',
+        name='Atomic Workspace Persistence',
+    )
+    ide.add_criterion('State writes use temp-file rename atomically', spec.id)
+    ide.add_criterion('Corrupt backups recover without data loss', spec.id)
+    spec.complete_zero_state(
+        ['JsonStateRepository writes workspace.json directly', 'No backup rotation exists yet']
+    )
+    plan = ide.create_plan(
+        'Atomic Write Pipeline',
+        'Write workspace state via fsynced temp files with automatic fallback backup.',
+        spec.id,
+    )
+    t1 = ide.create_task('Write state to sibling temp file and os.replace', plan.id)
+    t2 = ide.create_task('Keep rolling .bak snapshot before replacement', plan.id)
+    t1.status = WorkStatus.COMPLETE
+    t2.status = WorkStatus.COMPLETE
+    t1.record_deviation('Skipped fsync on Windows dummy volumes where os.fsync raises OSError')
+    t2.record_deviation(
+        'Stored backup under .dandy/ide/workspace.json.bak instead of system temp dir'
+    )
+    plan.status = WorkStatus.ATTENTION
+    spec.status = WorkStatus.ATTENTION
+
+
+def _s137_plan_attention_deviations_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_plan_attention_deviations(ide)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s138_plan_attention_deviations_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_plan_attention_deviations(ide)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s139_discover_chat_focus_border_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('discover')
+    chat = ide.discover.library.create_chat('Renderer Architecture Review')
+    chat.add_user_message('How are focused headers rendered across the four panels?')
+    chat.add_assistant_message(
+        'All four panels share `draw_detail_header` using `theme.accent` for the focused rail.'
+    )
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s140_question_inspector_slide_transition(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_spec_with_questions(ide)
+    ide.select_panel('spec')
+    ide.inspect_spec_question()
+    ide.tick(1.0)
+    context = ide.inspected_question_context()
+    assert context is not None
+    _spec, current_question, _pos, _total = context
+    ide.answer_spec_question(current_question.id, current_question.options[0], advance=True)
+    ide.tick(0.06)
+    return RenderContext(ide=ide)
+
+
+def _s141_typography_inter_jetbrains_mono_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.interface_font = 'Inter'
+    ide.settings.code_font = 'JetBrains Mono'
+    ide.settings.interface_font_size = 13
+    ide.settings.code_font_size = 13
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'sound.py'))
+    ide.toggle_settings()
+    ide.select_setting('typography')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s142_typography_ibm_plex_pairing_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.interface_font = 'IBM Plex Sans'
+    ide.settings.code_font = 'IBM Plex Mono'
+    ide.settings.interface_font_size = 13
+    ide.settings.code_font_size = 14
+    ide.select_panel('discover')
+    chat = ide.discover.library.create_chat('Typography Pairing Showcase')
+    chat.add_user_message('Compare IBM Plex Sans chat prose with IBM Plex Mono code blocks.')
+    chat.add_assistant_message(
+        '### Crisp Pairing\n\n'
+        '- **Interface & chat prose** use *IBM Plex Sans* for clean hierarchy.\n'
+        '- **Code blocks** use `IBM Plex Mono` as the configured Code Font.\n\n'
+        '```python\ndef render_glyphs(family: str) -> int:\n    return len(family)\n```'
+    )
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s143_settings_performance_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark', refresh_rate=144)
+    _seed_rich_workspace(ide, root)
+    ide.toggle_settings()
+    ide.select_setting('performance')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s144_settings_performance_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light', refresh_rate=144)
+    _seed_rich_workspace(ide, root)
+    ide.settings.frame_rate_choice = 'unlimited'
+    ide.toggle_settings()
+    ide.select_setting('performance')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s145_plan_pit_crew_active_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.planning import TaskBrief
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    plan = ide.planning.library.selected_plan
+    assert plan is not None
+    tasks = plan.active_tasks
+    if len(tasks) >= 3:
+        tasks[0].status = WorkStatus.COMPLETE
+        tasks[1].status = WorkStatus.IN_PROGRESS
+        tasks[2].status = WorkStatus.APPROVED
+        tasks[2].brief = TaskBrief(
+            summary='- Update palette highlight in palette.py',
+            file_stamps=(),
+            suggested_tests=('tests/domain/test_palette.py',),
+        )
+    extra = plan.add_task('Verify visual contrast across Dark and Light themes')
+    extra.status = WorkStatus.APPROVED
+    extra.scouting = True
+    plan.status = WorkStatus.IN_PROGRESS
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s146_plan_sentinel_verifying_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    plan = ide.planning.library.selected_plan
+    assert plan is not None
+    for task in plan.active_tasks:
+        task.status = WorkStatus.COMPLETE
+    plan.status = WorkStatus.IN_PROGRESS
+    plan.verifying = True
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s147_spec_quick_discovery_context_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    chat = ide.discover.library.create_chat('Diagnose console font regression')
+    chat.add_user_message('Why did the agent console switch off the monospace font?')
+    chat.add_assistant_message(
+        'Found it in `console.py` — `_draw_body` was passing `small=True` instead of `font=painter.code_font`.'
+    )
+    spec = ide.planning.create_spec(
+        'Render Agent Console timestamps, sources, and output messages in the configured Code Font.',
+        str(root),
+        name='Agent Console Code Font',
+        mode='quick',
+        context=(
+            'Root cause: workspace_renderer/console.py passed small=True instead of painter.code_font.\n'
+            'Agreed fix:\n'
+            '- Update _draw_body (lines 400-435) and collapsed live summary to use font=painter.code_font.\n'
+            '- Keep header chrome, filter pills, and badge text in Interface font.\n'
+            '- Scale row height in layout_console.py with code_font_size + 9.'
+        ),
+        source_chat_id=chat.id,
+        initial_brief=TaskBrief(
+            summary='Pre-mapped files from Discover chat: console.py, layout_console.py',
+            file_stamps=(),
+            suggested_tests=('tests/infrastructure/test_workspace_renderer.py',),
+        ),
+    )
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s148_spec_full_discovery_context_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    chat = ide.discover.library.create_chat('Design per-monitor DPI scaling')
+    chat.add_user_message('How should Auto UI scale update when dragging across monitors?')
+    chat.add_assistant_message(
+        'Match window center against kscreen-doctor outputs on WINDOWDISPLAYCHANGED and debounced WINDOWMOVED.'
+    )
+    spec = ide.planning.create_spec(
+        'Update Auto UI scale and refresh rate live when moving the window between monitors.',
+        str(root),
+        name='Per-Monitor Auto UI Scale',
+        mode='full',
+        context=(
+            'Agreed design from Discover:\n'
+            '- Query kscreen-doctor -j in display_scale.py; match window center or display_index.\n'
+            '- Debounce WINDOWMOVED by 180ms so dragging stays smooth; handle WINDOWDISPLAYCHANGED immediately.\n'
+            '- Clamp resized window cleanly inside target monitor bounds via scale.py.'
+        ),
+        source_chat_id=chat.id,
+        initial_zero_state=[
+            'display_scale.py caches detect_scale_factor once at startup via xrdb Xft.dpi.',
+            'WorkspaceApp does not listen to WINDOWDISPLAYCHANGED or WINDOWMOVED.',
+        ],
+    )
+    ide.add_criterion(
+        'Moving between 1.75x and 1.25x monitors updates ui_scale automatically', spec.id
+    )
+    ide.add_criterion('Ctrl+= / Ctrl+- / Ctrl+0 step scale and reset to Auto', spec.id)
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s149_spec_validating_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    spec.mark_criterion_complete(0, True)
+    spec.validating_criteria = True
+    spec.status = WorkStatus.IN_PROGRESS
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 1.1
+    return RenderContext(ide=ide)
+
+
+def _seed_spec_priority_queue(root: Path, *, theme_mode: str = 'dark') -> IdeService:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    done_old = ide.create_spec(
+        'Streamline top bar height and focused panel outlines.',
+        name='Top Bar & Focus Outlines',
+        mode='full',
+    )
+    done_old.complete_zero_state(['Top bar rendered at 24px'])
+    ide.add_criterion('Focused panels draw clean 1px outlines', done_old.id)
+    done_old.mark_criterion_complete(0, True)
+    ide.set_spec_status(WorkStatus.COMPLETE, done_old.id)
+
+    done_recent = ide.create_spec(
+        'Pass Discover chat synthesis and backlink into generated specs.',
+        name='Discover to Spec Handoff',
+        mode='full',
+    )
+    done_recent.complete_zero_state(['Discover creates specs via workspace tools'])
+    ide.add_criterion('Discovery Context renders above Zero State', done_recent.id)
+    done_recent.mark_criterion_complete(0, True)
+    ide.set_spec_status(WorkStatus.COMPLETE, done_recent.id)
+
+    open_low = ide.create_spec(
+        'Add keyboard shortcut hints for multi-monitor display scaling.',
+        name='Per-Monitor DPI Polish',
+        mode='full',
+    )
+    open_low.complete_zero_state(['display_scale tracks active monitor'])
+    ide.add_criterion('Ctrl+= / Ctrl+- step scale cleanly', open_low.id)
+
+    open_mid = ide.create_spec(
+        'Insert new specs at top of queue, add Ctrl+Up/Down priority reordering, and settle completed specs below a divider.',
+        name='Spec Priority Queue',
+        mode='full',
+    )
+    open_mid.complete_zero_state(
+        [
+            'SpecificationLibrary stores active specs in a list.',
+            'Plan and Task lists already support Ctrl+Up/Down reordering.',
+        ]
+    )
+    ide.add_criterion('New specs appear at the top of the Spec list', open_mid.id)
+    ide.add_criterion('Ctrl+Up/Down and hover arrows reorder active specs', open_mid.id)
+    ide.add_criterion('Completed specs render cleanly beneath a COMPLETED divider', open_mid.id)
+    open_mid.status = WorkStatus.IN_PROGRESS
+
+    open_top = ide.create_spec(
+        'Support quick one-click branch comparison inside Git History.',
+        name='Branch Compare View',
+        mode='full',
+    )
+    open_top.complete_zero_state(['Git History lists recent commits'])
+    ide.add_criterion('Select any two commits to inspect combined diff', open_top.id)
+
+    ide.select_spec(open_mid.id)
+    return ide
+
+
+def _s150_spec_priority_and_completed_divider_dark(root: Path) -> RenderContext:
+    ide = _seed_spec_priority_queue(root, theme_mode='dark')
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('list')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s151_spec_completed_divider_light_compact(root: Path) -> RenderContext:
+    ide = _seed_spec_priority_queue(root, theme_mode='light')
+    selected = ide.planning.library.selected_spec
+    assert selected is not None
+    plan = ide.create_plan(
+        'Queue & Divider',
+        'Reorder open specs and separate completed specs cleanly.',
+        spec_id=selected.id,
+    )
+    ide.create_task('Insert new specs at index 0', plan.id)
+    ide.create_task('Add COMPLETED divider in INFO and FULL views', plan.id)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s152_spec_revalidate_criteria_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec = ide.create_spec(
+        'Complete follow-up validation and mark all acceptance criteria verified.',
+        name='Criteria Re-Validation',
+        mode='full',
+    )
+    spec.complete_zero_state(
+        [
+            'Initial Plan and Follow-Up Plan both completed all tasks.',
+            'Two remaining criteria need a final validation pass.',
+        ]
+    )
+    ide.add_criterion('Core endpoint handles edge cases cleanly', spec.id)
+    ide.add_criterion('Follow-up migration preserves existing records', spec.id)
+    ide.add_criterion('Integration tests cover rollback and retry', spec.id)
+    spec.mark_criterion_complete(0, True)
+
+    p1 = ide.create_plan('Initial Plan', 'Ship core endpoint', spec_id=spec.id)
+    t1 = ide.create_task('Implement endpoint', plan_id=p1.id)
+    t1.status = WorkStatus.COMPLETE
+    p1.status = WorkStatus.COMPLETE
+
+    p2 = ide.create_plan('Follow-Up Plan', 'Finish migration & tests', spec_id=spec.id)
+    t2 = ide.create_task('Add migration & integration tests', plan_id=p2.id)
+    t2.status = WorkStatus.COMPLETE
+    p2.status = WorkStatus.COMPLETE
+
+    spec.status = WorkStatus.ATTENTION
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _seed_plan_wrapped_tasks(root: Path, *, theme_mode: str = 'dark') -> RenderContext:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    spec = ide.create_spec(
+        'Display full wrapped task instructions directly in the Plan task list with aligned badges.',
+        name='Full Wrapped Task Rows',
+        mode='full',
+    )
+    spec.complete_zero_state(
+        ['Plan detail pane lists tasks with status pills and optional scouting tags.']
+    )
+    ide.add_criterion(
+        'Long task instructions wrap completely in the list without clipping', spec.id
+    )
+    ide.add_criterion('No truncated bottom preview box appears when selecting a task', spec.id)
+
+    plan = ide.create_plan(
+        'Wrapped Task List',
+        'Render complete multi-line task instructions directly in the list alongside status pills and crew badges.',
+        spec_id=spec.id,
+    )
+    t1 = ide.create_task('Short single-line sanity check task.', plan_id=plan.id)
+    t1.status = WorkStatus.COMPLETE
+    t1.output = 'Completed verification pass across layout and rendering.'
+
+    t2 = ide.create_task(
+        'Write workspace state to a sibling temp file, fsync the descriptor before atomically replacing workspace.json, and keep a rolling .bak snapshot for recovery on abrupt power loss.',
+        plan_id=plan.id,
+    )
+    t2.status = WorkStatus.IN_PROGRESS
+    t2.output = 'Updated persistence adapter and added atomic write tests.'
+
+    t3 = ide.create_task(
+        'Audit all Plan panel scroll, click-to-select, and keyboard navigation paths across Dark, Light, and compact 1024x640 viewports so multi-line wrapped rows clip smoothly at the viewport edge.',
+        plan_id=plan.id,
+    )
+    t3.scouting = True
+
+    t4 = ide.create_task(
+        'Add targeted unit tests asserting that long task rows grow vertically to fit all wrapped lines, never spawn task_output_box, and preserve pixel-accurate scrollbar geometry.',
+        plan_id=plan.id,
+    )
+    t4.brief = 'Scouted layout_plan.py and plan.py'
+
+    ide.select_spec(spec.id)
+    ide.select_plan(plan.id, spec_id=spec.id)
+    ide.select_task(t2.id)
+    ide.select_panel('plan')
+    ide.set_plan_focus_area('tasks')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s153_plan_wrapped_tasks_dark(root: Path) -> RenderContext:
+    return _seed_plan_wrapped_tasks(root, theme_mode='dark')
+
+
+def _s154_plan_wrapped_tasks_light_compact(root: Path) -> RenderContext:
+    return _seed_plan_wrapped_tasks(root, theme_mode='light')
+
+
+def _seed_spec_wrapped_criteria(root: Path, *, theme_mode: str = 'dark') -> RenderContext:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    spec = ide.create_spec(
+        'Render every completion criterion in full across multiple wrapped lines with smooth vertical scrolling whenever criteria overflow.',
+        name='Full Wrapped Criteria',
+        mode='full',
+    )
+    spec.complete_zero_state(
+        [
+            'Spec detail pane displays End State, Zero State, and Criteria sections.',
+            'Criteria previously clipped long lines horizontally without wrapping.',
+        ]
+    )
+    ide.add_criterion('Short single-line criterion stays compact and crisp.', spec.id)
+    ide.add_criterion(
+        'Long completion criteria wrap cleanly across multiple lines without horizontal trimming or fade cutoff so every verification detail stays immediately readable.',
+        spec.id,
+    )
+    ide.add_criterion(
+        'Checkmarks, unvalidated circles, and hover remove buttons stay anchored to the first line of each wrapped criterion across Dark, Light, and compact 1024x640 viewports.',
+        spec.id,
+    )
+    ide.add_criterion(
+        'When wrapped criteria exceed the visible criteria viewport height, a vertical scrollbar appears and mouse-wheel or drag scrolling reveals every remaining line cleanly.',
+        spec.id,
+    )
+    spec.mark_criterion_complete(0, True)
+    spec.mark_criterion_complete(1, True)
+
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s155_spec_wrapped_criteria_dark(root: Path) -> RenderContext:
+    return _seed_spec_wrapped_criteria(root, theme_mode='dark')
+
+
+def _s156_spec_wrapped_criteria_light_compact(root: Path) -> RenderContext:
+    return _seed_spec_wrapped_criteria(root, theme_mode='light')
+
+
+def _s157_question_inspector_typing_multiline_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_spec_with_questions(ide)
+    ide.select_panel('spec')
+    ide.inspect_spec_question()
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    typed = '1 and 3, plus exclude draft threads\nAlso expose a sync-archived toggle in Settings.'
+    return RenderContext(ide=ide, active_field='question_answer', buffer=typed, cursor=len(typed))
+
+
+def _s158_spec_followup_question_check_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_spec_with_questions(ide)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    for q in spec.questions:
+        if not q.answered:
+            q.answer_with('1')
+    spec.asking_questions = True
+    spec.status = WorkStatus.PLANNING
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s159_discover_thinking_extended_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    chat = ide.create_discover_chat('Trace GPU Texture Upload')
+    chat.add_user_message('Walk me through how the OpenGL presenter avoids RGB copies.')
+    chat.running = True
+    chat.thinking_elapsed = 45.0
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 2.4
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s160_discover_thinking_extended_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    chat = ide.create_discover_chat('Trace GPU Texture Upload')
+    chat.add_user_message('Walk me through how the OpenGL presenter avoids RGB copies.')
+    chat.running = True
+    chat.thinking_elapsed = 80.0
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 3.1
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s161_console_collapsed_pulse_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    ide.console.clear()
+    ide.console.collapse(animated=False)
+    ide.console.console.append(
+        ConsoleEntry(
+            timestamp='21:25:02',
+            kind=ConsoleEntryKind.TOOL,
+            source='Explorer',
+            message='Indexed 42 workspace modules cleanly.',
+        )
+    )
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s162_console_collapsed_pulse_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    ide.console.clear()
+    ide.console.collapse(animated=False)
+    ide.console.console.append(
+        ConsoleEntry(
+            timestamp='21:25:02',
+            kind=ConsoleEntryKind.ERROR,
+            source='Validator',
+            message='Check failed on missing fixture — subtle titlebar pulse only.',
+        )
+    )
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s163_settings_effects_rain_normal_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.rain_effect = 'normal'
+    ide.select_panel('spec')
+    ide.toggle_settings()
+    ide.select_setting('effects')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s164_rain_effect_storm_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.rain_effect = 'storm'
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s165_rain_effect_heavy_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.rain_effect = 'heavy'
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'sound.py'))
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s166_settings_effects_menu_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.tube_tv = 'subtle'
+    ide.select_panel('spec')
+    ide.toggle_settings()
+    ide.select_setting('effects')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s167_tube_tv_vintage_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.tube_tv = 'vintage'
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s168_desk_moths_flock_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.desk_moths = 'flock'
+    ide.select_panel('plan')
+    ide.set_plan_focus_area('tasks')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s169_water_caustics_lagoon_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.caustics = 'lagoon'
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'sound.py'))
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s170_blueprint_classic_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.blueprint = 'classic'
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s171_blueprint_vellum_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.blueprint = 'vellum'
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'sound.py'))
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s172_koi_pond_lively_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.koi_pond = 'lively'
+    ide.settings.caustics = 'gentle'
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s173_rain_effect_discover_bubbles_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    chat = ide.create_discover_chat('Inspect Rain Shader Ledges')
+    chat.add_user_message(
+        'Could we also add splashes for the rain right on the top of user requests in the Discover chat?'
+    )
+    chat.add_assistant_message(
+        'Every visible user request bubble now registers its clipped top edge as a rain collision ledge, '
+        'so drops stop on the bubble rim and pop into little splash ripples and droplets.'
+    )
+    chat.add_user_message(
+        "Awesome — let's test a second user bubble further down in the thread too!"
+    )
+    chat.add_assistant_message(
+        'Both bubbles catch falling streaks independently, and scrolling updates their ledges live.'
+    )
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.settings.rain_effect = 'storm'
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s174_universal_copy_explore_char_selection_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import TextPosition
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'clipboard.py'))
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.explorer.explorer.set_viewer_selection(
+        TextPosition(8, 6), TextPosition(14, 24), line_mode=False
+    )
+    ide.tick(1.0)
+    ide.show_notice('Copied selection')
+    return RenderContext(ide=ide)
+
+
+def _s175_universal_copy_explore_diff_selection_light(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        CHANGE_SCOPE_UNSTAGED,
+        DIFF_KIND_ADD,
+        DIFF_KIND_CONTEXT,
+        DIFF_KIND_HUNK,
+        DIFF_KIND_REMOVE,
+        DiffLine,
+        GitChangeItem,
+        ParsedDiff,
+        TextPosition,
+    )
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    changes = ide.explorer.explorer.git_changes
+    item = GitChangeItem(
+        path='dandy_ide/infrastructure/clipboard.py', status_code='M', scope=CHANGE_SCOPE_UNSTAGED
+    )
+    changes.set_changes((item,), is_git_repo=True)
+    changes.set_diff(
+        ParsedDiff(
+            lines=(
+                DiffLine(DIFF_KIND_HUNK, '@@ -18,6 +18,8 @@ class SystemClipboard:'),
+                DiffLine(DIFF_KIND_CONTEXT, '    def get_text(self) -> str:', 18, 18),
+                DiffLine(DIFF_KIND_REMOVE, '        return self._memory', 19, None),
+                DiffLine(DIFF_KIND_ADD, '        if not self._is_dummy_video():', None, 19),
+                DiffLine(DIFF_KIND_ADD, '            return self._read_system_text()', None, 20),
+                DiffLine(DIFF_KIND_ADD, '        return self._memory', None, 21),
+            ),
+            additions=3,
+            deletions=1,
+            hunk_indices=(0,),
+        ),
+        'python',
+    )
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.explorer.explorer.set_diff_selection(
+        TextPosition(3, 8), TextPosition(4, 42), line_mode=False
+    )
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s176_universal_copy_console_selection_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
+    from dandy_ide.domain.explorer import TextPosition
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    console = ide.console.console
+    console.clear()
+    console.append(
+        ConsoleEntry(
+            '14:22:01', ConsoleEntryKind.TOOL, 'read_file', 'Read dandy_ide/domain/console.py'
+        )
+    )
+    console.append(
+        ConsoleEntry(
+            '14:22:03',
+            ConsoleEntryKind.WRITE,
+            'edit_file',
+            'Updated text selection model in viewer.py',
+        )
+    )
+    console.append(
+        ConsoleEntry(
+            '14:22:06',
+            ConsoleEntryKind.ERROR,
+            'pytest',
+            "AssertionError: expected 'compute_value' in clipboard",
+        )
+    )
+    console.append(
+        ConsoleEntry(
+            '14:22:09',
+            ConsoleEntryKind.NARRATION,
+            'Agent',
+            'Verified copy targets across all panels',
+        )
+    )
+    ide.toggle_agent_console(open_state=True)
+    ide.tick(1.0)
+    console.set_text_selection(TextPosition(2, 0), TextPosition(2, 40), line_mode=False)
+    return RenderContext(ide=ide)
+
+
+def _s177_universal_copy_discover_code_blocks_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('discover')
+    chat = ide.discover.library.create_chat('Universal Copy Architecture')
+    chat.add_user_message('Show the TextSelection helper for extracting multi-line ranges.')
+    chat.add_assistant_message(
+        'Here is the pure-domain extraction helper used by Explore and Console:\n\n'
+        '```python\n'
+        'def extract_selection(lines: tuple[str, ...], start: TextPosition, end: TextPosition) -> str:\n'
+        '    if start.line == end.line:\n'
+        '        return lines[start.line][start.column : end.column]\n'
+        "    return '\\n'.join([lines[start.line][start.column:], *lines[start.line + 1 : end.line], lines[end.line][:end.column]])\n"
+        '```\n\n'
+        'Click the copy button on the code block header or chat header to copy immediately.'
+    )
+    ide.select_discover_chat(chat.id)
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s178_universal_copy_spec_plan_headers_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    spec.context = 'Discovered shared CopyTarget registry pattern matching ScrollbarHandle.'
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s179_universal_copy_deviation_modal_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_plan_attention_deviations(ide)
+    ide.select_panel('plan')
+    ide.inspect_deviation()
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s180_retro_neon_outrun_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.retro_neon = 'outrun'
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'sound.py'))
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s181_retro_neon_cyberpunk_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.retro_neon = 'cyberpunk'
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s182_retro_neon_arcade_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.retro_neon = 'arcade'
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'sound.py'))
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s183_settings_dropdown_theme_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.toggle_settings()
+    ide.select_setting('appearance')
+    ide.toggle_setting_dropdown('appearance.theme')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s184_settings_dropdown_theme_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.toggle_settings()
+    ide.select_setting('appearance')
+    ide.toggle_setting_dropdown('appearance.theme')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s185_settings_dropdown_fonts_scrollable_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.toggle_settings()
+    ide.select_setting('typography')
+    ide.toggle_setting_dropdown('typography.interface_font')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s186_spec_generating_plans_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec = ide.create_spec(
+        'Add live plan-generation progress animation across Spec and Plan panels.',
+        name='Plan Generation Animation',
+    )
+    spec.complete_zero_state(
+        [
+            'Specification.generating_plans tracks active background back-planning jobs.',
+            'Plan INFO panel sits directly beside Spec FULL while drafting.',
+        ]
+    )
+    ide.add_criterion('Generate Plans button animates while drafting', spec.id)
+    ide.add_criterion('Plan panel displays live drafting spinner and shimmer bar', spec.id)
+    spec.generating_plans = True
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 1.25
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s187_spec_generating_plans_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    spec = ide.create_spec(
+        'Add live plan-generation progress animation across Spec and Plan panels.',
+        name='Plan Generation Animation',
+    )
+    spec.complete_zero_state(
+        [
+            'Specification.generating_plans tracks active background back-planning jobs.',
+            'Plan INFO panel sits directly beside Spec FULL while drafting.',
+        ]
+    )
+    ide.add_criterion('Generate Plans button animates while drafting', spec.id)
+    ide.add_criterion('Plan panel displays live drafting spinner and shimmer bar', spec.id)
+    spec.generating_plans = True
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 2.1
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s188_plan_full_generating_plans_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec = ide.create_spec(
+        'Add live plan-generation progress animation across Spec and Plan panels.',
+        name='Plan Generation Animation',
+    )
+    spec.complete_zero_state(['Back-planning job running in background.'])
+    ide.add_criterion('Plans and tasks draft asynchronously', spec.id)
+    spec.generating_plans = True
+    ide.select_spec(spec.id)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 1.6
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s192_deviation_inspector_acknowledged_unack_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    plan = ide.planning.library.selected_plan
+    assert plan is not None
+    task = plan.active_tasks[1]
+    dev = task.deviations[0]
+    ide.acknowledge_deviation(dev.id)
+    ide.inspect_deviation(dev.id)
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s193_settings_sounds_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.set('sounds.error', False)
+    ide.toggle_settings()
+    ide.select_setting('sounds')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    play_rect = (
+        rects['settings']['sound_play_buttons'].get('sounds.spec_complete')
+        if rects['settings'] is not None
+        else None
+    )
+    return RenderContext(ide=ide, mouse_pos=play_rect.center if play_rect is not None else None)
+
+
+def _s194_settings_sounds_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.set('sounds.error', False)
+    ide.toggle_settings()
+    ide.select_setting('sounds')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    play_rect = (
+        rects['settings']['sound_play_buttons'].get('sounds.spec_complete')
+        if rects['settings'] is not None
+        else None
+    )
+    return RenderContext(ide=ide, mouse_pos=play_rect.center if play_rect is not None else None)
+
+
+def _s195_settings_sounds_muted_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.sound = False
+    ide.toggle_settings()
+    ide.select_setting('sounds')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s206_settings_notifications_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.set('notifications.discover_reply', False)
+    ide.toggle_settings()
+    ide.select_setting('notifications')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    test_rect = (
+        rects['settings']['notification_test_buttons'].get('notifications.spec_complete')
+        if rects['settings'] is not None
+        else None
+    )
+    return RenderContext(ide=ide, mouse_pos=test_rect.center if test_rect is not None else None)
+
+
+def _s207_settings_notifications_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.set('notifications.discover_reply', False)
+    ide.toggle_settings()
+    ide.select_setting('notifications')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    test_rect = (
+        rects['settings']['notification_test_buttons'].get('notifications.spec_complete')
+        if rects['settings'] is not None
+        else None
+    )
+    return RenderContext(ide=ide, mouse_pos=test_rect.center if test_rect is not None else None)
+
+
+def _s208_synapse_pulse_dark(root: Path) -> RenderContext:
+    from dandy_ide.infrastructure.ambient_effects.synapse import SynapseBolt
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.synapse = 'pulse'
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    bolts = (
+        SynapseBolt(
+            origin=(165.0, 260.0), target=(760.0, 210.0), born_at=1.96, duration=0.68, seed=0.8
+        ),
+        SynapseBolt(
+            origin=(760.0, 210.0), target=(1140.0, 340.0), born_at=2.22, duration=0.68, seed=2.4
+        ),
+    )
+    return RenderContext(ide=ide, synapse_bolts=bolts)
+
+
+def _s209_synapse_circuit_light(root: Path) -> RenderContext:
+    from dandy_ide.infrastructure.ambient_effects.synapse import SynapseBolt
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.synapse = 'circuit'
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    bolts = (
+        SynapseBolt(
+            origin=(180.0, 320.0), target=(640.0, 190.0), born_at=2.02, duration=0.78, seed=1.1
+        ),
+        SynapseBolt(
+            origin=(640.0, 190.0), target=(1020.0, 420.0), born_at=2.18, duration=0.78, seed=3.7
+        ),
+    )
+    return RenderContext(ide=ide, synapse_bolts=bolts)
+
+
+def _s210_synapse_surge_rose_pine(root: Path) -> RenderContext:
+    from dandy_ide.infrastructure.ambient_effects.synapse import SynapseBolt
+
+    ide = _make_ide(root, theme_mode='rose_pine')
+    _seed_rich_workspace(ide, root)
+    ide.settings.synapse = 'surge'
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    bolts = (
+        SynapseBolt(
+            origin=(150.0, 240.0), target=(790.0, 180.0), born_at=2.05, duration=0.86, seed=0.5
+        ),
+        SynapseBolt(
+            origin=(790.0, 180.0), target=(1180.0, 360.0), born_at=2.14, duration=0.86, seed=2.1
+        ),
+    )
+    return RenderContext(ide=ide, synapse_bolts=bolts)
+
+
+def _s196_palette_commands_shortcut_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.open_command_palette(category=PaletteCategory.COMMAND)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s197_spec_scrollbar_hovered_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    for index in range(10):
+        ide.add_criterion(
+            f'Scrollable criterion {index + 1}: confirm active scrollbar matches Explore and Discover accent.',
+            spec.id,
+        )
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    criteria_box = rects['widgets']['spec']['criteria_box']
+    return RenderContext(ide=ide, mouse_pos=criteria_box.center)
+
+
+def _s198_plan_scrollbar_hovered_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    plan = ide.planning.library.selected_plan
+    assert plan is not None
+    for index in range(10):
+        ide.create_task(
+            f'Scrollable task {index + 1}: confirm active scrollbar matches Explore and Discover accent.',
+            plan_id=plan.id,
+        )
+    ide.select_panel('plan')
+    ide.set_plan_focus_area('tasks')
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    tasks_area = rects['widgets']['plan']['tasks_list_area']
+    return RenderContext(ide=ide, mouse_pos=tasks_area.center)
+
+
+def _s199_settings_app_controls_scroll_speed_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.scroll_speed = 'fast'
+    ide.toggle_settings()
+    ide.select_setting('app_controls')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s200_quick_edit_active_dirty_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import TextPosition
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'clipboard.py'))
+    ide.explorer_begin_edit()
+    ide.explorer.explorer.set_editor_cursor(TextPosition(9, 10))
+    ide.explorer.explorer.edit_insert_text('# Quick Edit tweak\n        ', now=1.0)
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s201_quick_edit_unsaved_guard_light_compact(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import TextPosition
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'clipboard.py'))
+    ide.explorer_begin_edit()
+    ide.explorer.explorer.set_editor_cursor(TextPosition(12, 8))
+    ide.explorer.explorer.edit_insert_text('draft_note = True\n        ', now=1.0)
+    ide.explorer_request_exit_edit()
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s202_quick_edit_disk_conflict_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import TextPosition
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'clipboard.py'))
+    ide.explorer_begin_edit()
+    ide.explorer.explorer.set_editor_cursor(TextPosition(14, 4))
+    ide.explorer.explorer.edit_insert_text('# local uncommitted edit\n    ', now=1.0)
+    ide.explorer.explorer.set_external_conflict(True)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s203_quick_edit_laser_cursor_glide_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import TextPosition
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'clipboard.py'))
+    ide.explorer_begin_edit()
+    ide.tick(0.5)
+    ide.explorer.explorer.set_editor_cursor(TextPosition(9, 6))
+    ide.explorer.explorer._viewer.editor.snap_cursor_visual(ide.explorer.explorer.lines)
+    ide.explorer.explorer.set_editor_cursor(TextPosition(15, 26))
+    ide.tick(0.04)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s204_quick_edit_laser_cursor_glide_light(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import TextPosition
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'clipboard.py'))
+    ide.explorer_begin_edit()
+    ide.tick(0.5)
+    ide.explorer.explorer.set_editor_cursor(TextPosition(12, 8))
+    ide.explorer.explorer._viewer.editor.snap_cursor_visual(ide.explorer.explorer.lines)
+    ide.explorer.explorer.set_editor_cursor(TextPosition(12, 34))
+    ide.tick(0.04)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s189_spec_empty_criteria_suggest_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec = ide.create_spec(
+        'The Command Palette remembers the last-used category filter chip across palette openings.',
+        name='Remember Palette Category Filter',
+    )
+    spec.complete_zero_state(
+        [
+            'PaletteService owns command palette filter state in dandy_ide/application/palette_service.py.',
+            'Filter chips render through workspace_renderer widgets and layout.palette geometry.',
+            'Palette open/execute flows are exercised by presentation tests posting pygame events.',
+        ]
+    )
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s190_spec_suggesting_criteria_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec = ide.create_spec(
+        'The Command Palette remembers the last-used category filter chip across palette openings.',
+        name='Remember Palette Category Filter',
+    )
+    spec.complete_zero_state(
+        [
+            'PaletteService owns command palette filter state in dandy_ide/application/palette_service.py.',
+            'Filter chips render through workspace_renderer widgets and layout.palette geometry.',
+        ]
+    )
+    spec.suggesting_criteria = True
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.workspace.pulse_clock = 1.4
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s191_spec_empty_criteria_suggest_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    spec = ide.create_spec(
+        'The Command Palette remembers the last-used category filter chip across palette openings.',
+        name='Remember Palette Category Filter',
+    )
+    spec.complete_zero_state(
+        [
+            'PaletteService owns command palette filter state in dandy_ide/application/palette_service.py.',
+            'Filter chips render through workspace_renderer widgets and layout.palette geometry.',
+        ]
+    )
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s205_discover_empty_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+SCENARIOS: tuple[VisualScenario, ...] = (
+    VisualScenario(
+        '01_explore_tree_focus', 'Explore with Tree focused and row hover', _s01_explore_tree_focus
+    ),
+    VisualScenario(
+        '02_explore_viewer_focus',
+        'Explore with Viewer focused, indent guides, and progress',
+        _s02_explore_viewer_focus,
+    ),
+    VisualScenario(
+        '03_explore_filter_active',
+        'Explore with active / search filter',
+        _s03_explore_filter_active,
+    ),
+    VisualScenario(
+        '04_explore_unreadable', 'Explore unreadable binary file message', _s04_explore_unreadable
+    ),
+    VisualScenario('05_spec_empty', 'Spec panel empty state', _s05_spec_empty),
+    VisualScenario('06_spec_new_form', 'Spec panel new spec creation form', _s06_spec_new_form),
+    VisualScenario(
+        '07_spec_discovering', 'Spec panel Zero State analyzing scanner bar', _s07_spec_discovering
+    ),
+    VisualScenario(
+        '08_spec_populated',
+        'Spec panel populated with Zero State and criteria',
+        _s08_spec_populated,
+    ),
+    VisualScenario(
+        '09_plan_locked', 'Plan panel locked while Spec is incomplete', _s09_plan_locked
+    ),
+    VisualScenario('10_plan_new_form', 'Plan panel new plan creation form', _s10_plan_new_form),
+    VisualScenario(
+        '11_plan_populated',
+        'Plan panel populated with momentum rails and deviation warning',
+        _s11_plan_populated,
+    ),
+    VisualScenario('12_task_locked', 'Task panel locked with no plan selected', _s12_task_locked),
+    VisualScenario(
+        '13_task_live_running',
+        'Task panel with active agent, live beacon, Halt, and deviations',
+        _s13_task_live_running,
+    ),
+    VisualScenario(
+        '14_task_completed', 'Task panel showing completed task and output', _s14_task_completed
+    ),
+    VisualScenario(
+        '15_palette_empty_query',
+        'Command Palette open with empty query and mixed badges',
+        _s15_palette_empty_query,
+    ),
+    VisualScenario(
+        '16_palette_filtered_matches',
+        'Command Palette filtered with matched-char highlights',
+        _s16_palette_filtered_matches,
+    ),
+    VisualScenario(
+        '17_palette_no_matches', 'Command Palette empty search results', _s17_palette_no_matches
+    ),
+    VisualScenario(
+        '18_palette_impact_pulse',
+        'Post-execute impact halo, focus wash, and notice toast',
+        _s18_palette_impact_pulse,
+    ),
+    VisualScenario(
+        '19_connection_dropdown',
+        'Top-bar Connection status dropdown open',
+        _s19_connection_dropdown,
+    ),
+    VisualScenario(
+        '20_settings_appearance',
+        'Settings overlay with Appearance flyout open',
+        _s20_settings_appearance,
+    ),
+    VisualScenario(
+        '22_keymap_overlay', 'Keybindings overlay listing commands', _s22_keymap_overlay
+    ),
+    VisualScenario(
+        '23_keymap_capturing',
+        'Keybindings overlay actively capturing a rebind',
+        _s23_keymap_capturing,
+    ),
+    VisualScenario(
+        '25_light_explore_populated',
+        'Light theme Explore + populated flanking panels',
+        _s25_light_explore_populated,
+    ),
+    VisualScenario(
+        '26_light_palette_overlay',
+        'Light theme Command Palette over Plan panel',
+        _s26_light_palette_overlay,
+    ),
+    VisualScenario(
+        '27_crt_effect', 'CRT post-processing effect enabled', _s27_crt_effect, crt_effect=True
+    ),
+    VisualScenario(
+        '28_hidpi_150_scale',
+        'HiDPI 1.5x UI scale on Plan panel',
+        _s28_hidpi_150_scale,
+        size=(1920, 1200),
+    ),
+    VisualScenario(
+        '29_compact_viewport',
+        'Compact 1024x640 viewport on Task panel',
+        _s29_compact_viewport,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '30_task_errored',
+        'Task panel showing errored task with error output and deviations',
+        _s30_task_errored,
+    ),
+    VisualScenario(
+        '31_explore_horizontal_scroll',
+        'Explore viewer horizontally scrolled on long source lines with scrollbar and Col readout',
+        _s31_explore_horizontal_scroll,
+    ),
+    VisualScenario(
+        '32_console_expanded_empty',
+        'Agent Console expanded in empty idle state below Explore panel',
+        _s32_console_expanded_empty,
+    ),
+    VisualScenario(
+        '33_console_live_stream',
+        'Agent Console expanded with active live stream, badges, deviations, and Halt',
+        _s33_console_live_stream,
+    ),
+    VisualScenario(
+        '34_console_filtered_deviations',
+        'Agent Console filtered to Deviations & Errors with accent rails',
+        _s34_console_filtered_deviations,
+    ),
+    VisualScenario(
+        '35_console_light_theme',
+        'Light theme Agent Console verifying console_surface contrast and legibility',
+        _s35_console_light_theme,
+    ),
+    VisualScenario(
+        '36_console_compact_viewport',
+        'Compact 1024x640 viewport with expanded Agent Console and zero overlaps',
+        _s36_console_compact_viewport,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '37_settings_app_controls',
+        'Settings overlay with the Application Controls flyout declaring window chords and key repeat',
+        _s37_settings_app_controls,
+    ),
+    VisualScenario(
+        '38_settings_app_controls_repeat_off',
+        'Application Controls flyout with key repeat off and a faster repeat speed',
+        _s38_settings_app_controls_repeat_off,
+    ),
+    VisualScenario(
+        '39_explore_git_changes_diff',
+        'Explore Git Changes mode with staged/unstaged/untracked list and syntax-highlighted unified diff',
+        _s39_explore_git_changes_diff,
+    ),
+    VisualScenario(
+        '40_explore_git_changes_source_view',
+        'Explore Git Changes mode toggled to full File source view',
+        _s40_explore_git_changes_source_view,
+    ),
+    VisualScenario(
+        '41_explore_git_changes_clean',
+        'Explore Git Changes mode on a clean working tree',
+        _s41_explore_git_changes_clean,
+    ),
+    VisualScenario(
+        '42_explore_git_changes_light',
+        'Light theme Explore Git Changes diff verifying contrast and diff tints',
+        _s42_explore_git_changes_light,
+    ),
+    VisualScenario(
+        '43_explore_git_changes_compact',
+        'Compact 1024x640 viewport in Explore Git Changes mode with zero overlaps',
+        _s43_explore_git_changes_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '44_explore_files_git_badges',
+        'Explore Files mode showing Changes count badge, inline git status badges, and gutter change bars',
+        _s44_explore_files_git_badges,
+    ),
+    VisualScenario(
+        '46_explore_files_git_gutter_light',
+        'Light theme Explore Files mode verifying git gutter added/modified bars and deletion markers',
+        _s46_explore_files_git_gutter_light,
+    ),
+    VisualScenario(
+        '45_explore_svg_icons_light_hidpi',
+        'Light theme 1.5x HiDPI Explore verifying SVG file, panel, and top-bar icons',
+        _s45_explore_svg_icons_light_hidpi,
+        size=(1920, 1200),
+    ),
+    VisualScenario(
+        '47_deviation_inspector_long_text',
+        'Deviation Inspector modal displaying multi-paragraph scrollable deviation text over Task panel',
+        _s47_deviation_inspector_long_text,
+    ),
+    VisualScenario(
+        '48_deviation_inspector_light_compact',
+        'Light theme compact 1024x640 Deviation Inspector scrolled on an acknowledged deviation',
+        _s48_deviation_inspector_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '49_panel_vertical_alignment_light',
+        'Light theme multi-spec, multi-plan, multi-task alignment across Spec INFO, Plan FULL, and Task INFO',
+        _s49_panel_vertical_alignment_light,
+    ),
+    VisualScenario(
+        '50_panel_vertical_alignment_spec_compact',
+        'Compact 1024x640 multi-spec Spec FULL aligned row-for-row with Plan INFO',
+        _s50_panel_vertical_alignment_spec_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '51_explore_image_preview_png',
+        'Explore PNG image preview on checkerboard backdrop with metadata and zoom controls',
+        _s51_explore_image_preview_png,
+    ),
+    VisualScenario(
+        '52_explore_image_preview_zoom_light',
+        'Light theme zoomed white PNG image preview on dark inspection mat with pan indicators',
+        _s52_explore_image_preview_zoom_light,
+    ),
+    VisualScenario(
+        '53_explore_image_preview_svg',
+        'Explore SVG vector image preview with crisp scaling and Source toggle',
+        _s53_explore_image_preview_svg,
+    ),
+    VisualScenario(
+        '54_explore_image_preview_compact',
+        'Compact 1024x640 Explore image preview verifying zero header control overlaps',
+        _s54_explore_image_preview_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '55_text_editor_mid_cursor_wrapped',
+        'Plan panel wrapped text editor with caret positioned mid-buffer',
+        _s55_text_editor_mid_cursor_wrapped,
+    ),
+    VisualScenario(
+        '56_text_editor_scrolled_field_light',
+        'Light theme single-line task editor scrolled horizontally to keep caret visible',
+        _s56_text_editor_scrolled_field_light,
+    ),
+    VisualScenario(
+        '57_explore_compact_recent_files',
+        'Compact Explore panel showing up to 30 recent files with active indicator, icons, and hover',
+        _s57_explore_compact_recent_files,
+    ),
+    VisualScenario(
+        '58_explore_compact_recent_scrolled_light',
+        'Light theme compact 1024x640 Explore recent files scrolled with scrollbar indicator',
+        _s58_explore_compact_recent_scrolled_light,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '59_explore_compact_recent_empty',
+        'Compact Explore panel empty state when no recent files are open',
+        _s59_explore_compact_recent_empty,
+    ),
+    VisualScenario(
+        '60_spec_archived_inline',
+        'Dark theme Spec FULL with active and archived specs inline showing preserved status and Restore button',
+        _s60_spec_archived_inline,
+    ),
+    VisualScenario(
+        '61_spec_all_archived_hidden',
+        'Dark theme Spec FULL when all specs are archived and hidden behind header Archived toggle',
+        _s61_spec_all_archived_hidden,
+    ),
+    VisualScenario(
+        '62_plan_archived_inline_light',
+        'Light theme Plan FULL showing inline archived plan with preserved Complete status and Restore action',
+        _s62_plan_archived_inline_light,
+    ),
+    VisualScenario(
+        '63_task_archived_inline',
+        'Dark theme Task FULL with archived task inline preserving status, output, and deviations',
+        _s63_task_archived_inline,
+    ),
+    VisualScenario(
+        '64_plan_toolbar_compact',
+        'Compact 1024x640 Plan FULL toolbar with Archived header toggle verifying zero button overlap',
+        _s64_plan_toolbar_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '65_system_pressure_dropdown_nominal',
+        'Dark theme System Pressure dropdown open at nominal green load with CPU, Memory, Network, and Agent stats',
+        _s65_system_pressure_dropdown_nominal,
+    ),
+    VisualScenario(
+        '66_system_pressure_dropdown_high_active',
+        'Dark theme System Pressure dropdown at high red load with active spinning indicator and MB/s network',
+        _s66_system_pressure_dropdown_high_active,
+    ),
+    VisualScenario(
+        '67_system_pressure_dropdown_light_compact',
+        'Light theme compact 1024x640 System Pressure dropdown at moderate amber load',
+        _s67_system_pressure_dropdown_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '68_explore_compact_recent_changes',
+        'Dark theme compact Explore panel in Changes mode showing Recent Changes with status badges and active stripe',
+        _s68_explore_compact_recent_changes,
+    ),
+    VisualScenario(
+        '69_explore_compact_recent_changes_empty_light',
+        'Light theme compact Explore panel in Changes mode when no recent changes exist',
+        _s69_explore_compact_recent_changes_empty_light,
+    ),
+    VisualScenario(
+        '70_spec_scrollable_overflow',
+        'Dark theme Spec panel with overflowing End State and Zero State boxes scrolled with visible scrollbars',
+        _s70_spec_scrollable_overflow,
+    ),
+    VisualScenario(
+        '71_spec_scrollable_overflow_light',
+        'Light theme Spec panel with overflowing End State and Zero State boxes scrolled cleanly',
+        _s71_spec_scrollable_overflow_light,
+    ),
+    VisualScenario(
+        '72_discover_full_with_links',
+        'Dark theme Discover FULL with running/unread chats and clickable IdeLink chips',
+        _s72_discover_full_with_links,
+    ),
+    VisualScenario(
+        '73_discover_compact_light',
+        'Light theme Discover COMPACT showing recent chats with running and unread status indicators',
+        _s73_discover_compact_light,
+    ),
+    VisualScenario(
+        '74_plan_unified_countdown_steering',
+        'Dark theme unified Plan FULL with 5s approval countdown, integrated tasks, deviation banner, and live steering bar',
+        _s74_plan_unified_countdown_steering,
+    ),
+    VisualScenario(
+        '75_spec_criteria_validated_compact',
+        'Light theme compact 1024x640 Spec FULL with validated criteria checkmarks and validating indicator',
+        _s75_spec_criteria_validated_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '76_discover_long_chat_auto_scrolled',
+        'Dark theme Discover FULL with overflowing conversation auto-scrolled to latest message and proportional scrollbar',
+        _s76_discover_long_chat_auto_scrolled,
+    ),
+    VisualScenario(
+        '77_discover_markdown_code_dark',
+        'Dark theme Discover FULL with Markdown headings, bold/italic/strikethrough, inline code, checklist, quote, inline links, and Explore-rendered code block',
+        _s77_discover_markdown_code_dark,
+    ),
+    VisualScenario(
+        '78_discover_markdown_code_light',
+        'Light theme Discover FULL with Markdown formatting and Explore-rendered code block verifying light contrast',
+        _s78_discover_markdown_code_light,
+    ),
+    VisualScenario(
+        '79_discover_markdown_tables_compact',
+        'Compact 1024x640 Dark theme Discover FULL with Markdown pipe table, ordered/nested list, rule, and scrolled code blocks',
+        _s79_discover_markdown_tables_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '80_discover_compact_breathing_dark',
+        'Dark theme Discover COMPACT showing 3-frame breathing dot on running chat at peak inhale frame',
+        _s80_discover_compact_breathing_dark,
+    ),
+    VisualScenario(
+        '81_spec_pre_plan_editable',
+        'Dark theme Spec FULL before plans exist showing Remake button, editable Spec Name & End State, and Zero State Regenerate button',
+        _s81_spec_pre_plan_editable,
+    ),
+    VisualScenario(
+        '82_spec_editing_end_state',
+        'Dark theme Spec FULL actively editing End State inline with live caret and accent border',
+        _s82_spec_editing_end_state,
+    ),
+    VisualScenario(
+        '83_spec_editing_name_light_compact',
+        'Light theme compact 1024x640 Spec FULL editing Spec Name inline with Remake, Generate Plans, and Regenerate buttons',
+        _s83_spec_editing_name_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '84_spec_remake_prefilled',
+        'Dark theme New Spec form pre-filled via Remake with multiline End State and optional Spec Name',
+        _s84_spec_remake_prefilled,
+    ),
+    VisualScenario(
+        '85_discover_full_thinking_animation',
+        'Dark theme Discover FULL showing compact rounded thinking pill with 4-dot playful wave',
+        _s85_discover_full_thinking_animation,
+    ),
+    VisualScenario(
+        '86_settings_light',
+        'Light theme single-card Settings modal with left category column and Appearance controls',
+        _s86_settings_light,
+    ),
+    VisualScenario(
+        '87_settings_scrollable_overflow',
+        'Dark theme single-card Settings modal with 12 overflowing settings scrolled partway down and proportional scrollbar',
+        _s87_settings_scrollable_overflow,
+    ),
+    VisualScenario(
+        '88_settings_compact_viewport',
+        'Compact 1024x640 Dark theme single-card Settings modal showing Application Controls category',
+        _s88_settings_compact_viewport,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '89_settings_typography',
+        'Dark theme Settings modal showing Typography category with Interface/Code font family and size controls',
+        _s89_settings_typography,
+    ),
+    VisualScenario(
+        '90_settings_typography_light',
+        'Light theme Settings modal on Typography category with custom System Sans interface and 15px System Mono code font',
+        _s90_settings_typography_light,
+    ),
+    VisualScenario(
+        '91_typography_custom_code_font',
+        'Dark theme Explore panel demonstrating custom 16px System Serif code font alongside 13px Iosevka Mono interface chrome',
+        _s91_typography_custom_code_font,
+    ),
+    VisualScenario(
+        '92_discover_full_thinking_light',
+        'Light theme Discover FULL showing compact rounded thinking pill with 4-dot playful wave and running sidebar dot',
+        _s92_discover_full_thinking_light,
+    ),
+    VisualScenario(
+        '93_explore_tree_git_colors_dark',
+        'Dark theme Explore file tree showing git status colors directly on files and ancestor folders without side git icons',
+        _s93_explore_tree_git_colors_dark,
+    ),
+    VisualScenario(
+        '94_explore_tree_git_colors_light',
+        'Light theme Explore file tree showing git status colors directly on files and ancestor folders without side git icons',
+        _s94_explore_tree_git_colors_light,
+    ),
+    VisualScenario(
+        '95_explore_compact_changes_footer_hover',
+        'Dark theme Explore COMPACT showing hovered Changes hint footer with 130 count aligned to focused panel footer',
+        _s95_explore_compact_changes_footer_hover,
+    ),
+    VisualScenario(
+        '96_project_dropdown_dark',
+        'Dark theme project title dropdown menu with Reset Workspace action',
+        _s96_project_dropdown_dark,
+    ),
+    VisualScenario(
+        '97_project_dropdown_confirm_dark',
+        'Dark theme project title dropdown menu showing Reset Workspace confirmation with Cancel and Confirm Reset',
+        _s97_project_dropdown_confirm_dark,
+    ),
+    VisualScenario(
+        '98_project_dropdown_confirm_light_compact',
+        'Light theme compact 1024x640 project title dropdown confirmation state',
+        _s98_project_dropdown_confirm_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '99_discover_chat_populated',
+        'Discover chat populated with 3 assistant messages mixing headings, code blocks, lists, quotes, and paragraphs',
+        _s99_discover_chat_populated,
+    ),
+    VisualScenario(
+        '100_changes_mode_async',
+        'Explore Changes mode populated asynchronously via background worker poll, with a stale in-flight result discarded by the sequence guard',
+        _s100_changes_mode_async,
+    ),
+    VisualScenario(
+        '101_plan_tasks_focused_output',
+        'Plan panel with left sidebar + right detail, Tasks zone focused (2px accent rail), and inline task output preview',
+        _s101_plan_tasks_focused_output,
+    ),
+    VisualScenario(
+        '102_plan_steering_notes_queued',
+        'Plan panel showing contextual steering input with queued steering notes displayed inline',
+        _s102_plan_steering_notes_queued,
+    ),
+    VisualScenario(
+        '103_spec_detail_focused_light',
+        'Light theme Spec panel with document-first detail focused, 36px sub-header, and Plans -> bridge',
+        _s103_spec_detail_focused_light,
+    ),
+    VisualScenario(
+        '104_deviation_inspector_slide_transition',
+        'Deviation inspector mid-slide after acknowledging a deviation: outgoing approved card sliding left while next unacknowledged card enters from right',
+        _s104_deviation_inspector_slide_transition,
+    ),
+    VisualScenario(
+        '105_spec_new_mode_toggle_dark',
+        'Dark theme New Specification form showing Auto | Quick | Full mode toggle selected on Quick',
+        _s105_spec_new_mode_toggle_dark,
+    ),
+    VisualScenario(
+        '106_spec_quick_approved_dark',
+        'Dark theme Quick Spec detail view with Quick badge, Convert to Full button, classification reason, and auto-approved plan countdown',
+        _s106_spec_quick_approved_dark,
+    ),
+    VisualScenario(
+        '107_spec_quick_approved_light_compact',
+        'Light theme compact 1024x640 Quick Spec detail view',
+        _s107_spec_quick_approved_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '108_spec_classifying_dark',
+        'Dark theme Spec detail view showing classifying scope animation while auto-detecting Quick vs Full',
+        _s108_spec_classifying_dark,
+    ),
+    VisualScenario(
+        '109_git_branch_dropdown_dark',
+        'Dark theme top bar Branch & Sync dropdown with ahead/behind pill, Fetch/Pull/Push, filter, branches, new branch, and Stash controls',
+        _s109_git_branch_dropdown_dark,
+    ),
+    VisualScenario(
+        '110_git_branch_stash_confirm_light_compact',
+        'Light theme compact 1024x640 Branch dropdown showing 2-step Stash & Switch confirmation',
+        _s110_git_branch_stash_confirm_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '111_explore_changes_commit_box_dark',
+        'Dark theme Explore Changes with anchored commit box, AI sparkle draft button, Undo, section +/- buttons, and hunk controls',
+        _s111_explore_changes_commit_box_dark,
+    ),
+    VisualScenario(
+        '112_explore_changes_discard_confirm_light',
+        'Light theme Explore Changes showing 2-step inline Discard confirmation banner above commit box',
+        _s112_explore_changes_discard_confirm_light,
+    ),
+    VisualScenario(
+        '113_explore_git_history_dark',
+        'Dark theme Explore History mode showing commit list with unpushed indicators and commit diff header',
+        _s113_explore_git_history_dark,
+    ),
+    VisualScenario(
+        '114_palette_category_filtered_scrolled',
+        'Dark theme Command Palette filtered to Commands and scrolled past page 1 showing scrollbar and shortcut keycaps',
+        _s114_palette_category_filtered_scrolled,
+    ),
+    VisualScenario(
+        '115_palette_compact_viewport',
+        'Light theme compact 1024x640 Command Palette filtered to Files verifying chip bar, rows, and footer fit',
+        _s115_palette_compact_viewport,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '116_side_panel_footers_active_dark',
+        'Dark theme Explore FULL with Discover COMPACT (Thinking), Spec INFO (Validating), and Plan COMPACT (Running) bottom hint bars',
+        _s116_side_panel_footers_active_dark,
+    ),
+    VisualScenario(
+        '117_side_panel_footers_light_compact',
+        'Light theme compact 1024x640 verifying side panel hint bars across Discover (New reply), Spec (Criteria), and Plan (Deviations)',
+        _s117_side_panel_footers_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '118_side_panel_footers_aligned_strip_dark',
+        'Dark theme Plan FULL showing aligned 4-panel bottom strip across Explore (Changes), Discover (Chats), Spec (Criteria), and Plan hotkeys',
+        _s118_side_panel_footers_aligned_strip_dark,
+    ),
+    VisualScenario(
+        '119_agent_console_halted_resume_dark',
+        'Dark theme expanded Agent Console and Plan panel after halting, showing Resume buttons in both surfaces',
+        _s119_agent_console_halted_resume_dark,
+    ),
+    VisualScenario(
+        '120_agent_console_halted_resume_light_compact',
+        'Light theme compact 1024x640 collapsed Agent Console and Plan panel showing Resume button after halting',
+        _s120_agent_console_halted_resume_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '121_spec_new_form_friendly_light_compact',
+        'Light theme compact 1024x640 New Spec form showing friendly multi-input prompt, placeholder, and mode hints',
+        _s121_spec_new_form_friendly_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '122_spec_questions_banner_dark',
+        'Dark theme Spec panel with unanswered Spec Questions banner, ? 2Q badge, and header ask button',
+        _s122_spec_questions_banner_dark,
+    ),
+    VisualScenario(
+        '123_question_inspector_unanswered_dark',
+        'Dark theme Spec Question Inspector modal with question context, numbered options, custom answer field, and footer actions',
+        _s123_question_inspector_unanswered_dark,
+    ),
+    VisualScenario(
+        '124_question_inspector_answered_light_compact',
+        'Light theme compact 1024x640 Spec Question Inspector showing an answered decision with checked option',
+        _s124_question_inspector_answered_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '125_theme_cyan_light',
+        'Cyan Light theme showcasing JetBrains-inspired cool surfaces, signature cyan selection, syntax highlighting, and git tree colors',
+        _s125_theme_cyan_light,
+    ),
+    VisualScenario(
+        '126_theme_one_dark',
+        'One Dark theme showcasing Atom One Dark surfaces, syntax highlighting, git colors, and status accents',
+        _s126_theme_one_dark,
+    ),
+    VisualScenario(
+        '127_theme_rose_pine',
+        'Rose Pine theme showcasing Rosé Pine base/surface/overlay tones, rose/foam/gold/iris accents, and syntax highlighting',
+        _s127_theme_rose_pine,
+    ),
+    VisualScenario(
+        '128_explore_find_and_selection_dark',
+        'Dark theme Explore FULL with docked In-File Find bar, highlighted matches, line selection, and Reloaded badge',
+        _s128_explore_find_and_selection_dark,
+    ),
+    VisualScenario(
+        '129_repo_search_modal_dark',
+        'Dark theme Project-Wide Content Search modal (Ctrl+Shift+F) showing cross-file matches and selection stripe',
+        _s129_repo_search_modal_dark,
+    ),
+    VisualScenario(
+        '130_explore_goto_line_light_compact',
+        'Light theme compact 1024x640 Explore FULL with docked Go-to-Line bar',
+        _s130_explore_goto_line_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '131_plan_checkpoint_rollback_dark',
+        'Dark theme Plan FULL showing checkpoint Diff/Rollback buttons and armed 2-step Confirm Rollback banner',
+        _s131_plan_checkpoint_rollback_dark,
+    ),
+    VisualScenario(
+        '132_project_switcher_dropdown_dark',
+        'Dark theme Top-Bar Project Dropdown with Recent Projects switcher, Open folder path field, and Reset Workspace',
+        _s132_project_switcher_dropdown_dark,
+    ),
+    VisualScenario(
+        '133_connection_setup_form_light_compact',
+        'Light theme compact 1024x640 Connection Dropdown in Edit Setup mode showing Host, masked API Key, and model fields',
+        _s133_connection_setup_form_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '134_explore_hidden_and_gitignored_dark',
+        'Dark theme Explore file tree showing hidden dot-folders/files with gitignored items muted',
+        _s134_explore_hidden_and_gitignored_dark,
+    ),
+    VisualScenario(
+        '135_explore_hidden_and_gitignored_light',
+        'Light theme Explore file tree showing hidden dot-folders/files with gitignored items muted',
+        _s135_explore_hidden_and_gitignored_light,
+    ),
+    VisualScenario(
+        '136_discover_clickable_file_line_links_dark',
+        'Dark theme Discover chat with clickable inline-code, plain-text, and markdown file:line references',
+        _s136_discover_clickable_file_line_links_dark,
+    ),
+    VisualScenario(
+        '137_plan_attention_deviations_dark',
+        'Dark theme Plan FULL showing Attention status, amber Review CTA, amber progress rail, and Spec Attention indicator for finished plan awaiting deviation approval',
+        _s137_plan_attention_deviations_dark,
+    ),
+    VisualScenario(
+        '138_plan_attention_deviations_light_compact',
+        'Light theme compact 1024x640 Plan FULL showing Attention status, Review button, and Spec Attention indicator',
+        _s138_plan_attention_deviations_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '139_discover_chat_focus_border_dark',
+        'Dark theme Discover FULL with chat display area focused showing theme primary bold header border',
+        _s139_discover_chat_focus_border_dark,
+    ),
+    VisualScenario(
+        '140_question_inspector_slide_transition',
+        'Dark theme Question Inspector mid-slide transition with blended rounded border and gliding header segment bar',
+        _s140_question_inspector_slide_transition,
+    ),
+    VisualScenario(
+        '141_typography_inter_jetbrains_mono_dark',
+        'Dark theme Settings Typography + Explore code showcasing bundled Inter interface font and JetBrains Mono code font',
+        _s141_typography_inter_jetbrains_mono_dark,
+    ),
+    VisualScenario(
+        '142_typography_ibm_plex_pairing_light',
+        'Light theme Discover chat showcasing bundled IBM Plex Sans interface/prose paired with IBM Plex Mono code blocks',
+        _s142_typography_ibm_plex_pairing_light,
+    ),
+    VisualScenario(
+        '143_settings_performance_dark',
+        'Dark theme Settings modal on Performance tab showing Auto detected 144 fps frame rate',
+        _s143_settings_performance_dark,
+    ),
+    VisualScenario(
+        '144_settings_performance_light_compact',
+        'Light theme compact 1024x640 Settings modal on Performance tab showing Unlimited frame rate',
+        _s144_settings_performance_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '145_plan_pit_crew_active_dark',
+        'Dark theme Plan FULL showing active Builder task alongside Scouted and Scouting upcoming task cues',
+        _s145_plan_pit_crew_active_dark,
+    ),
+    VisualScenario(
+        '146_plan_sentinel_verifying_light_compact',
+        'Light theme compact 1024x640 Plan FULL showing Sentinel Verifying status badge after tasks complete',
+        _s146_plan_sentinel_verifying_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '147_spec_quick_discovery_context_dark',
+        'Dark theme Quick Spec FULL showing Discovery Context section and Open Chat link carried from Discover',
+        _s147_spec_quick_discovery_context_dark,
+    ),
+    VisualScenario(
+        '148_spec_full_discovery_context_light_compact',
+        'Light theme compact 1024x640 Full Spec FULL showing Discovery Context, Open Chat link, Zero State, and Criteria',
+        _s148_spec_full_discovery_context_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '149_spec_validating_light',
+        'Light theme Spec FULL in criteria validation phase showing Validating list row, Validating status pill, and animated sweep bar',
+        _s149_spec_validating_light,
+    ),
+    VisualScenario(
+        '150_spec_priority_and_completed_divider_dark',
+        'Dark theme Spec FULL showing newest-at-top queue, Ctrl+Up/Down hover reorder controls, and COMPLETED section divider',
+        _s150_spec_priority_and_completed_divider_dark,
+    ),
+    VisualScenario(
+        '151_spec_completed_divider_light_compact',
+        'Light theme compact 1024x640 Plan FULL with Spec INFO showing COMPLETED divider aligned with Plan rows',
+        _s151_spec_completed_divider_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '152_spec_revalidate_criteria_dark',
+        'Dark theme Spec FULL with all plans complete and outstanding criteria showing Attention status, Validate button, and v validate hint',
+        _s152_spec_revalidate_criteria_dark,
+    ),
+    VisualScenario(
+        '153_plan_wrapped_tasks_dark',
+        'Dark theme Plan FULL showing full multi-line wrapped task instructions with top-aligned status badges and no bottom preview box',
+        _s153_plan_wrapped_tasks_dark,
+    ),
+    VisualScenario(
+        '154_plan_wrapped_tasks_light_compact',
+        'Light theme compact 1024x640 Plan FULL showing full multi-line wrapped tasks with scrollbar and aligned pills',
+        _s154_plan_wrapped_tasks_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '155_spec_wrapped_criteria_dark',
+        'Dark theme Spec FULL showing full multi-line wrapped criteria with top-aligned icons and vertical scroll',
+        _s155_spec_wrapped_criteria_dark,
+    ),
+    VisualScenario(
+        '156_spec_wrapped_criteria_light_compact',
+        'Light theme compact 1024x640 Spec FULL showing multi-line wrapped criteria overflowing cleanly with vertical scrollbar',
+        _s156_spec_wrapped_criteria_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '157_question_inspector_typing_multiline_dark',
+        'Dark theme Question Inspector with inline choices highlighted for typed combination answer in taller multiline input box',
+        _s157_question_inspector_typing_multiline_dark,
+    ),
+    VisualScenario(
+        '158_spec_followup_question_check_dark',
+        'Dark theme Spec FULL after answering questions showing accent Checking answers for follow-up questions banner and Asking list status',
+        _s158_spec_followup_question_check_dark,
+    ),
+    VisualScenario(
+        '159_discover_thinking_extended_dark',
+        'Dark theme Discover FULL showing frameless thinking sparkles grown at 10px/sec after 45s',
+        _s159_discover_thinking_extended_dark,
+    ),
+    VisualScenario(
+        '160_discover_thinking_extended_light',
+        'Light theme Discover FULL showing frameless thinking sparkles clamped cleanly at panel right edge',
+        _s160_discover_thinking_extended_light,
+    ),
+    VisualScenario(
+        '161_console_collapsed_pulse_dark',
+        'Dark theme collapsed Agent Console pulsing with focused panel titlebar background color',
+        _s161_console_collapsed_pulse_dark,
+    ),
+    VisualScenario(
+        '162_console_collapsed_pulse_light',
+        'Light theme collapsed Agent Console pulsing with focused panel titlebar background color on error entry',
+        _s162_console_collapsed_pulse_light,
+    ),
+    VisualScenario(
+        '163_settings_effects_rain_normal_dark',
+        'Dark theme Settings modal on new Effects tab with Rain Effect set to Normal and splashes hitting modal and UI ledges',
+        _s163_settings_effects_rain_normal_dark,
+    ),
+    VisualScenario(
+        '164_rain_effect_storm_dark',
+        'Dark theme Spec FULL with Rain Effect set to Storm showing slanted rain streaks, UI ledge splashes, and subtle storm mist',
+        _s164_rain_effect_storm_dark,
+    ),
+    VisualScenario(
+        '165_rain_effect_heavy_light_compact',
+        'Light theme compact 1024x640 Explore FULL with Rain Effect set to Heavy showing crisp slate-blue rain and ledge splashes over code',
+        _s165_rain_effect_heavy_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '166_settings_effects_menu_dark',
+        'Dark theme Settings modal on Effects tab showing all 6 effects (Tube TV, Rain Effect, Desk Moths, Water Caustics, Blueprint, Koi Pond)',
+        _s166_settings_effects_menu_dark,
+    ),
+    VisualScenario(
+        '167_tube_tv_vintage_dark',
+        'Dark theme Plan FULL with Tube TV Vintage showing rounded glass TV bezel, convex barrel distortion, scanlines, and phosphor glow',
+        _s167_tube_tv_vintage_dark,
+    ),
+    VisualScenario(
+        '168_desk_moths_flock_dark',
+        'Dark theme Spec FULL with Desk Moths Flock fluttering around cursor with animated wings and golden dust motes',
+        _s168_desk_moths_flock_dark,
+    ),
+    VisualScenario(
+        '169_water_caustics_lagoon_dark',
+        'Dark theme Explore FULL with Water Caustics Lagoon showing sunlit caustic light webs and rising micro-bubbles over code',
+        _s169_water_caustics_lagoon_dark,
+    ),
+    VisualScenario(
+        '170_blueprint_classic_dark',
+        'Dark theme Spec FULL with Blueprint Classic transforming the IDE into a Prussian-blue cyanotype schematic with drafting grid',
+        _s170_blueprint_classic_dark,
+    ),
+    VisualScenario(
+        '171_blueprint_vellum_light',
+        'Light theme Explore FULL with Blueprint Vellum transforming the IDE into warm architectural drafting parchment',
+        _s171_blueprint_vellum_light,
+    ),
+    VisualScenario(
+        '172_koi_pond_lively_dark',
+        'Dark theme Spec FULL with Koi Pond Lively and Water Caustics Gentle showing articulated calico koi gliding beneath the UI',
+        _s172_koi_pond_lively_dark,
+    ),
+    VisualScenario(
+        '173_rain_effect_discover_bubbles_dark',
+        'Dark theme Discover FULL with Rain Effect Storm showing rain streaks colliding and splashing on top of user request chat bubbles',
+        _s173_rain_effect_discover_bubbles_dark,
+    ),
+    VisualScenario(
+        '174_universal_copy_explore_char_selection_dark',
+        'Dark theme Explore FULL showing character-level multi-line selection highlight, viewer header copy icon, and copied toast notice',
+        _s174_universal_copy_explore_char_selection_dark,
+    ),
+    VisualScenario(
+        '175_universal_copy_explore_diff_selection_light',
+        'Light theme Explore Changes Diff showing character selection across diff lines and header copy icon',
+        _s175_universal_copy_explore_diff_selection_light,
+    ),
+    VisualScenario(
+        '176_universal_copy_console_selection_dark',
+        'Dark theme expanded Agent Console showing character selection on an error message and header Copy icon button',
+        _s176_universal_copy_console_selection_dark,
+    ),
+    VisualScenario(
+        '177_universal_copy_discover_code_blocks_dark',
+        'Dark theme Discover FULL showing fenced code block header copy button and chat header transcript copy button',
+        _s177_universal_copy_discover_code_blocks_dark,
+    ),
+    VisualScenario(
+        '178_universal_copy_spec_plan_headers_light_compact',
+        'Light theme compact viewport Spec FULL showing section copy icons cleanly aligned beside Regenerate and Validate',
+        _s178_universal_copy_spec_plan_headers_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '179_universal_copy_deviation_modal_dark',
+        'Dark theme Deviation Inspector modal showing header copy icon beside Close button cleanly separated from title',
+        _s179_universal_copy_deviation_modal_dark,
+    ),
+    VisualScenario(
+        '180_retro_neon_outrun_dark',
+        'Dark theme Explore FULL with Retro Neon Outrun showing sliced sunset sun, wireframe mountains, perspective racing grid, light-cycle trails, and chasing laser focus border',
+        _s180_retro_neon_outrun_dark,
+    ),
+    VisualScenario(
+        '181_retro_neon_cyberpunk_dark',
+        'Dark theme Spec FULL with Retro Neon Cyberpunk showing Neo-Tokyo skyline towers, dual cyan/magenta highway grid, holographic scan-sweep, and focused panel laser perimeter',
+        _s181_retro_neon_cyberpunk_dark,
+    ),
+    VisualScenario(
+        '182_retro_neon_arcade_light',
+        'Light theme Explore FULL with Retro Neon Arcade showing pastel vaporwave synthwave sunset, grid, and focused panel laser border',
+        _s182_retro_neon_arcade_light,
+    ),
+    VisualScenario(
+        '183_settings_dropdown_theme_dark',
+        'Dark theme Settings Appearance tab with Theme dropdown open and toggle switches',
+        _s183_settings_dropdown_theme_dark,
+    ),
+    VisualScenario(
+        '184_settings_dropdown_theme_light',
+        'Light theme Settings Appearance tab with Theme dropdown open and toggle switches',
+        _s184_settings_dropdown_theme_light,
+    ),
+    VisualScenario(
+        '185_settings_dropdown_fonts_scrollable_dark',
+        'Dark theme Settings Typography tab with scrollable 10-font Interface Font dropdown open',
+        _s185_settings_dropdown_fonts_scrollable_dark,
+    ),
+    VisualScenario(
+        '186_spec_generating_plans_dark',
+        'Dark theme Spec FULL and Plan INFO showing live animated drafting button, spinner, shimmer bar, and Drafting footer while generating plans',
+        _s186_spec_generating_plans_dark,
+    ),
+    VisualScenario(
+        '187_spec_generating_plans_light',
+        'Light theme Spec FULL and Plan INFO showing live animated drafting state while generating plans',
+        _s187_spec_generating_plans_light,
+    ),
+    VisualScenario(
+        '188_plan_full_generating_plans_dark',
+        'Dark theme Plan FULL showing live generating plans spinner and shimmer bar while plans draft in background',
+        _s188_plan_full_generating_plans_dark,
+    ),
+    VisualScenario(
+        '189_spec_empty_criteria_suggest_dark',
+        'Dark theme Spec FULL with Zero State ready and 0 criteria showing accented Suggest button and next-step guidance',
+        _s189_spec_empty_criteria_suggest_dark,
+    ),
+    VisualScenario(
+        '190_spec_suggesting_criteria_dark',
+        'Dark theme Spec FULL actively drafting suggested completion criteria with Drafting button and progress sweep bar',
+        _s190_spec_suggesting_criteria_dark,
+    ),
+    VisualScenario(
+        '191_spec_empty_criteria_suggest_light_compact',
+        'Light theme compact 1024x640 Spec FULL showing Suggest criteria button and empty-state guidance cleanly aligned',
+        _s191_spec_empty_criteria_suggest_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '192_deviation_inspector_acknowledged_unack_dark',
+        'Dark theme Deviation Inspector on an acknowledged deviation showing crisp SVG close icon and Unacknowledge action button',
+        _s192_deviation_inspector_acknowledged_unack_dark,
+    ),
+    VisualScenario(
+        '193_settings_sounds_dark',
+        'Dark theme Settings Sounds tab showing All Sounds master toggle, per-sound Play demo buttons with hover state, and individual toggles',
+        _s193_settings_sounds_dark,
+    ),
+    VisualScenario(
+        '194_settings_sounds_light',
+        'Light theme Settings Sounds tab verifying Play demo button contrast, icons, and individual sound toggles',
+        _s194_settings_sounds_light,
+    ),
+    VisualScenario(
+        '195_settings_sounds_muted_dark',
+        'Dark theme compact 1024x640 Settings Sounds tab with All Sounds toggled off dimming per-sound Play buttons and switches',
+        _s195_settings_sounds_muted_dark,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '196_palette_commands_shortcut_dark',
+        'Dark theme Command Palette opened directly on Cmds via Ctrl+Shift+P showing updated Tab / Ctrl+P filter footer hint',
+        _s196_palette_commands_shortcut_dark,
+    ),
+    VisualScenario(
+        '197_spec_scrollbar_hovered_dark',
+        'Dark theme Spec FULL with hovered criteria scrollbar using unified theme.accent instead of orange panel_spec',
+        _s197_spec_scrollbar_hovered_dark,
+    ),
+    VisualScenario(
+        '198_plan_scrollbar_hovered_light',
+        'Light theme Plan FULL with hovered tasks scrollbar using unified theme.accent instead of purple panel_plan',
+        _s198_plan_scrollbar_hovered_light,
+    ),
+    VisualScenario(
+        '199_settings_app_controls_scroll_speed_light',
+        'Light theme Settings Application Controls showing Scroll Speed segmented control set to Fast',
+        _s199_settings_app_controls_scroll_speed_light,
+    ),
+    VisualScenario(
+        '200_quick_edit_active_dirty_dark',
+        'Dark theme Explore FULL in Quick Edit mode showing dirty dot, active-line highlight, cursor caret, Save/Done buttons, and edit hints',
+        _s200_quick_edit_active_dirty_dark,
+    ),
+    VisualScenario(
+        '201_quick_edit_unsaved_guard_light_compact',
+        'Light theme compact viewport Explore FULL showing inline Unsaved changes guard bar (Save, Discard, Cancel)',
+        _s201_quick_edit_unsaved_guard_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '202_quick_edit_disk_conflict_dark',
+        'Dark theme Explore FULL showing inline File changed on disk conflict bar (Reload, Keep Mine) protecting dirty edits',
+        _s202_quick_edit_disk_conflict_dark,
+    ),
+    VisualScenario(
+        '203_quick_edit_laser_cursor_glide_dark',
+        'Dark theme Explore Quick Edit capturing the luminous diagonal laser-sliding cursor trail mid-glide',
+        _s203_quick_edit_laser_cursor_glide_dark,
+    ),
+    VisualScenario(
+        '204_quick_edit_laser_cursor_glide_light',
+        'Light theme Explore Quick Edit capturing the horizontal laser-sliding cursor trail mid-glide',
+        _s204_quick_edit_laser_cursor_glide_light,
+    ),
+    VisualScenario(
+        '205_discover_empty_dark',
+        'Dark theme Discover FULL empty state showing concise No Chats Yet sidebar label',
+        _s205_discover_empty_dark,
+    ),
+    VisualScenario(
+        '206_settings_notifications_dark',
+        'Dark theme Settings Notifications category showing Desktop Notifications toggle, Deliver When dropdown, and per-event test buttons',
+        _s206_settings_notifications_dark,
+    ),
+    VisualScenario(
+        '207_settings_notifications_light',
+        'Light theme Settings Notifications category showing Desktop Notifications toggle, Deliver When dropdown, and per-event test buttons',
+        _s207_settings_notifications_light,
+    ),
+    VisualScenario(
+        '208_synapse_pulse_dark',
+        'Dark theme Synapse pulse mode firing theme-accent laser jumps across panels with photon heads and landing ripples',
+        _s208_synapse_pulse_dark,
+    ),
+    VisualScenario(
+        '209_synapse_circuit_light',
+        'Light theme Synapse circuit mode routing 45-degree chamfered theme-accent laser hops across panels',
+        _s209_synapse_circuit_light,
+    ),
+    VisualScenario(
+        '210_synapse_surge_rose_pine',
+        'Rose Pine theme Synapse surge mode firing multi-filament rose-accent arcs and landing spark bursts',
+        _s210_synapse_surge_rose_pine,
+    ),
+)

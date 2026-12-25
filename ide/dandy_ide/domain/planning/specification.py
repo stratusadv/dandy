@@ -1,0 +1,520 @@
+import uuid
+from dataclasses import dataclass, field
+
+from dandy_ide.domain.exceptions import EntityNotFoundUsageError, InvalidSpecificationUsageError
+from dandy_ide.domain.planning.classification import SpecKind, parse_spec_kind
+from dandy_ide.domain.planning.plan import Plan
+from dandy_ide.domain.planning.question import SpecQuestion
+from dandy_ide.domain.planning.status import WorkStatus, is_legacy_archived_status, parse_status
+from dandy_ide.domain.serialization import JsonObject
+
+
+@dataclass
+class Specification:
+    id: str
+    end_state: str
+    name: str = ''
+    name_customized: bool = False
+    criteria: list[str] = field(default_factory=list)
+    zero_state: list[str] = field(default_factory=list)
+    zero_state_ready: bool = False
+    zero_state_working: bool = False
+    generating_plans: bool = False
+    status: WorkStatus = WorkStatus.PLANNING
+    plans: list[Plan] = field(default_factory=list)
+    selected_plan_id: str | None = None
+    archived: bool = False
+    completed_criteria: list[int] = field(default_factory=list)
+    validating_criteria: bool = False
+    kind: SpecKind = SpecKind.FULL
+    classifying: bool = False
+    classification_reason: str = ''
+    questions: list[SpecQuestion] = field(default_factory=list)
+    asking_questions: bool = False
+    suggesting_criteria: bool = False
+    pending_quick_approval: bool = False
+    context: str = ''
+    source_chat_id: str | None = None
+
+    @classmethod
+    def create(
+        cls,
+        end_state: str,
+        name: str = '',
+        *,
+        kind: SpecKind = SpecKind.FULL,
+        context: str = '',
+        source_chat_id: str | None = None,
+    ) -> 'Specification':
+        cleaned = end_state.strip()
+        if not cleaned:
+            error_message = 'Specification end state cannot be empty'
+            raise ValueError(error_message)
+        cleaned_name = name.strip()
+        cleaned_chat_id = (
+            source_chat_id.strip()
+            if isinstance(source_chat_id, str) and source_chat_id.strip()
+            else None
+        )
+        return cls(
+            id=uuid.uuid4().hex[:12],
+            end_state=cleaned,
+            name=cleaned_name,
+            name_customized=bool(cleaned_name),
+            status=WorkStatus.PLANNING,
+            kind=kind,
+            context=context.strip(),
+            source_chat_id=cleaned_chat_id,
+        )
+
+    @property
+    def is_quick(self) -> bool:
+        return self.kind == SpecKind.QUICK
+
+    def convert_to_full(self) -> None:
+        self.kind = SpecKind.FULL
+        self.classifying = False
+        self.classification_reason = ''
+        self.pending_quick_approval = False
+
+    @property
+    def default_name(self) -> str:
+        first_line = self.end_state.splitlines()[0].strip() if self.end_state else 'Untitled Spec'
+        return first_line[:64]
+
+    @property
+    def title(self) -> str:
+        cleaned_name = self.name.strip()
+        if cleaned_name:
+            return cleaned_name[:64] + ('…' if len(cleaned_name) > 64 else '')
+        first_line = self.end_state.splitlines()[0].strip() if self.end_state else 'Untitled Spec'
+        return first_line[:64] + ('…' if len(first_line) > 64 else '')
+
+    @property
+    def can_revise(self) -> bool:
+        return not self.archived and not self.plans and not self.generating_plans
+
+    def update(
+        self, *, name: str | None = None, end_state: str | None = None, context: str | None = None
+    ) -> bool:
+        if self.archived:
+            error_message = 'Restore specification before editing'
+            raise InvalidSpecificationUsageError(error_message)
+        end_state_changed = False
+        if end_state is not None:
+            if not self.can_revise:
+                error_message = 'Cannot edit end state after plans have been generated'
+                raise InvalidSpecificationUsageError(error_message)
+            cleaned_end = end_state.strip()
+            if not cleaned_end:
+                error_message = 'Specification end state cannot be empty'
+                raise ValueError(error_message)
+            end_state_changed = cleaned_end != self.end_state
+            self.end_state = cleaned_end
+        if name is not None:
+            cleaned_name = name.strip()
+            self.name = cleaned_name
+            self.name_customized = bool(cleaned_name)
+        if context is not None:
+            self.context = context.strip()
+        return end_state_changed
+
+    def apply_generated_name(self, generated_name: str, *, force: bool = False) -> None:
+        cleaned = ' '.join(generated_name.split()).strip(' "\'`.,:;!?')
+        if not cleaned:
+            return
+        if force or not self.name_customized:
+            self.name = cleaned
+            if force:
+                self.name_customized = False
+
+    def apply_generated_end_state(self, generated_end_state: str) -> bool:
+        cleaned = generated_end_state.strip()
+        if not cleaned or not self.can_revise:
+            return False
+        if cleaned == self.end_state:
+            return False
+        self.end_state = cleaned
+        return True
+
+    @property
+    def is_valid(self) -> bool:
+        if self.is_quick:
+            return bool(self.end_state.strip())
+        return bool(
+            self.end_state.strip() and self.criteria and self.zero_state_ready and self.zero_state
+        )
+
+    @property
+    def active_plans(self) -> list[Plan]:
+        return [plan for plan in self.plans if not plan.archived]
+
+    @property
+    def archived_plans(self) -> list[Plan]:
+        return [plan for plan in self.plans if plan.archived]
+
+    @property
+    def archived_plan_count(self) -> int:
+        return len(self.archived_plans)
+
+    def visible_plans(self, include_archived: bool = False) -> list[Plan]:
+        if include_archived:
+            return self.active_plans + self.archived_plans
+        return self.active_plans
+
+    @property
+    def selected_plan(self) -> Plan | None:
+        if self.selected_plan_id is not None:
+            for plan in self.plans:
+                if plan.id == self.selected_plan_id:
+                    return plan
+        active = self.active_plans
+        return active[0] if active else None
+
+    def reconcile_selection(self, include_archived: bool) -> None:
+        visible = self.visible_plans(include_archived=include_archived)
+        if not visible:
+            self.selected_plan_id = None
+            return
+        if self.selected_plan_id is not None and any(
+            plan.id == self.selected_plan_id for plan in visible
+        ):
+            return
+        self.selected_plan_id = visible[0].id
+
+    @property
+    def unacknowledged_deviation_count(self) -> int:
+        return sum(len(plan.unacknowledged_deviations) for plan in self.active_plans)
+
+    @property
+    def unanswered_questions(self) -> list[SpecQuestion]:
+        return [item for item in self.questions if not item.answered]
+
+    @property
+    def answered_questions(self) -> list[SpecQuestion]:
+        return [item for item in self.questions if item.answered]
+
+    @property
+    def unanswered_question_count(self) -> int:
+        return sum(1 for item in self.questions if not item.answered)
+
+    @property
+    def has_unanswered_questions(self) -> bool:
+        return any(not item.answered for item in self.questions)
+
+    @property
+    def decisions_summary(self) -> list[tuple[str, str]]:
+        return [
+            (item.question, item.answer)
+            for item in self.questions
+            if item.answered and item.answer is not None
+        ]
+
+    def add_question(
+        self, question: str, *, context: str = '', options: tuple[str, ...] | list[str] = ()
+    ) -> SpecQuestion:
+        cleaned = question.strip()
+        normalized = ' '.join(cleaned.split()).casefold()
+        for existing in self.questions:
+            if ' '.join(existing.question.split()).casefold() == normalized:
+                return existing
+        item = SpecQuestion.create(cleaned, context=context, options=options)
+        self.questions.append(item)
+        return item
+
+    def find_question(self, question_id: str) -> SpecQuestion:
+        for item in self.questions:
+            if item.id == question_id:
+                return item
+        error_message = f'Question not found: {question_id}'
+        raise EntityNotFoundUsageError(error_message)
+
+    def answer_question(self, question_id: str, answer: str) -> SpecQuestion:
+        item = self.find_question(question_id)
+        item.answer_with(answer)
+        return item
+
+    def clear_unanswered_questions(self) -> None:
+        self.questions = [item for item in self.questions if item.answered]
+
+    @property
+    def all_plans_complete(self) -> bool:
+        active = self.active_plans
+        return bool(active) and all(plan.status == WorkStatus.COMPLETE for plan in active)
+
+    @property
+    def all_criteria_complete(self) -> bool:
+        if not self.criteria:
+            return False
+        completed = set(self.completed_criteria)
+        return all(index in completed for index in range(len(self.criteria)))
+
+    @property
+    def can_validate_criteria(self) -> bool:
+        return (
+            not self.archived
+            and not self.is_quick
+            and not self.validating_criteria
+            and bool(self.criteria)
+            and not self.all_criteria_complete
+            and self.all_plans_complete
+            and self.unacknowledged_deviation_count == 0
+        )
+
+    @property
+    def can_suggest_criteria(self) -> bool:
+        return (
+            not self.archived
+            and not self.is_quick
+            and self.can_revise
+            and self.zero_state_ready
+            and not self.classifying
+            and not self.zero_state_working
+            and not self.suggesting_criteria
+        )
+
+    def is_criterion_complete(self, index: int) -> bool:
+        return index in self.completed_criteria
+
+    def mark_criterion_complete(self, index: int, complete: bool = True) -> None:
+        if index < 0 or index >= len(self.criteria):
+            return
+        if complete:
+            if index not in self.completed_criteria:
+                self.completed_criteria.append(index)
+                self.completed_criteria.sort()
+        elif index in self.completed_criteria:
+            self.completed_criteria.remove(index)
+
+    def archive(self) -> None:
+        self.archived = True
+
+    def unarchive(self) -> None:
+        self.archived = False
+
+    def set_archived(self, archived: bool) -> None:
+        self.archived = archived
+
+    def add_criterion(self, criterion: str) -> str:
+        cleaned = criterion.strip()
+        if not cleaned:
+            error_message = 'Criterion cannot be empty'
+            raise ValueError(error_message)
+        self.criteria.append(cleaned)
+        return cleaned
+
+    def remove_criterion(self, index: int) -> str:
+        if index < 0 or index >= len(self.criteria):
+            error_message = f'criterion index out of range: {index}'
+            raise IndexError(error_message)
+        return self.criteria.pop(index)
+
+    def begin_zero_state(self) -> None:
+        self.zero_state.clear()
+        self.zero_state_working = True
+        self.zero_state_ready = False
+
+    def complete_zero_state(self, facts: list[str]) -> None:
+        self.zero_state = [fact.strip() for fact in facts if fact.strip()]
+        self.zero_state_working = False
+        self.zero_state_ready = bool(self.zero_state)
+
+    def set_status(self, status: WorkStatus) -> None:
+        self.status = status
+
+    def add_plan(self, name: str, planned_state: str = '') -> Plan:
+        if not self.is_valid:
+            error_message = 'Specification must have end state, criteria, and completed zero state before adding plans'
+            raise InvalidSpecificationUsageError(error_message)
+        plan = Plan.create(name, planned_state)
+        self.plans.append(plan)
+        self.selected_plan_id = plan.id
+        return plan
+
+    def select_plan(self, plan_id: str) -> Plan:
+        plan = self.find_plan(plan_id)
+        self.selected_plan_id = plan.id
+        return plan
+
+    def find_plan(self, plan_id: str) -> Plan:
+        for plan in self.plans:
+            if plan.id == plan_id:
+                return plan
+        error_message = f'plan not found: {plan_id}'
+        raise EntityNotFoundUsageError(error_message)
+
+    def plan_index(self, plan_id: str) -> int:
+        for index, plan in enumerate(self.plans):
+            if plan.id == plan_id:
+                return index
+        error_message = f'plan not found: {plan_id}'
+        raise EntityNotFoundUsageError(error_message)
+
+    def promote_plan(self, plan_id: str) -> bool:
+        index = self.plan_index(plan_id)
+        if self.plans[index].archived:
+            return False
+        previous_active_index = next(
+            (
+                candidate_index
+                for candidate_index in range(index - 1, -1, -1)
+                if not self.plans[candidate_index].archived
+            ),
+            None,
+        )
+        if previous_active_index is None:
+            return False
+        self.plans[previous_active_index], self.plans[index] = (
+            self.plans[index],
+            self.plans[previous_active_index],
+        )
+        return True
+
+    def demote_plan(self, plan_id: str) -> bool:
+        index = self.plan_index(plan_id)
+        if self.plans[index].archived:
+            return False
+        next_active_index = next(
+            (
+                candidate_index
+                for candidate_index in range(index + 1, len(self.plans))
+                if not self.plans[candidate_index].archived
+            ),
+            None,
+        )
+        if next_active_index is None:
+            return False
+        self.plans[next_active_index], self.plans[index] = (
+            self.plans[index],
+            self.plans[next_active_index],
+        )
+        return True
+
+    def remove_plan(self, plan_id: str) -> None:
+        index = self.plan_index(plan_id)
+        del self.plans[index]
+        if self.selected_plan_id == plan_id:
+            active = self.active_plans
+            self.selected_plan_id = active[min(index, len(active) - 1)].id if active else None
+
+    def to_dict(self) -> JsonObject:
+        return {
+            'id': self.id,
+            'name': self.name,
+            'name_customized': self.name_customized,
+            'end_state': self.end_state,
+            'criteria': list(self.criteria),
+            'zero_state': list(self.zero_state),
+            'zero_state_ready': self.zero_state_ready,
+            'status': self.status.value,
+            'plans': [plan.to_dict() for plan in self.plans],
+            'selected_plan_id': self.selected_plan_id,
+            'archived': self.archived,
+            'completed_criteria': list(self.completed_criteria),
+            'kind': self.kind.value,
+            'classification_reason': self.classification_reason,
+            'questions': [item.to_dict() for item in self.questions],
+            'pending_quick_approval': self.pending_quick_approval,
+            'context': self.context,
+            'source_chat_id': self.source_chat_id,
+        }
+
+    @classmethod
+    def from_dict(cls, data: JsonObject) -> 'Specification':
+        raw_criteria = data.get('criteria')
+        raw_zero = data.get('zero_state')
+        raw_plans = data.get('plans')
+        criteria = [
+            str(c)
+            for c in (raw_criteria if isinstance(raw_criteria, list) else [])
+            if str(c).strip()
+        ]
+        zero_state = [
+            str(z) for z in (raw_zero if isinstance(raw_zero, list) else []) if str(z).strip()
+        ]
+        plans = [
+            Plan.from_dict(item)
+            for item in (raw_plans if isinstance(raw_plans, list) else [])
+            if isinstance(item, dict)
+        ]
+        raw_status = data.get('status')
+        legacy_archived = is_legacy_archived_status(raw_status)
+        status = (
+            WorkStatus.COMPLETE
+            if legacy_archived
+            else parse_status(raw_status, WorkStatus.PLANNING)
+        )
+        archived = bool(data.get('archived', False)) or legacy_archived
+        raw_completed = data.get('completed_criteria')
+        completed_criteria = sorted(
+            {
+                int(index)
+                for index in (raw_completed if isinstance(raw_completed, list) else [])
+                if isinstance(index, int) and 0 <= index < len(criteria)
+            }
+        )
+        selected_plan_id = data.get('selected_plan_id')
+        raw_name = data.get('name')
+        parsed_name = str(raw_name).strip() if isinstance(raw_name, str) else ''
+        name_customized = bool(data.get('name_customized', bool(parsed_name)))
+        raw_reason = data.get('classification_reason')
+        classification_reason = str(raw_reason).strip() if isinstance(raw_reason, str) else ''
+        raw_questions = data.get('questions')
+        questions = [
+            SpecQuestion.from_dict(item)
+            for item in (raw_questions if isinstance(raw_questions, list) else [])
+            if isinstance(item, dict) and str(item.get('question') or '').strip()
+        ]
+        raw_context = data.get('context')
+        parsed_context = raw_context.strip() if isinstance(raw_context, str) else ''
+        raw_source_chat = data.get('source_chat_id')
+        parsed_source_chat = (
+            raw_source_chat.strip()
+            if isinstance(raw_source_chat, str) and raw_source_chat.strip()
+            else None
+        )
+        spec = cls(
+            id=str(data.get('id') or uuid.uuid4().hex[:12]),
+            end_state=str(data.get('end_state') or ''),
+            name=parsed_name,
+            name_customized=name_customized,
+            criteria=criteria,
+            zero_state=zero_state,
+            zero_state_ready=bool(data.get('zero_state_ready', bool(zero_state))),
+            status=status,
+            plans=plans,
+            selected_plan_id=str(selected_plan_id) if isinstance(selected_plan_id, str) else None,
+            archived=archived,
+            completed_criteria=completed_criteria,
+            kind=parse_spec_kind(data.get('kind')),
+            classification_reason=classification_reason,
+            questions=questions,
+            pending_quick_approval=bool(data.get('pending_quick_approval', False)),
+            context=parsed_context,
+            source_chat_id=parsed_source_chat,
+        )
+        if spec.selected_plan_id and not any(p.id == spec.selected_plan_id for p in spec.plans):
+            active = spec.active_plans
+            spec.selected_plan_id = active[0].id if active else None
+        if not spec.archived:
+            any_running = any(plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans)
+            any_attention = any(plan.status == WorkStatus.ATTENTION for plan in spec.active_plans)
+            if (
+                spec.has_unanswered_questions
+                and spec.status in (WorkStatus.PLANNING, WorkStatus.IN_PROGRESS)
+            ) or (any_attention and not any_running and spec.status == WorkStatus.IN_PROGRESS):
+                spec.status = WorkStatus.ATTENTION
+            elif (
+                spec.status == WorkStatus.IN_PROGRESS
+                and not any_running
+                and spec.all_plans_complete
+            ):
+                if spec.unacknowledged_deviation_count > 0:
+                    spec.status = WorkStatus.ATTENTION
+                elif spec.is_quick or not spec.criteria or spec.all_criteria_complete:
+                    spec.status = WorkStatus.COMPLETE
+                else:
+                    spec.status = WorkStatus.ATTENTION
+        if spec.status == WorkStatus.IN_PROGRESS:
+            spec.status = WorkStatus.HALTED
+        return spec

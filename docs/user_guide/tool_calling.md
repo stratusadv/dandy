@@ -49,13 +49,11 @@ class GetWeatherTool(BaseTool):
   class attribute (default `False`) marks tools that can change state, the
   `is_dangerous` class attribute (default `False`) marks tools whose calls can
   do real harm, and the `can_affect_system` class attribute (default `False`)
-  marks tools that reach outside the project; the CLI renders their beat
-  labels in bold purple, bold red, and bold orange respectively, and the fixed `↳`
-  arrow that prefixes each tool beat line is colored like the label. The
-  `emits_story_beat` class attribute (default `True`) suppresses the execution
-  beat entirely for a tool that renders its own story while it runs; the CLI's
-  `question` tool sets it `False` because the interactive prompt that renders
-  while it waits is the display of the action.
+  marks tools that reach outside the project; UIs can style each risk tier
+  differently (for example, Dandy IDE's Agent Console). The `emits_story_beat`
+  class attribute (default `True`) suppresses the execution beat entirely for a
+  tool that renders its own UI while it runs; `QuestionTool` sets it `False`
+  because the interactive prompt itself displays the action.
 
 ## The execute-and-loop
 
@@ -112,49 +110,23 @@ types (booleans and integers parsed, not left as JSON text), feeds the result ba
   own story instead of a beat), carrying the tool's `action_label` as `label`, its
   `action_output(**validated_args)` result as `description`, and its
   `can_mutate_state`, `is_dangerous`, and `can_affect_system` flags under the
-  same field names. Compaction notices are description-only beats too. The split exists so a UI can style the parts independently (the CLI
-  renders every line flush left as a running list: consecutive tool beats with
-  the same label share one heading line — the label in bold skyblue, bold
-  purple when `can_mutate_state` is set, bold orange when `can_affect_system`
-  is set, or bold red when `is_dangerous` is set (red wins) — printed once when
-  the label appears and
-  again whenever the label changes or a non-tool line (a thought or a notice)
-  has printed in between, with each description on its own
-  line below the heading prefixed by a `↳` arrow colored like the label, so
-  arrows exist only on tool output lines; each heading, and each narration, is
-  preceded by a blank line; the model's narration settles as markdown (the
-  same renderer as the final answer) framed by a blue divider line above and
-  below, so a long thought or question stays readable and its boundary is easy
-  to spot while scrolling, while compaction notices render in bold purple and
-  system beats
-  print plain, all with no prefix). The newest beat animates: a bold blue thinking-phrase line
-  sits on its own line below the beat, a random phrase is drawn once and held
-  for three seconds (the phrase line carries no animated dots), and the
-  region is redrawn in place every tick so it never appends to the scrollback;
-  the animating frame folds a multi-line description onto the single line above
-  the phrase line, and the settled frame prints the beat's text in full,
-  clearing every line it overwrites so no tail of the longer animating frame
-  survives. The leftover phrase line is reused as the first line of the next
-  region, so beats within a group settle with no blank line between them.
-  File paths in a tool beat's description are emitted as clickable `file://`
-  links (raw OSC 8, resolved against the project root), so clicking one opens
-  the file with the OS default handler.
+  same field names. Compaction notices are description-only beats too. The split
+  exists so a UI (such as Dandy IDE's Agent Console) can style labels,
+  descriptions, risk tiers, narrations, and compaction notices independently.
 - A `verbose_callback` gets one line per event for debugging, including a `GAVE UP` line
   when a finite cap is hit.
 - A `tool_call_callback` (typed `Callable[[str, dict[str, object]], None]`) is fired once
   per executed tool call with the tool name and its validated keyword arguments — after
   the `handle()` / `tool_function` dispatch, so a call whose arguments fail validation
-  never fires it. `Agent.turn` and `Agent.run` accept and forward it; the CLI uses it to
-  track the paths its file tools touched and the action taken (`write_file` /
-  `create_directory` → added, `edit_file` → modified, `delete_file` → removed) and print
-  file-change sections (clickable links) below the final answer.
+  never fires it. `Agent.turn` and `Agent.run` accept and forward it so hosts
+  can observe which tools executed and which files were touched during a turn.
 
 ## Subprocess tools
 
 `BaseTool` carries a subprocess helper. Subprocess tools set `working_directory` (or
 override the property), `timeout_seconds = 30`, and `use_shell = False`, then call
 `self.run_subprocess(command, timeout_seconds=None)` — a 20,000-char output cap, never
-raises, so the model always gets a string it can react to. The CLI's
+raises, so the model always gets a string it can react to. The built-in
 `run_command` / `git_status` / `git_diff` tools are exactly this pattern.
 
 ## Wire behavior

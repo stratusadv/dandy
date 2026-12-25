@@ -10,10 +10,11 @@
 ## What changed, what didn't
 
 **Changed:** the internal package layout. The flat 2.x layout
-(`dandy/bot`, `dandy/llm`, `dandy/intel`, `dandy/core`, ...) is now a four-layer
+(`dandy/bot`, `dandy/llm`, `dandy/intel`, `dandy/core`, ...) is now a three-layer
 structure plus a shared kernel: `dandy/domain`, `dandy/application`,
-`dandy/infrastructure`, `dandy/interfaces`, `dandy/shared`. Any code that imports from
-inside the framework (anything other than the package root) must update its imports.
+`dandy/infrastructure`, `dandy/shared` (with the companion **Dandy IDE** living in
+its own `ide/dandy_ide/` package). Any code that imports from inside the framework
+(anything other than the package root) must update its imports.
 
 **Unchanged:**
 
@@ -34,17 +35,19 @@ inside the framework (anything other than the package root) must update its impo
   2.x `setup()` hook, and `BaseIntel` gained `HashMixin` (state hashing for cache
   keys).
 - **Configuration.** `DANDY_SETTINGS_MODULE`, the `dandy_settings.py` module, the
-  `dandy.json` fallback, `LLM_CONFIGS` with a required `DEFAULT` entry, `CLI_CONFIG`
-  task mapping, and `CONTEXT_SIZE` all work exactly as before. Two template
-  details changed: the port env var is `AI_API_PORT` (the 2.x template typo
-  `AI_API_POST` never read your real value), and `prompt_retry_count` is no longer
-  an `OPTIONS` entry — it is the config-level `PROMPT_RETRY_COUNT` key. See the
-  [changelog](../changelog/v3.md) for both.
+  `dandy.json` fallback, `LLM_CONFIGS` with a required `DEFAULT` entry, and
+  `CONTEXT_SIZE` all work as before. Three details changed: the agent task map
+  setting is now `AGENT_CONFIG` (replacing `CLI_CONFIG`, resolved via
+  `get_agent_llm_config` / `has_agent_llm_config`), the port env var is
+  `AI_API_PORT` (the 2.x template typo `AI_API_POST` never read your real
+  value), and `prompt_retry_count` is no longer an `OPTIONS` entry — it is the
+  config-level `PROMPT_RETRY_COUNT` key. See the
+  [changelog](../changelog/v3.md) for details.
 - **Core behavior.** Prompt building, Intel validation and retries, the tool loop,
   decision retries, the reset chain, recording, caching, and futures are unchanged,
-  and the OpenAI-compatible-endpoint contract is unchanged. The CLI evolved
-  (automatic session saving, one-shot exit codes, the `question` tool, clickable
-  file links), and `LlmOptions` now mirrors the full OpenAI parameter set — see the
+  and the OpenAI-compatible-endpoint contract is unchanged. The standalone 2.x CLI
+  was retired in favor of **Dandy IDE** (`dandy-ide`) and the reusable `CodingAgent`
+  runtime, and `LlmOptions` now mirrors the full OpenAI parameter set — see the
   [changelog](../changelog/v3.md).
 - **Tests.** The suite is the same suite, reorganized to mirror the new layout.
 
@@ -72,9 +75,9 @@ inside the framework (anything other than the package root) must update its impo
 | `dandy.llm.tool.service`, `dandy.llm.tool.mixin` | `dandy.application.tool.service`, `dandy.application.tool.mixin` |
 | `dandy.llm.decoder.decoder`, `.../service`, `.../mixin` | `dandy.application.decision.decision`, `.../service`, `.../mixin` |
 | `dandy.llm.diligence.*` | `dandy.application.diligence.*` |
-| `dandy.cli.intelligence.*` (CodingAgent, bots, prompts) | `dandy.application.agent.*` |
+| `dandy.cli.intelligence.*` (CodingAgent, bots, prompts) | `dandy.application.coding.*` |
 | `dandy.cli.intelligence.tools.*` (agent tools) | `dandy.application.agent.intelligence.tools.*` |
-| `dandy.cli.session` | `dandy.application.agent.session` |
+| `dandy.cli.session` | `dandy.application.agent.session` (`DandySession`) |
 | `dandy.llm.connector`, `dandy.llm.config` | `dandy.infrastructure.llm.connector`, `dandy.infrastructure.llm.config` |
 | `dandy.http.*` | `dandy.infrastructure.http.*` |
 | `dandy.file.service`, `dandy.file.mixin` | `dandy.infrastructure.file.service`, `dandy.infrastructure.file.mixin` |
@@ -94,7 +97,7 @@ inside the framework (anything other than the package root) must update its impo
 | `dandy.constants` | `dandy.shared.constants` |
 | `dandy.conf.*` | `dandy.shared.settings.*` |
 | `dandy.default_settings` | `dandy.shared.settings.default_settings` |
-| `dandy.cli.*` (REPL, TUI, main) | `dandy.interfaces.cli.*` |
+| `dandy.cli.*` (REPL, TUI, main) | *removed* (replaced by `dandy-ide` and `dandy.application.coding.CodingAgent`) |
 
 ## How to migrate
 
@@ -143,19 +146,17 @@ inside the framework (anything other than the package root) must update its impo
 ## The architecture contracts (for contributors)
 
 3.0 enforces the layering with [import-linter](https://github.com/seddonym/import-linter)
-in CI (`just lint-imports`). Six contracts run:
+in CI (`just lint-imports`). Four core contracts run in `core/pyproject.toml` (plus four
+more for `ide/dandy_ide/` in `ide/pyproject.toml`):
 
 1. Domain layer must not import outer layers
 2. Shared kernel must not import any layer
-3. Application layer must not import interface layer
-4. Infrastructure layer must not import application or interface layers
-5. Application layer imports infrastructure only at documented seams
-6. Interface layer imports infrastructure only at documented seams
+3. Infrastructure layer must not import application layer
+4. Application layer imports infrastructure only at documented seams
 
-Contracts 5 and 6 are allow-list contracts: the specific
-application-to-infrastructure and interface-to-infrastructure edges that are necessary
-(the services building their connectors, the CLI loading its settings) are listed
-explicitly in `pyproject.toml`, and any other cross-layer import fails the build. If
+Contract 4 is an allow-list contract: the specific application-to-infrastructure edges
+that are necessary (the services building their connectors and adapters) are listed
+explicitly in `core/pyproject.toml`, and any other cross-layer import fails the build. If
 you need a new edge, the correct move is almost always to route the dependency through
 a domain object or a shared-kernel seam instead. See
 [Layering and Dependency Rules](../architecture/layering.md) for the full discussion.

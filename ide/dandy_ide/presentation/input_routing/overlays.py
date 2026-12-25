@@ -1,0 +1,187 @@
+from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.palette import PaletteCategory
+from dandy_ide.infrastructure.workspace_renderer.geometry import SceneLayout
+from dandy_ide.presentation.input_routing.outcome import (
+    ActivateField,
+    ClearField,
+    CommitField,
+    HandledClick,
+    RoutingOutcome,
+)
+
+
+def handle_click(
+    position: tuple[int, int], rects: SceneLayout, service: IdeService
+) -> RoutingOutcome:
+    palette = rects['palette']
+    if palette is not None:
+        for cat_key, _label, chip_rect in palette['category_chips']:
+            if chip_rect.collidepoint(position):
+                category = PaletteCategory(cat_key) if cat_key is not None else None
+                service.palette_set_category(category)
+                return HandledClick()
+        items = service.palette.filtered()
+        by_id = {item.id: item for item in items}
+        for item_id, row_rect in palette['rows']:
+            if row_rect.collidepoint(position):
+                chosen = by_id.get(item_id)
+                if chosen is not None:
+                    service.execute_palette_item(chosen)
+                return HandledClick()
+        if palette['rect'].collidepoint(position):
+            return HandledClick()
+        service.close_command_palette()
+        return HandledClick()
+
+    repo_search = rects['repo_search']
+    if repo_search is not None:
+        if repo_search['case_button'].collidepoint(position):
+            service.toggle_repo_search_case()
+            return HandledClick()
+        if repo_search['input'].collidepoint(position):
+            return ActivateField('repo_search_query', service.explorer.explorer.repo_search.query)
+        for match_idx, row_rect in repo_search['rows']:
+            if row_rect.collidepoint(position):
+                service.activate_repo_search_match(match_idx)
+                return ClearField()
+        if repo_search['rect'].collidepoint(position):
+            return HandledClick()
+        service.close_repo_search()
+        return ClearField()
+
+    dev_inspector = rects['deviation_inspector']
+    if dev_inspector is not None:
+        if dev_inspector['close'].collidepoint(position):
+            service.close_deviation_inspector()
+            return HandledClick()
+        if dev_inspector['prev_button'].collidepoint(position):
+            service.step_inspected_deviation(-1)
+            return HandledClick()
+        if dev_inspector['next_button'].collidepoint(position):
+            service.step_inspected_deviation(1)
+            return HandledClick()
+        if dev_inspector['acknowledge'].collidepoint(position):
+            service.toggle_inspected_deviation_acknowledged(advance=True)
+            return HandledClick()
+        if dev_inspector['rect'].collidepoint(position):
+            return HandledClick()
+        service.close_deviation_inspector()
+        return HandledClick()
+
+    q_inspector = rects['question_inspector']
+    if q_inspector is not None:
+        if q_inspector['close'].collidepoint(position):
+            service.close_question_inspector()
+            return ClearField()
+        if q_inspector['prev_button'].collidepoint(position):
+            service.step_inspected_question(-1)
+            return HandledClick()
+        if q_inspector['next_button'].collidepoint(position):
+            service.step_inspected_question(1)
+            return HandledClick()
+        if q_inspector['recommended_button'].collidepoint(position):
+            service.use_recommended_question_answer()
+            return HandledClick()
+        if q_inspector['submit_button'].collidepoint(position):
+            return CommitField()
+        if q_inspector['answer_field'].collidepoint(position):
+            return ActivateField('question_answer', '')
+        if q_inspector['rect'].collidepoint(position):
+            return ActivateField('question_answer', '')
+        service.close_question_inspector()
+        return ClearField()
+
+    keymap_w = rects['keymap']
+    if keymap_w is not None:
+        if keymap_w['reset'].collidepoint(position):
+            service.reset_keymap()
+            return HandledClick()
+        for command, row_rect in keymap_w['rows']:
+            if row_rect.collidepoint(position):
+                service.begin_rebind(command)
+                return HandledClick()
+        if keymap_w['rect'].collidepoint(position):
+            return HandledClick()
+        service.close_keymap_panel()
+        return HandledClick()
+
+    settings_w = rects['settings']
+    if settings_w is not None:
+        dropdown = settings_w['dropdown']
+        if dropdown is not None:
+            for option, item_rect in dropdown['items']:
+                if item_rect.collidepoint(position):
+                    service.set_setting_value(dropdown['key'], option)
+                    return HandledClick()
+            if dropdown['menu_rect'].collidepoint(position):
+                return HandledClick()
+            if dropdown['trigger'].collidepoint(position):
+                service.close_setting_dropdown()
+                return HandledClick()
+            if settings_w['viewport'].collidepoint(position):
+                for key, row_rect in settings_w['rows']:
+                    if key == dropdown['key'] and row_rect.collidepoint(position):
+                        service.close_setting_dropdown()
+                        return HandledClick()
+            if not settings_w['rect'].collidepoint(position):
+                service.close_setting_dropdown()
+                return HandledClick()
+
+        if settings_w['close'].collidepoint(position):
+            service.close_settings()
+            return HandledClick()
+        if settings_w['keymap_button'].collidepoint(position):
+            service.settings.close_dropdown()
+            service.open_keymap_panel()
+            return HandledClick()
+        if settings_w['back_button'] is not None and settings_w['back_button'].collidepoint(
+            position
+        ):
+            service.settings.leave()
+            return HandledClick()
+        for key, cat_rect in settings_w['categories']:
+            if cat_rect.collidepoint(position):
+                service.select_setting(key)
+                return HandledClick()
+        if settings_w['viewport'].collidepoint(position):
+            segmented_options = settings_w['segmented_options']
+            sound_play_buttons = settings_w['sound_play_buttons']
+            notification_test_buttons = settings_w['notification_test_buttons']
+            for key, row_rect in settings_w['rows']:
+                if row_rect.collidepoint(position):
+                    if service.settings.is_inactive(key):
+                        service.close_setting_dropdown()
+                        return HandledClick()
+                    play_rect = sound_play_buttons.get(key)
+                    if play_rect is not None and play_rect.collidepoint(position):
+                        event = service.settings.sound_event(key)
+                        if event is not None:
+                            service.preview_sound(event)
+                        return HandledClick()
+                    test_rect = notification_test_buttons.get(key)
+                    if test_rect is not None and test_rect.collidepoint(position):
+                        kind = service.settings.notification_kind(key)
+                        if kind is not None:
+                            service.preview_notification(kind)
+                        return HandledClick()
+                    segments = segmented_options.get(key)
+                    if segments:
+                        for option, seg_rect in segments:
+                            if seg_rect.collidepoint(position):
+                                service.set_setting_value(key, option)
+                                return HandledClick()
+                        service.select_setting(key)
+                        return HandledClick()
+                    if service.settings.is_dropdown_choice(key):
+                        service.toggle_setting_dropdown(key)
+                        return HandledClick()
+                    service.select_setting(key)
+                    return HandledClick()
+        if settings_w['rect'].collidepoint(position):
+            service.close_setting_dropdown()
+            return HandledClick()
+        if not rects['settings_button'].collidepoint(position):
+            service.close_settings()
+            return HandledClick()
+
+    return None

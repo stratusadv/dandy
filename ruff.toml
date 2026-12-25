@@ -6,12 +6,6 @@ exclude = [
     # Backplan docs and the scratch repro scripts kept beside them are planning
     # artifacts, not shipped code, so they are never linted.
     ".backplan",
-    # The old docs site is read-only reference material (see AGENTS.md); it is
-    # never linted, and its sample scripts are intentionally pre-v3 style.
-    "archived_docs",
-    # The eval harness is a self-contained package: its hidden tests are gated
-    # by EVAL_TESTING and must not be touched by the repo's tooling.
-    "evals",
     "*/migrations/*",
     "/site",
     ".DS_Store",
@@ -133,7 +127,7 @@ per-file-ignores = {
     # tests either: annotations on hundreds of unittest methods, mock lambdas,
     # and the intentional terminal glyphs in TUI assertions would be churn, not
     # quality. Real defects (F401/F841/F811, etc.) are still enforced.
-    "tests/**" = [
+    "**/tests/**" = [
         "ANN",
         "ARG",
         "EM",
@@ -153,29 +147,45 @@ per-file-ignores = {
         "TC001",
         "TRY003",
     ],
-    # The ASCII banner is box-drawing art; trailing whitespace is structural.
-    "dandy/interfaces/cli/tui/ascii.py" = ["W291"],
     # The sqlite queries are built from module-level constants plus bound
     # parameters only; the f-string interpolation is not a user-input vector.
-    "dandy/infrastructure/cache/sqlite/cache.py" = ["S608"],
-    # The question prompt deliberately uses the ❯ glyph (RUF001/2/3).
-    "dandy/interfaces/cli/tui/tui.py" = ["RUF001", "RUF002", "RUF003"],
-    # The keystroke table is one branch per key name: the return and branch
-    # counts are the shape of a dispatch table, not a complex algorithm.
-    "dandy/interfaces/cli/tui/input_keys.py" = ["PLR0911", "PLR0912"],
+    "core/dandy/infrastructure/cache/sqlite/cache.py" = ["S608"],
     # The browser tool's action handler is one branch per action: the return
     # and branch counts are the shape of a dispatch table, not a complex
     # algorithm.
-    "dandy/application/agent/intelligence/tools/browser/browser_tool.py" = [
+    "core/dandy/application/agent/intelligence/tools/browser/browser_tool.py" = [
         "PLR0911",
         "PLR0912",
     ],
-    # The render loop is one branch per event it watches (beats, keys, the stop
-    # gesture, a parked question, the worker finishing) — a poll table, not a
-    # complex algorithm.
-    "dandy/interfaces/cli/tui/printer.py" = ["PLR0912"],
-    # The VT emulator's CSI table is one branch per sequence it understands.
-    "tests/interfaces/cli/intelligence/screen.py" = ["PLR0912"],
+    # Dandy IDE desktop GUI: pygame-ce C-extension calls use positional bools
+    # (FBT003), UI renderers/routers/orchestrators are dispatch tables
+    # (PLR0911/PLR0912), UI strings carry intentional typographic glyphs
+    # (RUF001), optional pygame/moderngl/dandy imports are deferred (PLC0415),
+    # and GLSL shader / prompt / evidence-comment strings exceed 100 columns
+    # (E501; ruff format enforces 100-col wrapping on all code expressions).
+    "ide/dandy_ide/**" = [
+        "E501",
+        "FBT003",
+        "PLC0415",
+        "PLR0911",
+        "PLR0912",
+        "RUF001",
+    ],
+    # Visual matrix and headless smoke harnesses define protocol-matching noop
+    # stubs whose parameters are intentionally unused.
+    "ide/dandy_ide/infrastructure/visual_matrix/**" = ["ARG"],
+    "ide/dandy_ide/presentation/smoke.py" = ["ARG"],
+    # FastMCP tool signatures expose wire-visible JSON parameter names
+    # (`open`, `filter`, `all`) and set PYGAME_HIDE_SUPPORT_PROMPT before
+    # importing pygame to keep stdout valid JSON-RPC.
+    "ide/dandy_ide/presentation/mcp_server.py" = ["A002", "E402"],
+    # SQLite queries are built from module-level table/column constants plus
+    # bound parameters only (same rationale as core sqlite cache).
+    "ide/dandy_ide/infrastructure/sqlite_state/codec.py" = ["S608"],
+    # Git and APFS/Windows snapshot helpers intentionally resolve `git`/`cp`/`cmd`
+    # via PATH.
+    "ide/dandy_ide/infrastructure/git_code_repository.py" = ["S607"],
+    "ide/dandy_ide/infrastructure/workspace_snapshot.py" = ["S607"],
 }
 dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 

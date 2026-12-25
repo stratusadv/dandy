@@ -21,25 +21,11 @@ Start by installing with `pip install dandy` and then checking out our [quick st
 
 Check out the [Dandy Website](https://dandysoftware.com) for documentation including tutorials and more.
 
-### Command Line
+### Configuration & Agents
 
-The `dandy` command runs the coding assistant against the current project. Run it from your project root (where `dandy_settings.py` lives). If no `dandy_settings.py` exists, dandy will instead load settings from a `dandy.json` file found in `.dandy/dandy.json` in the current directory, or `~/.config/dandy/dandy.json` as a last resort before creating a settings file for you.
+Dandy loads settings from `dandy_settings.py` (or `DANDY_SETTINGS_MODULE`), falling back to `.dandy/dandy.json` in the current project or `~/.config/dandy/dandy.json` for user-global defaults. Hosts such as **Dandy IDE** (`pip install "dandy[ide]"`) can also inject settings programmatically with `configure_settings(...)`.
 
-```bash
-dandy                          # start an interactive agentic loop
-dandy "fix the failing tests"  # run one request, then exit
-dandy -r "one more fix"        # run one request inside the latest session
-dandy -s my-session "resume me"  # run one request inside a named session
-dandy -n new-name              # start a fresh, pre-named conversation
-dandy --sessions               # list saved sessions
-dandy --init                   # create or refresh the project AGENTS.md
-dandy -d old-session           # delete a saved session
-dandy -h                       # show usage
-```
-
-Inside the interactive session every message goes to the coding agent. `/new` (or `/n`) starts a fresh conversation, `/sessions` (or `/s`) lists or resumes saved sessions, and pressing `escape` twice (or `/quit`) exits the loop. Use the one-shot form when you only want a single answer without entering the REPL.
-
-The CLI's model is set with `CLI_CONFIG` in `dandy_settings.py`, e.g. `CLI_CONFIG = {'CODING': 'DEFAULT'}` points the coding agent at the `DEFAULT` entry in `LLM_CONFIGS`.
+Agent task models are set with `AGENT_CONFIG` in `dandy_settings.py`, e.g. `AGENT_CONFIG = {'CODING': 'DEFAULT'}` points `CodingAgent` and IDE coding workflows at the `DEFAULT` entry in `LLM_CONFIGS`.
 
 The same settings can be expressed as JSON when you don't want a Python module. Keys are case-insensitive at the top level (`llm_configs` === `LLM_CONFIGS`), so a minimal `.dandy/dandy.json` looks like:
 
@@ -53,7 +39,7 @@ The same settings can be expressed as JSON when you don't want a Python module. 
       "model": "your-model"
     }
   },
-  "cli_config": {"coding": "default"}
+  "agent_config": {"coding": "default"}
 }
 ```
 

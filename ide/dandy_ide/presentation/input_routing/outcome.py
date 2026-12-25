@@ -1,0 +1,183 @@
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class QuitRequested:
+    pass
+
+
+@dataclass(frozen=True)
+class HandledClick:
+    pass
+
+
+@dataclass(frozen=True)
+class ActivateField:
+    field: str
+    initial: str = ''
+
+
+@dataclass(frozen=True)
+class ClearField:
+    pass
+
+
+@dataclass(frozen=True)
+class AppendTypedText:
+    text: str
+
+
+@dataclass(frozen=True)
+class DeleteBackward:
+    pass
+
+
+@dataclass(frozen=True)
+class DeleteWordBackward:
+    pass
+
+
+@dataclass(frozen=True)
+class DeleteForward:
+    pass
+
+
+@dataclass(frozen=True)
+class DeleteWordForward:
+    pass
+
+
+@dataclass(frozen=True)
+class MoveCursor:
+    delta: int = 0
+    by_word: bool = False
+    edge: str | None = None
+    extend_selection: bool = False
+    vertical_delta: int = 0
+
+
+@dataclass(frozen=True)
+class SelectAllField:
+    pass
+
+
+@dataclass(frozen=True)
+class CopyField:
+    pass
+
+
+@dataclass(frozen=True)
+class CutField:
+    pass
+
+
+@dataclass(frozen=True)
+class PasteField:
+    pass
+
+
+@dataclass(frozen=True)
+class CopySurface:
+    pass
+
+
+@dataclass(frozen=True)
+class CopyText:
+    text: str
+    notice: str = 'Copied to clipboard'
+
+
+@dataclass(frozen=True)
+class StartTextSelectionDrag:
+    surface: str
+    line_mode: bool = False
+
+
+@dataclass(frozen=True)
+class CommitField:
+    pass
+
+
+@dataclass(frozen=True)
+class StartCreateSpec:
+    initial_end_state: str = ''
+    initial_name: str = ''
+
+
+@dataclass(frozen=True)
+class RemakeSpec:
+    pass
+
+
+@dataclass(frozen=True)
+class StartCreatePlan:
+    pass
+
+
+@dataclass(frozen=True)
+class StartSplitterDrag:
+    pass
+
+
+@dataclass(frozen=True)
+class StartHorizontalScrollDrag:
+    pass
+
+
+@dataclass(frozen=True)
+class StartScrollbarDrag:
+    target: str
+    position: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class StartConsoleSplitterDrag:
+    pass
+
+
+@dataclass(frozen=True)
+class StartImagePanDrag:
+    pass
+
+
+@dataclass(frozen=True)
+class ToggleMaximizeWindow:
+    pass
+
+
+@dataclass(frozen=True)
+class ToggleFullScreen:
+    pass
+
+
+RoutingOutcome = (
+    QuitRequested
+    | HandledClick
+    | ActivateField
+    | ClearField
+    | AppendTypedText
+    | DeleteBackward
+    | DeleteWordBackward
+    | DeleteForward
+    | DeleteWordForward
+    | MoveCursor
+    | SelectAllField
+    | CopyField
+    | CutField
+    | PasteField
+    | CopySurface
+    | CopyText
+    | StartTextSelectionDrag
+    | CommitField
+    | StartCreateSpec
+    | RemakeSpec
+    | StartCreatePlan
+    | StartSplitterDrag
+    | StartHorizontalScrollDrag
+    | StartScrollbarDrag
+    | StartConsoleSplitterDrag
+    | StartImagePanDrag
+    | ToggleMaximizeWindow
+    | ToggleFullScreen
+    | None
+)

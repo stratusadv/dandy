@@ -19,7 +19,7 @@ behind a single connector adapter and skipped, not faked, in tests.
 
 ## 3. A hard line between layers
 
-The package is a shared kernel plus four layers with explicit dependency rules
+The core package is a shared kernel plus three layers with explicit dependency rules
 ([Layering and Dependency Rules](../architecture/layering.md)). The domain never imports an
 adapter. The rules are enforced by `import-linter` contracts in CI, and every deliberate
 exception is a **documented seam** listed in the contracts. Architecture is a CI gate, not
@@ -35,7 +35,7 @@ not have a home in the glossary, something is misplaced.
 
 ## 5. Small on purpose
 
-The runtime footprint is four packages (`pydantic`, `requests`, `blessed`,
+The core runtime footprint is four packages (`pydantic`, `requests`, `typing-extensions`,
 `python-dotenv`). There is no ORM, no async runtime, no plugin system, no telemetry. The
 framework is a small set of well-organized parts you can read end to end; the
 [architecture pages](../architecture/layering.md) are long enough to explain the whole

@@ -54,7 +54,7 @@ model must be the same, and on providers that shard their cache by key (`prompt_
 | Earlier messages are never rewritten. A round appends the assistant tool-call message and the `role='tool'` results, and nothing else. | `MessageHistory.append` in the connector and the tool loop. |
 | The tool array of a conversation only ever **grows**, and only by appending. | `ToolService._offer_dynamic_tools`. |
 | Tool calls are canonicalized **once**, when stored, and replayed unchanged after that. | `canonical_tool_calls` at the conversation boundary. |
-| Nothing in the prompt path is random or clock-derived — no timestamps, request ids, or shuffled lists in the system prompt or the leading messages. | The CLI prompt builders. |
+| Nothing in the prompt path is random or clock-derived — no timestamps, request ids, or shuffled lists in the system prompt or the leading messages. | The coding prompt builders. |
 | Sampling options come from the config and are copied identically each request, so the settings behind the cache don't drift. | `sync_request_body_with_config`. |
 | Failed-request scaffolding is rolled back rather than left in the prefix. | `mark_retry_history` / `roll_back_retry_history`. |
 
@@ -95,8 +95,8 @@ of when reading a slow turn.
   (`dandy/domain/message/compaction.py`) — the cheap part of the prompt is the part that
   keeps its cache. Compare total input cost when weighing compaction against a fresh
   session: fewer input tokens can still win even at a lower hit rate.
-- **`/init`** rewrites the system message in place (regenerated `AGENTS.md`), which
-  invalidates everything behind it. Rare, and clearly worth it.
+- **`run_init_pass()` / `reload_agents_md()`** rewrites the system message in place when
+  `AGENTS.md` changes, which invalidates everything behind it. Rare, and clearly worth it.
 - **`bot.llm.set_config(...)`** / assigning `bot.llm.config` swaps the model or endpoint
   while keeping the history; the new target has its own cache, so the first turn there is
   cold. Pass `prompt_cache_key` as an override when two configs should share an entry.
@@ -117,7 +117,7 @@ loudly rather than silently costing every user a cache:
 - `tests/shared/test_prompt_cache.py` — the derived key repeats per project, differs per
   project and config, and never leaks the path.
 
-If you change the connector, the tool loop's array, or the CLI's prompt builders, run that
+If you change the connector, the tool loop's array, or the coding prompt builders, run that
 first module and expect it to complain about anything that moves an early byte.
 
 ## Watching it work
@@ -131,7 +131,7 @@ attribute when the body reported cache activity, rendered by
 cache read 8192 prompt tokens of 10240, wrote 2048 new cache tokens
 ```
 
-Within a recording (or the CLI's flight log) this shows per request — in a tool loop,
+Within a recording (or a flight dump) this shows per request — in a tool loop,
 together with the request event's estimated input tokens, it shows the hit rate climbing
 round by round as the stable prefix grows, or flat at zero telling you something is
 invalidating. The reading is provider-dependent, and absence of the attribute is normal:

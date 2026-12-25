@@ -1,0 +1,404 @@
+from collections.abc import Sequence
+
+from dandy_ide.domain.agent import (
+    BotJobKind,
+    BotResult,
+    GeneratedPlanDraft,
+    GeneratedQuestionDraft,
+    GeneratedSpecDraft,
+)
+from dandy_ide.infrastructure.intelligence.intel.discover import DiscoverTitleIntel
+from dandy_ide.infrastructure.intelligence.intel.git import CommitMessageIntel
+from dandy_ide.infrastructure.intelligence.intel.planning import (
+    CriteriaSuggestionIntel,
+    PlanDraftIntel,
+    PlansAndTasksIntel,
+    PlanTasksIntel,
+    QuestionDraftIntel,
+    SpecClassificationIntel,
+    SpecQuestionsIntel,
+    ZeroStateIntel,
+)
+
+
+def parse_facts(text: str) -> tuple[str, ...]:
+    facts: list[str] = []
+    for line in text.splitlines():
+        cleaned = line.strip().lstrip('-*• ').strip()
+        if cleaned:
+            facts.append(cleaned)
+    return tuple(facts)
+
+
+def parse_plans_and_tasks(text: str) -> tuple[GeneratedPlanDraft, ...]:
+    plans: list[GeneratedPlanDraft] = []
+    current_name: str | None = None
+    current_state: str = ''
+    current_tasks: list[str] = []
+
+    def flush() -> None:
+        nonlocal current_name, current_state, current_tasks
+        if current_name:
+            plans.append(
+                GeneratedPlanDraft(
+                    name=current_name,
+                    planned_state=current_state or f'Complete {current_name}',
+                    tasks=tuple(current_tasks),
+                )
+            )
+        current_name = None
+        current_state = ''
+        current_tasks = []
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        upper = line.upper()
+        if upper.startswith('PLAN:'):
+            flush()
+            current_name = line.split(':', 1)[1].strip()
+        elif upper.startswith(('STATE:', 'PLANNED_STATE:')):
+            current_state = line.split(':', 1)[1].strip()
+        elif upper.startswith('TASK:'):
+            task_text = line.split(':', 1)[1].strip()
+            if task_text:
+                current_tasks.append(task_text)
+    flush()
+    return tuple(plans)
+
+
+def parse_tasks(text: str) -> tuple[str, ...]:
+    tasks: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.upper().startswith('TASK:'):
+            cleaned = line.split(':', 1)[1].strip()
+            if cleaned:
+                tasks.append(cleaned)
+        elif line.startswith(('- ', '* ')):
+            cleaned = line[2:].strip()
+            if cleaned:
+                tasks.append(cleaned)
+    return tuple(tasks)
+
+
+def _clean_title(text: str) -> str:
+    return ' '.join(text.split()).strip(' "\'`.,:;!?')
+
+
+def _raw_text(raw: object) -> str:
+    text = getattr(raw, 'text', None)
+    return str(text if text is not None else raw)
+
+
+def _extract_question_items(
+    items: Sequence[object], *, limit: int = 4
+) -> tuple[GeneratedQuestionDraft, ...]:
+    drafts: list[GeneratedQuestionDraft] = []
+    seen: set[str] = set()
+    for item in items:
+        if isinstance(item, QuestionDraftIntel):
+            question = item.question.strip()
+            context = item.context.strip()
+            raw_options: Sequence[object] = item.options
+        else:
+            question = str(getattr(item, 'question', '') or '').strip()
+            context = str(getattr(item, 'context', '') or '').strip()
+            maybe_options = getattr(item, 'options', None)
+            raw_options = maybe_options if isinstance(maybe_options, list) else ()
+        if not question:
+            continue
+        key = question.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        options = tuple(
+            str(opt).strip() for opt in raw_options if isinstance(opt, str) and str(opt).strip()
+        )[:4]
+        drafts.append(GeneratedQuestionDraft(question=question, context=context, options=options))
+        if len(drafts) >= limit:
+            break
+    return tuple(drafts)
+
+
+def _extract_questions(raw: object, *, limit: int = 4) -> tuple[GeneratedQuestionDraft, ...]:
+    raw_questions = getattr(raw, 'questions', None)
+    if not isinstance(raw_questions, list):
+        return ()
+    return _extract_question_items(raw_questions, limit=limit)
+
+
+def _extract_plan_items(items: Sequence[object]) -> tuple[GeneratedPlanDraft, ...]:
+    drafts: list[GeneratedPlanDraft] = []
+    for item in items:
+        if isinstance(item, PlanDraftIntel):
+            name = item.name.strip()
+            planned_state = item.planned_state.strip()
+            raw_tasks: Sequence[object] = item.tasks
+        else:
+            name = str(getattr(item, 'name', '') or '').strip()
+            planned_state = str(getattr(item, 'planned_state', '') or '').strip()
+            maybe_tasks = getattr(item, 'tasks', None)
+            raw_tasks = maybe_tasks if isinstance(maybe_tasks, list) else ()
+        if name:
+            tasks = tuple(str(task).strip() for task in raw_tasks if str(task).strip())
+            drafts.append(
+                GeneratedPlanDraft(
+                    name=name, planned_state=planned_state or f'Complete {name}', tasks=tasks
+                )
+            )
+    return tuple(drafts)
+
+
+def _extract_classify_spec(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, SpecClassificationIntel):
+        return BotResult(
+            success=True,
+            kind=kind,
+            spec_name=_clean_title(raw.spec_name),
+            end_state=raw.end_state.strip(),
+            questions=_extract_question_items(raw.questions, limit=2),
+            is_quick=raw.is_quick,
+            classification_reason=' '.join(raw.reason.split()).strip(),
+        )
+    raw_is_quick = getattr(raw, 'is_quick', None)
+    is_valid = isinstance(raw_is_quick, bool)
+    raw_spec_name = getattr(raw, 'spec_name', '')
+    raw_end_state = getattr(raw, 'end_state', '')
+    raw_reason = getattr(raw, 'reason', '')
+    return BotResult(
+        success=is_valid,
+        kind=kind,
+        spec_name=_clean_title(raw_spec_name) if isinstance(raw_spec_name, str) else '',
+        end_state=raw_end_state.strip() if isinstance(raw_end_state, str) else '',
+        questions=_extract_questions(raw, limit=2),
+        is_quick=raw_is_quick if is_valid else False,
+        classification_reason=(
+            ' '.join(raw_reason.split()).strip() if isinstance(raw_reason, str) else ''
+        ),
+        error='' if is_valid else 'Invalid classification response',
+    )
+
+
+def _extract_commit_message(kind: str, raw: object) -> BotResult:
+    raw_message = (
+        raw.message.strip()
+        if isinstance(raw, CommitMessageIntel)
+        else str(getattr(raw, 'message', None) or _raw_text(raw)).strip()
+    )
+    cleaned = ' '.join(raw_message.splitlines()[0].split()).strip(' "\'`') if raw_message else ''
+    return BotResult(
+        success=bool(cleaned),
+        kind=kind,
+        reply=cleaned,
+        error='' if cleaned else 'Empty commit message',
+    )
+
+
+def _extract_zero_state(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, ZeroStateIntel):
+        facts = tuple(fact.strip() for fact in raw.facts if fact.strip())
+        spec_name = _clean_title(raw.spec_name)
+        end_state = raw.end_state.strip()
+        questions = _extract_question_items(raw.questions, limit=4)
+    else:
+        raw_facts = getattr(raw, 'facts', None)
+        facts = (
+            tuple(str(fact).strip() for fact in raw_facts if str(fact).strip())
+            if isinstance(raw_facts, list)
+            else parse_facts(_raw_text(raw))
+        )
+        raw_spec_name = getattr(raw, 'spec_name', '')
+        spec_name = _clean_title(raw_spec_name) if isinstance(raw_spec_name, str) else ''
+        raw_end_state = getattr(raw, 'end_state', '')
+        end_state = raw_end_state.strip() if isinstance(raw_end_state, str) else ''
+        questions = _extract_questions(raw, limit=4)
+    return BotResult(
+        success=bool(facts),
+        kind=kind,
+        facts=facts,
+        spec_name=spec_name,
+        end_state=end_state,
+        questions=questions,
+        error='' if facts else 'Empty zero-state response',
+    )
+
+
+def _extract_suggest_criteria(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, CriteriaSuggestionIntel):
+        criteria = tuple(item.strip() for item in raw.criteria if item.strip())[:6]
+    else:
+        raw_criteria = getattr(raw, 'criteria', None)
+        criteria = (
+            tuple(str(item).strip() for item in raw_criteria if str(item).strip())[:6]
+            if isinstance(raw_criteria, list)
+            else parse_facts(_raw_text(raw))[:6]
+        )
+    return BotResult(
+        success=bool(criteria),
+        kind=kind,
+        criteria=criteria,
+        error='' if criteria else 'No criteria suggested',
+    )
+
+
+def _extract_plans_and_tasks(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, PlansAndTasksIntel):
+        plans = _extract_plan_items(raw.plans)
+    else:
+        raw_plans = getattr(raw, 'plans', None)
+        plans = (
+            _extract_plan_items(raw_plans)
+            if isinstance(raw_plans, list)
+            else parse_plans_and_tasks(_raw_text(raw))
+        )
+    return BotResult(
+        success=bool(plans), kind=kind, plans=plans, error='' if plans else 'No plans parsed'
+    )
+
+
+def _extract_plan_tasks(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, PlanTasksIntel):
+        tasks = tuple(task.strip() for task in raw.tasks if task.strip())
+    else:
+        raw_tasks = getattr(raw, 'tasks', None)
+        tasks = (
+            tuple(str(task).strip() for task in raw_tasks if str(task).strip())
+            if isinstance(raw_tasks, list)
+            else parse_tasks(_raw_text(raw))
+        )
+    return BotResult(
+        success=bool(tasks), kind=kind, tasks=tasks, error='' if tasks else 'No tasks parsed'
+    )
+
+
+def _extract_validate_criteria(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, tuple) and len(raw) == 3:
+        agent_output, verified_indices, plan_drafts = raw
+        validated = tuple(
+            sorted(
+                {
+                    int(index)
+                    for index in verified_indices
+                    if isinstance(index, int) and not isinstance(index, bool)
+                }
+            )
+        )
+        return BotResult(
+            success=True,
+            kind=kind,
+            reply=_raw_text(agent_output).strip(),
+            validated_criteria=validated,
+            plans=tuple(plan_drafts),
+        )
+    raw_indices = getattr(raw, 'validated_criteria', None)
+    validated = tuple(
+        sorted(
+            {
+                int(index)
+                for index in (raw_indices if isinstance(raw_indices, list) else [])
+                if isinstance(index, int) and not isinstance(index, bool)
+            }
+        )
+    )
+    raw_follow_ups = getattr(raw, 'follow_up_plans', None)
+    follow_up_drafts = (
+        _extract_plan_items(raw_follow_ups) if isinstance(raw_follow_ups, list) else ()
+    )
+    return BotResult(success=True, kind=kind, validated_criteria=validated, plans=follow_up_drafts)
+
+
+def _extract_discover(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, tuple) and len(raw) in (3, 4):
+        if len(raw) == 4:
+            agent_output, specs_tuple, plans_tuple, actions_tuple = raw
+        else:
+            agent_output, specs_tuple, plans_tuple = raw
+            actions_tuple = ()
+        reply_text = _raw_text(agent_output).strip()
+        return BotResult(
+            success=bool(reply_text or specs_tuple or plans_tuple or actions_tuple),
+            kind=kind,
+            reply=reply_text,
+            specs=tuple(specs_tuple),
+            plans=tuple(plans_tuple),
+            actions=tuple(actions_tuple),
+        )
+    reply_text = str(getattr(raw, 'reply', None) or _raw_text(raw)).strip()
+    raw_specs = getattr(raw, 'create_specs', None)
+    spec_drafts: list[GeneratedSpecDraft] = []
+    if isinstance(raw_specs, list):
+        for item in raw_specs:
+            end_state = str(getattr(item, 'end_state', '') or '').strip()
+            raw_criteria = getattr(item, 'criteria', None)
+            criteria = tuple(
+                str(criterion).strip()
+                for criterion in (raw_criteria if isinstance(raw_criteria, list) else [])
+                if str(criterion).strip()
+            )
+            if end_state:
+                spec_drafts.append(GeneratedSpecDraft(end_state=end_state, criteria=criteria))
+    raw_plans = getattr(raw, 'create_plans', None)
+    plan_drafts = _extract_plan_items(raw_plans) if isinstance(raw_plans, list) else ()
+    return BotResult(
+        success=bool(reply_text or spec_drafts or plan_drafts),
+        kind=kind,
+        reply=reply_text,
+        specs=tuple(spec_drafts),
+        plans=plan_drafts,
+    )
+
+
+def _extract_discover_title(kind: str, raw: object) -> BotResult:
+    raw_title = (
+        raw.title
+        if isinstance(raw, DiscoverTitleIntel)
+        else str(getattr(raw, 'title', None) or _raw_text(raw))
+    )
+    cleaned_title = _clean_title(raw_title)
+    return BotResult(success=bool(cleaned_title), kind=kind, reply=cleaned_title)
+
+
+def _extract_task_scout(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, tuple) and len(raw) == 4:
+        output, summary_text, file_stamps, suggested_tests = raw
+        resolved_summary = str(summary_text or '').strip() or _raw_text(output).strip()
+        return BotResult(
+            success=bool(resolved_summary),
+            kind=kind,
+            scout_summary=resolved_summary,
+            scout_files=tuple(file_stamps),
+            scout_tests=tuple(suggested_tests),
+        )
+    summary_text = _raw_text(raw).strip()
+    return BotResult(success=bool(summary_text), kind=kind, scout_summary=summary_text)
+
+
+_EXTRACTORS = {
+    BotJobKind.CLASSIFY_SPEC: _extract_classify_spec,
+    BotJobKind.COMMIT_MESSAGE: _extract_commit_message,
+    BotJobKind.ZERO_STATE: _extract_zero_state,
+    BotJobKind.SPEC_QUESTIONS: lambda kind, raw: BotResult(
+        success=True,
+        kind=kind,
+        questions=(
+            _extract_question_items(raw.questions, limit=4)
+            if isinstance(raw, SpecQuestionsIntel)
+            else _extract_questions(raw, limit=4)
+        ),
+    ),
+    BotJobKind.SUGGEST_CRITERIA: _extract_suggest_criteria,
+    BotJobKind.PLANS_AND_TASKS: _extract_plans_and_tasks,
+    BotJobKind.PLAN_TASKS: _extract_plan_tasks,
+    BotJobKind.VALIDATE_CRITERIA: _extract_validate_criteria,
+    BotJobKind.DISCOVER: _extract_discover,
+    BotJobKind.DISCOVER_TITLE: _extract_discover_title,
+    BotJobKind.TASK_SCOUT: _extract_task_scout,
+}
+
+
+def extract_bot_result(kind: BotJobKind | str, raw: object) -> BotResult:
+    extractor = _EXTRACTORS.get(kind)
+    if extractor is not None:
+        return extractor(kind, raw)
+    reply = _raw_text(raw).strip()
+    return BotResult(success=bool(reply), kind=kind, reply=reply)

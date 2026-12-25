@@ -9,10 +9,6 @@ Thank you for making Dandy possible!
 
 The deliberate, small runtime footprint:
 
-#### Blessed
-[https://github.com/blink1073/blessed](https://github.com/blink1073/blessed)<br>
-by [blink1073](https://github.com/blink1073)
-
 #### Requests
 [https://requests.readthedocs.io/](https://requests.readthedocs.io/)<br>
 by [psf](https://github.com/psf)

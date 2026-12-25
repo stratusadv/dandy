@@ -1,0 +1,44 @@
+from dandy import BaseIntel
+
+
+class QuestionDraftIntel(BaseIntel):
+    question: str
+    context: str = ''
+    options: list[str] = []
+
+
+class SpecClassificationIntel(BaseIntel):
+    is_quick: bool = False
+    spec_name: str = ''
+    end_state: str = ''
+    reason: str = ''
+    questions: list[QuestionDraftIntel] = []
+
+
+class ZeroStateIntel(BaseIntel):
+    spec_name: str = ''
+    end_state: str = ''
+    facts: list[str]
+    questions: list[QuestionDraftIntel] = []
+
+
+class SpecQuestionsIntel(BaseIntel):
+    questions: list[QuestionDraftIntel] = []
+
+
+class CriteriaSuggestionIntel(BaseIntel):
+    criteria: list[str] = []
+
+
+class PlanDraftIntel(BaseIntel):
+    name: str
+    planned_state: str
+    tasks: list[str] = []
+
+
+class PlansAndTasksIntel(BaseIntel):
+    plans: list[PlanDraftIntel]
+
+
+class PlanTasksIntel(BaseIntel):
+    tasks: list[str]

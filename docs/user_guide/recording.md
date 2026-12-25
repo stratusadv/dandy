@@ -71,6 +71,6 @@ the application emits, the adapter shapes and stores.
 
 Every builder returns early unless `Recorder.should_capture()`: shaping events costs
 work nobody asked for, so capture is off by default. Hosts that diagnose failures
-after the fact opt in with `Recorder.capture_flight_events` — the CLI does it at
-startup via `arm_flight_recording()` — which is what fills the bounded flight buffer
-the failure dumps are written from.
+after the fact opt in with `Recorder.capture_flight_events` — hosts such as Dandy IDE
+do this at startup via `arm_flight_recording()` — which is what fills the bounded flight
+buffer the failure dumps are written from.
