@@ -29,9 +29,9 @@ from dandy.application.agent.prompts import continuation_prompt
 from dandy.domain.guard.defaults import default_guards
 from dandy.domain.guard.guard import GuardChain
 from dandy.domain.message.compaction import (
-    COMPACTION_TARGET_RATIO,
-    COMPACTION_TRIGGER_RATIO,
     DEFAULT_CONTEXT_WINDOW,
+    compaction_target_tokens,
+    compaction_trigger_tokens,
     drop_incomplete_tool_round,
 )
 from dandy.domain.message.history import MessageHistory
@@ -576,14 +576,14 @@ class Agent:
         return get_estimated_token_count_for_string(message)
 
     def _compaction_target_token_count(self) -> int:
-        """A fraction of the max context, reserving headroom for output."""
-        return max(1, int(self.max_context_tokens * COMPACTION_TARGET_RATIO))
+        """A fraction of the max context (capped at 256k), reserving headroom for output."""
+        return compaction_target_tokens(self.max_context_tokens)
 
     def _compaction_trigger_token_count(self) -> int:
         """The higher fraction at which compaction kicks in, above the target."""
         return max(
             self._compaction_target_token_count() + 1,
-            int(self.max_context_tokens * COMPACTION_TRIGGER_RATIO),
+            compaction_trigger_tokens(self.max_context_tokens),
         )
 
     def _compact_history_for_next_message(

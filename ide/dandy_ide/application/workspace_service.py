@@ -115,6 +115,7 @@ class WorkspaceService:
 
     def close_connection_dropdown(self) -> None:
         self.workspace.connection_dropdown_open = False
+        self.workspace.connection_role_picker = None
 
     def toggle_system_dropdown(self) -> bool:
         self.workspace.system_dropdown_open = not self.workspace.system_dropdown_open

@@ -19,6 +19,8 @@ def allowed_copy_scopes(rects: SceneLayout) -> set[str]:
         return {'deviation_inspector'}
     if rects['question_inspector'] is not None:
         return {'question_inspector'}
+    if rects['diagram_inspector'] is not None:
+        return {'diagram_inspector'}
     if rects['keymap'] is not None:
         return set()
     if rects['settings'] is not None:

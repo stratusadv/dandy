@@ -98,7 +98,12 @@ class SmoothScroll:
     def scroll_by(
         self, delta: float, *, max_scroll: float | None = None, animated: bool = True
     ) -> float:
-        next_target = max(0.0, self.target + float(delta))
+        return self.scroll_to(self.target + float(delta), max_scroll=max_scroll, animated=animated)
+
+    def scroll_to(
+        self, value: float, *, max_scroll: float | None = None, animated: bool = True
+    ) -> float:
+        next_target = max(0.0, float(value))
         if max_scroll is not None:
             next_target = min(max(0.0, float(max_scroll)), next_target)
         self.target = next_target

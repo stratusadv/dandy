@@ -15,7 +15,7 @@ venv-upgrade:
     uv sync --all-packages --all-extras --upgrade
 
 ide *args:
-    uv run dandy-ide {{args}}
+    uv run dandy-ide {{ if args == "" { "." } else if args == "-f" { "-f ." } else if args == "--foreground" { "--foreground ." } else { args } }}
 
 install-ide:
     uv tool install --force --reinstall-package dandy --reinstall-package dandy-ide ./ide

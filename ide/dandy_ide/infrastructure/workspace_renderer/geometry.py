@@ -93,6 +93,8 @@ class DiscoverWidgets(TypedDict, total=False):
     input: pygame.Rect
     send: pygame.Rect
     link_buttons: list[tuple[object, pygame.Rect]]
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]]
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]]
     user_message_rects: list[tuple[int, pygame.Rect]]
 
 
@@ -104,6 +106,12 @@ class SpecWidgets(TypedDict, total=False):
     toggle_archived: pygame.Rect
     list_pane: pygame.Rect
     detail_pane: pygame.Rect
+    detail_viewport: pygame.Rect
+    detail_total: int
+    detail_capacity: int
+    detail_scroll: int
+    edit_end_state_span: tuple[int, int] | None
+    edit_context_span: tuple[int, int] | None
     target_inner_width: int
     target_card_width: int
     spec_rows: list[tuple[str, pygame.Rect]]
@@ -134,6 +142,7 @@ class SpecWidgets(TypedDict, total=False):
     end_state_header: pygame.Rect
     end_state_box: pygame.Rect
     divider_end_zero_y: int
+    divider_criteria_context_y: int
     classifying_header: pygame.Rect
     classifying_box: pygame.Rect
     question_banner: pygame.Rect
@@ -153,6 +162,13 @@ class SpecWidgets(TypedDict, total=False):
     criteria_box: pygame.Rect
     criteria_rows: list[tuple[int, pygame.Rect]]
     criteria_row_lines: dict[int, list[str]]
+    criteria_markdown: dict[int, object]
+    end_state_markdown: object | None
+    zero_state_markdown: object | None
+    context_markdown: object | None
+    link_buttons: list[tuple[object, pygame.Rect]]
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]]
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]]
     criteria_total: int
     criteria_capacity: int
     criteria_scroll: int
@@ -170,6 +186,11 @@ class PlanWidgets(TypedDict, total=False):
     toggle_archived: pygame.Rect
     list_pane: pygame.Rect
     detail_pane: pygame.Rect
+    detail_viewport: pygame.Rect
+    detail_total: int
+    detail_capacity: int
+    detail_scroll: int
+    edit_state_span: tuple[int, int] | None
     target_inner_width: int
     target_card_width: int
     plan_rows: list[tuple[str, pygame.Rect]]
@@ -213,9 +234,15 @@ class PlanWidgets(TypedDict, total=False):
     tasks_list_area: pygame.Rect
     task_rows: list[tuple[str, pygame.Rect]]
     task_row_lines: dict[str, list[str]]
+    task_markdown: dict[str, object]
+    plan_state_markdown: object | None
+    link_buttons: list[tuple[object, pygame.Rect]]
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]]
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]]
     tasks_total: int
     tasks_capacity: int
     tasks_scroll: int
+    selected_task_span: tuple[int, int] | None
 
 
 PanelWidgets = ExploreWidgets | DiscoverWidgets | SpecWidgets | PlanWidgets
@@ -344,6 +371,18 @@ class QuestionInspectorWidgets(TypedDict):
     answer_field: pygame.Rect
 
 
+class DiagramInspectorWidgets(TypedDict):
+    rect: pygame.Rect
+    body: pygame.Rect
+    close: pygame.Rect
+    zoom_out: pygame.Rect
+    zoom_reset: pygame.Rect
+    zoom_in: pygame.Rect
+    source_toggle: pygame.Rect
+    copy_button: pygame.Rect
+    link_buttons: list[tuple[object, pygame.Rect]]
+
+
 class ProjectDropdownWidgets(TypedDict):
     rect: pygame.Rect
     confirming: bool
@@ -375,6 +414,11 @@ class ConnectionDropdownWidgets(TypedDict):
     editing: bool
     edit_toggle: pygame.Rect
     refresh: pygame.Rect
+    open_config: pygame.Rect | None
+    reset_roles: pygame.Rect | None
+    endpoint_rows: list[tuple[int, pygame.Rect]]
+    role_rows: list[tuple[str, pygame.Rect]]
+    role_options: list[tuple[str, str | None, bool, pygame.Rect]]
     save: pygame.Rect | None
     host_input: pygame.Rect | None
     api_key_input: pygame.Rect | None
@@ -422,6 +466,7 @@ class SceneLayout(TypedDict):
     repo_search: RepoSearchWidgets | None
     deviation_inspector: DeviationInspectorWidgets | None
     question_inspector: QuestionInspectorWidgets | None
+    diagram_inspector: DiagramInspectorWidgets | None
     project_dropdown: ProjectDropdownWidgets | None
     branch_dropdown: BranchDropdownWidgets | None
     connection_dropdown: ConnectionDropdownWidgets | None

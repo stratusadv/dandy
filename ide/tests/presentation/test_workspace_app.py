@@ -10,6 +10,7 @@ from dandy_ide.domain.agent import (
     BotResult,
     GeneratedPlanDraft,
 )
+from dandy_ide.domain.console import ConsoleEntryKind
 from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.workspace import PanelViewState, SystemStats
 from dandy_ide.infrastructure.file_repository import FileDocumentRepository
@@ -857,6 +858,8 @@ def test_deviation_inspector_click_scroll_step_acknowledge_and_escape(
     _post_key(pygame.K_a, "a")
     workspace_app.run_frame(0.016)
     assert dev_one.acknowledged is True
+    assert service.workspace.inspected_deviation_id == dev_one.id
+    workspace_app.run_frame(0.5)
     assert service.workspace.inspected_deviation_id == dev_two.id
 
     rects = layout(workspace_app.screen.get_size(), service)
@@ -1524,32 +1527,25 @@ def test_spec_end_state_and_zero_state_scroll_with_mouse_wheel_and_reset_on_swit
     workspace_app.run_frame(0.016)
 
     spec_widgets = layout(workspace_app.screen.get_size(), service)["widgets"]["spec"]
-    end_box = spec_widgets["end_state_box"]
-    zero_box = spec_widgets["zero_state_box"]
+    detail_viewport = spec_widgets["detail_viewport"]
 
-    pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=end_box.center))
+    pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=detail_viewport.center))
     pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-3))
     workspace_app.run_frame(0.016)
-    assert service.workspace.spec_end_state_scroll > 0
+    assert service.workspace.spec_detail_scroll > 0
 
-    scrolled_end = service.workspace.spec_end_state_scroll
+    scrolled_detail = service.workspace.spec_detail_scroll
     pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-100))
     workspace_app.run_frame(0.016)
-    max_end = service.workspace.spec_end_state_scroll
-    assert max_end >= scrolled_end
+    max_detail = service.workspace.spec_detail_scroll
+    assert max_detail >= scrolled_detail
 
     pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1))
     workspace_app.run_frame(0.016)
-    assert service.workspace.spec_end_state_scroll < max_end
-
-    pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=zero_box.center))
-    pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-3))
-    workspace_app.run_frame(0.016)
-    assert service.workspace.spec_zero_state_scroll > 0
+    assert service.workspace.spec_detail_scroll < max_detail
 
     service.select_spec(second_spec.id)
-    assert service.workspace.spec_end_state_scroll == 0
-    assert service.workspace.spec_zero_state_scroll == 0
+    assert service.workspace.spec_detail_scroll == 0
 
 
 def test_clicking_discover_chat_link_chips_navigates_ide(
@@ -2113,23 +2109,23 @@ def test_unified_smooth_wheel_scroll_speed_across_panels_and_setting(
     service.select_spec(spec.id)
     service.select_panel("spec")
     workspace_app.run_frame(0.016)
-    criteria_box = layout(workspace_app.screen.get_size(), service)["widgets"]["spec"][
-        "criteria_box"
+    detail_viewport = layout(workspace_app.screen.get_size(), service)["widgets"]["spec"][
+        "detail_viewport"
     ]
 
     service.settings.animations = True
-    workspace_app.handle_scroll(-1, criteria_box.center)
-    assert service.workspace.spec_criteria_scroll == 0
+    workspace_app.handle_scroll(-1, detail_viewport.center)
+    assert service.workspace.spec_detail_scroll == 0
     assert service.has_active_motion() is True
     workspace_app.run_frame(0.016)
-    mid_scroll = service.workspace.spec_criteria_scroll
+    mid_scroll = service.workspace.spec_detail_scroll
     assert 0 < mid_scroll < int(round(expected_px))
     for _ in range(40):
         workspace_app.run_frame(0.03)
-    assert service.workspace.spec_criteria_scroll == pytest.approx(
+    assert service.workspace.spec_detail_scroll == pytest.approx(
         int(round(expected_px)), abs=1
     )
-    assert service.workspace._smooth_scrolls["spec_criteria"].is_animating is False
+    assert service.workspace._smooth_scrolls["spec_detail"].is_animating is False
 
     service.settings.animations = False
     service.select_panel("explore")
@@ -2504,6 +2500,13 @@ def test_deviation_inspector_slide_animation_on_step_and_acknowledge(
     assert slide.outgoing_id is None
 
     service.acknowledge_inspected_deviation(advance=True)
+    # Waits 500ms on the acknowledged item before sliding to the next deviation.
+    assert service.workspace.inspected_deviation_id == first.id
+    assert slide.active is False
+    assert service.next_idle_wake_seconds() <= 0.5
+    service.tick(0.25)
+    assert service.workspace.inspected_deviation_id == first.id
+    service.tick(0.25)
     assert service.workspace.inspected_deviation_id == second.id
     assert slide.active is True
     assert slide.direction == 1
@@ -2512,10 +2515,24 @@ def test_deviation_inspector_slide_animation_on_step_and_acknowledge(
 
     service.settings.animations = False
     service.acknowledge_inspected_deviation(advance=True)
+    assert service.workspace.inspected_deviation_id == second.id
+    service.tick(0.5)
     assert service.workspace.inspected_deviation_id == third.id
     assert slide.active is False
 
+    # Unacknowledging during the 500ms hold cancels the pending advance.
     service.settings.animations = True
+    service.step_inspected_deviation(-1)
+    assert slide.active is True
+    service.tick(1.0)
+    service.unacknowledge_inspected_deviation()
+    service.acknowledge_inspected_deviation(advance=True)
+    assert service.workspace.pending_deviation_advance is not None
+    service.unacknowledge_inspected_deviation()
+    assert service.workspace.pending_deviation_advance is None
+    service.tick(0.6)
+    assert service.workspace.inspected_deviation_id == second.id
+
     service.step_inspected_deviation(-1)
     assert slide.active is True
     service.close_deviation_inspector()
@@ -3009,6 +3026,8 @@ def test_spec_question_inspector_keyboard_and_click_flow(
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
     assert q1.answer == "Three-way merge, with conflict prompt"
+    assert service.workspace.inspected_question_id == q1.id
+    workspace_app.run_frame(0.5)
     assert service.workspace.inspected_question_id == q2.id
     assert workspace_app.active_field == "question_answer"
     assert workspace_app.buffer == ""
@@ -3019,6 +3038,8 @@ def test_spec_question_inspector_keyboard_and_click_flow(
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
     assert q2.answer == "Every 2 minutes\nPlus manual refresh button"
+    assert service.workspace.inspected_question_id == q2.id
+    workspace_app.run_frame(0.5)
     assert service.workspace.inspected_question_id is None
     assert workspace_app.active_field is None
 
@@ -3339,13 +3360,13 @@ def test_plan_panel_alt_up_down_switches_selected_spec_and_ctrl_reorders_plans(
 
     service.select_panel("plan")
     service.select_spec(spec_draft.id)
-    service.workspace.plan_tasks_scroll = 120
+    service.workspace.plan_detail_scroll = 120
     workspace_app.run_frame(0.016)
 
     _post_key(pygame.K_DOWN, mod=pygame.KMOD_ALT)
     workspace_app.run_frame(0.016)
     assert service.planning.library.selected_spec_id == spec_two.id
-    assert service.workspace.plan_tasks_scroll == 0
+    assert service.workspace.plan_detail_scroll == 0
 
     service.select_plan(plan_b.id)
     workspace_app.run_frame(0.016)
@@ -3408,6 +3429,252 @@ def test_back_hotkey_jumps_to_previous_panel_and_item_and_yields_to_typing(
     assert workspace_app.buffer == "b"
     assert service.workspace.active_panel == "spec"
     assert service.planning.library.selected_spec_id == spec_a.id
+
+
+def test_plan_task_keyboard_navigation_auto_scrolls_into_view(
+    workspace_app: WorkspaceApp,
+) -> None:
+    service = workspace_app.service
+    service.settings.set("animations", False)
+    spec = service.create_spec("Scrollable tasks spec", name="Task Scroll Spec")
+    spec.complete_zero_state(["Verified fact"])
+    service.add_criterion("Tasks scroll cleanly", spec.id)
+    plan = service.create_plan("Scroll Plan", "Planned state", spec_id=spec.id)
+    tasks = [
+        service.create_task(f"Task {index}: verify keyboard auto-scroll behavior", plan.id)
+        for index in range(18)
+    ]
+
+    service.select_panel("plan")
+    service.select_plan(plan.id)
+    service.select_task(tasks[0].id)
+    service.set_plan_focus_area("tasks")
+    workspace_app.run_frame(0.016)
+
+    rects = layout(workspace_app.screen.get_size(), service, painter=workspace_app.renderer.painter)
+    plan_widgets = rects["widgets"]["plan"]
+    assert plan_widgets["detail_total"] > plan_widgets["detail_capacity"]
+    assert service.workspace.plan_detail_scroll == 0
+
+    for step in range(1, len(tasks)):
+        _post_key(pygame.K_DOWN)
+        workspace_app.run_frame(0.016)
+        assert plan.selected_task_id == tasks[step].id
+        rects = layout(
+            workspace_app.screen.get_size(), service, painter=workspace_app.renderer.painter
+        )
+        plan_widgets = rects["widgets"]["plan"]
+        viewport = plan_widgets["detail_viewport"]
+        rows_by_id = {task_id: row_rect for task_id, row_rect, _status in plan_widgets["task_rows"]}
+        assert tasks[step].id in rows_by_id
+        selected_rect = rows_by_id[tasks[step].id]
+        assert selected_rect.top >= viewport.top
+        assert selected_rect.bottom <= viewport.bottom
+
+    assert service.workspace.plan_detail_scroll > 0
+
+    _post_key(pygame.K_HOME)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.plan_detail_scroll == 0
+
+    _post_key(pygame.K_END)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.plan_detail_scroll > 0
+
+    _post_key(pygame.K_DOWN)
+    workspace_app.run_frame(0.016)
+    assert plan.selected_task_id == tasks[0].id
+    rects = layout(workspace_app.screen.get_size(), service, painter=workspace_app.renderer.painter)
+    first_rect = dict(
+        (task_id, row_rect) for task_id, row_rect, _status in rects["widgets"]["plan"]["task_rows"]
+    )[tasks[0].id]
+    assert first_rect.top >= rects["widgets"]["plan"]["detail_viewport"].top
+
+    _post_key(pygame.K_UP)
+    workspace_app.run_frame(0.016)
+    assert plan.selected_task_id == tasks[-1].id
+    assert service.workspace.plan_detail_scroll > 0
+
+    saved_scroll = service.workspace.plan_detail_scroll
+    service.workspace.plan_detail_scroll = 0
+    workspace_app.run_frame(0.016)
+    assert service.workspace.plan_detail_scroll == 0
+    assert saved_scroll > 0
+
+    _post_key(pygame.K_UP)
+    workspace_app.run_frame(0.016)
+    assert plan.selected_task_id == tasks[-2].id
+    assert service.workspace.plan_detail_scroll > 0
+
+
+def test_discover_chat_keyboard_scrolling_and_composer_page_keys(
+    workspace_app: WorkspaceApp,
+) -> None:
+    service = workspace_app.service
+    service.settings.set("animations", False)
+    chat = service.create_discover_chat("Long Scrollable Chat")
+    for index in range(18):
+        chat.add_user_message(f"Question {index + 1}: explain module {index + 1} in detail.")
+        chat.add_assistant_message(
+            f"Answer {index + 1}:\n" + "\n".join(f"- Detail line {j}" for j in range(1, 5))
+        )
+
+    service.select_panel("discover")
+    service.discover.set_focus_area("sidebar")
+    workspace_app.run_frame(0.016)
+    assert chat.follow_tail is True
+
+    _post_key(pygame.K_RIGHT)
+    workspace_app.run_frame(0.016)
+    assert service.discover.library.focus_area == "chat"
+
+    _post_key(pygame.K_UP)
+    workspace_app.run_frame(0.016)
+    assert chat.follow_tail is False
+    after_up = chat.scroll_offset
+
+    _post_key(pygame.K_PAGEUP)
+    workspace_app.run_frame(0.016)
+    assert chat.scroll_offset < after_up
+
+    _post_key(pygame.K_HOME)
+    workspace_app.run_frame(0.016)
+    assert chat.scroll_offset == 0.0
+
+    _post_key(pygame.K_END)
+    workspace_app.run_frame(0.016)
+    assert chat.follow_tail is True
+
+    _post_key(pygame.K_i, "i")
+    workspace_app.run_frame(0.016)
+    assert workspace_app.active_field == "discover_input"
+
+    _post_key(pygame.K_PAGEUP)
+    workspace_app.run_frame(0.016)
+    assert workspace_app.active_field == "discover_input"
+    assert chat.follow_tail is False
+
+    _post_key(pygame.K_ESCAPE)
+    workspace_app.run_frame(0.016)
+    assert workspace_app.active_field is None
+    assert service.discover.library.focus_area == "sidebar"
+
+
+def test_spec_unified_detail_keyboard_scrolling_and_context_at_bottom(
+    workspace_app: WorkspaceApp,
+) -> None:
+    service = workspace_app.service
+    service.settings.set("animations", False)
+    chat = service.create_discover_chat("Context Source")
+    spec = service.planning.create_spec(
+        "\n".join(f"End state requirement line #{i}" for i in range(1, 14)),
+        service.project.root,
+        name="Unified Spec",
+        mode="full",
+        context="\n".join(f"Discovery context note #{i}" for i in range(1, 10)),
+        source_chat_id=chat.id,
+    )
+    spec.complete_zero_state([f"Zero state fact #{i}" for i in range(1, 14)])
+    for index in range(10):
+        service.add_criterion(f"Criterion #{index + 1} verified automatically", spec.id)
+
+    service.select_spec(spec.id)
+    service.select_panel("spec")
+    service.set_spec_focus_area("list")
+    workspace_app.run_frame(0.016)
+
+    rects = layout(workspace_app.screen.get_size(), service, painter=workspace_app.renderer.painter)
+    spec_widgets = rects["widgets"]["spec"]
+    assert spec_widgets["end_state_box"].bottom < spec_widgets["zero_state_box"].top
+    assert spec_widgets["zero_state_box"].bottom < spec_widgets["criteria_box"].top
+    assert spec_widgets["criteria_box"].bottom < spec_widgets["context_box"].top
+    assert spec_widgets["detail_total"] > spec_widgets["detail_capacity"]
+
+    _post_key(pygame.K_RIGHT)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.spec_focus_area == "detail"
+
+    _post_key(pygame.K_DOWN)
+    workspace_app.run_frame(0.016)
+    after_down = service.workspace.spec_detail_scroll
+    assert after_down > 0
+
+    _post_key(pygame.K_PAGEDOWN)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.spec_detail_scroll > after_down
+
+    _post_key(pygame.K_END)
+    workspace_app.run_frame(0.016)
+    at_bottom = service.workspace.spec_detail_scroll
+    assert at_bottom > 0
+
+    _post_key(pygame.K_HOME)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.spec_detail_scroll == 0
+
+    _post_key(pygame.K_LEFT)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.spec_focus_area == "list"
+
+
+def test_agent_console_follow_survives_close_reopen_and_downward_wheel(
+    workspace_app: WorkspaceApp,
+) -> None:
+    service = workspace_app.service
+    service.settings.set("animations", True)
+    console = service.console.console
+    for index in range(40):
+        service.console.log(ConsoleEntryKind.SYSTEM, "Agent", f"Log entry #{index}")
+
+    service.toggle_agent_console(open_state=True)
+    workspace_app.run_frame(0.30)
+    assert console.open is True
+    assert console.height_fraction() == 1.0
+    assert console.follow_tail is True
+
+    # Start collapsing the console; wheel events over the shrinking body must not disable follow.
+    service.toggle_agent_console(open_state=False)
+    workspace_app.run_frame(0.05)
+    assert console.open is False
+    assert console.is_visible_expanded() is True
+    assert workspace_app._last_layout is not None
+    closing_body = workspace_app._last_layout["agent_console"]["body"]
+    assert closing_body is not None and closing_body.height > 0
+
+    pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=closing_body.center))
+    pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=3))
+    workspace_app.run_frame(0.05)
+    assert console.follow_tail is True
+
+    # More logs arrive while closed; reopening and scrolling down must keep follow enabled at tail.
+    workspace_app.run_frame(0.30)
+    for index in range(40, 65):
+        service.console.log(ConsoleEntryKind.SYSTEM, "Agent", f"Log entry #{index}")
+
+    service.toggle_agent_console(open_state=True)
+    workspace_app.run_frame(0.30)
+    assert workspace_app._last_layout is not None
+    open_widgets = workspace_app._last_layout["agent_console"]
+    open_body = open_widgets["body"]
+    assert open_body is not None
+    visible_rows = max(1, open_widgets["visible_rows"])
+
+    pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=open_body.center))
+    pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-3))
+    workspace_app.run_frame(0.016)
+    assert console.follow_tail is True
+    assert console.effective_scroll(visible_rows) == console.max_scroll(visible_rows)
+
+    # Clicking Follow off must keep the viewport anchored at the tail.
+    follow_rect = open_widgets["follow"]
+    assert follow_rect is not None
+    tail_before_pause = console.max_scroll(visible_rows)
+    pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=follow_rect.center))
+    workspace_app.run_frame(0.016)
+    assert console.follow_tail is False
+    assert console.effective_scroll(visible_rows) == tail_before_pause
+
+
 
 
 

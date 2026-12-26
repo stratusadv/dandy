@@ -13,6 +13,7 @@ from dandy_ide.infrastructure.workspace_renderer.layout_overlays import (
     branch_dropdown_widgets,
     connection_dropdown_widgets,
     deviation_inspector_widgets,
+    diagram_inspector_widgets,
     palette_widgets,
     project_dropdown_widgets,
     question_inspector_widgets,
@@ -166,8 +167,10 @@ def layout(
                 show_archived=ide.workspace.show_archived_specs,
                 target_panel_width=usable_target_width,
                 list_scroll=ide.workspace.spec_list_scroll,
-                criteria_scroll=ide.workspace.spec_criteria_scroll,
+                detail_scroll=ide.workspace.spec_detail_scroll,
+                active_field=active_field,
                 painter=painter,
+                diagram_source_keys=ide.discover.library.diagram_source_keys,
             )
         elif panel_id == 'plan':
             widgets[panel_id] = plan_widgets(
@@ -182,11 +185,12 @@ def layout(
                 show_archived_tasks=ide.workspace.show_archived_tasks,
                 target_panel_width=usable_target_width,
                 list_scroll=ide.workspace.plan_list_scroll,
-                tasks_scroll=ide.workspace.plan_tasks_scroll,
+                detail_scroll=ide.workspace.plan_detail_scroll,
                 steering_open=ide.workspace.plan_steering_open,
                 active_field=active_field,
                 pending_rollback_plan_id=ide.workspace.pending_plan_rollback_id,
                 painter=painter,
+                diagram_source_keys=ide.discover.library.diagram_source_keys,
             )
         cursor_x += panel_width
 
@@ -205,6 +209,11 @@ def layout(
     question_layout = (
         question_inspector_widgets(size, ide, metrics)
         if ide.inspected_question_context() is not None
+        else None
+    )
+    diagram_layout = (
+        diagram_inspector_widgets(size, metrics)
+        if ide.workspace.inspected_diagram is not None
         else None
     )
     project_dropdown = (
@@ -248,6 +257,7 @@ def layout(
         'repo_search': repo_search_layout,
         'deviation_inspector': deviation_layout,
         'question_inspector': question_layout,
+        'diagram_inspector': diagram_layout,
         'project_dropdown': project_dropdown,
         'branch_dropdown': branch_dropdown,
         'connection_dropdown': connection_dropdown,

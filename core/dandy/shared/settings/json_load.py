@@ -5,22 +5,32 @@ When no usable Python settings module exists, settings come from a JSON file
 module turns that file into the same ``SimpleNamespace`` shape a settings
 module provides: top-level keys and config keys are upper-cased (``OPTIONS``
 sub-keys stay lowercase — they are ``LlmOptions`` field names), ``AGENT_CONFIG``
-values are upper-cased because they reference ``LLM_CONFIGS`` names, path
-settings become absolute ``Path`` objects, and ``MCP_SERVERS`` keeps the exact
-shape the file wrote.
+values are upper-cased because they reference ``LLM_CONFIGS`` names, string
+values expand ``$NAME``, ``${NAME}``, and ``{env:NAME}`` from the process
+environment (``$$`` escapes a literal ``$``), path settings become absolute
+``Path`` objects, and ``MCP_SERVERS`` keeps the exact shape the file wrote so
+``get_mcp_servers`` can expand its ``env`` / ``headers`` references at read time.
 """
+
+from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dandy.shared.constants import DANDY_JSON_FILE_NAME, DANDY_LOCAL_DIRECTORY_NAME
+from dandy.shared.env import expand_env_references
 from dandy.shared.exceptions import DandyConfigurationError
 from dandy.shared.paths import DandyPaths
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 _PATH_SETTINGS_KEYS = ('BASE_PATH', 'CACHE_SQLITE_DATABASE_PATH')
+
+_INT_LLM_CONFIG_KEYS = ('PORT', 'CONTEXT_SIZE', 'PROMPT_RETRY_COUNT')
 
 # MCP_SERVERS is the entry shape every MCP client writes (command/args/url/
 # headers), so neither the server names nor the entry keys are upper-cased the
@@ -42,7 +52,18 @@ def find_settings_json_file(dandy_directory: str = DANDY_LOCAL_DIRECTORY_NAME) -
     return None
 
 
-def load_settings_from_json_file(json_file_path: Path) -> SimpleNamespace:
+def load_settings_from_json_file(
+    json_file_path: Path, *, env: Mapping[str, str] | None = None
+) -> SimpleNamespace:
+    normalized_data = _load_normalized_json_file(json_file_path, env=env)
+    normalized_data.setdefault('BASE_PATH', Path.cwd())
+
+    return SimpleNamespace(**normalized_data)
+
+
+def _load_normalized_json_file(
+    json_file_path: Path, *, env: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     try:
         with open(json_file_path, encoding='utf-8') as json_file:
             json_data = json.load(json_file)
@@ -57,13 +78,90 @@ def load_settings_from_json_file(json_file_path: Path) -> SimpleNamespace:
         )
         raise DandyConfigurationError(message)
 
-    normalized_data = _normalize_json_settings_keys(json_data)
-    normalized_data.setdefault('BASE_PATH', Path.cwd())
-
-    return SimpleNamespace(**normalized_data)
+    return _normalize_json_settings_keys(json_data, env=env)
 
 
-def _normalize_json_settings_keys(json_data: dict) -> dict:
+def _merge_llm_config_entry(base: Any, override: Any) -> Any:
+    if not isinstance(base, dict) or not isinstance(override, dict):
+        return override
+    merged = {**base, **override}
+    if isinstance(base.get('OPTIONS'), dict) and isinstance(override.get('OPTIONS'), dict):
+        merged['OPTIONS'] = {**base['OPTIONS'], **override['OPTIONS']}
+    return merged
+
+
+def _merge_settings_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(base)
+    for key, value in override.items():
+        if key == 'LLM_CONFIGS' and isinstance(merged.get(key), dict) and isinstance(value, dict):
+            combined_configs = dict(merged[key])
+            for cfg_name, cfg_entry in value.items():
+                if cfg_name in combined_configs:
+                    combined_configs[cfg_name] = _merge_llm_config_entry(
+                        combined_configs[cfg_name], cfg_entry
+                    )
+                else:
+                    combined_configs[cfg_name] = cfg_entry
+            merged[key] = combined_configs
+        elif (
+            key in ('AGENT_CONFIG', 'MCP_SERVERS', 'TEST_COMMANDS')
+            and isinstance(merged.get(key), dict)
+            and isinstance(value, dict)
+        ):
+            merged[key] = {**merged[key], **value}
+        else:
+            merged[key] = value
+    return merged
+
+
+def load_merged_json_settings(
+    project_root: Path | str | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    strict: bool = False,
+) -> tuple[dict[str, Any], tuple[Path, ...]]:
+    """Load and merge ``~/.config/dandy/dandy.json`` with ``<project>/.dandy/dandy.json``.
+
+    Project settings override global settings while preserving global ``LLM_CONFIGS``,
+    ``AGENT_CONFIG``, ``MCP_SERVERS``, and ``TEST_COMMANDS`` entries that the project
+    does not redefine. Returns ``(merged_settings_dict, loaded_paths)`` in merge order
+    (global first, project second).
+    """
+    paths = DandyPaths(project_root)
+    candidates: list[Path] = []
+    user_json = DandyPaths.user_json_file()
+    project_json = paths.project_json_file
+    if user_json.is_file():
+        candidates.append(user_json)
+    if project_json.is_file() and project_json.resolve() != user_json.resolve():
+        candidates.append(project_json)
+
+    merged: dict[str, Any] = {}
+    loaded_paths: list[Path] = []
+    for candidate in candidates:
+        try:
+            layer = _load_normalized_json_file(candidate, env=env)
+        except DandyConfigurationError:
+            if strict:
+                raise
+            continue
+        merged = _merge_settings_dicts(merged, layer)
+        loaded_paths.append(candidate)
+
+    return merged, tuple(loaded_paths)
+
+
+def _expand_json_value(value: Any, *, env: Mapping[str, str] | None = None) -> Any:
+    if isinstance(value, str):
+        return expand_env_references(value, env=env)
+    if isinstance(value, dict):
+        return {k: _expand_json_value(v, env=env) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_json_value(item, env=env) for item in value]
+    return value
+
+
+def _normalize_json_settings_keys(json_data: dict, *, env: Mapping[str, str] | None = None) -> dict:
     normalized = {}
 
     for key, value in json_data.items():
@@ -73,6 +171,8 @@ def _normalize_json_settings_keys(json_data: dict) -> dict:
         if normalized_key in _CASE_PRESERVING_SETTINGS_KEYS:
             normalized[normalized_key] = value
             continue
+
+        value = _expand_json_value(value, env=env)
 
         if normalized_key in _PATH_SETTINGS_KEYS and isinstance(value, (str, os.PathLike)):
             value = Path(value).expanduser().absolute()
@@ -99,4 +199,12 @@ def _normalize_llm_config_settings(config: Any) -> Any:
     if not isinstance(config, dict):
         return config
 
-    return {key.upper(): sub_value for key, sub_value in config.items()}
+    normalized = {}
+    for key, sub_value in config.items():
+        upper_key = key.upper()
+        if upper_key in _INT_LLM_CONFIG_KEYS and isinstance(sub_value, str):
+            stripped = sub_value.strip()
+            if stripped.isdigit():
+                sub_value = int(stripped)
+        normalized[upper_key] = sub_value
+    return normalized

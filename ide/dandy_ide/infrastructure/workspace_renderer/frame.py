@@ -13,6 +13,9 @@ from dandy_ide.infrastructure.workspace_renderer.constants import ICON_HEADER_PX
 from dandy_ide.infrastructure.workspace_renderer.deviation_inspector import (
     draw as draw_deviation_inspector,
 )
+from dandy_ide.infrastructure.workspace_renderer.diagram_inspector import (
+    draw as draw_diagram_inspector,
+)
 from dandy_ide.infrastructure.workspace_renderer.discover import draw as draw_discover
 from dandy_ide.infrastructure.workspace_renderer.explore import draw as draw_explore
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, SceneLayout
@@ -418,6 +421,10 @@ class WorkspaceRenderer:
                 cursor=cursor,
                 mouse_pos=mouse_pos,
             )
+        if rects['diagram_inspector'] is not None:
+            draw_diagram_inspector(
+                self.painter, rects['diagram_inspector'], ide, mouse_pos=mouse_pos
+            )
         if rects['palette'] is not None:
             draw_palette(self.painter, rects['palette'], ide.palette.palette, mouse_pos=mouse_pos)
         if rects['repo_search'] is not None:
@@ -595,6 +602,11 @@ class WorkspaceRenderer:
             hint = EXPLORE_HISTORY_HINT
         elif panel_id == 'explore' and ide.explorer.explorer.is_changes_mode:
             hint = EXPLORE_CHANGES_HINT
+        elif panel_id == 'discover':
+            if ide.discover.library.focus_area == 'chat':
+                hint = '↑↓/PgUp/PgDn scroll · o block · i/Enter compose · ←/Tab chats · n new · e/d/s/p panels'
+            else:
+                hint = '↑↓ chats · →/Tab scroll chat · Enter compose · n new · / filter · A archive · b back · e/d/s/p panels'
         elif panel_id == 'spec':
             selected_spec = ide.planning.library.selected_spec
             if creating_spec or (
@@ -603,17 +615,21 @@ class WorkspaceRenderer:
                 hint = 'Enter create · Shift+Enter newline · Tab name · Esc cancel'
             elif selected_spec is None:
                 hint = 'n new · h show archived · e/d/s/p panels'
+            elif ide.workspace.spec_focus_area == 'detail':
+                q_part = 'q questions · ' if selected_spec.questions else ''
+                val_part = 'v validate · ' if selected_spec.can_validate_criteria else ''
+                hint = f'↑↓/PgUp/PgDn scroll · ←/Tab specs · u edit · {val_part}{q_part}c criterion · G plans · e/d/s/p panels'
             elif selected_spec.active_plans:
                 q_part = 'q questions · ' if selected_spec.questions else ''
                 val_part = 'v validate · ' if selected_spec.can_validate_criteria else ''
                 move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
-                hint = f'↑↓ specs · {move_part}Enter plans · {val_part}{q_part}c criterion · r rename · G regen · A archive · e/d/s/p panels'
+                hint = f'↑↓ specs · →/Tab detail · {move_part}Enter plans · {val_part}{q_part}c criterion · r rename · G regen · A archive'
             elif selected_spec.has_unanswered_questions:
-                hint = '↑↓ specs · q answer questions · Q ask · u edit · r rename · c criterion · A archive'
+                hint = '↑↓ specs · →/Tab detail · q answer questions · Q ask · u edit · r rename · c criterion · A archive'
             else:
                 q_part = 'q decisions · ' if selected_spec.questions else ''
                 move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
-                hint = f'↑↓ specs · {move_part}n new · u edit · {q_part}Q ask · c criterion · G plans · Shift+R zero · A archive'
+                hint = f'↑↓ specs · →/Tab detail · {move_part}n new · u edit · {q_part}Q ask · c criterion · G plans · Shift+R zero'
         elif panel_id == 'plan':
             selected_spec = ide.planning.library.selected_spec
             has_multiple_specs = (
@@ -632,7 +648,7 @@ class WorkspaceRenderer:
             ):
                 hint = 'Enter create · Shift+Enter newline · Tab switch field · Esc cancel'
             elif ide.workspace.plan_focus_area == 'tasks':
-                hint = f'↑↓ tasks · {spec_step_part}Tab plans · Ctrl+↑↓ move · u edit · m status · t task · y ack · q deviations · A archive'
+                hint = f'↑↓ tasks · PgUp/PgDn/Home scroll · {spec_step_part}Tab plans · Ctrl+↑↓ move · u edit · m status · t task · y ack · q dev'
             else:
                 selected_plan = selected_spec.selected_plan
                 if ide.planning.is_agent_running or (
@@ -718,11 +734,8 @@ class WorkspaceRenderer:
                 cursor=cursor,
                 pulse_clock=ide.workspace.pulse_clock,
                 show_archived=ide.workspace.shows_archived('spec'),
-                end_state_scroll=ide.workspace.spec_end_state_scroll,
-                context_scroll=ide.workspace.spec_context_scroll,
-                zero_state_scroll=ide.workspace.spec_zero_state_scroll,
                 list_scroll=ide.workspace.spec_list_scroll,
-                criteria_scroll=ide.workspace.spec_criteria_scroll,
+                detail_scroll=ide.workspace.spec_detail_scroll,
                 focus_area=ide.workspace.spec_focus_area,
                 mouse_pos=mouse_pos,
                 spec_draft_name=spec_draft_name,
@@ -743,8 +756,7 @@ class WorkspaceRenderer:
                 show_archived=ide.workspace.shows_archived('plan'),
                 show_archived_tasks=ide.workspace.shows_archived('task'),
                 list_scroll=ide.workspace.plan_list_scroll,
-                state_scroll=ide.workspace.plan_state_scroll,
-                tasks_scroll=ide.workspace.plan_tasks_scroll,
+                detail_scroll=ide.workspace.plan_detail_scroll,
                 focus_area=ide.workspace.plan_focus_area,
                 plan_draft_name=plan_draft_name,
                 plan_draft_state=plan_draft_state,

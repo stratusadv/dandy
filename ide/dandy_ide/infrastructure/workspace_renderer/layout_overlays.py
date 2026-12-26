@@ -1,12 +1,14 @@
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.agent import AGENT_ROLES, OPTIONAL_AGENT_ROLES
 from dandy_ide.domain.palette import PALETTE_FILTER_ORDER, PaletteCategory
 from dandy_ide.infrastructure.workspace_renderer.constants import PALETTE_MAX_HEIGHT_RATIO
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     BranchDropdownWidgets,
     ConnectionDropdownWidgets,
     DeviationInspectorWidgets,
+    DiagramInspectorWidgets,
     PaletteWidgets,
     ProjectDropdownWidgets,
     QuestionInspectorWidgets,
@@ -451,18 +453,27 @@ def branch_dropdown_widgets(
     }
 
 
+def _role_picker_option_count(ide: IdeService, role: str | None) -> int:
+    if role is None or role not in AGENT_ROLES:
+        return 0
+    # 1 for "Use Config Default" + (1 for "None / Disabled" on Vision/Audio) + available configs.
+    count = 1 + (1 if role in OPTIONAL_AGENT_ROLES else 0) + len(ide.connection.available_configs)
+    return min(8, count)
+
+
 def connection_dropdown_widgets(
     size: tuple[int, int], anchor: pygame.Rect, ide: IdeService, metrics: Metrics
 ) -> ConnectionDropdownWidgets:
-    width, _ = size
+    width, height = size
     info = ide.connection
     editing = ide.workspace.connection_editing
     pad = metrics.padding
     gap = metrics.gap
-    dw = min(max(metrics.connection_dropdown_width, metrics.scaled_pixels(360)), width - 2 * pad)
+    dw = min(max(metrics.connection_dropdown_width, metrics.scaled_pixels(410)), width - 2 * pad)
 
     if editing:
         header_h = metrics.scaled_pixels(40)
+        security_h = metrics.scaled_pixels(16)
         label_h = metrics.scaled_pixels(16)
         input_h = metrics.scaled_pixels(28)
         field_gap = metrics.scaled_pixels(8)
@@ -470,6 +481,7 @@ def connection_dropdown_widgets(
         dh = (
             pad * 2
             + header_h
+            + security_h
             + divider_gap
             + 4 * (label_h + metrics.scaled_pixels(2) + input_h)
             + 3 * field_gap
@@ -477,10 +489,57 @@ def connection_dropdown_widgets(
             + metrics.button_height
         )
     else:
-        line_count = (
-            6 + max(1, len(info.models)) + max(1, len(info.skills)) + max(1, len(info.mcp_servers))
+        line_h = metrics.scaled_pixels(19)
+        header_h = metrics.scaled_pixels(38)
+        ep_section_h = metrics.scaled_pixels(18)
+        ep_row_h = metrics.scaled_pixels(20)
+        ep_row_gap = metrics.scaled_pixels(2)
+        visible_ep_count = min(4, len(info.endpoints))
+        endpoints_block_h = (
+            ep_section_h
+            + visible_ep_count * ep_row_h
+            + max(0, visible_ep_count - 1) * ep_row_gap
+            + metrics.scaled_pixels(8)
+            if visible_ep_count > 0
+            else 0
         )
-        dh = pad * 2 + line_count * metrics.scaled_pixels(20) + metrics.button_height + gap * 2
+        section_h = metrics.scaled_pixels(20)
+        role_h = metrics.scaled_pixels(25)
+        role_gap = metrics.scaled_pixels(3)
+        option_h = metrics.scaled_pixels(22)
+        option_gap = metrics.scaled_pixels(2)
+        open_role = ide.workspace.connection_role_picker
+        opt_count = _role_picker_option_count(ide, open_role)
+        picker_block_h = (
+            (metrics.scaled_pixels(6) + opt_count * option_h + max(0, opt_count - 1) * option_gap)
+            if opt_count > 0
+            else 0
+        )
+        roles_block_h = (
+            section_h
+            + len(AGENT_ROLES) * role_h
+            + max(0, len(AGENT_ROLES) - 1) * role_gap
+            + picker_block_h
+        )
+        mcp_count = max(1, min(3, len(info.mcp_servers)))
+        info_block_h = (
+            metrics.scaled_pixels(10)
+            + line_h * 2  # SKILLS header + line
+            + metrics.scaled_pixels(4)
+            + line_h * (1 + mcp_count)  # MCP header + servers
+        )
+        dh = (
+            pad * 2
+            + header_h
+            + metrics.scaled_pixels(8)
+            + endpoints_block_h
+            + roles_block_h
+            + info_block_h
+            + gap
+            + metrics.button_height
+        )
+        max_h = max(metrics.scaled_pixels(240), height - anchor.bottom - pad * 2)
+        dh = min(dh, max_h)
 
     rect = pygame.Rect(0, anchor.bottom + metrics.scaled_pixels(4), dw, dh)
     rect.centerx = anchor.centerx
@@ -491,7 +550,13 @@ def connection_dropdown_widgets(
     btn_y = rect.bottom - pad - metrics.button_height
 
     if editing:
-        cursor_y = rect.top + pad + metrics.scaled_pixels(40) + metrics.scaled_pixels(12)
+        cursor_y = (
+            rect.top
+            + pad
+            + metrics.scaled_pixels(40)
+            + metrics.scaled_pixels(16)
+            + metrics.scaled_pixels(12)
+        )
         label_h = metrics.scaled_pixels(16)
         input_h = metrics.scaled_pixels(28)
         field_gap = metrics.scaled_pixels(8)
@@ -521,6 +586,11 @@ def connection_dropdown_widgets(
             'editing': True,
             'edit_toggle': edit_toggle,
             'refresh': save_rect,
+            'open_config': None,
+            'reset_roles': None,
+            'endpoint_rows': [],
+            'role_rows': [],
+            'role_options': [],
             'save': save_rect,
             'host_input': host_input,
             'api_key_input': api_key_input,
@@ -528,15 +598,84 @@ def connection_dropdown_widgets(
             'thinking_model_input': thinking_model_input,
         }
 
-    edit_w = max(metrics.scaled_pixels(88), (inner_w - gap) // 2)
-    refresh_w = max(metrics.scaled_pixels(72), inner_w - gap - edit_w)
-    edit_toggle = pygame.Rect(inner_x, btn_y, edit_w, metrics.button_height)
+    header_h = metrics.scaled_pixels(38)
+    ep_section_h = metrics.scaled_pixels(18)
+    ep_row_h = metrics.scaled_pixels(20)
+    ep_row_gap = metrics.scaled_pixels(2)
+    section_h = metrics.scaled_pixels(20)
+    role_h = metrics.scaled_pixels(25)
+    role_gap = metrics.scaled_pixels(3)
+    option_h = metrics.scaled_pixels(22)
+    option_gap = metrics.scaled_pixels(2)
+
+    content_limit = btn_y - gap
+    cursor_y = rect.top + pad + header_h + metrics.scaled_pixels(8)
+
+    endpoint_rows: list[tuple[int, pygame.Rect]] = []
+    visible_endpoints = info.endpoints[:4]
+    if visible_endpoints and cursor_y + ep_section_h + ep_row_h <= content_limit:
+        cursor_y += ep_section_h
+        for ep_idx, _ep in enumerate(visible_endpoints):
+            if cursor_y + ep_row_h > content_limit:
+                break
+            ep_rect = pygame.Rect(inner_x, cursor_y, inner_w, ep_row_h)
+            endpoint_rows.append((ep_idx, ep_rect))
+            cursor_y = ep_rect.bottom + ep_row_gap
+        if endpoint_rows:
+            cursor_y = endpoint_rows[-1][1].bottom + metrics.scaled_pixels(8)
+
+    reset_roles: pygame.Rect | None = None
+    if ide.workspace.agent_config_overrides and cursor_y + section_h <= content_limit:
+        reset_w = metrics.scaled_pixels(54)
+        reset_h = metrics.scaled_pixels(18)
+        reset_roles = pygame.Rect(inner_x + inner_w - reset_w, cursor_y, reset_w, reset_h)
+    cursor_y += section_h
+
+    role_rows: list[tuple[str, pygame.Rect]] = []
+    role_options: list[tuple[str, str | None, bool, pygame.Rect]] = []
+    open_role = ide.workspace.connection_role_picker
+
+    for role in AGENT_ROLES:
+        if cursor_y + role_h > content_limit:
+            break
+        row_rect = pygame.Rect(inner_x, cursor_y, inner_w, role_h)
+        role_rows.append((role, row_rect))
+        cursor_y = row_rect.bottom + role_gap
+
+        if open_role == role:
+            opt_indent = metrics.scaled_pixels(10)
+            opt_x = inner_x + opt_indent
+            opt_w = max(40, inner_w - opt_indent)
+            cursor_y += metrics.scaled_pixels(2)
+            choices: list[tuple[str | None, bool]] = [(None, True)]
+            if role in OPTIONAL_AGENT_ROLES:
+                choices.append((None, False))
+            for cfg_name, _model_name in info.available_configs:
+                choices.append((cfg_name, False))
+            for opt_val, is_default_reset in choices[:8]:
+                if cursor_y + option_h > content_limit:
+                    break
+                opt_rect = pygame.Rect(opt_x, cursor_y, opt_w, option_h)
+                role_options.append((role, opt_val, is_default_reset, opt_rect))
+                cursor_y = opt_rect.bottom + option_gap
+            cursor_y += metrics.scaled_pixels(2)
+
+    # 3 balanced footer buttons: Config | Credentials | Reload
+    col_w = max(metrics.scaled_pixels(64), (inner_w - 2 * gap) // 3)
+    open_config_rect = pygame.Rect(inner_x, btn_y, col_w, metrics.button_height)
+    edit_toggle = pygame.Rect(open_config_rect.right + gap, btn_y, col_w, metrics.button_height)
+    refresh_w = max(metrics.scaled_pixels(64), inner_x + inner_w - (edit_toggle.right + gap))
     refresh = pygame.Rect(edit_toggle.right + gap, btn_y, refresh_w, metrics.button_height)
     return {
         'rect': rect,
         'editing': False,
         'edit_toggle': edit_toggle,
         'refresh': refresh,
+        'open_config': open_config_rect,
+        'reset_roles': reset_roles,
+        'endpoint_rows': endpoint_rows,
+        'role_rows': role_rows,
+        'role_options': role_options,
         'save': None,
         'host_input': None,
         'api_key_input': None,
@@ -655,4 +794,61 @@ def question_inspector_widgets(
         'recommended_button': recommended_btn,
         'submit_button': submit_btn,
         'answer_field': answer_field,
+    }
+
+
+def diagram_inspector_widgets(size: tuple[int, int], metrics: Metrics) -> DiagramInspectorWidgets:
+    width, height = size
+    inv_scale = 1.0 / max(0.5, metrics.scale)
+    preferred_w = max(640, round((width - 2 * metrics.padding) * inv_scale))
+    preferred_h = max(
+        440, round((height - metrics.top_bar_height - 2 * metrics.padding) * inv_scale)
+    )
+    shell = modal_shell_geometry(
+        size,
+        metrics,
+        preferred_width=preferred_w,
+        preferred_height=preferred_h,
+        min_width=420,
+        min_height=300,
+    )
+    btn_h = max(20, shell.close_button.height)
+    btn_y = shell.close_button.top
+    gap = metrics.scaled_pixels(6)
+
+    copy_w = shell.close_button.width
+    copy_btn = pygame.Rect(shell.close_button.left - gap - copy_w, btn_y, copy_w, btn_h)
+
+    zoom_btn_w = metrics.scaled_pixels(26)
+    zoom_reset_w = metrics.scaled_pixels(50)
+    zoom_in_btn = pygame.Rect(copy_btn.left - gap - zoom_btn_w, btn_y, zoom_btn_w, btn_h)
+    zoom_reset_btn = pygame.Rect(
+        zoom_in_btn.left - metrics.scaled_pixels(3) - zoom_reset_w, btn_y, zoom_reset_w, btn_h
+    )
+    zoom_out_btn = pygame.Rect(
+        zoom_reset_btn.left - metrics.scaled_pixels(3) - zoom_btn_w, btn_y, zoom_btn_w, btn_h
+    )
+    source_w = metrics.scaled_pixels(68)
+    source_btn = pygame.Rect(zoom_out_btn.left - gap - source_w, btn_y, source_w, btn_h)
+
+    body_pad = metrics.scaled_pixels(8)
+    footer_h = metrics.scaled_pixels(24)
+    body_top = shell.rect.top + shell.header_height + metrics.scaled_pixels(6)
+    body_bottom = shell.rect.bottom - footer_h - metrics.scaled_pixels(4)
+    body_rect = pygame.Rect(
+        shell.rect.left + body_pad,
+        body_top,
+        max(120, shell.rect.width - 2 * body_pad),
+        max(120, body_bottom - body_top),
+    )
+    return {
+        'rect': shell.rect,
+        'body': body_rect,
+        'close': shell.close_button,
+        'zoom_out': zoom_out_btn,
+        'zoom_reset': zoom_reset_btn,
+        'zoom_in': zoom_in_btn,
+        'source_toggle': source_btn,
+        'copy_button': copy_btn,
+        'link_buttons': [],
     }

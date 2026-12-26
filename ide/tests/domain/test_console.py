@@ -170,3 +170,69 @@ def test_console_entry_from_beat_flattens_multiline_commands():
     assert entry.kind == ConsoleEntryKind.SHELL
     assert "\n" not in entry.message
     assert entry.message == "python - <<'EOF' import pygame pygame.font.init() EOF"
+
+
+def test_scroll_down_while_following_keeps_follow_tail_at_bottom():
+    console = AgentConsole()
+    for index in range(50):
+        console.append(
+            ConsoleEntry("12:00:00", ConsoleEntryKind.SYSTEM, "Agent", f"Line {index}")
+        )
+
+    assert console.follow_tail is True
+    assert console.scroll_offset == 0.0
+
+    console.scroll(3.0, visible_rows=8, animated=True)
+    assert console.follow_tail is True
+    assert console.scroll_offset == 42.0
+    assert console.target_scroll_offset == 42.0
+    assert console.effective_scroll(visible_rows=8) == 42.0
+
+
+def test_toggle_follow_off_freezes_at_tail_instead_of_jumping_to_stale_offset():
+    console = AgentConsole()
+    for index in range(50):
+        console.append(
+            ConsoleEntry("12:00:00", ConsoleEntryKind.SYSTEM, "Agent", f"Line {index}")
+        )
+
+    assert console.follow_tail is True
+    assert console.toggle_follow(visible_rows=8, animated=True) is False
+    assert console.scroll_offset == 42.0
+    assert console.target_scroll_offset == 42.0
+    assert console.effective_scroll(visible_rows=8) == 42.0
+
+
+def test_scroll_clamps_stale_offset_when_visible_rows_grows():
+    console = AgentConsole()
+    for index in range(50):
+        console.append(
+            ConsoleEntry("12:00:00", ConsoleEntryKind.SYSTEM, "Agent", f"Line {index}")
+        )
+
+    # Simulate scrolling up while the console was still animating open (visible_rows=2).
+    console.scroll(-2.0, visible_rows=2, animated=False)
+    assert console.follow_tail is False
+    assert console.target_scroll_offset == 46.0
+
+    # Once fully expanded (visible_rows=8, limit=42), scrolling up should start from 42.
+    console.scroll(-2.0, visible_rows=8, animated=False)
+    assert console.follow_tail is False
+    assert console.target_scroll_offset == 40.0
+    assert console.effective_scroll(visible_rows=8) == 40.0
+
+
+def test_re_enabling_follow_syncs_scroll_offset_immediately():
+    console = AgentConsole(transition_seconds=0.0)
+    for index in range(50):
+        console.append(
+            ConsoleEntry("12:00:00", ConsoleEntryKind.SYSTEM, "Agent", f"Line {index}")
+        )
+    console.pulse.remaining = 0.0
+    console.scroll(-20.0, visible_rows=8, animated=False)
+    assert console.follow_tail is False
+
+    assert console.toggle_follow(visible_rows=8, animated=True) is True
+    assert console.scroll_offset == 42.0
+    assert console.target_scroll_offset == 42.0
+    assert console.is_animating is False

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any
 
@@ -5,6 +6,49 @@ from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
 from dandy.shared.cancellation import current_cancellation_token
 from dandy.shared.jobs import job_registry
+
+_LEADING_CD_PATTERN = re.compile(
+    r'^\s*cd\s+(?:--\s+)?'
+    r'(?P<target>"(?:\\.|[^"\\])*"|\'[^\']*\'|(?:\\.|[^\s;&|])+)'
+    r'\s*(?:&&|;)\s*(?P<rest>.+)$',
+    re.DOTALL,
+)
+
+
+def _unquote_cd_target(raw_target: str) -> str:
+    if len(raw_target) >= 2 and raw_target[0] == "'" and raw_target[-1] == "'":
+        return raw_target[1:-1]
+    if len(raw_target) >= 2 and raw_target[0] == '"' and raw_target[-1] == '"':
+        return raw_target[1:-1].replace(r'\"', '"')
+    return raw_target.replace(r'\ ', ' ')
+
+
+def _strip_redundant_project_cd(command: str, project_root: Path) -> str:
+    match = _LEADING_CD_PATTERN.match(command)
+    if match is None:
+        return command
+
+    remaining_command = match.group('rest').strip()
+    if not remaining_command:
+        return command
+
+    target_text = _unquote_cd_target(match.group('target'))
+    if not target_text:
+        return command
+
+    try:
+        resolved_root = project_root.resolve()
+        target_path = Path(target_text).expanduser()
+        if not target_path.is_absolute():
+            target_path = resolved_root / target_path
+        resolved_target = target_path.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return command
+
+    if resolved_target == resolved_root:
+        return remaining_command
+
+    return command
 
 
 class RunCommandTool(BaseTool):
@@ -35,7 +79,7 @@ class RunCommandTool(BaseTool):
         return session.project_base_path
 
     def action_output(self, **kwargs: Any) -> str:
-        command = f'{kwargs["command"]}'
+        command = _strip_redundant_project_cd(f'{kwargs["command"]}', self.working_directory)
 
         if kwargs.get('background'):
             command += ' (background)'

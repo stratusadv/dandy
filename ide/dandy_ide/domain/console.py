@@ -178,11 +178,17 @@ class AgentConsole:
         self.text_selection: TextSelection | None = None
 
     @property
+    def entries_version(self) -> int:
+        return self._entries_version
+
+    @property
     def is_animating(self) -> bool:
         return (
             self._progress < 1.0
             or self.pulse.active
-            or abs(self.target_scroll_offset - self.scroll_offset) > 0.005
+            or (
+                not self.follow_tail and abs(self.target_scroll_offset - self.scroll_offset) > 0.005
+            )
         )
 
     def height_fraction(self) -> float:
@@ -229,9 +235,15 @@ class AgentConsole:
         self.entries.append(entry)
         if len(self.entries) > CONSOLE_MAX_ENTRIES:
             trimmed = len(self.entries) - CONSOLE_MAX_ENTRIES
+            removed = self.entries[:trimmed]
             self.entries = self.entries[trimmed:]
-            self.scroll_offset = max(0.0, self.scroll_offset - trimmed)
-            self.target_scroll_offset = max(0.0, self.target_scroll_offset - trimmed)
+            if self.active_filter == 'all':
+                trimmed_visible = trimmed
+            else:
+                allowed = _KINDS_BY_FILTER.get(self.active_filter, _KINDS_BY_FILTER['all'])
+                trimmed_visible = sum(1 for item in removed if item.kind in allowed)
+            self.scroll_offset = max(0.0, self.scroll_offset - trimmed_visible)
+            self.target_scroll_offset = max(0.0, self.target_scroll_offset - trimmed_visible)
             self.clear_selection()
         self._entries_version += 1
         if not self.open:
@@ -397,14 +409,17 @@ class AgentConsole:
 
     def scroll(self, delta: float, visible_rows: int, animated: bool = True) -> None:
         limit = self.max_scroll(visible_rows)
-        if self.follow_tail and delta < 0:
+        if self.follow_tail:
             self.scroll_offset = limit
             self.target_scroll_offset = limit
+        else:
+            self.scroll_offset = clamp(self.scroll_offset, 0.0, limit)
+            self.target_scroll_offset = clamp(self.target_scroll_offset, 0.0, limit)
         target = clamp(self.target_scroll_offset + delta, 0.0, limit)
         self.target_scroll_offset = target
-        if not animated:
-            self.scroll_offset = target
         self.follow_tail = target >= limit - 0.1
+        if not animated or self.follow_tail:
+            self.scroll_offset = target
 
     def jump_to_top(self, animated: bool = True) -> None:
         self.follow_tail = False
@@ -416,12 +431,16 @@ class AgentConsole:
         limit = self.max_scroll(visible_rows)
         self.follow_tail = True
         self.target_scroll_offset = limit
-        if not animated:
+        if not animated or self.follow_tail:
             self.scroll_offset = limit
 
     def toggle_follow(self, visible_rows: int, animated: bool = True) -> bool:
-        self.follow_tail = not self.follow_tail
         if self.follow_tail:
+            limit = self.max_scroll(visible_rows)
+            self.follow_tail = False
+            self.scroll_offset = limit
+            self.target_scroll_offset = limit
+        else:
             self.jump_to_bottom(visible_rows, animated=animated)
         return self.follow_tail
 
@@ -439,7 +458,7 @@ class AgentConsole:
                 self._progress = 1.0
             else:
                 self._progress = min(1.0, self._progress + dt / self.transition_seconds)
-        if not animated:
+        if self.follow_tail or not animated:
             self.scroll_offset = self.target_scroll_offset
         elif abs(self.target_scroll_offset - self.scroll_offset) > 0.005:
             self.scroll_offset = smooth_approach(

@@ -11,7 +11,43 @@ COMPACTION_TARGET_RATIO = 0.70
 # triggers at the higher share and compacts back down to the target.
 COMPACTION_TRIGGER_RATIO = 0.80
 
+# Cap the post-compaction target at 256k tokens so 1M+ context models still
+# compact before latency, cost, and long-context attention degrade.
+COMPACTION_MAX_TARGET_TOKENS = 262_144
+
 COMPACTION_RECENT_TAIL_TOKENS = 16384
+
+
+def compaction_target_tokens(context_window: int) -> int:
+    """Return the post-compaction target budget: 70% of ``context_window``, capped at 256k."""
+    if context_window <= 0:
+        return 1
+    return max(1, min(int(context_window * COMPACTION_TARGET_RATIO), COMPACTION_MAX_TARGET_TOKENS))
+
+
+def compaction_trigger_tokens(
+    context_window: int, trigger_ratio: float = COMPACTION_TRIGGER_RATIO
+) -> int:
+    """Return the token threshold that triggers compaction.
+
+    When 70% of ``context_window`` fits within ``COMPACTION_MAX_TARGET_TOKENS`` (256k),
+    returns ``int(context_window * trigger_ratio)``. When the 256k cap engages (e.g. on
+    1M-token models), scales the trigger proportionally above the 256k cap so compaction
+    still fires with the same hysteresis instead of waiting for 80% of the full window.
+    """
+    if context_window <= 0:
+        return 1
+    uncapped_trigger = max(1, int(context_window * trigger_ratio))
+    if int(context_window * COMPACTION_TARGET_RATIO) <= COMPACTION_MAX_TARGET_TOKENS:
+        return uncapped_trigger
+    capped_trigger = max(
+        1,
+        min(
+            context_window,
+            int(COMPACTION_MAX_TARGET_TOKENS * (trigger_ratio / COMPACTION_TARGET_RATIO)),
+        ),
+    )
+    return min(uncapped_trigger, capped_trigger)
 
 
 def _collect_droppable_candidates(

@@ -1,13 +1,20 @@
 import math
+from typing import TYPE_CHECKING
 
 import pygame
 
+from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.planning import Plan, SpecificationLibrary, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_INLINE_PX, ICON_MICRO_PX
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
 from dandy_ide.infrastructure.workspace_renderer.icons import draw_spinner_icon
 from dandy_ide.infrastructure.workspace_renderer.layout_plan import task_crew_tag, wrap_task_text
+from dandy_ide.infrastructure.workspace_renderer.markdown import (
+    MeasuredMarkdown,
+    draw_markdown,
+    measure_markdown,
+)
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
 from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     ROW_CORNER_RADIUS,
@@ -20,6 +27,9 @@ from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     draw_theme_button,
 )
 from dandy_ide.infrastructure.workspace_renderer.widgets import EDGE_STROKE_WIDTH, Painter
+
+if TYPE_CHECKING:
+    from dandy_ide.domain.discover.links import IdeLink
 
 
 def _draw_top_shimmer_bar(
@@ -402,8 +412,7 @@ def draw(
     show_archived: bool = False,
     show_archived_tasks: bool = False,
     list_scroll: int = 0,
-    state_scroll: int = 0,
-    tasks_scroll: int = 0,
+    detail_scroll: int = 0,
     focus_area: str = 'plans',
     plan_draft_name: str = '',
     plan_draft_state: str = '',
@@ -769,190 +778,232 @@ def draw(
             )
 
     inner_x = detail_pane.left + painter.scaled_pixels(12)
-    inner_right = detail_pane.right - painter.scaled_pixels(12)
-
-    state_field: pygame.Rect = widgets['edit_plan_state']
-    state_active = active_field == 'plan_edit_state'
-    state_hovered = mouse_pos is not None and state_field.collidepoint(mouse_pos)
-    state_header_rect: pygame.Rect = widgets['plan_state_header']
-    state_header_right = state_header_rect.right
-    if 'checkpoint_diff' in widgets and 'checkpoint_rollback' in widgets:
-        diff_rect: pygame.Rect = widgets['checkpoint_diff']
-        rb_rect: pygame.Rect = widgets['checkpoint_rollback']
-        state_header_right = diff_rect.left - painter.scaled_pixels(8)
-        diff_hot = mouse_pos is not None and diff_rect.collidepoint(mouse_pos)
-        rb_hot = mouse_pos is not None and rb_rect.collidepoint(mouse_pos)
-        draw_theme_button(painter, diff_rect, 'Diff', solid=False, hovered=diff_hot)
-        draw_theme_button(painter, rb_rect, 'Rollback', solid=False, hovered=rb_hot)
-    if selected_plan.planned_state.strip() and not state_active:
-        copy_sz = max(14, min(state_header_rect.height, painter.scaled_pixels(18)))
-        state_copy_rect = pygame.Rect(
-            state_header_right - copy_sz, state_header_rect.centery - copy_sz // 2, copy_sz, copy_sz
-        )
-        if state_copy_rect.left > state_header_rect.left + painter.scaled_pixels(50):
-            painter.copy_button(
-                state_copy_rect,
-                selected_plan.planned_state,
-                'Copied planned state',
-                scope='plan',
-                mouse_pos=mouse_pos,
-                accent=accent,
-                icon_px=11,
-            )
-            state_header_right = state_copy_rect.left - painter.scaled_pixels(4)
-    state_label = 'PLANNED STATE'
-    if selected_plan.checkpoint_sha:
-        state_label = f'PLANNED STATE · chk {selected_plan.checkpoint_sha[:7]}'
-    painter.clipped(
-        state_label,
-        pygame.Rect(
-            state_header_rect.left,
-            state_header_rect.top,
-            max(10, state_header_right - state_header_rect.left),
-            state_header_rect.height,
-        ),
-        accent if state_active else theme.muted,
-        small=True,
-        pad=0,
-        font=painter.hint_font,
+    detail_viewport: pygame.Rect = widgets['detail_viewport']
+    detail_total = int(widgets.get('detail_total', 0))
+    detail_capacity = int(widgets.get('detail_capacity', 0))
+    effective_detail_scroll = int(widgets.get('detail_scroll', detail_scroll))
+    has_detail_scrollbar = detail_capacity > 0 and detail_total > detail_capacity
+    inner_right = (
+        detail_pane.right
+        - painter.scaled_pixels(12)
+        - (painter.scaled_pixels(10) if has_detail_scrollbar else 0)
     )
-    if state_active:
-        painter.wrapped_field(
-            state_field, buffer, active=True, placeholder='Describe planned state...', cursor=cursor
+    in_viewport = mouse_pos is not None and detail_viewport.collidepoint(mouse_pos)
+
+    link_buttons: list[tuple[IdeLink, pygame.Rect]] = []
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]] = []
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]] = []
+    widgets['link_buttons'] = link_buttons
+    widgets['diagram_toggle_buttons'] = diagram_toggle_buttons
+    widgets['diagram_expand_buttons'] = diagram_expand_buttons
+
+    previous_clip = painter.surface.get_clip()
+    effective_clip = (
+        previous_clip.clip(detail_viewport) if previous_clip is not None else detail_viewport
+    )
+    painter.surface.set_clip(effective_clip)
+    try:
+        state_field: pygame.Rect = widgets['edit_plan_state']
+        state_active = active_field == 'plan_edit_state'
+        state_hovered = (
+            in_viewport and mouse_pos is not None and state_field.collidepoint(mouse_pos)
         )
-    else:
-        if state_hovered and not selected_plan.archived:
-            pygame.draw.rect(
-                painter.surface,
-                theme.surface,
-                state_field.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
-                border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
+        state_header_rect: pygame.Rect = widgets['plan_state_header']
+        state_header_right = state_header_rect.right
+        if 'checkpoint_diff' in widgets and 'checkpoint_rollback' in widgets:
+            diff_rect: pygame.Rect = widgets['checkpoint_diff']
+            rb_rect: pygame.Rect = widgets['checkpoint_rollback']
+            state_header_right = diff_rect.left - painter.scaled_pixels(8)
+            diff_hot = in_viewport and mouse_pos is not None and diff_rect.collidepoint(mouse_pos)
+            rb_hot = in_viewport and mouse_pos is not None and rb_rect.collidepoint(mouse_pos)
+            draw_theme_button(painter, diff_rect, 'Diff', solid=False, hovered=diff_hot)
+            draw_theme_button(painter, rb_rect, 'Rollback', solid=False, hovered=rb_hot)
+        if selected_plan.planned_state.strip() and not state_active:
+            copy_sz = max(14, min(state_header_rect.height, painter.scaled_pixels(18)))
+            state_copy_rect = pygame.Rect(
+                state_header_right - copy_sz,
+                state_header_rect.centery - copy_sz // 2,
+                copy_sz,
+                copy_sz,
             )
-        if selected_plan.planned_state.strip():
-            target_inner_width = int(widgets.get('target_inner_width', state_field.width))
-            painter.wrapped_text(
+            if state_copy_rect.left > state_header_rect.left + painter.scaled_pixels(50):
+                painter.copy_button(
+                    state_copy_rect,
+                    selected_plan.planned_state,
+                    'Copied planned state',
+                    scope='plan',
+                    mouse_pos=mouse_pos,
+                    accent=accent,
+                    clip_rect=effective_clip,
+                    icon_px=11,
+                )
+                state_header_right = state_copy_rect.left - painter.scaled_pixels(4)
+        state_label = 'PLANNED STATE'
+        if selected_plan.checkpoint_sha:
+            state_label = f'PLANNED STATE · chk {selected_plan.checkpoint_sha[:7]}'
+        painter.clipped(
+            state_label,
+            pygame.Rect(
+                state_header_rect.left,
+                state_header_rect.top,
+                max(10, state_header_right - state_header_rect.left),
+                state_header_rect.height,
+            ),
+            accent if state_active else theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        if state_active:
+            painter.wrapped_field(
                 state_field,
-                selected_plan.planned_state,
-                color=theme.muted if selected_plan.archived else theme.text,
-                small=True,
-                pad=0,
-                scroll_lines=state_scroll,
-                show_scrollbar=True,
-                scrollbar_color=theme.accent if state_hovered else None,
-                scroll_target='plan_state',
-                wrap_width=target_inner_width,
-                font=painter.small_font,
+                buffer,
+                active=True,
+                placeholder='Describe planned state...',
+                cursor=cursor,
             )
         else:
-            painter.clipped('Add planned state... (e)', state_field, theme.muted, small=True, pad=0)
+            if state_hovered and not selected_plan.archived:
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.surface,
+                    state_field.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
+                    border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
+                )
+            if selected_plan.planned_state.strip():
+                target_inner_width = int(widgets.get('target_inner_width', state_field.width))
+                measured_state = widgets.get('plan_state_markdown')
+                if not isinstance(measured_state, MeasuredMarkdown):
+                    measured_state = measure_markdown(
+                        painter, parse_markdown(selected_plan.planned_state), target_inner_width
+                    )
+                draw_markdown(
+                    painter,
+                    measured_state,
+                    state_field.left,
+                    state_field.top,
+                    target_inner_width,
+                    effective_clip,
+                    base_color=theme.muted if selected_plan.archived else theme.text,
+                    link_buttons=link_buttons,
+                    diagram_toggle_buttons=diagram_toggle_buttons,
+                    diagram_expand_buttons=diagram_expand_buttons,
+                    mouse_pos=mouse_pos,
+                    copy_scope='plan',
+                )
+            else:
+                painter.clipped(
+                    'Add planned state... (u)', state_field, theme.muted, small=True, pad=0
+                )
 
-    draw_section_divider(painter, inner_x, inner_right, widgets['divider_state_tasks_y'])
+        draw_section_divider(painter, inner_x, inner_right, widgets['divider_state_tasks_y'])
 
-    completed_tasks, total_tasks = _plan_task_counts(selected_plan)
-    tasks_title = f'TASKS · {completed_tasks}/{total_tasks}'
-    if selected_plan.status == WorkStatus.APPROVED and selected_plan.approval_countdown > 0.0:
-        seconds_left = max(1, math.ceil(selected_plan.approval_countdown))
-        tasks_title += f' · auto-starting in {seconds_left}s'
-    tasks_header_rect: pygame.Rect = widgets['tasks_header']
-    header_right_bound = tasks_header_rect.right
-    for key in ('toggle_steer', 'toggle_archived_tasks'):
-        if key in widgets:
-            header_right_bound = min(
-                header_right_bound, widgets[key].left - painter.scaled_pixels(6)
+        completed_tasks, total_tasks = _plan_task_counts(selected_plan)
+        tasks_title = f'TASKS · {completed_tasks}/{total_tasks}'
+        if selected_plan.status == WorkStatus.APPROVED and selected_plan.approval_countdown > 0.0:
+            seconds_left = max(1, math.ceil(selected_plan.approval_countdown))
+            tasks_title += f' · auto-starting in {seconds_left}s'
+        tasks_header_rect: pygame.Rect = widgets['tasks_header']
+        header_right_bound = tasks_header_rect.right
+        for key in ('toggle_steer', 'toggle_archived_tasks'):
+            if key in widgets:
+                header_right_bound = min(
+                    header_right_bound, widgets[key].left - painter.scaled_pixels(6)
+                )
+        if selected_plan.active_tasks:
+            copy_sz = max(14, min(tasks_header_rect.height, painter.scaled_pixels(18)))
+            tasks_copy_rect = pygame.Rect(
+                header_right_bound - copy_sz,
+                tasks_header_rect.centery - copy_sz // 2,
+                copy_sz,
+                copy_sz,
             )
-    if selected_plan.active_tasks:
-        copy_sz = max(14, min(tasks_header_rect.height, painter.scaled_pixels(18)))
-        tasks_copy_rect = pygame.Rect(
-            header_right_bound - copy_sz, tasks_header_rect.centery - copy_sz // 2, copy_sz, copy_sz
+            if tasks_copy_rect.left > tasks_header_rect.left + painter.scaled_pixels(50):
+                tasks_payload = '\n'.join(
+                    f'{idx + 1}. [{task.status.label}] {task.instructions}'
+                    for idx, task in enumerate(selected_plan.active_tasks)
+                )
+                painter.copy_button(
+                    tasks_copy_rect,
+                    tasks_payload,
+                    'Copied tasks',
+                    scope='plan',
+                    mouse_pos=mouse_pos,
+                    accent=accent,
+                    clip_rect=effective_clip,
+                    icon_px=11,
+                )
+                header_right_bound = tasks_copy_rect.left - painter.scaled_pixels(4)
+        painter.clipped(
+            tasks_title,
+            pygame.Rect(
+                tasks_header_rect.left,
+                tasks_header_rect.top,
+                max(10, header_right_bound - tasks_header_rect.left),
+                tasks_header_rect.height,
+            ),
+            accent if tasks_focused else theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
         )
-        if tasks_copy_rect.left > tasks_header_rect.left + painter.scaled_pixels(50):
-            tasks_payload = '\n'.join(
-                f'{idx + 1}. [{task.status.label}] {task.instructions}'
-                for idx, task in enumerate(selected_plan.active_tasks)
+
+        if 'toggle_steer' in widgets:
+            ts_rect: pygame.Rect = widgets['toggle_steer']
+            ts_hot = in_viewport and mouse_pos is not None and ts_rect.collidepoint(mouse_pos)
+            steering_visible = bool(widgets.get('steering_visible', False))
+            note_count = len(selected_plan.steering_notes)
+            ts_label = f'Guide ({note_count})' if note_count else 'Guide'
+            draw_theme_button(
+                painter,
+                ts_rect,
+                ts_label,
+                solid=False,
+                hovered=ts_hot,
+                active=steering_visible or bool(note_count),
             )
-            painter.copy_button(
-                tasks_copy_rect,
-                tasks_payload,
-                'Copied tasks',
-                scope='plan',
-                mouse_pos=mouse_pos,
-                accent=accent,
-                icon_px=11,
+
+        if 'toggle_archived_tasks' in widgets:
+            tat_rect: pygame.Rect = widgets['toggle_archived_tasks']
+            tat_hot = in_viewport and mouse_pos is not None and tat_rect.collidepoint(mouse_pos)
+            draw_ghost_button(
+                painter,
+                tat_rect,
+                '',
+                color=theme.icon_active if (show_archived_tasks or tat_hot) else theme.icon_muted,
+                hovered=tat_hot,
+                icon_name='ui/archive',
             )
-            header_right_bound = tasks_copy_rect.left - painter.scaled_pixels(4)
-    painter.clipped(
-        tasks_title,
-        pygame.Rect(
-            tasks_header_rect.left,
-            tasks_header_rect.top,
-            max(10, header_right_bound - tasks_header_rect.left),
-            tasks_header_rect.height,
-        ),
-        accent if tasks_focused else theme.muted,
-        small=True,
-        pad=0,
-        font=painter.hint_font,
-    )
 
-    if 'toggle_steer' in widgets:
-        ts_rect: pygame.Rect = widgets['toggle_steer']
-        ts_hot = mouse_pos is not None and ts_rect.collidepoint(mouse_pos)
-        steering_visible = bool(widgets.get('steering_visible', False))
-        note_count = len(selected_plan.steering_notes)
-        ts_label = f'Guide ({note_count})' if note_count else 'Guide'
-        draw_theme_button(
-            painter,
-            ts_rect,
-            ts_label,
-            solid=False,
-            hovered=ts_hot,
-            active=steering_visible or bool(note_count),
-        )
-
-    if 'toggle_archived_tasks' in widgets:
-        tat_rect: pygame.Rect = widgets['toggle_archived_tasks']
-        tat_hot = mouse_pos is not None and tat_rect.collidepoint(mouse_pos)
-        draw_ghost_button(
-            painter,
-            tat_rect,
-            '',
-            color=theme.icon_active if (show_archived_tasks or tat_hot) else theme.icon_muted,
-            hovered=tat_hot,
-            icon_name='ui/archive',
-        )
-
-    tasks_list_area: pygame.Rect = widgets['tasks_list_area']
-    visible_tasks = selected_plan.visible_tasks(include_archived=show_archived_tasks)
-    selected_task = selected_plan.selected_task
-    selected_task_id = selected_task.id if selected_task is not None else None
-    tasks_by_id = {task.id: task for task in visible_tasks}
-    task_rows: list[tuple[str, pygame.Rect, pygame.Rect]] = widgets.get('task_rows', [])
-    task_row_lines: dict[str, tuple[list[str], int, int]] = widgets.get('task_row_lines', {})
-    if not task_rows:
-        empty_tasks = (
-            'All tasks archived'
-            if selected_plan.archived_task_count > 0 and not show_archived_tasks
-            else 'No tasks yet · add below (t) or generate (g)'
-        )
-        painter.centered(empty_tasks, tasks_list_area, theme.muted, small=True)
-    else:
-        micro_icon_size = painter.scaled_pixels(ICON_MICRO_PX)
-        pad_left = painter.scaled_pixels(8)
-        pad_right = painter.scaled_pixels(8)
-        previous_clip = painter.surface.get_clip()
-        effective_clip = (
-            previous_clip.clip(tasks_list_area) if previous_clip is not None else tasks_list_area
-        )
-        painter.surface.set_clip(effective_clip)
-        try:
+        tasks_list_area: pygame.Rect = widgets['tasks_list_area']
+        visible_tasks = selected_plan.visible_tasks(include_archived=show_archived_tasks)
+        selected_task = selected_plan.selected_task
+        selected_task_id = selected_task.id if selected_task is not None else None
+        tasks_by_id = {task.id: task for task in visible_tasks}
+        task_rows: list[tuple[str, pygame.Rect, pygame.Rect]] = widgets.get('task_rows', [])
+        task_row_lines: dict[str, tuple[list[str], int, int]] = widgets.get('task_row_lines', {})
+        if not visible_tasks:
+            empty_tasks = (
+                'All tasks archived'
+                if selected_plan.archived_task_count > 0 and not show_archived_tasks
+                else 'No tasks yet · add below (t) or generate (Shift+G)'
+            )
+            painter.centered(empty_tasks, tasks_list_area, theme.muted, small=True)
+        else:
+            micro_icon_size = painter.scaled_pixels(ICON_MICRO_PX)
+            pad_left = painter.scaled_pixels(8)
+            pad_right = painter.scaled_pixels(8)
             for task_id, row_rect, status_rect in task_rows:
                 task = tasks_by_id.get(task_id)
                 if task is None:
                     continue
                 is_selected = task.id == selected_task_id
-                in_list = mouse_pos is not None and tasks_list_area.collidepoint(mouse_pos)
-                is_hovered = in_list and row_rect.collidepoint(mouse_pos)
-                status_hovered = in_list and status_rect.collidepoint(mouse_pos)
+                is_hovered = (
+                    in_viewport and mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+                )
+                status_hovered = (
+                    in_viewport and mouse_pos is not None and status_rect.collidepoint(mouse_pos)
+                )
                 task_status_color = theme.status(task.status.value)
 
                 draw_list_row_bg(
@@ -999,19 +1050,37 @@ def draw(
                     line_clip = effective_clip.clip(
                         pygame.Rect(text_left, row_rect.top, text_width, row_rect.height)
                     )
+                    task_md_map = widgets.get('task_markdown', {})
+                    measured_task = task_md_map.get(task.id)
                     painter.surface.set_clip(line_clip)
                     try:
-                        for line_idx, line_text in enumerate(wrapped_lines):
-                            if not line_text:
-                                continue
-                            surf = painter.glyphs(painter.small_font, line_text, text_color)
-                            line_y = (
-                                row_rect.top
-                                + pad_top
-                                + line_idx * line_height
-                                + (line_height - surf.get_height()) // 2
+                        if isinstance(measured_task, MeasuredMarkdown):
+                            draw_markdown(
+                                painter,
+                                measured_task,
+                                text_left,
+                                row_rect.top + pad_top,
+                                text_width,
+                                line_clip,
+                                base_color=text_color,
+                                link_buttons=link_buttons,
+                                diagram_toggle_buttons=diagram_toggle_buttons,
+                                diagram_expand_buttons=diagram_expand_buttons,
+                                mouse_pos=mouse_pos,
+                                copy_scope='plan',
                             )
-                            painter.surface.blit(surf, (text_left, line_y))
+                        else:
+                            for line_idx, line_text in enumerate(wrapped_lines):
+                                if not line_text:
+                                    continue
+                                surf = painter.glyphs(painter.small_font, line_text, text_color)
+                                line_y = (
+                                    row_rect.top
+                                    + pad_top
+                                    + line_idx * line_height
+                                    + (line_height - surf.get_height()) // 2
+                                )
+                                painter.surface.blit(surf, (text_left, line_y))
                     finally:
                         painter.surface.set_clip(effective_clip)
                     if task.instructions:
@@ -1106,22 +1175,24 @@ def draw(
                             pad=0,
                             font=painter.hint_font,
                         )
-        finally:
-            painter.surface.set_clip(previous_clip)
+    finally:
+        painter.surface.set_clip(previous_clip)
 
-        t_total = int(widgets.get('tasks_total', 0))
-        t_cap = int(widgets.get('tasks_capacity', 0))
-        effective_scroll = int(widgets.get('tasks_scroll', tasks_scroll))
-        if t_cap > 0 and t_total > t_cap:
-            t_hot = mouse_pos is not None and tasks_list_area.collidepoint(mouse_pos)
-            painter._draw_vertical_scrollbar(
-                tasks_list_area,
-                t_total,
-                t_cap,
-                effective_scroll,
-                thumb_color=theme.accent if t_hot else None,
-                scroll_target='plan_tasks',
-            )
+    if has_detail_scrollbar:
+        sb_rect = pygame.Rect(
+            detail_viewport.left,
+            detail_viewport.top + painter.scaled_pixels(6),
+            detail_viewport.width - painter.scaled_pixels(4),
+            max(16, detail_viewport.height - painter.scaled_pixels(12)),
+        )
+        painter._draw_vertical_scrollbar(
+            sb_rect,
+            detail_total,
+            detail_capacity,
+            effective_detail_scroll,
+            thumb_color=theme.accent if in_viewport else None,
+            scroll_target='plan_detail',
+        )
 
     if 'rollback_banner' in widgets and selected_plan.checkpoint_sha:
         rb_banner: pygame.Rect = widgets['rollback_banner']

@@ -435,9 +435,13 @@ def test_runner_reuses_agent_per_plan_session_and_persists_snapshots(
 
 def test_dandy_settings_omits_frequency_penalty_and_maps_coding_to_thinking(
     monkeypatch,
+    tmp_path,
 ):
+    from dandy.shared.paths import DandyPaths
+
     monkeypatch.delenv("LLM_DEFAULT_CONTEXT_SIZE", raising=False)
-    runtime = build_runtime_settings()
+    monkeypatch.setattr(DandyPaths, "user_config_dir", classmethod(lambda cls: tmp_path / "cfg"))
+    runtime = build_runtime_settings(base_path=tmp_path)
     for config_name, config in runtime["LLM_CONFIGS"].items():
         options = config.get("OPTIONS") or {}
         assert "frequency_penalty" not in options, (

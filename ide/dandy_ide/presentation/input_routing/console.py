@@ -27,7 +27,7 @@ def handle_click(
         service.resume_agent()
         return HandledClick()
 
-    if not widgets['expanded']:
+    if not widgets['expanded'] or not service.console.console.open:
         service.toggle_agent_console(open_state=True)
         return HandledClick()
 

@@ -59,3 +59,21 @@ class TestContextPressureGuard(TestCase):
 
         self.assertTrue(outcome.compact)
         self.assertIsNone(outcome.failure_message)
+
+    def test_large_context_window_triggers_on_256k_capped_threshold(self) -> None:
+        guard = ContextPressureGuard()
+
+        # Under the capped trigger (~299.6k for a 1M window): no compaction yet.
+        under = guard.on_round_start(280_000, 1_000_000)
+        self.assertFalse(under.compact)
+        self.assertIsNone(under.failure_message)
+
+        # Over the capped trigger (well below 80% of 1M = 800k): compacts cleanly.
+        over = guard.on_round_start(305_000, 1_000_000)
+        self.assertTrue(over.compact)
+        self.assertIsNone(over.failure_message)
+
+        # Hard failure still checks against the real 1M provider window.
+        still_fits = guard.on_round_start(305_000, 1_000_000)
+        self.assertFalse(still_fits.compact)
+        self.assertIsNone(still_fits.failure_message)

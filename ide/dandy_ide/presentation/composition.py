@@ -1,4 +1,5 @@
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.repositories import WorkspaceLockPort
 from dandy_ide.domain.settings import WorkspaceSettings
 from dandy_ide.domain.theme import Theme
 from dandy_ide.infrastructure.cli_target import record_last_project, resolve_project_target
@@ -97,12 +98,13 @@ def default_service(
     detected_theme_mode: str | None = None,
     detected_refresh_rate: int | None = None,
     probe_network: bool = False,
+    workspace_lock: WorkspaceLockPort | None = None,
 ) -> IdeService:
-    ensure_dandy_environment()
     migrate_legacy_ide_state()
     last_file = last_project_path()
     project_root: Path = resolve_project_target(project_arg, last_project_file=last_file)
     migrate_legacy_ide_state(project_root)
+    ensure_dandy_environment(project_root)
     state_repo = SqliteStateRepository(
         workspace_db_path(project_root),
         legacy_json_paths=(
@@ -127,6 +129,7 @@ def default_service(
         action_worker=GitActionWorker(),
         sentinel_runner=SentinelWorker(),
         usage_monitor=DandyUsageMonitor(),
+        workspace_lock=workspace_lock,
         connection_monitor=DefaultConnectionMonitor(probe_network=probe_network),
         state_repository=state_repo,
         settings_repository=settings_repository(),

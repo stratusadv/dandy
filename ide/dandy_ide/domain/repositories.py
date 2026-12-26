@@ -1,4 +1,5 @@
 from collections.abc import Collection
+from pathlib import Path
 from typing import Any, Protocol
 
 from dandy_ide.domain.agent import (
@@ -328,3 +329,12 @@ class LlmConfigRepository(Protocol):
     def load(self, project_root: str) -> LlmConfigValues: ...
 
     def save(self, values: LlmConfigValues) -> None: ...
+
+
+class WorkspaceLockPort(Protocol):
+    @property
+    def holder_pid(self) -> int | None: ...
+
+    def switch_project(self, project_root: Path, *, wait_timeout: float = 0.0) -> bool: ...
+
+    def release(self) -> None: ...

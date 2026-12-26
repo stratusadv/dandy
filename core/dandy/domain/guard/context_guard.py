@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dandy.domain.message.compaction import COMPACTION_TRIGGER_RATIO
+from dandy.domain.message.compaction import COMPACTION_TRIGGER_RATIO, compaction_trigger_tokens
 from dandy.domain.guard.guard import Guard, GuardOutcome
 
 
@@ -31,7 +31,7 @@ class ContextPressureGuard(Guard):
         if context_window <= 0:
             return GuardOutcome()
 
-        trigger_token_count = max(1, int(context_window * self.trigger_ratio))
+        trigger_token_count = compaction_trigger_tokens(context_window, self.trigger_ratio)
 
         if history_token_count <= trigger_token_count:
             self._compaction_issued = False

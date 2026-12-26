@@ -19,13 +19,17 @@ from dandy_ide.application.palette_service import PaletteService
 from dandy_ide.application.planning_service import PlanningService
 from dandy_ide.application.workspace_service import WorkspaceService
 from dandy_ide.domain.agent import (
+    AGENT_ROLES,
+    OPTIONAL_AGENT_ROLES,
     ActivityBeat,
     AgentMetrics,
     ConnectionInfo,
     ConnectionStatus,
     LlmConfigValues,
+    sanitize_agent_config_overrides,
 )
 from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
+from dandy_ide.domain.discover.blocks import extract_chat_blocks
 from dandy_ide.domain.discover import DiscoverChat, DiscoverLibrary, IdeLink
 from dandy_ide.domain.events import (
     FeedbackEvent,
@@ -84,10 +88,18 @@ from dandy_ide.domain.repositories import (
     StatsRepository,
     ThemeRepository,
     UsageMonitor,
+    WorkspaceLockPort,
 )
 from dandy_ide.domain.settings import DEFAULT_REFRESH_RATE, MINIMUM_UI_SCALE, WorkspaceSettings
 from dandy_ide.domain.theme import DEFAULT_MODE, Theme, build_theme, normalize_mode, parse_overrides
-from dandy_ide.domain.workspace import PANEL_IDS, SystemStats, Workspace
+from dandy_ide.domain.workspace import (
+    PANEL_IDS,
+    DiagramModalState,
+    InspectableBlock,
+    PendingInspectorAdvance,
+    SystemStats,
+    Workspace,
+)
 
 if TYPE_CHECKING:
     from dandy_ide.domain.serialization import JsonObject
@@ -174,6 +186,7 @@ class IdeService:
         action_worker: ActionWorker | None = None,
         sentinel_runner: SentinelRunner | None = None,
         usage_monitor: UsageMonitor | None = None,
+        workspace_lock: WorkspaceLockPort | None = None,
         theme: Theme | None = None,
         detected_scale_factor: float = MINIMUM_UI_SCALE,
         detected_theme_mode: str = DEFAULT_MODE,
@@ -199,6 +212,7 @@ class IdeService:
             connection_monitor or _StaticConnectionMonitor()
         )
         self._usage_monitor: UsageMonitor | None = usage_monitor
+        self._workspace_lock: WorkspaceLockPort | None = workspace_lock
         self._sound_player: SoundPlayer = sound_player or _NullSoundPlayer()
         self._desktop_notifier: DesktopNotifier = desktop_notifier or _NullDesktopNotifier()
         self._window_focused: bool = True
@@ -263,6 +277,7 @@ class IdeService:
         self.project = Project.from_path(project_root, git_branch=branch)
         self._record_recent_project(self.project.root)
         self._load_state()
+        self._sync_runtime_llm_config()
         self.explorer.load_project(self.project.root, defer_index=self._status_worker is not None)
         self.refresh_connection()
         self._surface_startup_notices()
@@ -394,6 +409,15 @@ class IdeService:
             self.show_notice(f'Folder not found: {cleaned}')
             self.emit(FeedbackEvent.ERROR)
             return False
+        if self._workspace_lock is not None and not self._workspace_lock.switch_project(resolved):
+            pid_hint = (
+                f' (PID {self._workspace_lock.holder_pid})'
+                if self._workspace_lock.holder_pid
+                else ''
+            )
+            self.show_notice(f'Project already open in another Dandy IDE window{pid_hint}')
+            self.emit(FeedbackEvent.ERROR)
+            return False
         if self.planning.is_agent_running:
             self.halt_agent()
         self._flush_state()
@@ -420,11 +444,14 @@ class IdeService:
         self.workspace.agent_metrics = AgentMetrics()
         self.workspace.inspected_deviation_id = None
         self.workspace.inspected_question_id = None
+        self.workspace.inspected_diagram = None
         self.workspace.show_archived_specs = False
         self.workspace.show_archived_plans = False
         self.workspace.show_archived_tasks = False
         self.workspace.show_archived_chats = False
-        self.console.console.open = False
+        self.workspace.agent_config_overrides = {}
+        self.workspace.connection_role_picker = None
+        self.console.collapse(animated=False)
         if self._usage_monitor is not None:
             self._usage_monitor.reset_cursor()
 
@@ -445,6 +472,7 @@ class IdeService:
         self._record_recent_project(self.project.root)
         if load_persisted_state:
             self._load_state()
+        self._sync_runtime_llm_config()
         self.explorer.load_project(self.project.root, defer_index=self._status_worker is not None)
         self.refresh_connection()
         self.emit(FeedbackEvent.SELECT)
@@ -702,13 +730,15 @@ class IdeService:
         self.palette.close()
         self.workspace.inspected_deviation_id = None
         self.workspace.deviation_inspector_scroll = 0
+        self.workspace.pending_deviation_advance = None
         self.workspace.inspected_question_id = None
         self.workspace.question_inspector_scroll = 0
         self.workspace.question_slide.clear()
+        self.workspace.pending_question_advance = None
+        self.workspace.inspected_diagram = None
         self.workspace.task_deviations_scroll = 0
-        self.workspace.spec_end_state_scroll = 0
-        self.workspace.spec_context_scroll = 0
-        self.workspace.spec_zero_state_scroll = 0
+        self.workspace.spec_detail_scroll = 0
+        self.workspace.plan_detail_scroll = 0
         self.workspace.spec_create_mode = SPEC_MODE_AUTO
         self.workspace.show_archived_chats = False
         self.workspace.show_archived_specs = False
@@ -747,6 +777,117 @@ class IdeService:
             self.workspace_service.close_branch_dropdown()
             self.explorer.explorer.git_changes.pending_stash_switch_branch = None
             self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def _close_overlays_for_block_modal(self) -> None:
+        self.workspace_service.close_project_dropdown()
+        self.workspace_service.close_branch_dropdown()
+        self.workspace_service.close_connection_dropdown()
+        self.workspace_service.close_system_dropdown()
+        self.workspace_service.close_settings()
+        self.keymap_open = False
+        self.palette.close()
+        self.explorer.explorer.repo_search.close()
+        self.workspace.inspected_deviation_id = None
+        self.workspace.inspected_question_id = None
+
+    def open_diagram_inspector(self, source: str, title: str = 'Diagram') -> None:
+        if not source.strip():
+            return
+        self._close_overlays_for_block_modal()
+        chat_blocks = extract_chat_blocks(self.discover.library.selected_chat)
+        matched_index = -1
+        for idx, candidate in enumerate(chat_blocks):
+            if candidate.source == source:
+                matched_index = idx
+                break
+        if matched_index >= 0:
+            chosen = chat_blocks[matched_index]
+            self.workspace.inspected_diagram = DiagramModalState(
+                source=chosen.source,
+                title=chosen.title,
+                language=chosen.language,
+                is_diagram=chosen.is_diagram,
+                blocks=chat_blocks,
+                block_index=matched_index,
+                show_source=not chosen.is_diagram,
+            )
+        else:
+            fallback = InspectableBlock(
+                source=source, title=title or 'Diagram', language='plain', is_diagram=True
+            )
+            self.workspace.inspected_diagram = DiagramModalState(
+                source=fallback.source,
+                title=fallback.title,
+                language=fallback.language,
+                is_diagram=True,
+                blocks=(fallback,),
+                block_index=0,
+                show_source=False,
+            )
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
+
+    def open_latest_discover_block(self) -> bool:
+        chat_blocks = extract_chat_blocks(self.discover.library.selected_chat)
+        if not chat_blocks:
+            self.show_notice('No blocks in this chat')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self._close_overlays_for_block_modal()
+        chosen = chat_blocks[0]
+        self.workspace.inspected_diagram = DiagramModalState(
+            source=chosen.source,
+            title=chosen.title,
+            language=chosen.language,
+            is_diagram=chosen.is_diagram,
+            blocks=chat_blocks,
+            block_index=0,
+            show_source=not chosen.is_diagram,
+        )
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
+        return True
+
+    def step_diagram_inspector(self, delta: int) -> bool:
+        state = self.workspace.inspected_diagram
+        if state is None:
+            return False
+        if not state.step_block(delta):
+            return False
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def close_diagram_inspector(self) -> None:
+        if self.workspace.inspected_diagram is not None:
+            self.workspace.inspected_diagram = None
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def pan_diagram_inspector(self, delta_x: float, delta_y: float) -> None:
+        state = self.workspace.inspected_diagram
+        if state is None:
+            return
+        state.pan(delta_x, delta_y)
+
+    def zoom_diagram_inspector(self, delta: float) -> None:
+        state = self.workspace.inspected_diagram
+        if state is None or not state.is_diagram:
+            return
+        state.adjust_zoom(delta)
+        self.emit(FeedbackEvent.SELECT)
+
+    def reset_diagram_inspector_zoom(self) -> None:
+        state = self.workspace.inspected_diagram
+        if state is None or not state.is_diagram:
+            return
+        state.reset_view()
+        self.emit(FeedbackEvent.SELECT)
+
+    def toggle_diagram_inspector_source(self) -> None:
+        state = self.workspace.inspected_diagram
+        if state is None or not state.is_diagram:
+            return
+        state.show_source = not state.show_source
+        state.scroll_x = 0.0
+        state.scroll_y = 0.0
+        self.emit(FeedbackEvent.SELECT)
 
     def _apply_git_feedback(self, feedback: GitFeedback) -> bool:
         if feedback.refresh_branch and self.code is not None:
@@ -918,10 +1059,12 @@ class IdeService:
             self.workspace.inspected_question_id = None
             info = self.refresh_connection()
             self._seed_llm_drafts()
+            self.workspace.connection_role_picker = None
             self.workspace.connection_editing = info.status != ConnectionStatus.CONNECTED
             self.emit(FeedbackEvent.OPEN_OVERLAY)
         else:
             self.workspace.connection_editing = False
+            self.workspace.connection_role_picker = None
             self.emit(FeedbackEvent.CLOSE_OVERLAY)
         return opened
 
@@ -929,9 +1072,136 @@ class IdeService:
         target = (not self.workspace.connection_editing) if editing is None else editing
         if target:
             self._seed_llm_drafts()
+            self.workspace.connection_role_picker = None
         self.workspace.connection_editing = target
         self.emit(FeedbackEvent.NAVIGATE)
         return target
+
+    def _sync_runtime_llm_config(self) -> None:
+        if self._llm_config_repository is None:
+            return
+        applier = getattr(self._llm_config_repository, 'apply_workspace_overrides', None)
+        if callable(applier):
+            applier(self.project.root, dict(self.workspace.agent_config_overrides))
+
+    def _prune_stale_role_overrides(self, info: ConnectionInfo) -> bool:
+        available = {name for name, _ in info.available_configs}
+        if not available:
+            return False
+        changed = False
+        for role, target in list(self.workspace.agent_config_overrides.items()):
+            if target is not None and target not in available:
+                del self.workspace.agent_config_overrides[role]
+                changed = True
+        return changed
+
+    def effective_role_assignment(self, role: str) -> tuple[str | None, bool, str]:
+        """Return ``(config_name_or_none, is_workspace_override, model_name)`` for ``role``."""
+        upper_role = role.upper()
+        info = self.connection
+        model_by_config = dict(info.available_configs)
+        default_map = dict(info.default_agent_config)
+        if upper_role in self.workspace.agent_config_overrides:
+            override = self.workspace.agent_config_overrides[upper_role]
+            if override is None and upper_role in OPTIONAL_AGENT_ROLES:
+                return (None, True, '')
+            if isinstance(override, str) and (not model_by_config or override in model_by_config):
+                return (override, True, model_by_config.get(override, ''))
+        default_cfg = default_map.get(upper_role)
+        if default_cfg is None:
+            return (None, False, '')
+        return (default_cfg, False, model_by_config.get(default_cfg, ''))
+
+    def toggle_connection_role_picker(self, role: str) -> str | None:
+        upper_role = role.upper()
+        if upper_role not in AGENT_ROLES:
+            return None
+        if self.workspace.connection_role_picker == upper_role:
+            self.workspace.connection_role_picker = None
+        else:
+            self.workspace.connection_role_picker = upper_role
+        self.emit(FeedbackEvent.NAVIGATE)
+        return self.workspace.connection_role_picker
+
+    def set_workspace_role_config(self, role: str, config_name: str | None) -> bool:
+        upper_role = role.upper()
+        if upper_role not in AGENT_ROLES:
+            return False
+        if config_name is None:
+            if upper_role not in OPTIONAL_AGENT_ROLES:
+                return False
+            self.workspace.agent_config_overrides[upper_role] = None
+            label = 'Disabled'
+        else:
+            cleaned = sanitize_agent_config_overrides({upper_role: config_name}).get(upper_role)
+            if not cleaned:
+                return False
+            self.workspace.agent_config_overrides[upper_role] = cleaned
+            label = cleaned
+        self.workspace.connection_role_picker = None
+        self._sync_runtime_llm_config()
+        self._save_state()
+        self.show_notice(f'Workspace {upper_role.title()} model → {label}')
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    def clear_workspace_role_config(self, role: str) -> bool:
+        upper_role = role.upper()
+        removed = self.workspace.agent_config_overrides.pop(upper_role, '__MISSING__')
+        self.workspace.connection_role_picker = None
+        if removed == '__MISSING__':
+            return False
+        self._sync_runtime_llm_config()
+        self._save_state()
+        self.show_notice(f'Workspace {upper_role.title()} model → Config default')
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    def reset_workspace_role_configs(self) -> bool:
+        if not self.workspace.agent_config_overrides:
+            return False
+        self.workspace.agent_config_overrides.clear()
+        self.workspace.connection_role_picker = None
+        self._sync_runtime_llm_config()
+        self._save_state()
+        self.show_notice('Workspace models reset to config defaults')
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    def reload_llm_config(self, *, announce: bool = True) -> ConnectionInfo:
+        info = self.refresh_connection()
+        if self._prune_stale_role_overrides(info):
+            self._save_state()
+        self._sync_runtime_llm_config()
+        if announce:
+            count = len(info.available_configs)
+            self.show_notice(
+                f'Reloaded LLM config ({count} model config{"s" if count != 1 else ""})'
+            )
+            self.emit(FeedbackEvent.SELECT)
+        return info
+
+    def open_global_dandy_config(self) -> bool:
+        if self._llm_config_repository is None:
+            return False
+        ensurer = getattr(self._llm_config_repository, 'ensure_global_json_config', None)
+        if not callable(ensurer):
+            return False
+        try:
+            config_path = ensurer()
+        except OSError as error:
+            self.show_notice(f'Could not open global dandy.json: {error}')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.workspace_service.close_connection_dropdown()
+        self.workspace.connection_editing = False
+        self.select_panel('explore')
+        self.explorer.set_mode(EXPLORE_MODE_FILES)
+        self.explorer.open_file(str(config_path))
+        self.explorer.start_editing()
+        self.show_notice('Opened ~/.config/dandy/dandy.json — save (Ctrl+S) to reload')
+        self.emit(FeedbackEvent.SELECT)
+        return True
 
     def save_llm_config(
         self,
@@ -965,10 +1235,10 @@ class IdeService:
                 self.show_notice(f'Failed to save LLM config: {error}')
                 self.emit(FeedbackEvent.ERROR)
                 return self.connection
-        info = self.refresh_connection()
+        info = self.reload_llm_config(announce=False)
         if info.status == ConnectionStatus.CONNECTED:
             self.workspace.connection_editing = False
-            self.show_notice(f'Saved LLM config ({info.provider})')
+            self.show_notice(f'Saved credentials to ~/.config/dandy/.env ({info.provider})')
             self.emit(FeedbackEvent.SELECT)
         else:
             self.show_notice('Saved config — still disconnected; check host/key')
@@ -1470,7 +1740,13 @@ class IdeService:
             self.emit(FeedbackEvent.ERROR)
             return False
         self.trigger_git_refresh()
-        self.show_notice(message)
+        active_path = self.explorer.explorer.selected_file or ''
+        saved_name = Path(active_path).name if active_path else ''
+        if saved_name in ('dandy.json', '.env', 'dandy.env', 'development.env', 'dev.env'):
+            self.reload_llm_config(announce=False)
+            self.show_notice(f'{message} · reloaded LLM config')
+        else:
+            self.show_notice(message)
         self.emit(FeedbackEvent.COMPLETE)
         return True
 
@@ -1907,9 +2183,7 @@ class IdeService:
     ) -> Specification:
         spec = self.planning.create_spec(end_state, self.project.root, name=name, mode=mode)
         self.workspace.spec_list_scroll = 0
-        self.workspace.spec_end_state_scroll = 0
-        self.workspace.spec_context_scroll = 0
-        self.workspace.spec_zero_state_scroll = 0
+        self.workspace.spec_detail_scroll = 0
         self.workspace.spec_create_mode = SPEC_MODE_AUTO
         self._save_state()
         self.emit(FeedbackEvent.CREATE)
@@ -1928,7 +2202,7 @@ class IdeService:
             self.show_notice(str(error))
             self.emit(FeedbackEvent.ERROR)
             raise
-        self.workspace.spec_zero_state_scroll = 0
+        self.workspace.spec_detail_scroll = 0
         self._save_state()
         self.emit(FeedbackEvent.SELECT)
         self.show_notice(f"Converted '{spec.title[:36]}' to Full spec — gathering zero state")
@@ -1961,11 +2235,7 @@ class IdeService:
             raise
         end_changed = end_state is not None and spec.end_state != previous_end_state
         if end_changed:
-            self.workspace.spec_end_state_scroll = 0
-            if spec.zero_state_working:
-                self.workspace.spec_zero_state_scroll = 0
-        if context is not None:
-            self.workspace.spec_context_scroll = 0
+            self.workspace.spec_detail_scroll = 0
         self._save_state()
         if end_changed and spec.zero_state_working:
             self.emit(FeedbackEvent.CREATE)
@@ -2014,7 +2284,7 @@ class IdeService:
             self.show_notice(str(error))
             self.emit(FeedbackEvent.ERROR)
             raise
-        self.workspace.spec_zero_state_scroll = 0
+        self.workspace.spec_detail_scroll = 0
         self._save_state()
         self.emit(FeedbackEvent.CREATE)
         self.show_notice(
@@ -2031,9 +2301,7 @@ class IdeService:
             self.show_notice(str(error))
             self.emit(FeedbackEvent.ERROR)
             raise
-        self.workspace.spec_end_state_scroll = 0
-        self.workspace.spec_context_scroll = 0
-        self.workspace.spec_zero_state_scroll = 0
+        self.workspace.spec_detail_scroll = 0
         self._reconcile_archive_selection('spec')
         self._save_state()
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
@@ -2043,13 +2311,9 @@ class IdeService:
     def select_spec(self, spec_id: str) -> Specification:
         with self.navigation_transaction():
             spec = self.planning.select_spec(spec_id)
-            self.workspace.spec_end_state_scroll = 0
-            self.workspace.spec_context_scroll = 0
-            self.workspace.spec_zero_state_scroll = 0
-            self.workspace.spec_criteria_scroll = 0
+            self.workspace.spec_detail_scroll = 0
             self.workspace.plan_list_scroll = 0
-            self.workspace.plan_state_scroll = 0
-            self.workspace.plan_tasks_scroll = 0
+            self.workspace.plan_detail_scroll = 0
             self._reconcile_archive_selection('plan')
             self._save_state()
             self.emit(FeedbackEvent.NAVIGATE)
@@ -2177,8 +2441,7 @@ class IdeService:
     def select_plan(self, plan_id: str, spec_id: str | None = None) -> Plan:
         with self.navigation_transaction():
             plan = self.planning.select_plan(plan_id, spec_id=spec_id)
-            self.workspace.plan_state_scroll = 0
-            self.workspace.plan_tasks_scroll = 0
+            self.workspace.plan_detail_scroll = 0
             self.workspace.plan_steering_open = False
             self.workspace.pending_plan_rollback_id = None
             self._reconcile_archive_selection('task')
@@ -2735,9 +2998,11 @@ class IdeService:
         self.keymap_open = False
         self.palette.close()
         self.workspace.inspected_question_id = None
+        self.workspace.pending_question_advance = None
         self.workspace.inspected_deviation_id = target_deviation.id
         self.workspace.deviation_inspector_scroll = 0
         self.workspace.deviation_slide.clear()
+        self.workspace.pending_deviation_advance = None
         self.emit(FeedbackEvent.OPEN_OVERLAY)
         return target_deviation
 
@@ -2746,8 +3011,10 @@ class IdeService:
             return
         self.workspace.inspected_deviation_id = None
         self.workspace.deviation_inspector_scroll = 0
+        self.workspace.pending_deviation_advance = None
         self.workspace.inspected_question_id = None
         self.workspace.question_inspector_scroll = 0
+        self.workspace.pending_question_advance = None
         self.workspace.question_slide.clear()
         self.workspace.deviation_slide.clear()
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
@@ -2788,6 +3055,7 @@ class IdeService:
         return context
 
     def step_inspected_deviation(self, delta: int) -> Deviation | None:
+        self.workspace.pending_deviation_advance = None
         context = self.inspected_deviation_context()
         if context is None:
             return None
@@ -2834,21 +3102,16 @@ class IdeService:
             for offset in range(1, total + 1):
                 candidate_task, candidate_dev = all_pairs[(position + offset) % total]
                 if not candidate_dev.acknowledged:
-                    if candidate_dev.id != deviation.id:
-                        self.workspace.deviation_slide.start(
-                            outgoing_id=deviation.id,
-                            direction=1,
-                            outgoing_scroll=self.workspace.deviation_inspector_scroll,
-                            outgoing_acknowledged=True,
-                            animate=self.settings.animations,
-                        )
-                    self.planning.select_task(candidate_task.id)
-                    self.workspace.inspected_deviation_id = candidate_dev.id
-                    self.workspace.deviation_inspector_scroll = 0
+                    self.workspace.pending_deviation_advance = PendingInspectorAdvance(
+                        source_id=deviation.id,
+                        target_id=candidate_dev.id,
+                        target_task_id=candidate_task.id,
+                    )
                     break
         return deviation
 
     def unacknowledge_inspected_deviation(self) -> Deviation | None:
+        self.workspace.pending_deviation_advance = None
         context = self.inspected_deviation_context()
         if context is None:
             return None
@@ -2919,9 +3182,11 @@ class IdeService:
         self.keymap_open = False
         self.palette.close()
         self.workspace.inspected_deviation_id = None
+        self.workspace.pending_deviation_advance = None
         self.workspace.inspected_question_id = target_question.id
         self.workspace.question_inspector_scroll = 0
         self.workspace.question_slide.clear()
+        self.workspace.pending_question_advance = None
         self.emit(FeedbackEvent.OPEN_OVERLAY)
         return target_question
 
@@ -2931,6 +3196,7 @@ class IdeService:
         self.workspace.inspected_question_id = None
         self.workspace.question_inspector_scroll = 0
         self.workspace.question_slide.clear()
+        self.workspace.pending_question_advance = None
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
 
     def question_context_for(
@@ -2957,6 +3223,7 @@ class IdeService:
         return context
 
     def step_inspected_question(self, delta: int) -> SpecQuestion | None:
+        self.workspace.pending_question_advance = None
         context = self.inspected_question_context()
         if context is None:
             return None
@@ -3018,7 +3285,9 @@ class IdeService:
             else:
                 self.show_notice('All spec questions answered — review then press Shift+G')
             if advance and self.workspace.inspected_question_id == question.id:
-                self.close_question_inspector()
+                self.workspace.pending_question_advance = PendingInspectorAdvance(
+                    source_id=question.id, target_id=None
+                )
             return question
 
         self.show_notice(f'Question answered ({len(remaining)} remaining)')
@@ -3027,16 +3296,9 @@ class IdeService:
             for offset in range(1, total + 1):
                 candidate = spec.questions[(previous_position + offset) % total]
                 if not candidate.answered:
-                    if candidate.id != question.id:
-                        self.workspace.question_slide.start(
-                            outgoing_id=question.id,
-                            direction=1,
-                            outgoing_scroll=self.workspace.question_inspector_scroll,
-                            outgoing_acknowledged=True,
-                            animate=self.settings.animations,
-                        )
-                    self.workspace.inspected_question_id = candidate.id
-                    self.workspace.question_inspector_scroll = 0
+                    self.workspace.pending_question_advance = PendingInspectorAdvance(
+                        source_id=question.id, target_id=candidate.id
+                    )
                     break
         return question
 
@@ -3061,32 +3323,22 @@ class IdeService:
         recommended = question.recommended_option or 'Use recommended default'
         return self.answer_spec_question(question.id, recommended, spec_id=spec.id, advance=True)
 
-    def scroll_spec_end_state(
-        self, delta_lines: float, *, max_scroll: int | None = None, animated: bool = False
+    def scroll_spec_detail(
+        self, delta: float, *, max_scroll: int | None = None, animated: bool = False
     ) -> int:
         return self.workspace.smooth_scroll_by(
-            'spec_end_state',
-            delta_lines,
+            'spec_detail',
+            delta,
             max_scroll=float(max_scroll) if max_scroll is not None else None,
             animated=animated,
         )
 
-    def scroll_spec_context(
-        self, delta_lines: float, *, max_scroll: int | None = None, animated: bool = False
+    def scroll_spec_detail_to(
+        self, offset: float, *, max_scroll: int | None = None, animated: bool = False
     ) -> int:
-        return self.workspace.smooth_scroll_by(
-            'spec_context',
-            delta_lines,
-            max_scroll=float(max_scroll) if max_scroll is not None else None,
-            animated=animated,
-        )
-
-    def scroll_spec_zero_state(
-        self, delta_lines: float, *, max_scroll: int | None = None, animated: bool = False
-    ) -> int:
-        return self.workspace.smooth_scroll_by(
-            'spec_zero_state',
-            delta_lines,
+        return self.workspace.smooth_scroll_to(
+            'spec_detail',
+            offset,
             max_scroll=float(max_scroll) if max_scroll is not None else None,
             animated=animated,
         )
@@ -3107,12 +3359,12 @@ class IdeService:
             animated=animated,
         )
 
-    def scroll_spec_criteria(
-        self, delta: float, *, max_scroll: int | None = None, animated: bool = False
+    def scroll_spec_list_to(
+        self, offset: float, *, max_scroll: int | None = None, animated: bool = False
     ) -> int:
-        return self.workspace.smooth_scroll_by(
-            'spec_criteria',
-            delta,
+        return self.workspace.smooth_scroll_to(
+            'spec_list',
+            offset,
             max_scroll=float(max_scroll) if max_scroll is not None else None,
             animated=animated,
         )
@@ -3127,22 +3379,32 @@ class IdeService:
             animated=animated,
         )
 
-    def scroll_plan_state(
-        self, delta_lines: float, *, max_scroll: int | None = None, animated: bool = False
+    def scroll_plan_list_to(
+        self, offset: float, *, max_scroll: int | None = None, animated: bool = False
     ) -> int:
-        return self.workspace.smooth_scroll_by(
-            'plan_state',
-            delta_lines,
+        return self.workspace.smooth_scroll_to(
+            'plan_list',
+            offset,
             max_scroll=float(max_scroll) if max_scroll is not None else None,
             animated=animated,
         )
 
-    def scroll_plan_tasks(
+    def scroll_plan_detail(
         self, delta: float, *, max_scroll: int | None = None, animated: bool = False
     ) -> int:
         return self.workspace.smooth_scroll_by(
-            'plan_tasks',
+            'plan_detail',
             delta,
+            max_scroll=float(max_scroll) if max_scroll is not None else None,
+            animated=animated,
+        )
+
+    def scroll_plan_detail_to(
+        self, offset: float, *, max_scroll: int | None = None, animated: bool = False
+    ) -> int:
+        return self.workspace.smooth_scroll_to(
+            'plan_detail',
+            offset,
             max_scroll=float(max_scroll) if max_scroll is not None else None,
             animated=animated,
         )
@@ -3431,7 +3693,103 @@ class IdeService:
             candidates.append(self._notice_remaining - NOTICE_FADE_SECONDS)
         elif self.notice and self._notice_remaining > 0.0:
             candidates.append(self._notice_remaining)
+        if self.workspace.pending_deviation_advance is not None:
+            candidates.append(max(0.0, self.workspace.pending_deviation_advance.remaining))
+        if self.workspace.pending_question_advance is not None:
+            candidates.append(max(0.0, self.workspace.pending_question_advance.remaining))
         return max(0.0, min(candidates))
+
+    def _tick_pending_inspector_advances(self, dt: float) -> None:
+        pending_dev = self.workspace.pending_deviation_advance
+        if pending_dev is not None:
+            if self.workspace.inspected_deviation_id != pending_dev.source_id:
+                self.workspace.pending_deviation_advance = None
+            else:
+                pending_dev.remaining -= dt
+                if pending_dev.remaining <= 0.0:
+                    self.workspace.pending_deviation_advance = None
+                    context = self.deviation_context_for(pending_dev.source_id)
+                    if context is not None:
+                        _spec, plan, task, source_dev, position, _total = context
+                        all_pairs = (
+                            [(task, dev) for dev in task.deviations]
+                            if task.archived
+                            else plan.all_deviations
+                        )
+                        target_pair: tuple[Task, Deviation] | None = None
+                        if pending_dev.target_id is not None:
+                            target_pair = next(
+                                (
+                                    (pair_task, pair_dev)
+                                    for pair_task, pair_dev in all_pairs
+                                    if pair_dev.id == pending_dev.target_id
+                                    and not pair_dev.acknowledged
+                                ),
+                                None,
+                            )
+                        if target_pair is None and all_pairs:
+                            total = len(all_pairs)
+                            for offset in range(1, total + 1):
+                                cand_task, cand_dev = all_pairs[(position + offset) % total]
+                                if not cand_dev.acknowledged:
+                                    target_pair = (cand_task, cand_dev)
+                                    break
+                        if target_pair is not None:
+                            next_task, next_dev = target_pair
+                            if next_dev.id != source_dev.id:
+                                self.workspace.deviation_slide.start(
+                                    outgoing_id=source_dev.id,
+                                    direction=1,
+                                    outgoing_scroll=self.workspace.deviation_inspector_scroll,
+                                    outgoing_acknowledged=source_dev.acknowledged,
+                                    animate=self.settings.animations,
+                                )
+                            self.planning.select_task(next_task.id)
+                            self.workspace.inspected_deviation_id = next_dev.id
+                            self.workspace.deviation_inspector_scroll = 0
+
+        pending_q = self.workspace.pending_question_advance
+        if pending_q is not None:
+            if self.workspace.inspected_question_id != pending_q.source_id:
+                self.workspace.pending_question_advance = None
+            else:
+                pending_q.remaining -= dt
+                if pending_q.remaining <= 0.0:
+                    self.workspace.pending_question_advance = None
+                    context = self.question_context_for(pending_q.source_id)
+                    if context is None:
+                        self.close_question_inspector()
+                        return
+                    spec, source_q, position, total = context
+                    next_question: SpecQuestion | None = None
+                    if pending_q.target_id is not None:
+                        next_question = next(
+                            (
+                                q
+                                for q in spec.questions
+                                if q.id == pending_q.target_id and not q.answered
+                            ),
+                            None,
+                        )
+                    if next_question is None and total > 0:
+                        for offset in range(1, total + 1):
+                            candidate = spec.questions[(position + offset) % total]
+                            if not candidate.answered:
+                                next_question = candidate
+                                break
+                    if next_question is not None:
+                        if next_question.id != source_q.id:
+                            self.workspace.question_slide.start(
+                                outgoing_id=source_q.id,
+                                direction=1,
+                                outgoing_scroll=self.workspace.question_inspector_scroll,
+                                outgoing_acknowledged=source_q.answered,
+                                animate=self.settings.animations,
+                            )
+                        self.workspace.inspected_question_id = next_question.id
+                        self.workspace.question_inspector_scroll = 0
+                    else:
+                        self.close_question_inspector()
 
     def tick(self, dt: float) -> None:
         dt = max(dt, 0.0)
@@ -3610,6 +3968,7 @@ class IdeService:
 
         active_workers = self.planning.active_worker_count + self.discover.active_worker_count
         self.workspace_service.tick(dt, active_workers=active_workers)
+        self._tick_pending_inspector_advances(dt)
         self.discover.tick(dt, animated=self.settings.animations)
         self.explorer.tick(dt, animated=self.settings.animations)
         self.palette.tick(dt, animated=self.settings.animations)
@@ -3832,7 +4191,13 @@ class IdeService:
                 self.explorer.set_mode(saved_mode)
             saved_console_open = project_data.get('console_open')
             if isinstance(saved_console_open, bool):
-                self.console.console.open = saved_console_open
+                if saved_console_open:
+                    self.console.expand(animated=False)
+                else:
+                    self.console.collapse(animated=False)
+            self.workspace.agent_config_overrides = sanitize_agent_config_overrides(
+                project_data.get('agent_config_overrides')
+            )
 
     def flush_state(self) -> bool:
         if not self._state_dirty:
@@ -3868,5 +4233,9 @@ class IdeService:
         entry['active_panel'] = self.workspace.active_panel
         entry['explore_mode'] = self.explorer.explorer.mode
         entry['console_open'] = self.console.console.open
+        if self.workspace.agent_config_overrides:
+            entry['agent_config_overrides'] = sanitize_agent_config_overrides(
+                self.workspace.agent_config_overrides
+            )
         projects[self.project.root] = entry
         self._state_repository.save({'last_project': self.project.root, 'projects': projects})

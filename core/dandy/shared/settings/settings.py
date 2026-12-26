@@ -7,10 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from dandy.shared.settings.load import check_default_llm_config, get_settings_module_name
-from dandy.shared.settings.json_load import (
-    get_settings_json_candidates,
-    load_settings_from_json_file,
-)
+from dandy.shared.settings.json_load import load_merged_json_settings
 from dandy.shared.exceptions import DandyConfigurationError
 
 
@@ -135,13 +132,13 @@ class DandySettings:
             return None
 
     def _load_user_settings_from_json(self) -> bool:
-        for json_file_path in get_settings_json_candidates():
-            if json_file_path.is_file():
-                self._user_settings = load_settings_from_json_file(json_file_path)
-                self._json_settings_path = json_file_path
-                return True
-
-        return False
+        merged, loaded_paths = load_merged_json_settings(strict=True)
+        if not loaded_paths:
+            return False
+        merged.setdefault('BASE_PATH', Path.cwd())
+        self._user_settings = types.SimpleNamespace(**merged)
+        self._json_settings_path = loaded_paths[-1]
+        return True
 
     def reload_from_os(self) -> None:
         self._default_settings = importlib.reload(self._default_settings)

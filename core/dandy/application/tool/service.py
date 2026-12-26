@@ -11,7 +11,7 @@ from dandy.application.agent.compaction import summarize_and_compact_history
 from dandy.domain.guard.defaults import default_guards
 from dandy.domain.guard.guard import Guard, GuardChain, GuardEvent
 from dandy.domain.intel.factory import IntelFactory
-from dandy.domain.message.compaction import COMPACTION_TARGET_RATIO, DEFAULT_CONTEXT_WINDOW
+from dandy.domain.message.compaction import DEFAULT_CONTEXT_WINDOW, compaction_target_tokens
 from dandy.domain.request.exceptions import LlmExternalError, LlmUsageError
 from dandy.domain.tool.beat import StoryBeat
 from dandy.domain.tool.dynamic import DynamicToolSource
@@ -557,7 +557,7 @@ class ToolService(BaseService['dandy.application.tool.mixin.ToolServiceMixin']):
         compaction just dropped does not compact every round.
         """
         context_size = getattr(self.owner.config, 'context_size', 0) or DEFAULT_CONTEXT_WINDOW
-        target_token_count = max(1, int(context_size * COMPACTION_TARGET_RATIO))
+        target_token_count = compaction_target_tokens(context_size)
 
         if progress_callback is not None:
             progress_callback(

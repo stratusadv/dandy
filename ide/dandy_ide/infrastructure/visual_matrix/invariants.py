@@ -312,8 +312,37 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
                 f'branch_dropdown stash cancel/confirm overlap: {bd["stash_cancel"]} vs {bd["stash_confirm"]}'
             )
     if rects['connection_dropdown'] is not None:
-        _check_rect('connection_dropdown.rect', rects['connection_dropdown']['rect'])
-        _check_rect('connection_dropdown.refresh', rects['connection_dropdown']['refresh'])
+        cd = rects['connection_dropdown']
+        cd_rect = cd['rect']
+        _check_rect('connection_dropdown.rect', cd_rect)
+        _check_rect('connection_dropdown.refresh', cd['refresh'])
+        _check_rect('connection_dropdown.edit_toggle', cd['edit_toggle'])
+        for opt_key in ('open_config', 'reset_roles', 'save'):
+            opt_rect = cd[opt_key]
+            if opt_rect is not None:
+                _check_rect(f'connection_dropdown.{opt_key}', opt_rect)
+                if not cd_rect.contains(opt_rect):
+                    violations.append(
+                        f'connection_dropdown.{opt_key} outside card: {opt_rect} vs {cd_rect}'
+                    )
+        for ep_idx, ep_rect in cd['endpoint_rows']:
+            _check_rect(f'connection_dropdown.endpoint_row[{ep_idx}]', ep_rect)
+            if not cd_rect.contains(ep_rect):
+                violations.append(
+                    f'connection_dropdown.endpoint_row[{ep_idx}] outside card: {ep_rect} vs {cd_rect}'
+                )
+        for role, row_rect in cd['role_rows']:
+            _check_rect(f'connection_dropdown.role_row[{role}]', row_rect)
+            if not cd_rect.contains(row_rect):
+                violations.append(
+                    f'connection_dropdown.role_row[{role}] outside card: {row_rect} vs {cd_rect}'
+                )
+        for idx, (_role, _val, _is_clear, opt_rect) in enumerate(cd['role_options']):
+            _check_rect(f'connection_dropdown.role_option[{idx}]', opt_rect)
+            if not cd_rect.contains(opt_rect):
+                violations.append(
+                    f'connection_dropdown.role_option[{idx}] outside card: {opt_rect} vs {cd_rect}'
+                )
     if rects['system_dropdown'] is not None:
         _check_rect('system_dropdown.rect', rects['system_dropdown']['rect'])
         _check_rect('system_dropdown.refresh', rects['system_dropdown']['refresh'])
@@ -466,27 +495,38 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             _check_non_overlapping(f'{panel_id}.toolbar', toolbar_rects)
 
     spec_widgets = rects['widgets'].get('spec', {})
-    spec_detail_rects = [
+    spec_pinned_rects = [
         (key, spec_widgets[key])
         for key in (
-            'edit_spec_name',
-            'end_state_box',
-            'regenerate_zero_state',
-            'zero_state_box',
-            'criteria_box',
+            'detail_header',
+            'detail_viewport',
+            'question_banner',
             'criterion_field',
             'add_criterion',
         )
         if key in spec_widgets
     ]
-    if spec_detail_rects:
-        _check_non_overlapping('spec.detail', spec_detail_rects)
+    if spec_pinned_rects:
+        _check_non_overlapping('spec.detail_pinned', spec_pinned_rects)
+    spec_scrolled_rects = [
+        (key, spec_widgets[key])
+        for key in ('end_state_box', 'zero_state_box', 'criteria_box', 'context_box')
+        if key in spec_widgets
+    ]
+    for left_index in range(len(spec_scrolled_rects)):
+        name_a, rect_a = spec_scrolled_rects[left_index]
+        _check_rect(f'spec.detail.{name_a}', rect_a, inside=False)
+        for right_index in range(left_index + 1, len(spec_scrolled_rects)):
+            name_b, rect_b = spec_scrolled_rects[right_index]
+            if rect_a.colliderect(rect_b):
+                violations.append(f'spec.detail.{name_a} overlaps {name_b}: {rect_a} vs {rect_b}')
 
-    plan_detail_rects = [
+    plan_pinned_rects = [
         (key, plan_widgets[key])
         for key in (
-            'edit_plan_state',
-            'tasks_list_area',
+            'detail_header',
+            'detail_viewport',
+            'rollback_banner',
             'deviation_banner',
             'steer_notes_rect',
             'steer_input',
@@ -496,7 +536,19 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         )
         if key in plan_widgets
     ]
-    if plan_detail_rects:
-        _check_non_overlapping('plan.detail', plan_detail_rects)
+    if plan_pinned_rects:
+        _check_non_overlapping('plan.detail_pinned', plan_pinned_rects)
+    plan_scrolled_rects = [
+        (key, plan_widgets[key])
+        for key in ('edit_plan_state', 'tasks_list_area')
+        if key in plan_widgets
+    ]
+    for left_index in range(len(plan_scrolled_rects)):
+        name_a, rect_a = plan_scrolled_rects[left_index]
+        _check_rect(f'plan.detail.{name_a}', rect_a, inside=False)
+        for right_index in range(left_index + 1, len(plan_scrolled_rects)):
+            name_b, rect_b = plan_scrolled_rects[right_index]
+            if rect_a.colliderect(rect_b):
+                violations.append(f'plan.detail.{name_a} overlaps {name_b}: {rect_a} vs {rect_b}')
 
     return violations

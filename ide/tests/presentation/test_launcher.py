@@ -270,6 +270,104 @@ def test_instance_lock_prevents_overlap_and_hands_off_on_release(tmp_path: Path)
         first.release()
 
 
+def test_per_project_locks_allow_side_by_side_and_block_same_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dandy_ide.presentation.launcher import InstanceLock, instance_lock_path
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    proj_a = tmp_path / "alpha"
+    proj_b = tmp_path / "beta"
+    proj_a.mkdir()
+    proj_b.mkdir()
+    non_normalized_a = proj_a / "."
+
+    assert instance_lock_path(proj_a) == instance_lock_path(non_normalized_a)
+    assert instance_lock_path(proj_a) != instance_lock_path(proj_b)
+
+    lock_a = InstanceLock(project_root=proj_a)
+    lock_b = InstanceLock(project_root=proj_b)
+    dup_a = InstanceLock(project_root=non_normalized_a)
+
+    try:
+        assert lock_a.acquire(wait_timeout=0.1) is True
+        assert lock_b.acquire(wait_timeout=0.1) is True
+        assert dup_a.acquire(wait_timeout=0.05) is False
+        assert dup_a.holder_pid == os.getpid()
+    finally:
+        dup_a.release()
+        lock_b.release()
+        lock_a.release()
+
+
+def test_instance_lock_switch_project_hands_off_and_preserves_current_on_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dandy_ide.presentation.launcher import InstanceLock
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    proj_a = tmp_path / "alpha"
+    proj_b = tmp_path / "beta"
+    proj_c = tmp_path / "gamma"
+    proj_a.mkdir()
+    proj_b.mkdir()
+    proj_c.mkdir()
+
+    window_one = InstanceLock(project_root=proj_a)
+    window_two = InstanceLock(project_root=proj_b)
+    probe_a = InstanceLock(project_root=proj_a)
+    try:
+        assert window_one.acquire(wait_timeout=0.1) is True
+        assert window_two.acquire(wait_timeout=0.1) is True
+
+        assert window_one.switch_project(proj_a) is True
+        assert window_one.switch_project(proj_b, wait_timeout=0.05) is False
+        assert window_one.holder_pid == os.getpid()
+        assert probe_a.acquire(wait_timeout=0.05) is False
+
+        assert window_one.switch_project(proj_c, wait_timeout=0.1) is True
+        assert probe_a.acquire(wait_timeout=0.1) is True
+    finally:
+        probe_a.release()
+        window_two.release()
+        window_one.release()
+
+
+def test_ide_service_switch_project_blocks_when_target_workspace_locked(tmp_path: Path) -> None:
+    from dandy_ide.application.ide_service import IdeService
+    from dandy_ide.infrastructure.file_repository import FileDocumentRepository
+    from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+    from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
+    from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+
+    proj_a = tmp_path / "alpha"
+    proj_b = tmp_path / "beta"
+    proj_a.mkdir()
+    proj_b.mkdir()
+
+    class BlockingLock:
+        holder_pid: int | None = 42424
+
+        def switch_project(self, project_root: Path, *, wait_timeout: float = 0.0) -> bool:
+            return False
+
+        def release(self) -> None:
+            return None
+
+    service = IdeService(
+        project_root=proj_a,
+        stats_repository=ProcStatsRepository(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=NoopAgentRunner(),
+        bot_runner=NoopBotRunner(),
+        workspace_lock=BlockingLock(),
+    )
+    assert service.switch_project(str(proj_b)) is False
+    assert Path(service.project.root).resolve() == proj_a.resolve()
+    assert "42424" in service.notice
+
+
 def test_workspace_app_cleans_up_on_partial_init_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     import pygame
     from dandy_ide.presentation import workspace_app

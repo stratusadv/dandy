@@ -123,13 +123,33 @@ def handle_click(
                 service.save_llm_config()
                 return ClearField()
         else:
+            for opt_role, opt_val, is_default_reset, opt_rect in dropdown['role_options']:
+                if opt_rect.collidepoint(position):
+                    if is_default_reset:
+                        service.clear_workspace_role_config(opt_role)
+                    else:
+                        service.set_workspace_role_config(opt_role, opt_val)
+                    return HandledClick()
+            for role, role_rect in dropdown['role_rows']:
+                if role_rect.collidepoint(position):
+                    service.toggle_connection_role_picker(role)
+                    return HandledClick()
+            reset_roles = dropdown['reset_roles']
+            if reset_roles is not None and reset_roles.collidepoint(position):
+                service.reset_workspace_role_configs()
+                return HandledClick()
+            open_cfg = dropdown['open_config']
+            if open_cfg is not None and open_cfg.collidepoint(position):
+                service.open_global_dandy_config()
+                return HandledClick()
             if dropdown['edit_toggle'].collidepoint(position):
                 service.toggle_connection_editing(True)
                 return ActivateField('llm_host', service.workspace.llm_draft_host)
             if dropdown['refresh'].collidepoint(position):
-                service.refresh_connection()
+                service.reload_llm_config()
                 return HandledClick()
         if dropdown['rect'].collidepoint(position):
+            service.workspace.connection_role_picker = None
             return HandledClick()
         if not rects['connection_button'].collidepoint(position):
             service.workspace.connection_editing = False

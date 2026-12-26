@@ -12,17 +12,47 @@ Precedence from highest to lowest:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import os
+import re
+from typing import TYPE_CHECKING, Any
 
 from dotenv import load_dotenv
 
 from dandy.shared.paths import DandyPaths
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
 PROJECT_ROOT_ENV_FILENAMES: tuple[str, ...] = ('dandy.env', 'development.env', 'dev.env', '.env')
+
+_ENV_REFERENCE_PATTERN = re.compile(
+    r'\$\$'
+    r'|\{env:([A-Za-z_][A-Za-z0-9_]*)\}'
+    r'|\$\{([A-Za-z_][A-Za-z0-9_]*)\}'
+    r'|\$([A-Za-z_][A-Za-z0-9_]*)'
+)
+
+
+def expand_env_references(value: Any, env: Mapping[str, str] | None = None) -> Any:
+    """Expand ``$NAME``, ``${NAME}``, and ``{env:NAME}`` placeholders in a string.
+
+    Non-string values pass through unchanged. ``$$`` escapes a literal ``$``.
+    Substitution runs in a single pass so env values containing ``$`` are never
+    re-expanded. Unset variables substitute to an empty string.
+    """
+    if not isinstance(value, str) or ('$' not in value and '{env:' not in value):
+        return value
+
+    source = os.environ if env is None else env
+
+    def _replace(match: re.Match[str]) -> str:
+        var_name = match.group(1) or match.group(2) or match.group(3)
+        if var_name is None:
+            return '$'
+        return source.get(var_name, '')
+
+    return _ENV_REFERENCE_PATTERN.sub(_replace, value)
 
 
 def env_file_candidates(

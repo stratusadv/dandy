@@ -1,7 +1,9 @@
+from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING
 
 import pygame
 
+from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.planning import Specification, SpecificationLibrary, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
@@ -9,6 +11,12 @@ from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
     EXPLORE_ROW_GAP,
     EXPLORE_ROW_HEIGHT,
     PANEL_LIST_PADDING,
+)
+from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
+    MeasuredMarkdown,
+    WrapCache,
+    measure_markdown,
+    measured_markdown_lines,
 )
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
 
@@ -162,8 +170,10 @@ def widgets(
     show_archived: bool = False,
     target_panel_width: int | None = None,
     list_scroll: int = 0,
-    criteria_scroll: int = 0,
+    detail_scroll: int = 0,
+    active_field: str | None = None,
     painter: 'Painter | None' = None,
+    diagram_source_keys: AbstractSet[str] | None = None,
 ) -> PanelWidgets:
     padding = metrics.padding
     gap = metrics.gap
@@ -396,16 +406,40 @@ def widgets(
     section_header_height = metrics.section_header_height
     section_label_gap = metrics.section_label_gap
     has_context_section = bool(selected.context.strip()) or selected.source_chat_id is not None
+    viewport_pad_y = max(0, section_gap - 1)
+    scrollbar_lane = metrics.scaled_pixels(10)
 
-    def _add_source_chat_button(header_rect_for_ctx: pygame.Rect) -> None:
+    def _measure_wrapped_block(text: str, width: int, *, min_height: int) -> int:
+        if not text.strip():
+            return min_height
+        lines, line_height = wrap_criterion_text(text, width, metrics, painter=painter)
+        return max(min_height, len(lines) * line_height + metrics.scaled_pixels(8))
+
+    shared_wrap_cache: WrapCache = {}
+
+    def _measure_markdown_block(
+        text: str, width: int, *, min_height: int, is_editing: bool = False
+    ) -> tuple[MeasuredMarkdown | None, int]:
+        if is_editing or painter is None or not text.strip():
+            return None, _measure_wrapped_block(text, width, min_height=min_height)
+        measured_md = measure_markdown(
+            painter,
+            parse_markdown(text),
+            width,
+            wrap_cache=shared_wrap_cache,
+            diagram_source_keys=diagram_source_keys,
+        )
+        return measured_md, max(min_height, measured_md.height + metrics.scaled_pixels(6))
+
+    def _add_source_chat_button(header_rect_for_ctx: pygame.Rect, content_width: int) -> None:
         if not selected.source_chat_id:
             return
         btn_width = (
             metrics.scaled_pixels(104)
-            if inner_width >= metrics.scaled_pixels(260)
+            if content_width >= metrics.scaled_pixels(260)
             else metrics.scaled_pixels(26)
         )
-        if btn_width <= inner_width:
+        if btn_width <= content_width:
             out['source_chat_btn'] = pygame.Rect(
                 header_rect_for_ctx.right - btn_width,
                 header_rect_for_ctx.top,
@@ -413,39 +447,48 @@ def widgets(
                 header_rect_for_ctx.height,
             )
 
-    if selected.classifying or selected.is_quick:
-        body_top = detail_header.bottom + section_gap
-        body_bottom = detail_pane.bottom - padding
-        total_body = max(120, body_bottom - body_top)
+    def _quick_summary_text() -> str:
+        lines: list[str] = []
+        if selected.classification_reason:
+            lines.append(f'Auto-detected Quick: {selected.classification_reason}')
+        if selected.pending_quick_approval and selected.asking_questions:
+            lines.append(
+                'Reviewing your answers for any follow-up questions before auto-approving...'
+            )
+        elif selected.pending_quick_approval and selected.has_unanswered_questions:
+            lines.append(
+                f'Waiting on {selected.unanswered_question_count} clarifying '
+                f'question{"s" if selected.unanswered_question_count != 1 else ""} '
+                'before auto-approving.'
+            )
+        active_plans = selected.active_plans
+        if active_plans:
+            primary_plan = active_plans[0]
+            if primary_plan.approval_countdown > 0.0:
+                lines.append(
+                    'Auto-approved plan · starting soon — open the Plan panel to inspect, steer, or cancel.'
+                )
+            else:
+                done = primary_plan.completed_task_count
+                total_tasks = len(primary_plan.active_tasks)
+                lines.append(
+                    f'{len(active_plans)} plan · {primary_plan.status.label} ({done}/{total_tasks} tasks).'
+                )
+        else:
+            lines.append('No active plans.')
+        lines.append(
+            'Zero state and completion criteria are skipped. Use Convert to Full if this change grows.'
+        )
+        return '\n\n'.join(lines)
 
-        if selected.classifying:
-            end_height = max(
-                metrics.scaled_pixels(64), min(metrics.scaled_pixels(220), int(total_body * 0.42))
-            )
-            out['end_state_header'] = pygame.Rect(
-                inner_x, body_top, inner_width, section_header_height
-            )
-            end_y = body_top + section_header_height + section_label_gap
-            end_box = pygame.Rect(inner_x, end_y, inner_width, end_height)
-            out['end_state_box'] = end_box
-            out['divider_end_zero_y'] = end_box.bottom + section_gap // 2
-            info_top = end_box.bottom + section_gap
-            out['classifying_header'] = pygame.Rect(
-                inner_x, info_top, inner_width, section_header_height
-            )
-            out['classifying_box'] = pygame.Rect(
-                inner_x,
-                info_top + section_header_height + section_label_gap,
-                inner_width,
-                max(36, metrics.scaled_pixels(84)),
-            )
-            return out
-
-        banner_h = metrics.scaled_pixels(34)
-        has_questions = bool(selected.questions)
-        summary_bottom = body_bottom
-        if has_questions:
-            banner_top = body_bottom - banner_h
+    viewport_top = detail_header.bottom + 1
+    if selected.classifying:
+        viewport_bottom = detail_pane.bottom - padding
+    elif selected.is_quick:
+        viewport_bottom = detail_pane.bottom - padding
+        if selected.questions:
+            banner_h = metrics.scaled_pixels(34)
+            banner_top = viewport_bottom - banner_h
             banner_rect = pygame.Rect(inner_x, banner_top, inner_width, banner_h)
             action_w = metrics.scaled_pixels(70)
             action_h = metrics.scaled_pixels(24)
@@ -457,215 +500,328 @@ def widgets(
             )
             out['question_banner'] = banner_rect
             out['question_action'] = action_rect
-            summary_bottom = banner_top - gap
-
-        if has_context_section:
-            quick_usable = max(120, summary_bottom - body_top)
-            fixed_chrome = 3 * (section_header_height + section_label_gap) + 2 * section_gap
-            flex = max(90, quick_usable - fixed_chrome)
-            end_height = max(
-                metrics.scaled_pixels(54), min(metrics.scaled_pixels(140), int(flex * 0.28))
-            )
-            ctx_height = max(
-                metrics.scaled_pixels(72), min(metrics.scaled_pixels(260), int(flex * 0.44))
-            )
-            summary_height = max(metrics.scaled_pixels(48), flex - end_height - ctx_height)
-            if end_height + ctx_height + summary_height > flex:
-                overflow = end_height + ctx_height + summary_height - flex
-                ctx_height = max(metrics.scaled_pixels(44), ctx_height - overflow)
-
-            out['end_state_header'] = pygame.Rect(
-                inner_x, body_top, inner_width, section_header_height
-            )
-            end_y = body_top + section_header_height + section_label_gap
-            end_box = pygame.Rect(inner_x, end_y, inner_width, end_height)
-            out['end_state_box'] = end_box
-            out['divider_end_zero_y'] = end_box.bottom + section_gap // 2
-
-            ctx_header_top = end_box.bottom + section_gap
-            ctx_header_rect = pygame.Rect(
-                inner_x, ctx_header_top, inner_width, section_header_height
-            )
-            out['context_header'] = ctx_header_rect
-            _add_source_chat_button(ctx_header_rect)
-            ctx_y = ctx_header_top + section_header_height + section_label_gap
-            ctx_box = pygame.Rect(inner_x, ctx_y, inner_width, ctx_height)
-            out['context_box'] = ctx_box
-            out['divider_context_next_y'] = ctx_box.bottom + section_gap // 2
-
-            info_top = ctx_box.bottom + section_gap
-            out['quick_summary_header'] = pygame.Rect(
-                inner_x, info_top, inner_width, section_header_height
-            )
-            out['quick_summary_box'] = pygame.Rect(
-                inner_x,
-                info_top + section_header_height + section_label_gap,
-                inner_width,
-                max(36, summary_bottom - info_top - section_header_height - section_label_gap),
-            )
-            return out
-
-        end_height = max(
-            metrics.scaled_pixels(64), min(metrics.scaled_pixels(220), int(total_body * 0.42))
-        )
-        out['end_state_header'] = pygame.Rect(inner_x, body_top, inner_width, section_header_height)
-        end_y = body_top + section_header_height + section_label_gap
-        end_box = pygame.Rect(inner_x, end_y, inner_width, end_height)
-        out['end_state_box'] = end_box
-        out['divider_end_zero_y'] = end_box.bottom + section_gap // 2
-        info_top = end_box.bottom + section_gap
-        out['quick_summary_header'] = pygame.Rect(
-            inner_x, info_top, inner_width, section_header_height
-        )
-        out['quick_summary_box'] = pygame.Rect(
+            viewport_bottom = banner_top - gap
+    else:
+        criteria_input_height = metrics.input_height
+        criteria_input_top = detail_pane.bottom - padding - criteria_input_height
+        add_width = metrics.scaled_pixels(58)
+        criteria_input = pygame.Rect(
             inner_x,
-            info_top + section_header_height + section_label_gap,
-            inner_width,
-            max(40, summary_bottom - info_top - section_header_height - section_label_gap),
+            criteria_input_top,
+            max(40, inner_width - add_width - gap),
+            criteria_input_height,
         )
+        criteria_add_button = pygame.Rect(
+            criteria_input.right + gap, criteria_input.top, add_width, criteria_input_height
+        )
+        out['criterion_field'] = criteria_input
+        out['add_criterion'] = criteria_add_button
+
+        banner_bottom_edge = criteria_input_top
+        if selected.questions:
+            banner_h = metrics.scaled_pixels(34)
+            banner_top = criteria_input_top - gap - banner_h
+            banner_rect = pygame.Rect(inner_x, banner_top, inner_width, banner_h)
+            action_w = metrics.scaled_pixels(70)
+            action_h = metrics.scaled_pixels(24)
+            action_rect = pygame.Rect(
+                banner_rect.right - action_w - metrics.scaled_pixels(6),
+                banner_rect.centery - action_h // 2,
+                action_w,
+                action_h,
+            )
+            out['question_banner'] = banner_rect
+            out['question_action'] = action_rect
+            banner_bottom_edge = banner_top
+        viewport_bottom = banner_bottom_edge - gap
+
+    detail_viewport = pygame.Rect(
+        detail_pane.left, viewport_top, detail_pane.width, max(40, viewport_bottom - viewport_top)
+    )
+    out['detail_viewport'] = detail_viewport
+
+    min_row_height = metrics.scaled_pixels(28)
+    pad_y = metrics.scaled_pixels(4)
+    row_gap = metrics.scaled_pixels(4)
+    remove_width = metrics.scaled_pixels(22)
+    remove_height = metrics.scaled_pixels(24)
+    remove_right_pad = metrics.scaled_pixels(2)
+    text_left_offset = metrics.scaled_pixels(20)
+    text_right_gap = metrics.scaled_pixels(4)
+
+    def _measure_criteria(
+        row_width: int,
+    ) -> tuple[list[tuple[int, list[str], int, int, MeasuredMarkdown | None]], int]:
+        measured: list[tuple[int, list[str], int, int, MeasuredMarkdown | None]] = []
+        total_h = 0
+        text_width = max(
+            40,
+            row_width
+            - text_left_offset
+            - remove_width
+            - remove_right_pad
+            - text_right_gap
+            - metrics.scaled_pixels(4),
+        )
+        for index, criterion_text in enumerate(selected.criteria):
+            if painter is not None and criterion_text.strip():
+                md_crit = measure_markdown(
+                    painter,
+                    parse_markdown(criterion_text),
+                    text_width,
+                    wrap_cache=shared_wrap_cache,
+                    diagram_source_keys=diagram_source_keys,
+                )
+                line_height = painter.small_font.get_height() + painter.scaled_pixels(4)
+                row_height = max(min_row_height, 2 * pad_y + md_crit.height)
+                measured.append(
+                    (index, measured_markdown_lines(md_crit), line_height, row_height, md_crit)
+                )
+            else:
+                lines, line_height = wrap_criterion_text(
+                    criterion_text, text_width, metrics, painter=painter
+                )
+                row_height = max(min_row_height, 2 * pad_y + len(lines) * line_height)
+                measured.append((index, lines, line_height, row_height, None))
+            total_h += row_height
+            if index > 0:
+                total_h += row_gap
+        return measured, total_h
+
+    def _measure_detail(
+        measure_width: int,
+    ) -> tuple[
+        int,
+        int,
+        int,
+        int,
+        list[tuple[int, list[str], int, int, MeasuredMarkdown | None]],
+        int,
+        MeasuredMarkdown | None,
+        MeasuredMarkdown | None,
+        MeasuredMarkdown | None,
+    ]:
+        end_editing = active_field == 'spec_edit_end_state'
+        end_min = metrics.scaled_pixels(120) if end_editing else metrics.scaled_pixels(36)
+        end_md, end_h = _measure_markdown_block(
+            selected.end_state, measure_width, min_height=end_min, is_editing=end_editing
+        )
+
+        if selected.classifying:
+            cls_h = metrics.scaled_pixels(84)
+            total_h = (
+                viewport_pad_y
+                + section_header_height
+                + section_label_gap
+                + end_h
+                + section_gap
+                + section_header_height
+                + section_label_gap
+                + cls_h
+                + viewport_pad_y
+            )
+            return end_h, cls_h, 0, 0, [], total_h, end_md, None, None
+
+        if selected.is_quick:
+            summary_h = _measure_wrapped_block(
+                _quick_summary_text(), measure_width, min_height=metrics.scaled_pixels(48)
+            )
+            ctx_editing = active_field == 'spec_edit_context'
+            ctx_min = metrics.scaled_pixels(120) if ctx_editing else metrics.scaled_pixels(42)
+            ctx_md, ctx_h = (
+                _measure_markdown_block(
+                    selected.context, measure_width, min_height=ctx_min, is_editing=ctx_editing
+                )
+                if has_context_section
+                else (None, 0)
+            )
+            total_h = (
+                viewport_pad_y
+                + section_header_height
+                + section_label_gap
+                + end_h
+                + section_gap
+                + section_header_height
+                + section_label_gap
+                + summary_h
+            )
+            if has_context_section:
+                total_h += section_gap + section_header_height + section_label_gap + ctx_h
+            total_h += viewport_pad_y
+            return end_h, summary_h, 0, ctx_h, [], total_h, end_md, None, ctx_md
+
+        zero_md: MeasuredMarkdown | None = None
+        if selected.zero_state_working:
+            zero_h = metrics.scaled_pixels(54)
+        elif selected.zero_state:
+            facts_md = '\n'.join(f'- {fact}' for fact in selected.zero_state)
+            zero_md, zero_h = _measure_markdown_block(
+                facts_md, measure_width, min_height=metrics.scaled_pixels(36)
+            )
+        else:
+            zero_h = metrics.scaled_pixels(40)
+
+        measured_criteria, criteria_total_h = _measure_criteria(measure_width)
+        criteria_h = (
+            max(metrics.scaled_pixels(28), criteria_total_h)
+            if selected.criteria
+            else metrics.scaled_pixels(56)
+        )
+
+        ctx_editing = active_field == 'spec_edit_context'
+        ctx_min = metrics.scaled_pixels(120) if ctx_editing else metrics.scaled_pixels(42)
+        ctx_md, ctx_h = (
+            _measure_markdown_block(
+                selected.context, measure_width, min_height=ctx_min, is_editing=ctx_editing
+            )
+            if has_context_section
+            else (None, 0)
+        )
+
+        total_h = (
+            viewport_pad_y
+            + section_header_height
+            + section_label_gap
+            + end_h
+            + section_gap
+            + section_header_height
+            + section_label_gap
+            + zero_h
+            + section_gap
+            + section_header_height
+            + section_label_gap
+            + criteria_h
+        )
+        if has_context_section:
+            total_h += section_gap + section_header_height + section_label_gap + ctx_h
+        total_h += viewport_pad_y
+        return end_h, zero_h, criteria_h, ctx_h, measured_criteria, total_h, end_md, zero_md, ctx_md
+
+    target_content_w = max(40, int(out.get('target_inner_width', inner_width)))
+    (
+        end_h,
+        second_h,
+        criteria_h,
+        ctx_h,
+        measured_criteria,
+        detail_total,
+        end_md,
+        zero_md,
+        ctx_md,
+    ) = _measure_detail(target_content_w)
+    needs_detail_sb = detail_total > detail_viewport.height
+    if needs_detail_sb:
+        target_content_w = max(40, target_content_w - scrollbar_lane)
+        (
+            end_h,
+            second_h,
+            criteria_h,
+            ctx_h,
+            measured_criteria,
+            detail_total,
+            end_md,
+            zero_md,
+            ctx_md,
+        ) = _measure_detail(target_content_w)
+    content_width = max(40, inner_width - (scrollbar_lane if needs_detail_sb else 0))
+    out['target_inner_width'] = target_content_w
+    out['end_state_markdown'] = end_md
+    out['zero_state_markdown'] = zero_md
+    out['context_markdown'] = ctx_md
+    out['link_buttons'] = []
+    out['diagram_toggle_buttons'] = []
+    out['diagram_expand_buttons'] = []
+
+    max_detail_scroll = max(0, detail_total - detail_viewport.height)
+    clamped_detail_scroll = max(0, min(detail_scroll, max_detail_scroll))
+    out['detail_total'] = detail_total
+    out['detail_capacity'] = detail_viewport.height
+    out['detail_scroll'] = clamped_detail_scroll
+    out['edit_end_state_span'] = None
+    out['edit_context_span'] = None
+
+    content_y = viewport_pad_y
+    origin_y = detail_viewport.top - clamped_detail_scroll
+
+    out['end_state_header'] = pygame.Rect(
+        inner_x, origin_y + content_y, content_width, section_header_height
+    )
+    end_top_offset = content_y + section_header_height + section_label_gap
+    end_box = pygame.Rect(inner_x, origin_y + end_top_offset, content_width, end_h)
+    out['end_state_box'] = end_box
+    out['edit_end_state_span'] = (content_y, end_top_offset + end_h)
+    content_y = end_top_offset + end_h
+    out['divider_end_zero_y'] = origin_y + content_y + section_gap // 2
+    content_y += section_gap
+
+    if selected.classifying:
+        out['classifying_header'] = pygame.Rect(
+            inner_x, origin_y + content_y, content_width, section_header_height
+        )
+        cls_top = content_y + section_header_height + section_label_gap
+        out['classifying_box'] = pygame.Rect(inner_x, origin_y + cls_top, content_width, second_h)
         return out
 
-    criteria_input_height = metrics.input_height
-    criteria_input_top = detail_pane.bottom - padding - criteria_input_height
-
-    banner_bottom_edge = criteria_input_top
-    if selected.questions:
-        banner_h = metrics.scaled_pixels(34)
-        banner_top = criteria_input_top - gap - banner_h
-        banner_rect = pygame.Rect(inner_x, banner_top, inner_width, banner_h)
-        action_w = metrics.scaled_pixels(70)
-        action_h = metrics.scaled_pixels(24)
-        action_rect = pygame.Rect(
-            banner_rect.right - action_w - metrics.scaled_pixels(6),
-            banner_rect.centery - action_h // 2,
-            action_w,
-            action_h,
+    if selected.is_quick:
+        out['quick_summary_header'] = pygame.Rect(
+            inner_x, origin_y + content_y, content_width, section_header_height
         )
-        out['question_banner'] = banner_rect
-        out['question_action'] = action_rect
-        banner_bottom_edge = banner_top
-
-    body_top = detail_header.bottom + section_gap
-    body_bottom = banner_bottom_edge - gap
-    total_body = max(120, body_bottom - body_top)
-
-    if has_context_section:
-        fixed_chrome = 4 * (section_header_height + section_label_gap) + 3 * section_gap
-        flex = max(100, total_body - fixed_chrome)
-        min_end = metrics.scaled_pixels(46)
-        min_ctx = metrics.scaled_pixels(54)
-        min_zero = metrics.scaled_pixels(48)
-        min_criteria = metrics.scaled_pixels(48)
-        if flex < min_end + min_ctx + min_zero + min_criteria:
-            end_height = max(24, flex // 4)
-            ctx_height = max(24, flex // 4)
-            zero_height = max(24, flex // 4)
-            criteria_height = max(24, flex - end_height - ctx_height - zero_height)
-        else:
-            end_height = max(min_end, min(metrics.scaled_pixels(108), int(flex * 0.21)))
-            ctx_height = max(min_ctx, min(metrics.scaled_pixels(170), int(flex * 0.26)))
-            zero_height = max(min_zero, min(metrics.scaled_pixels(160), int(flex * 0.25)))
-            criteria_height = flex - end_height - ctx_height - zero_height
-            if criteria_height < min_criteria:
-                deficit = min_criteria - criteria_height
-                trim_zero = min(deficit, zero_height - min_zero)
-                zero_height -= trim_zero
-                deficit -= trim_zero
-                trim_ctx = min(deficit, ctx_height - min_ctx)
-                ctx_height -= trim_ctx
-                deficit -= trim_ctx
-                end_height = max(min_end, end_height - deficit)
-                criteria_height = flex - end_height - ctx_height - zero_height
-
-        end_header_top = body_top
-        out['end_state_header'] = pygame.Rect(
-            inner_x, end_header_top, inner_width, section_header_height
+        summary_top = content_y + section_header_height + section_label_gap
+        out['quick_summary_box'] = pygame.Rect(
+            inner_x, origin_y + summary_top, content_width, second_h
         )
-        end_y = end_header_top + section_header_height + section_label_gap
-        end_box = pygame.Rect(inner_x, end_y, inner_width, end_height)
-        out['end_state_box'] = end_box
+        content_y = summary_top + second_h
+        if has_context_section:
+            out['divider_criteria_context_y'] = origin_y + content_y + section_gap // 2
+            content_y += section_gap
+            ctx_header_rect = pygame.Rect(
+                inner_x, origin_y + content_y, content_width, section_header_height
+            )
+            out['context_header'] = ctx_header_rect
+            _add_source_chat_button(ctx_header_rect, content_width)
+            ctx_top = content_y + section_header_height + section_label_gap
+            out['context_box'] = pygame.Rect(inner_x, origin_y + ctx_top, content_width, ctx_h)
+            out['edit_context_span'] = (content_y, ctx_top + ctx_h)
+        return out
 
-        out['divider_end_zero_y'] = end_box.bottom + section_gap // 2
-        ctx_header_top = end_box.bottom + section_gap
-        ctx_header_rect = pygame.Rect(inner_x, ctx_header_top, inner_width, section_header_height)
-        out['context_header'] = ctx_header_rect
-        _add_source_chat_button(ctx_header_rect)
-        ctx_y = ctx_header_top + section_header_height + section_label_gap
-        ctx_box = pygame.Rect(inner_x, ctx_y, inner_width, ctx_height)
-        out['context_box'] = ctx_box
-
-        out['divider_context_next_y'] = ctx_box.bottom + section_gap // 2
-        zero_header_top = ctx_box.bottom + section_gap
-    else:
-        fixed_chrome = 3 * (section_header_height + section_label_gap) + 2 * section_gap
-        flex = max(90, total_body - fixed_chrome)
-
-        min_end = metrics.scaled_pixels(62)
-        min_zero = metrics.scaled_pixels(62)
-        min_criteria = metrics.scaled_pixels(56)
-        if flex < min_end + min_zero + min_criteria:
-            end_height = max(28, flex // 3)
-            zero_height = max(28, flex // 3)
-            criteria_height = max(28, flex - end_height - zero_height)
-        else:
-            end_height = max(min_end, min(metrics.scaled_pixels(132), int(flex * 0.27)))
-            zero_height = max(min_zero, min(metrics.scaled_pixels(220), int(flex * 0.34)))
-            criteria_height = flex - end_height - zero_height
-            if criteria_height < min_criteria:
-                deficit = min_criteria - criteria_height
-                trim_zero = min(deficit, zero_height - min_zero)
-                zero_height -= trim_zero
-                deficit -= trim_zero
-                end_height = max(min_end, end_height - deficit)
-                criteria_height = flex - end_height - zero_height
-
-        end_header_top = body_top
-        out['end_state_header'] = pygame.Rect(
-            inner_x, end_header_top, inner_width, section_header_height
-        )
-        end_y = end_header_top + section_header_height + section_label_gap
-        end_box = pygame.Rect(inner_x, end_y, inner_width, end_height)
-        out['end_state_box'] = end_box
-
-        out['divider_end_zero_y'] = end_box.bottom + section_gap // 2
-        zero_header_top = end_box.bottom + section_gap
-    out['zero_state_header'] = pygame.Rect(
-        inner_x, zero_header_top, inner_width, section_header_height
+    zero_header_rect = pygame.Rect(
+        inner_x, origin_y + content_y, content_width, section_header_height
     )
+    out['zero_state_header'] = zero_header_rect
     if selected.can_revise:
         regen_width = (
             metrics.scaled_pixels(112)
-            if inner_width >= metrics.scaled_pixels(260)
+            if content_width >= metrics.scaled_pixels(260)
             else metrics.scaled_pixels(26)
         )
-        if regen_width <= inner_width:
+        if regen_width <= content_width:
             out['regenerate_zero_state'] = pygame.Rect(
-                inner_x + inner_width - regen_width,
-                zero_header_top,
+                zero_header_rect.right - regen_width,
+                zero_header_rect.top,
                 regen_width,
                 section_header_height,
             )
+    zero_top = content_y + section_header_height + section_label_gap
+    out['zero_state_box'] = pygame.Rect(inner_x, origin_y + zero_top, content_width, second_h)
+    content_y = zero_top + second_h
+    out['divider_zero_criteria_y'] = origin_y + content_y + section_gap // 2
+    content_y += section_gap
 
-    zero_y = zero_header_top + section_header_height + section_label_gap
-    zero_box = pygame.Rect(inner_x, zero_y, inner_width, zero_height)
-    out['zero_state_box'] = zero_box
-
-    out['divider_zero_criteria_y'] = zero_box.bottom + section_gap // 2
-    criteria_header_top = zero_box.bottom + section_gap
-    out['criteria_header'] = pygame.Rect(
-        inner_x, criteria_header_top, inner_width, section_header_height
+    criteria_header_rect = pygame.Rect(
+        inner_x, origin_y + content_y, content_width, section_header_height
     )
-    criteria_right = inner_x + inner_width
+    out['criteria_header'] = criteria_header_rect
+    criteria_right = criteria_header_rect.right
     if selected.can_validate_criteria:
         validate_width = (
             metrics.scaled_pixels(92)
-            if inner_width >= metrics.scaled_pixels(260)
+            if content_width >= metrics.scaled_pixels(260)
             else metrics.scaled_pixels(26)
         )
-        if validate_width <= inner_width:
+        if validate_width <= content_width:
             out['validate_criteria'] = pygame.Rect(
                 criteria_right - validate_width,
-                criteria_header_top,
+                criteria_header_rect.top,
                 validate_width,
                 section_header_height,
             )
@@ -680,73 +836,28 @@ def widgets(
     ):
         suggest_width = (
             metrics.scaled_pixels(100 if selected.suggesting_criteria else 86)
-            if inner_width >= metrics.scaled_pixels(260)
+            if content_width >= metrics.scaled_pixels(260)
             else metrics.scaled_pixels(26)
         )
         if criteria_right - suggest_width >= inner_x + metrics.scaled_pixels(120):
             out['suggest_criteria'] = pygame.Rect(
                 criteria_right - suggest_width,
-                criteria_header_top,
+                criteria_header_rect.top,
                 suggest_width,
                 section_header_height,
             )
-    criteria_top = criteria_header_top + section_header_height + section_label_gap
-    criteria_list_rect = pygame.Rect(
-        inner_x, criteria_top, inner_width, max(28, banner_bottom_edge - gap - criteria_top)
-    )
-    out['criteria_box'] = criteria_list_rect
 
-    min_row_height = metrics.scaled_pixels(28)
-    pad_y = metrics.scaled_pixels(4)
-    row_gap = metrics.scaled_pixels(4)
-    remove_width = metrics.scaled_pixels(22)
-    remove_height = metrics.scaled_pixels(24)
-    remove_right_pad = metrics.scaled_pixels(2)
-    text_left_offset = metrics.scaled_pixels(20)
-    text_right_gap = metrics.scaled_pixels(4)
-
-    def _measure_criteria(row_width: int) -> tuple[list[tuple[int, list[str], int, int]], int]:
-        measured: list[tuple[int, list[str], int, int]] = []
-        total_h = 0
-        text_width = max(
-            40,
-            row_width
-            - text_left_offset
-            - remove_width
-            - remove_right_pad
-            - text_right_gap
-            - metrics.scaled_pixels(4),
-        )
-        for index, criterion_text in enumerate(selected.criteria):
-            lines, line_height = wrap_criterion_text(
-                criterion_text, text_width, metrics, painter=painter
-            )
-            row_height = max(min_row_height, 2 * pad_y + len(lines) * line_height)
-            measured.append((index, lines, line_height, row_height))
-            total_h += row_height
-            if index > 0:
-                total_h += row_gap
-        return measured, total_h
-
-    target_list_width = max(40, int(out.get('target_inner_width', criteria_list_rect.width)))
-    measured_criteria, total_height = _measure_criteria(target_list_width)
-    needs_criteria_sb = total_height > criteria_list_rect.height
-    if needs_criteria_sb:
-        target_list_width = max(40, target_list_width - metrics.scaled_pixels(10))
-        measured_criteria, total_height = _measure_criteria(target_list_width)
-    criteria_row_w = max(
-        40, criteria_list_rect.width - (metrics.scaled_pixels(10) if needs_criteria_sb else 0)
-    )
-
-    max_scroll = max(0, total_height - criteria_list_rect.height)
-    clamped_criteria_scroll = max(0, min(criteria_scroll, max_scroll))
+    criteria_top = content_y + section_header_height + section_label_gap
+    criteria_box = pygame.Rect(inner_x, origin_y + criteria_top, content_width, criteria_h)
+    out['criteria_box'] = criteria_box
 
     criteria_rows: list[tuple[int, pygame.Rect, pygame.Rect]] = []
     criteria_row_lines: dict[int, tuple[list[str], int, int]] = {}
-    criteria_y = criteria_list_rect.top - clamped_criteria_scroll
-    for criterion_index, lines, line_height, row_height in measured_criteria:
-        row_rect = pygame.Rect(criteria_list_rect.left, criteria_y, criteria_row_w, row_height)
-        if row_rect.bottom > criteria_list_rect.top and row_rect.top < criteria_list_rect.bottom:
+    criteria_markdown: dict[int, MeasuredMarkdown] = {}
+    criteria_y = criteria_box.top
+    for criterion_index, lines, line_height, row_height, md_crit in measured_criteria:
+        row_rect = pygame.Rect(criteria_box.left, criteria_y, content_width, row_height)
+        if row_rect.bottom > detail_viewport.top and row_rect.top < detail_viewport.bottom:
             first_line_cy = row_rect.top + pad_y + line_height // 2
             remove_rect = pygame.Rect(
                 row_rect.right - remove_width - remove_right_pad,
@@ -756,21 +867,25 @@ def widgets(
             )
             criteria_rows.append((criterion_index, row_rect, remove_rect))
             criteria_row_lines[criterion_index] = (lines, line_height, pad_y)
+            if md_crit is not None:
+                criteria_markdown[criterion_index] = md_crit
         criteria_y += row_height + row_gap
 
     out['criteria_rows'] = criteria_rows
     out['criteria_row_lines'] = criteria_row_lines
-    out['criteria_total'] = total_height
-    out['criteria_capacity'] = criteria_list_rect.height
-    out['criteria_scroll'] = clamped_criteria_scroll
+    out['criteria_markdown'] = criteria_markdown
+    content_y = criteria_top + criteria_h
 
-    add_width = metrics.scaled_pixels(58)
-    criteria_input = pygame.Rect(
-        inner_x, criteria_input_top, max(40, inner_width - add_width - gap), criteria_input_height
-    )
-    criteria_add_button = pygame.Rect(
-        criteria_input.right + gap, criteria_input.top, add_width, criteria_input_height
-    )
-    out['criterion_field'] = criteria_input
-    out['add_criterion'] = criteria_add_button
+    if has_context_section:
+        out['divider_criteria_context_y'] = origin_y + content_y + section_gap // 2
+        content_y += section_gap
+        ctx_header_rect = pygame.Rect(
+            inner_x, origin_y + content_y, content_width, section_header_height
+        )
+        out['context_header'] = ctx_header_rect
+        _add_source_chat_button(ctx_header_rect, content_width)
+        ctx_top = content_y + section_header_height + section_label_gap
+        out['context_box'] = pygame.Rect(inner_x, origin_y + ctx_top, content_width, ctx_h)
+        out['edit_context_span'] = (content_y, ctx_top + ctx_h)
+
     return out

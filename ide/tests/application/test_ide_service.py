@@ -465,6 +465,11 @@ def test_deviation_inspector_navigation_scroll_and_auto_advance(
 
     ide.acknowledge_inspected_deviation(advance=True)
     assert dev_one.acknowledged is True
+    # Holds 500ms on dev_one so the user sees the acknowledged feedback before advancing.
+    assert ide.workspace.inspected_deviation_id == dev_one.id
+    ide.tick(0.25)
+    assert ide.workspace.inspected_deviation_id == dev_one.id
+    ide.tick(0.25)
     assert ide.workspace.inspected_deviation_id == dev_two.id
 
     ide.acknowledge_inspected_deviation(advance=True)
@@ -2194,22 +2199,31 @@ def test_spec_questions_gate_plans_suggest_criteria_and_hold_ambiguous_quick_spe
     ide.answer_inspected_question_with_option(0)
     assert full_spec.unanswered_question_count == 1
     assert full_spec.status == WorkStatus.ATTENTION
+    # Holds 500ms on Q1 so the user sees the recorded answer before moving to Q2.
+    assert ide.workspace.inspected_question_id == full_spec.questions[0].id
+    ide.tick(0.25)
+    assert ide.workspace.inspected_question_id == full_spec.questions[0].id
+    ide.tick(0.25)
     assert ide.workspace.inspected_question_id == full_spec.questions[1].id
 
     ide.answer_inspected_question_with_option(0)
     assert full_spec.unanswered_question_count == 0
     assert full_spec.asking_questions is True
-    assert ide.workspace.inspected_question_id is None
+    # Holds 500ms on the last question before closing/advancing.
+    assert ide.workspace.inspected_question_id == full_spec.questions[1].id
     assert len(bot.suggest_criteria_calls) == 0
     with pytest.raises(SpecQuestionsUnansweredUsageError):
         ide.generate_plans_and_tasks(full_spec.id)
 
+    # Background follow-up bot completes; when the 500ms hold finishes it advances to the new follow-up question.
     ide.tick(0.1)
     assert full_spec.asking_questions is False
     assert full_spec.unanswered_question_count == 1
     assert full_spec.status == WorkStatus.ATTENTION
     assert len(bot.suggest_criteria_calls) == 0
     assert "deleted specs" in full_spec.unanswered_questions[0].question
+    ide.tick(0.4)
+    assert ide.workspace.inspected_question_id == full_spec.unanswered_questions[0].id
 
     ide.answer_spec_question(
         full_spec.unanswered_questions[0].id,
@@ -2217,7 +2231,8 @@ def test_spec_questions_gate_plans_suggest_criteria_and_hold_ambiguous_quick_spe
         spec_id=full_spec.id,
     )
     assert full_spec.asking_questions is True
-    ide.tick(0.1)
+    ide.tick(0.5)
+    assert ide.workspace.inspected_question_id is None
     assert full_spec.asking_questions is False
     assert full_spec.unanswered_question_count == 0
     assert full_spec.status == WorkStatus.PLANNING

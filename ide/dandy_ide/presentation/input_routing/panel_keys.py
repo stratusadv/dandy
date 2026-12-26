@@ -11,6 +11,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     HandledClick,
     RemakeSpec,
     RoutingOutcome,
+    ScrollActiveView,
     StartCreatePlan,
     StartCreateSpec,
 )
@@ -380,14 +381,27 @@ def handle_spec_keys(
     if event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT):
         return None
     shift = bool(event.mod & pygame.KMOD_SHIFT)
-    if event.key in (pygame.K_UP, pygame.K_k):
-        service.set_spec_focus_area('list')
-        service.step_spec(-1)
-        return ClearField()
-    if event.key in (pygame.K_DOWN, pygame.K_j):
-        service.set_spec_focus_area('list')
-        service.step_spec(1)
-        return ClearField()
+    detail_focused = service.workspace.spec_focus_area == 'detail'
+    if detail_focused:
+        if event.key in (pygame.K_UP, pygame.K_k):
+            return ScrollActiveView('spec_detail', delta_steps=-1.0)
+        if event.key in (pygame.K_DOWN, pygame.K_j):
+            return ScrollActiveView('spec_detail', delta_steps=1.0)
+        if event.key == pygame.K_PAGEUP:
+            return ScrollActiveView('spec_detail', page_delta=-1.0)
+        if event.key == pygame.K_PAGEDOWN:
+            return ScrollActiveView('spec_detail', page_delta=1.0)
+        if event.key == pygame.K_HOME:
+            return ScrollActiveView('spec_detail', edge='top')
+        if event.key == pygame.K_END:
+            return ScrollActiveView('spec_detail', edge='bottom')
+    else:
+        if event.key in (pygame.K_UP, pygame.K_k):
+            service.step_spec(-1)
+            return ClearField()
+        if event.key in (pygame.K_DOWN, pygame.K_j):
+            service.step_spec(1)
+            return ClearField()
     if is_repeat:
         return None
     if event.key == pygame.K_TAB:
@@ -515,16 +529,40 @@ def handle_discover_keys(
     if event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT):
         return None
     shift = bool(event.mod & pygame.KMOD_SHIFT)
-    if event.key in (pygame.K_UP, pygame.K_k):
-        service.step_discover_chat(-1)
-        return HandledClick()
-    if event.key in (pygame.K_DOWN, pygame.K_j):
-        service.step_discover_chat(1)
-        return HandledClick()
+    chat_focused = service.discover.library.focus_area == 'chat'
+    if chat_focused:
+        if event.key in (pygame.K_UP, pygame.K_k):
+            return ScrollActiveView('discover_chat', delta_steps=-1.0)
+        if event.key in (pygame.K_DOWN, pygame.K_j):
+            return ScrollActiveView('discover_chat', delta_steps=1.0)
+        if event.key == pygame.K_PAGEUP:
+            return ScrollActiveView('discover_chat', page_delta=-1.0)
+        if event.key == pygame.K_PAGEDOWN:
+            return ScrollActiveView('discover_chat', page_delta=1.0)
+        if event.key == pygame.K_HOME:
+            return ScrollActiveView('discover_chat', edge='top')
+        if event.key == pygame.K_END:
+            return ScrollActiveView('discover_chat', edge='bottom')
+    else:
+        if event.key in (pygame.K_UP, pygame.K_k):
+            service.step_discover_chat(-1)
+            return HandledClick()
+        if event.key in (pygame.K_DOWN, pygame.K_j):
+            service.step_discover_chat(1)
+            return HandledClick()
     if is_repeat:
         return None
     if event.key == pygame.K_TAB:
         service.discover.toggle_focus_area()
+        service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick()
+    if event.key == pygame.K_RIGHT and not chat_focused:
+        service.discover.set_focus_area('chat')
+        service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick()
+    if event.key == pygame.K_LEFT and chat_focused:
+        service.discover.set_focus_area('sidebar')
+        service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
     if event.key == pygame.K_SLASH:
         service.discover.set_focus_area('sidebar')
@@ -537,6 +575,9 @@ def handle_discover_keys(
         return ActivateField('discover_input', '')
     if event.key == pygame.K_h:
         service.toggle_show_archived('discover')
+        return HandledClick()
+    if event.key == pygame.K_o and not shift:
+        service.open_latest_discover_block()
         return HandledClick()
     if event.key == pygame.K_a and shift:
         service.toggle_archive_selected()
@@ -576,6 +617,15 @@ def handle_plan_keys(
         else:
             service.step_plan(1)
         return ClearField()
+    if tasks_focused:
+        if event.key == pygame.K_PAGEUP:
+            return ScrollActiveView('plan_detail', page_delta=-1.0)
+        if event.key == pygame.K_PAGEDOWN:
+            return ScrollActiveView('plan_detail', page_delta=1.0)
+        if event.key == pygame.K_HOME:
+            return ScrollActiveView('plan_detail', edge='top')
+        if event.key == pygame.K_END:
+            return ScrollActiveView('plan_detail', edge='bottom')
     if is_repeat:
         return None
     if event.key == pygame.K_TAB:

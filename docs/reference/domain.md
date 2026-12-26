@@ -209,7 +209,10 @@ trims it to fit a context window (see [Options and Context](../user_guide/option
             - DEFAULT_CONTEXT_WINDOW
             - COMPACTION_TARGET_RATIO
             - COMPACTION_TRIGGER_RATIO
+            - COMPACTION_MAX_TARGET_TOKENS
             - COMPACTION_RECENT_TAIL_TOKENS
+            - compaction_target_tokens
+            - compaction_trigger_tokens
             - compact_message_history
             - drop_incomplete_tool_round
             - summarizable_middle_range

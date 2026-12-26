@@ -82,6 +82,7 @@ LLM_CONFIGS = {
 |---|---|---|
 | `COMPACTION_TRIGGER_RATIO = 0.80` | 80% | the threshold at which a history is compacted before a call |
 | `COMPACTION_TARGET_RATIO = 0.70` | 70% | what long histories are compacted down to before a call |
+| `COMPACTION_MAX_TARGET_TOKENS = 262144` | 256k cap | upper cap on the post-compaction target when 70% of `CONTEXT_SIZE` exceeds 256k (the trigger scales proportionally above the cap to ~292k) |
 
 Token counts come from a dependency-free character-class heuristic
 (`dandy/domain/tokens/estimate.py`) fitted to BPE tokenizer output, run through a

@@ -11,27 +11,40 @@ import time
 from typing import IO
 
 from dandy_ide import __version__
-from dandy_ide.infrastructure.state_paths import user_cache_directory
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows fallback
-    fcntl = None  # type: ignore[assignment]
+from dandy_ide.infrastructure.cli_target import resolve_project_target
+from dandy_ide.infrastructure.instance_lock import (
+    INSTANCE_LOCK_FILENAME,
+    LOCK_WAIT_TIMEOUT_SECONDS,
+    InstanceLock,
+    instance_lock_path,
+)
+from dandy_ide.infrastructure.state_paths import last_project_path, user_cache_directory
 
 FOREGROUND_ENV_VAR = 'DANDY_IDE_FOREGROUND'
 DETACHED_LOG_FILENAME = 'dandy-ide.log'
-INSTANCE_LOCK_FILENAME = 'dandy-ide.lock'
 MAX_LOG_BYTES = 1_000_000
 DETACHED_STARTUP_CHECK_SECONDS = 0.45
-LOCK_WAIT_TIMEOUT_SECONDS = 3.0
+
+__all__ = [
+    'DETACHED_LOG_FILENAME',
+    'DETACHED_STARTUP_CHECK_SECONDS',
+    'FOREGROUND_ENV_VAR',
+    'INSTANCE_LOCK_FILENAME',
+    'LOCK_WAIT_TIMEOUT_SECONDS',
+    'MAX_LOG_BYTES',
+    'InstanceLock',
+    'build_detached_command',
+    'detached_log_path',
+    'instance_lock_path',
+    'main',
+    'parse_args',
+    'should_detach',
+    'spawn_detached',
+]
 
 
 def detached_log_path() -> Path:
     return user_cache_directory() / DETACHED_LOG_FILENAME
-
-
-def instance_lock_path() -> Path:
-    return user_cache_directory() / INSTANCE_LOCK_FILENAME
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -120,118 +133,6 @@ def _read_log_tail(log_path: Path, *, max_lines: int = 20) -> str:
     return '\n'.join(lines[-max_lines:])
 
 
-def _pid_is_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    else:
-        return True
-
-
-class InstanceLock:
-    """Best-effort single-instance lock to prevent overlapping restarts racing on state files."""
-
-    def __init__(self, path: Path | None = None) -> None:
-        self.path = instance_lock_path() if path is None else path
-        self._handle: IO[str] | None = None
-        self.holder_pid: int | None = None
-
-    def acquire(self, wait_timeout: float = LOCK_WAIT_TIMEOUT_SECONDS) -> bool:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + max(0.0, wait_timeout)
-        while True:
-            if self._try_acquire_once():
-                return True
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.05)
-
-    def _try_acquire_once(self) -> bool:
-        if fcntl is not None:
-            handle: IO[str] | None = None
-            try:
-                handle = self.path.open('a+', encoding='utf-8')
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                handle.seek(0)
-                handle.truncate()
-                handle.write(f'{os.getpid()}\n')
-                handle.flush()
-                self._handle = handle
-                self.holder_pid = os.getpid()
-            except BlockingIOError:
-                if handle is not None:
-                    self.holder_pid = self._read_pid_from_handle(handle)
-                    handle.close()
-                return False
-            except OSError:
-                if handle is not None:
-                    handle.close()
-                return True
-            else:
-                return True
-
-        # provider-documented: Windows lacks fcntl, so fall back to exclusive lockfile creation with stale PID cleanup.
-        try:
-            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-        except FileExistsError:
-            existing_pid = self._read_pid_from_path()
-            self.holder_pid = existing_pid
-            if existing_pid is not None and not _pid_is_alive(existing_pid):
-                try:
-                    self.path.unlink(missing_ok=True)
-                except OSError:
-                    return False
-                return self._try_acquire_once()
-            return False
-        except OSError:
-            return True
-        handle = os.fdopen(fd, 'w', encoding='utf-8')
-        handle.write(f'{os.getpid()}\n')
-        handle.flush()
-        self._handle = handle
-        self.holder_pid = os.getpid()
-        return True
-
-    @staticmethod
-    def _read_pid_from_handle(handle: IO[str]) -> int | None:
-        try:
-            handle.seek(0)
-            raw = handle.read().strip()
-            return int(raw) if raw.isdigit() else None
-        except OSError:
-            return None
-
-    def _read_pid_from_path(self) -> int | None:
-        try:
-            raw = self.path.read_text(encoding='utf-8').strip()
-            return int(raw) if raw.isdigit() else None
-        except OSError:
-            return None
-
-    def release(self) -> None:
-        handle = self._handle
-        self._handle = None
-        if handle is None:
-            return
-        try:
-            if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
-        with contextlib.suppress(OSError):
-            handle.close()
-        if fcntl is None:
-            with contextlib.suppress(OSError):
-                self.path.unlink(missing_ok=True)
-
-
 def spawn_detached(
     project_arg: str | None,
     *,
@@ -293,11 +194,12 @@ def _has_stuck_non_daemon_threads() -> bool:
 
 
 def _run_foreground(project_arg: str | None) -> None:
-    lock = InstanceLock()
+    target_project = resolve_project_target(project_arg, last_project_file=last_project_path())
+    lock = InstanceLock(project_root=target_project)
     if not lock.acquire():
         pid_hint = f' (PID {lock.holder_pid})' if lock.holder_pid else ''
         print(
-            f'Another Dandy IDE instance{pid_hint} is already running or still shutting down.',
+            f'Another Dandy IDE instance{pid_hint} is already open for {target_project}.',
             file=sys.stderr,
         )
         raise SystemExit(1)
@@ -306,7 +208,7 @@ def _run_foreground(project_arg: str | None) -> None:
     try:
         from dandy_ide.presentation.workspace_app import WorkspaceApp
 
-        app = WorkspaceApp(project_arg=project_arg)
+        app = WorkspaceApp(project_arg=str(target_project), workspace_lock=lock)
         app.run()
         if app.service is not None and app.service.has_stuck_background_workers():
             stuck_workers = True

@@ -1,7 +1,36 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+import re
 
 from dandy_ide.domain.animation import smooth_damp
+
+AGENT_ROLES: tuple[str, ...] = ('CODING', 'THINKING', 'SIMPLE', 'VISION', 'AUDIO')
+OPTIONAL_AGENT_ROLES: frozenset[str] = frozenset({'VISION', 'AUDIO'})
+_CONFIG_NAME_PATTERN = re.compile(r'^[A-Z0-9][A-Z0-9_.-]{0,63}$')
+
+
+def sanitize_agent_config_overrides(raw: object) -> dict[str, str | None]:
+    """Keep only symbolic LLM_CONFIGS names (or None for optional roles); never credentials."""
+    if not isinstance(raw, Mapping):
+        return {}
+    cleaned: dict[str, str | None] = {}
+    for raw_role, raw_target in raw.items():
+        if not isinstance(raw_role, str):
+            continue
+        role = raw_role.strip().upper()
+        if role not in AGENT_ROLES:
+            continue
+        if raw_target is None:
+            if role in OPTIONAL_AGENT_ROLES:
+                cleaned[role] = None
+            continue
+        if isinstance(raw_target, str):
+            candidate = raw_target.strip().upper()
+            if _CONFIG_NAME_PATTERN.match(candidate):
+                cleaned[role] = candidate
+    return cleaned
+
 
 AGENT_METRICS_WINDOW_SECONDS = 8.0
 AGENT_METRICS_SMOOTH_TIME = 0.65
@@ -373,6 +402,15 @@ class ConnectionStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class EndpointConnection:
+    provider: str
+    host: str
+    status: ConnectionStatus = ConnectionStatus.DISCONNECTED
+    config_names: tuple[str, ...] = ()
+    detail: str = ''
+
+
+@dataclass(frozen=True)
 class ConnectionInfo:
     status: ConnectionStatus = ConnectionStatus.DISCONNECTED
     provider: str = 'Unconfigured'
@@ -381,10 +419,21 @@ class ConnectionInfo:
     skills: tuple[str, ...] = ()
     mcp_servers: tuple[str, ...] = ()
     detail: str = 'Not connected to LLM service'
+    available_configs: tuple[tuple[str, str], ...] = ()
+    default_agent_config: tuple[tuple[str, str | None], ...] = ()
+    config_sources: tuple[str, ...] = ()
+    endpoints: tuple[EndpointConnection, ...] = ()
 
     @property
     def label(self) -> str:
         if self.status == ConnectionStatus.CONNECTED:
+            if len(self.endpoints) > 1:
+                connected_count = sum(
+                    1 for ep in self.endpoints if ep.status == ConnectionStatus.CONNECTED
+                )
+                if connected_count == len(self.endpoints):
+                    return f'LLM Connected ({connected_count} hosts)'
+                return f'LLM Connected ({connected_count}/{len(self.endpoints)} hosts)'
             return f'LLM Connected ({self.provider})'
         return 'LLM Disconnected'
 

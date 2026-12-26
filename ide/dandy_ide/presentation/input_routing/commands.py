@@ -211,6 +211,9 @@ def handle_global_key(
     if service.workspace.inspected_deviation_id is not None:
         return _handle_deviation_inspector_keys(event, service, is_repeat=is_repeat)
 
+    if service.workspace.inspected_diagram is not None:
+        return _handle_diagram_inspector_keys(event, service, is_repeat=is_repeat)
+
     if _any_overlay_open(service):
         return None
 
@@ -263,6 +266,7 @@ def _any_overlay_open(service: IdeService) -> bool:
         or service.workspace.system_dropdown_open
         or service.workspace.inspected_deviation_id is not None
         or service.workspace.inspected_question_id is not None
+        or service.workspace.inspected_diagram is not None
     )
 
 
@@ -300,6 +304,62 @@ def _handle_deviation_inspector_keys(
     if event.key == pygame.K_u:
         if not is_repeat:
             service.unacknowledge_inspected_deviation()
+        return HandledClick()
+    return HandledClick()
+
+
+def _handle_diagram_inspector_keys(
+    event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
+) -> RoutingOutcome:
+    alt = bool(event.mod & pygame.KMOD_ALT)
+    ctrl = bool(event.mod & pygame.KMOD_CTRL)
+    if alt and not ctrl:
+        if event.key == pygame.K_LEFT:
+            service.step_diagram_inspector(-1)
+            return HandledClick()
+        if event.key == pygame.K_RIGHT:
+            service.step_diagram_inspector(1)
+            return HandledClick()
+        return HandledClick()
+    if alt:
+        return None
+    step = 56.0
+    if event.key in (pygame.K_UP, pygame.K_k):
+        service.pan_diagram_inspector(0.0, -step)
+        return HandledClick()
+    if event.key in (pygame.K_DOWN, pygame.K_j):
+        service.pan_diagram_inspector(0.0, step)
+        return HandledClick()
+    if event.key in (pygame.K_LEFT, pygame.K_h):
+        service.pan_diagram_inspector(-step, 0.0)
+        return HandledClick()
+    if event.key in (pygame.K_RIGHT, pygame.K_l):
+        service.pan_diagram_inspector(step, 0.0)
+        return HandledClick()
+    if event.key == pygame.K_PAGEUP:
+        service.pan_diagram_inspector(0.0, -240.0)
+        return HandledClick()
+    if event.key == pygame.K_PAGEDOWN:
+        service.pan_diagram_inspector(0.0, 240.0)
+        return HandledClick()
+    if event.key == pygame.K_HOME:
+        if not is_repeat and service.workspace.inspected_diagram is not None:
+            service.workspace.inspected_diagram.scroll_x = 0.0
+            service.workspace.inspected_diagram.scroll_y = 0.0
+        return HandledClick()
+    if event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
+        service.zoom_diagram_inspector(0.25)
+        return HandledClick()
+    if event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
+        service.zoom_diagram_inspector(-0.25)
+        return HandledClick()
+    if event.key in (pygame.K_0, pygame.K_KP0):
+        if not is_repeat:
+            service.reset_diagram_inspector_zoom()
+        return HandledClick()
+    if event.key == pygame.K_s and not ctrl:
+        if not is_repeat:
+            service.toggle_diagram_inspector_source()
         return HandledClick()
     return HandledClick()
 
@@ -357,6 +417,9 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
         return HandledClick()
     if service.workspace.inspected_question_id is not None:
         service.close_question_inspector()
+        return HandledClick()
+    if service.workspace.inspected_diagram is not None:
+        service.close_diagram_inspector()
         return HandledClick()
     if service.keymap_open:
         service.close_keymap_panel()
@@ -418,6 +481,13 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
         return HandledClick()
     if service.explorer.explorer.active_search_query:
         service.explorer.clear_search()
+        service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick()
+    if (
+        service.workspace.active_panel == 'discover'
+        and service.discover.library.focus_area == 'chat'
+    ):
+        service.discover.set_focus_area('sidebar')
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
     if service.workspace.active_panel == 'plan':

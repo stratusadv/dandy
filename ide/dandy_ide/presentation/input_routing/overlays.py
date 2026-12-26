@@ -7,6 +7,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     CommitField,
     HandledClick,
     RoutingOutcome,
+    StartDiagramPanDrag,
 )
 
 
@@ -90,6 +91,37 @@ def handle_click(
             return ActivateField('question_answer', '')
         service.close_question_inspector()
         return ClearField()
+
+    diagram_inspector = rects['diagram_inspector']
+    if diagram_inspector is not None:
+        if diagram_inspector['close'].collidepoint(position):
+            service.close_diagram_inspector()
+            return HandledClick()
+        modal_state = service.workspace.inspected_diagram
+        if modal_state is not None and modal_state.is_diagram:
+            if diagram_inspector['source_toggle'].collidepoint(position):
+                service.toggle_diagram_inspector_source()
+                return HandledClick()
+            if diagram_inspector['zoom_out'].collidepoint(position):
+                service.zoom_diagram_inspector(-0.25)
+                return HandledClick()
+            if diagram_inspector['zoom_reset'].collidepoint(position):
+                service.reset_diagram_inspector_zoom()
+                return HandledClick()
+            if diagram_inspector['zoom_in'].collidepoint(position):
+                service.zoom_diagram_inspector(0.25)
+                return HandledClick()
+        for link, link_rect in diagram_inspector.get('link_buttons', ()):
+            if link_rect.collidepoint(position):
+                service.close_diagram_inspector()
+                service.open_ide_link(link)
+                return HandledClick()
+        if diagram_inspector['body'].collidepoint(position):
+            return StartDiagramPanDrag()
+        if diagram_inspector['rect'].collidepoint(position):
+            return HandledClick()
+        service.close_diagram_inspector()
+        return HandledClick()
 
     keymap_w = rects['keymap']
     if keymap_w is not None:

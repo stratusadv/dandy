@@ -16,7 +16,7 @@ from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.domain.keymap import GLOBAL_SCOPE
 from dandy_ide.domain.palette import PaletteCategory
-from dandy_ide.domain.repositories import Clipboard
+from dandy_ide.domain.repositories import Clipboard, WorkspaceLockPort
 from dandy_ide.domain.workspace import PANEL_IDS
 from dandy_ide.infrastructure.assets import load_window_icon
 from dandy_ide.infrastructure.clipboard import SystemClipboard
@@ -88,10 +88,12 @@ from dandy_ide.presentation.input_routing import (
     QuitRequested,
     RemakeSpec,
     RoutingOutcome,
+    ScrollActiveView,
     SelectAllField,
     StartConsoleSplitterDrag,
     StartCreatePlan,
     StartCreateSpec,
+    StartDiagramPanDrag,
     StartHorizontalScrollDrag,
     StartImagePanDrag,
     StartScrollbarDrag,
@@ -196,6 +198,7 @@ class WorkspaceApp:
         project_arg: str | None = None,
         clipboard: Clipboard | None = None,
         display_probe: DisplayProbe | None = None,
+        workspace_lock: WorkspaceLockPort | None = None,
     ) -> None:
         self._closed: bool = False
         self._shutdown_requested: bool = False
@@ -204,7 +207,9 @@ class WorkspaceApp:
         pygame.init()
         try:
             created_service = (
-                service if service is not None else default_service(project_arg=project_arg)
+                service
+                if service is not None
+                else default_service(project_arg=project_arg, workspace_lock=workspace_lock)
             )
             self.service: IdeService = created_service
             resolved_probe = (
@@ -240,6 +245,18 @@ class WorkspaceApp:
             self._last_inspected_question_id: str | None = (
                 self.service.workspace.inspected_question_id
             )
+            self._last_plan_task_focus_key: (
+                tuple[str | None, str | None, int | None, bool, bool] | None
+            ) = self._plan_task_focus_key()
+            self._last_spec_list_key: tuple[str | None, int | None, str | None] | None = (
+                self._spec_list_focus_key()
+            )
+            self._last_plan_list_key: tuple[str | None, str | None, int | None] | None = (
+                self._plan_list_focus_key()
+            )
+            self._last_discover_chat_key: tuple[str | None, int | None] | None = (
+                self._discover_chat_focus_key()
+            )
             self.creating_spec: bool = False
             self.creating_plan: bool = False
             self.service.set_window_focused(bool(pygame.key.get_focused()))
@@ -258,6 +275,7 @@ class WorkspaceApp:
             self._text_click_count: int = 0
             self._last_editor_keydown_text: str = ''
             self._dragging_image_pan: bool = False
+            self._dragging_diagram_pan: bool = False
             self._last_pan_pos: tuple[int, int] | None = None
             self._mouse_pos: tuple[int, int] | None = None
             self._moth_anchor: tuple[float, float] | None = None
@@ -766,6 +784,311 @@ class WorkspaceApp:
         viewport_width = max(1, code_area.width - left_pad - right_pad)
         return max(1, viewport_width // character_width)
 
+    def _plan_task_focus_key(self) -> tuple[str | None, str | None, int | None, bool, bool] | None:
+        if self.service.workspace.active_panel != 'plan':
+            return None
+        spec = self.service.planning.library.selected_spec
+        plan = spec.selected_plan if spec is not None else None
+        if plan is None:
+            return None
+        selected_task = plan.selected_task
+        editing_state = self.active_field == 'plan_edit_state'
+        if selected_task is None:
+            return (plan.id, None, None, False, editing_state)
+        visible_tasks = plan.visible_tasks(
+            include_archived=self.service.workspace.show_archived_tasks
+        )
+        task_index = next(
+            (index for index, item in enumerate(visible_tasks) if item.id == selected_task.id), None
+        )
+        return (
+            plan.id,
+            selected_task.id,
+            task_index,
+            self.active_field == 'plan_edit_task',
+            editing_state,
+        )
+
+    def _spec_list_focus_key(self) -> tuple[str | None, int | None, str | None] | None:
+        if self.service.workspace.active_panel != 'spec':
+            return None
+        selected_spec = self.service.planning.library.selected_spec
+        if selected_spec is None:
+            return (None, None, None)
+        visible_specs = self.service.planning.library.visible_specs(
+            include_archived=self.service.workspace.show_archived_specs
+        )
+        spec_index = next(
+            (index for index, item in enumerate(visible_specs) if item.id == selected_spec.id), None
+        )
+        active_spec_editor = (
+            self.active_field
+            if self.active_field in ('spec_edit_end_state', 'spec_edit_context')
+            else None
+        )
+        return (selected_spec.id, spec_index, active_spec_editor)
+
+    def _plan_list_focus_key(self) -> tuple[str | None, str | None, int | None] | None:
+        if self.service.workspace.active_panel != 'plan':
+            return None
+        spec = self.service.planning.library.selected_spec
+        if spec is None:
+            return None
+        plan = spec.selected_plan
+        if plan is None:
+            return (spec.id, None, None)
+        visible_plans = spec.visible_plans(
+            include_archived=self.service.workspace.show_archived_plans
+        )
+        plan_index = next(
+            (index for index, item in enumerate(visible_plans) if item.id == plan.id), None
+        )
+        return (spec.id, plan.id, plan_index)
+
+    def _discover_chat_focus_key(self) -> tuple[str | None, int | None] | None:
+        if self.service.workspace.active_panel != 'discover':
+            return None
+        chat = self.service.discover.library.selected_chat
+        if chat is None:
+            return (None, None)
+        visible_chats = self.service.discover.library.visible_chats(
+            include_archived=self.service.workspace.show_archived_chats
+        )
+        chat_index = next(
+            (index for index, item in enumerate(visible_chats) if item.id == chat.id), None
+        )
+        return (chat.id, chat_index)
+
+    def _scroll_span_into_view(
+        self,
+        scroll_key: str,
+        span: tuple[int, int] | None,
+        total_height: int,
+        capacity: int,
+        *,
+        scroll_to: object,
+    ) -> None:
+        if span is None or capacity <= 0 or total_height <= capacity:
+            return
+        row_top, row_bottom = span
+        max_scroll = max(0, total_height - capacity)
+        current_target = self.service.workspace.smooth_scroll_target(scroll_key)
+        desired_scroll: float | None = None
+        if row_bottom - row_top >= capacity:
+            if row_top != current_target:
+                desired_scroll = float(row_top)
+        elif row_top < current_target:
+            desired_scroll = float(row_top)
+        elif row_bottom > current_target + capacity:
+            desired_scroll = float(row_bottom - capacity)
+        if desired_scroll is not None and callable(scroll_to):
+            scroll_to(
+                desired_scroll, max_scroll=max_scroll, animated=self.service.settings.animations
+            )
+
+    def _ensure_selected_items_visible(self) -> None:
+        plan_task_key = self._plan_task_focus_key()
+        plan_list_key = self._plan_list_focus_key()
+        spec_list_key = self._spec_list_focus_key()
+        discover_chat_key = self._discover_chat_focus_key()
+
+        need_plan_task = (
+            plan_task_key is not None and plan_task_key != self._last_plan_task_focus_key
+        )
+        need_plan_list = plan_list_key is not None and plan_list_key != self._last_plan_list_key
+        need_spec_list = spec_list_key is not None and spec_list_key != self._last_spec_list_key
+        need_discover_list = (
+            discover_chat_key is not None and discover_chat_key != self._last_discover_chat_key
+        )
+        if not (need_plan_task or need_plan_list or need_spec_list or need_discover_list):
+            return
+
+        rects = layout(
+            self.screen.get_size(),
+            self.service,
+            creating_spec=self.creating_spec,
+            creating_plan=self.creating_plan,
+            active_field=self.active_field,
+            painter=self.renderer.painter,
+        )
+        animated = self.service.settings.animations
+
+        if need_plan_task and plan_task_key is not None:
+            previous_key = self._last_plan_task_focus_key
+            self._last_plan_task_focus_key = plan_task_key
+            plan_widgets = rects['widgets'].get('plan', {})
+            detail_total = int(plan_widgets.get('detail_total', 0))
+            detail_capacity = int(plan_widgets.get('detail_capacity', 0))
+            if plan_task_key[4]:
+                self._scroll_span_into_view(
+                    'plan_detail',
+                    plan_widgets.get('edit_state_span'),
+                    detail_total,
+                    detail_capacity,
+                    scroll_to=self.service.scroll_plan_detail_to,
+                )
+            elif plan_task_key[1] is not None:
+                switched_plan = previous_key is not None and previous_key[0] != plan_task_key[0]
+                if not switched_plan or (plan_task_key[2] is not None and plan_task_key[2] > 0):
+                    self._scroll_span_into_view(
+                        'plan_detail',
+                        plan_widgets.get('selected_task_span'),
+                        detail_total,
+                        detail_capacity,
+                        scroll_to=self.service.scroll_plan_detail_to,
+                    )
+
+        if need_plan_list and plan_list_key is not None:
+            self._last_plan_list_key = plan_list_key
+            plan_index = plan_list_key[2]
+            plan_widgets = rects['widgets'].get('plan', {})
+            list_total = int(plan_widgets.get('list_total', 0))
+            list_capacity = int(plan_widgets.get('list_capacity', 0))
+            if plan_index is not None and list_capacity > 0 and list_total > list_capacity:
+                current = self.service.workspace.smooth_scroll_target('plan_list')
+                max_scroll = max(0, list_total - list_capacity)
+                if plan_index < current:
+                    self.service.scroll_plan_list_to(
+                        float(plan_index), max_scroll=max_scroll, animated=animated
+                    )
+                elif plan_index >= current + list_capacity:
+                    self.service.scroll_plan_list_to(
+                        float(plan_index - list_capacity + 1),
+                        max_scroll=max_scroll,
+                        animated=animated,
+                    )
+
+        if need_spec_list and spec_list_key is not None:
+            self._last_spec_list_key = spec_list_key
+            spec_index = spec_list_key[1]
+            active_spec_editor = spec_list_key[2]
+            spec_widgets = rects['widgets'].get('spec', {})
+            list_total = int(spec_widgets.get('list_total', 0))
+            list_capacity = int(spec_widgets.get('list_capacity', 0))
+            if spec_index is not None and list_capacity > 0 and list_total > list_capacity:
+                current = self.service.workspace.smooth_scroll_target('spec_list')
+                max_scroll = max(0, list_total - list_capacity)
+                if spec_index < current:
+                    self.service.scroll_spec_list_to(
+                        float(spec_index), max_scroll=max_scroll, animated=animated
+                    )
+                elif spec_index >= current + list_capacity:
+                    self.service.scroll_spec_list_to(
+                        float(spec_index - list_capacity + 1),
+                        max_scroll=max_scroll,
+                        animated=animated,
+                    )
+            if active_spec_editor is not None:
+                span_key = (
+                    'edit_end_state_span'
+                    if active_spec_editor == 'spec_edit_end_state'
+                    else 'edit_context_span'
+                )
+                self._scroll_span_into_view(
+                    'spec_detail',
+                    spec_widgets.get(span_key),
+                    int(spec_widgets.get('detail_total', 0)),
+                    int(spec_widgets.get('detail_capacity', 0)),
+                    scroll_to=self.service.scroll_spec_detail_to,
+                )
+
+        if need_discover_list and discover_chat_key is not None:
+            self._last_discover_chat_key = discover_chat_key
+            chat_index = discover_chat_key[1]
+            discover_widgets = rects['widgets'].get('discover', {})
+            list_area = discover_widgets.get('list_area')
+            if chat_index is not None and list_area is not None:
+                painter = self.renderer.painter
+                row_step = max(1, painter.scaled_pixels(EXPLORE_ROW_HEIGHT + EXPLORE_ROW_GAP))
+                capacity = max(
+                    1, (list_area.height + painter.scaled_pixels(EXPLORE_ROW_GAP)) // row_step
+                )
+                total = len(
+                    self.service.discover.library.visible_chats(
+                        include_archived=self.service.workspace.show_archived_chats
+                    )
+                )
+                max_scroll = max(0, total - capacity)
+                current = self.service.discover.library.sidebar_scroll
+                if chat_index < current:
+                    self.service.discover.library.sidebar_scroll = max(0, chat_index)
+                elif chat_index >= current + capacity:
+                    self.service.discover.library.sidebar_scroll = min(
+                        max_scroll, chat_index - capacity + 1
+                    )
+
+    def _scroll_active_view(
+        self,
+        target: str,
+        *,
+        delta_steps: float = 0.0,
+        page_delta: float = 0.0,
+        edge: str | None = None,
+    ) -> None:
+        painter = self.renderer.painter
+        animated = self.service.settings.animations
+        step_px = painter.scaled_pixels(48) * self.service.settings.scroll_speed_multiplier
+
+        if target == 'discover_chat':
+            chat = self.service.discover.library.selected_chat
+            if chat is None:
+                return
+            discover_widgets = (
+                self._last_layout['widgets'].get('discover', {})
+                if self._last_layout is not None
+                else {}
+            )
+            max_scroll = float(discover_widgets.get('messages_max_scroll', 0))
+            messages_area = discover_widgets.get('messages_area')
+            page_px = (
+                max(float(step_px), messages_area.height * 0.80)
+                if messages_area is not None
+                else float(step_px * 6)
+            )
+            if edge == 'top':
+                chat.jump_to_scroll(0.0, max_scroll=max_scroll)
+            elif edge == 'bottom':
+                chat.jump_to_scroll(max_scroll, max_scroll=max_scroll)
+            else:
+                delta_px = delta_steps * step_px + page_delta * page_px
+                if delta_px != 0.0:
+                    chat.scroll_by(delta_px, max_scroll=max_scroll, animated=animated)
+            return
+
+        rects = layout(
+            self.screen.get_size(),
+            self.service,
+            creating_spec=self.creating_spec,
+            creating_plan=self.creating_plan,
+            active_field=self.active_field,
+            painter=painter,
+        )
+        if target == 'spec_detail':
+            panel_widgets = rects['widgets'].get('spec', {})
+            scroll_by = self.service.scroll_spec_detail
+            scroll_to = self.service.scroll_spec_detail_to
+        elif target == 'plan_detail':
+            panel_widgets = rects['widgets'].get('plan', {})
+            scroll_by = self.service.scroll_plan_detail
+            scroll_to = self.service.scroll_plan_detail_to
+        else:
+            return
+
+        total = int(panel_widgets.get('detail_total', 0))
+        capacity = int(panel_widgets.get('detail_capacity', 0))
+        max_scroll = max(0, total - capacity)
+        if max_scroll <= 0:
+            return
+        page_px = max(float(step_px), capacity * 0.80)
+        if edge == 'top':
+            scroll_to(0.0, max_scroll=max_scroll, animated=animated)
+        elif edge == 'bottom':
+            scroll_to(float(max_scroll), max_scroll=max_scroll, animated=animated)
+        else:
+            delta_px = delta_steps * step_px + page_delta * page_px
+            if delta_px != 0.0:
+                scroll_by(delta_px, max_scroll=max_scroll, animated=animated)
+
     def _clamp_viewer_horizontal_scroll(self) -> None:
         if (
             self.service.workspace.active_panel != 'explore'
@@ -780,9 +1103,7 @@ class WorkspaceApp:
             active_field=self.active_field,
         )
         if self._last_layout is not None:
-            last_discover = self._last_layout['widgets'].get('discover', {})
-            if 'link_buttons' in last_discover and 'discover' in rects['widgets']:
-                rects['widgets']['discover']['link_buttons'] = list(last_discover['link_buttons'])
+            self._carry_discover_hit_targets(rects)
         panel_widgets = rects['widgets']['explore']
         if 'code_area' not in panel_widgets:
             return
@@ -790,6 +1111,25 @@ class WorkspaceApp:
         self.service.explorer.scroll_horizontal(
             0.0, animated=self.service.settings.animations, visible_columns=visible_columns
         )
+
+    def _carry_discover_hit_targets(self, rects: SceneLayout) -> None:
+        if self._last_layout is None:
+            return
+        for panel_id in ('discover', 'spec', 'plan'):
+            if panel_id not in rects['widgets']:
+                continue
+            last_panel = self._last_layout['widgets'].get(panel_id, {})
+            target_panel = rects['widgets'][panel_id]
+            if 'link_buttons' in last_panel:
+                target_panel['link_buttons'] = list(last_panel['link_buttons'])
+            if 'diagram_toggle_buttons' in last_panel:
+                target_panel['diagram_toggle_buttons'] = list(last_panel['diagram_toggle_buttons'])
+            if 'diagram_expand_buttons' in last_panel:
+                target_panel['diagram_expand_buttons'] = list(last_panel['diagram_expand_buttons'])
+        last_diag = self._last_layout.get('diagram_inspector')
+        curr_diag = rects.get('diagram_inspector')
+        if last_diag is not None and curr_diag is not None:
+            curr_diag['link_buttons'] = list(last_diag.get('link_buttons', ()))
 
     def _scroll_horizontal_to_mouse(self, mouse_x: int) -> None:
         rects = layout(
@@ -799,10 +1139,7 @@ class WorkspaceApp:
             creating_plan=self.creating_plan,
             active_field=self.active_field,
         )
-        if self._last_layout is not None:
-            last_discover = self._last_layout['widgets'].get('discover', {})
-            if 'link_buttons' in last_discover and 'discover' in rects['widgets']:
-                rects['widgets']['discover']['link_buttons'] = list(last_discover['link_buttons'])
+        self._carry_discover_hit_targets(rects)
         panel_widgets = rects['widgets']['explore']
         if 'h_scrollbar' not in panel_widgets or 'code_area' not in panel_widgets:
             return
@@ -990,9 +1327,7 @@ class WorkspaceApp:
             painter=self.renderer.painter,
         )
         if self._last_layout is not None:
-            last_discover = self._last_layout['widgets'].get('discover', {})
-            if 'link_buttons' in last_discover and 'discover' in rects['widgets']:
-                rects['widgets']['discover']['link_buttons'] = list(last_discover['link_buttons'])
+            self._carry_discover_hit_targets(rects)
             rects['text_viewports'] = dict(self._last_layout.get('text_viewports', {}))
             allowed = allowed_scrollbar_targets(rects)
             scrollbar_hit = hit_test_scrollbar(
@@ -1105,7 +1440,12 @@ class WorkspaceApp:
         return float(max(1, fallback_px))
 
     def handle_scroll(
-        self, delta_y: int, mouse_pos: tuple[int, int], delta_x: int = 0, shift_held: bool = False
+        self,
+        delta_y: int,
+        mouse_pos: tuple[int, int],
+        delta_x: int = 0,
+        shift_held: bool = False,
+        ctrl_held: bool = False,
     ) -> None:
         if delta_x == 0 and delta_y == 0:
             return
@@ -1117,10 +1457,7 @@ class WorkspaceApp:
             active_field=self.active_field,
             painter=self.renderer.painter,
         )
-        if self._last_layout is not None:
-            last_discover = self._last_layout['widgets'].get('discover', {})
-            if 'link_buttons' in last_discover and 'discover' in rects['widgets']:
-                rects['widgets']['discover']['link_buttons'] = list(last_discover['link_buttons'])
+        self._carry_discover_hit_targets(rects)
         painter = self.renderer.painter
         animated = self.service.settings.animations
         speed_mult = self.service.settings.scroll_speed_multiplier
@@ -1167,6 +1504,18 @@ class WorkspaceApp:
                 -delta_y * (base_px / text_line_h), animated=animated
             )
             return
+        diagram_inspector = rects['diagram_inspector']
+        if diagram_inspector is not None:
+            if ctrl_held and delta_y != 0:
+                self.service.zoom_diagram_inspector(0.25 if delta_y > 0 else -0.25)
+                return
+            pan_dx = float(delta_x) * base_px
+            pan_dy = float(-delta_y) * base_px
+            if shift_held and delta_x == 0 and delta_y != 0:
+                pan_dx = float(-delta_y) * base_px
+                pan_dy = 0.0
+            self.service.pan_diagram_inspector(pan_dx, pan_dy)
+            return
         branch_dropdown = rects['branch_dropdown']
         if (
             branch_dropdown is not None
@@ -1208,6 +1557,7 @@ class WorkspaceApp:
         console_body = console_widgets['body']
         if (
             delta_y != 0
+            and self.service.console.console.open
             and console_widgets['expanded']
             and console_body is not None
             and console_body.collidepoint(mouse_pos)
@@ -1346,54 +1696,13 @@ class WorkspaceApp:
                 return
             selected_spec = self.service.planning.library.selected_spec
             if selected_spec is not None:
-                end_box = spec_widgets.get('end_state_box')
-                if end_box is not None and end_box.collidepoint(mouse_pos):
-                    max_scroll = painter.wrapped_max_scroll(
-                        end_box, selected_spec.end_state, small=True, pad=0, font=painter.small_font
-                    )
-                    self.service.scroll_spec_end_state(
-                        -delta_y * (base_px / text_line_h), max_scroll=max_scroll, animated=animated
-                    )
-                    return
-                context_box = spec_widgets.get('context_box')
-                if (
-                    context_box is not None
-                    and context_box.collidepoint(mouse_pos)
-                    and selected_spec.context.strip()
-                ):
-                    max_scroll = painter.wrapped_max_scroll(
-                        context_box,
-                        selected_spec.context,
-                        small=True,
-                        pad=0,
-                        font=painter.small_font,
-                    )
-                    self.service.scroll_spec_context(
-                        -delta_y * (base_px / text_line_h), max_scroll=max_scroll, animated=animated
-                    )
-                    return
-                zero_box = spec_widgets.get('zero_state_box')
-                if (
-                    zero_box is not None
-                    and zero_box.collidepoint(mouse_pos)
-                    and selected_spec.zero_state
-                    and not selected_spec.zero_state_working
-                ):
-                    facts_text = '\n'.join(f'• {fact}' for fact in selected_spec.zero_state)
-                    max_scroll = painter.wrapped_max_scroll(
-                        zero_box, facts_text, small=True, pad=0, font=painter.small_font
-                    )
-                    self.service.scroll_spec_zero_state(
-                        -delta_y * (base_px / text_line_h), max_scroll=max_scroll, animated=animated
-                    )
-                    return
-                criteria_box = spec_widgets.get('criteria_box')
-                if criteria_box is not None and criteria_box.collidepoint(mouse_pos):
-                    c_total = int(spec_widgets.get('criteria_total', 0))
-                    c_cap = int(spec_widgets.get('criteria_capacity', 0))
-                    if c_cap > 0 and c_total > c_cap:
-                        self.service.scroll_spec_criteria(
-                            -delta_y * base_px, max_scroll=c_total - c_cap, animated=animated
+                detail_viewport = spec_widgets.get('detail_viewport')
+                if detail_viewport is not None and detail_viewport.collidepoint(mouse_pos):
+                    d_total = int(spec_widgets.get('detail_total', 0))
+                    d_cap = int(spec_widgets.get('detail_capacity', 0))
+                    if d_cap > 0 and d_total > d_cap:
+                        self.service.scroll_spec_detail(
+                            -delta_y * base_px, max_scroll=d_total - d_cap, animated=animated
                         )
                     return
         if self.service.workspace.active_panel == 'plan' and delta_y != 0:
@@ -1415,31 +1724,13 @@ class WorkspaceApp:
                 return
             selected_plan = self.service.planning.library.selected_plan
             if selected_plan is not None:
-                state_box = plan_widgets.get('edit_plan_state')
-                if (
-                    state_box is not None
-                    and state_box.collidepoint(mouse_pos)
-                    and self.active_field != 'plan_edit_state'
-                    and selected_plan.planned_state.strip()
-                ):
-                    max_scroll = painter.wrapped_max_scroll(
-                        state_box,
-                        selected_plan.planned_state,
-                        small=True,
-                        pad=0,
-                        font=painter.small_font,
-                    )
-                    self.service.scroll_plan_state(
-                        -delta_y * (base_px / text_line_h), max_scroll=max_scroll, animated=animated
-                    )
-                    return
-                tasks_area = plan_widgets.get('tasks_list_area')
-                if tasks_area is not None and tasks_area.collidepoint(mouse_pos):
-                    t_total = int(plan_widgets.get('tasks_total', 0))
-                    t_cap = int(plan_widgets.get('tasks_capacity', 0))
-                    if t_cap > 0 and t_total > t_cap:
-                        self.service.scroll_plan_tasks(
-                            -delta_y * base_px, max_scroll=t_total - t_cap, animated=animated
+                detail_viewport = plan_widgets.get('detail_viewport')
+                if detail_viewport is not None and detail_viewport.collidepoint(mouse_pos):
+                    d_total = int(plan_widgets.get('detail_total', 0))
+                    d_cap = int(plan_widgets.get('detail_capacity', 0))
+                    if d_cap > 0 and d_total > d_cap:
+                        self.service.scroll_plan_detail(
+                            -delta_y * base_px, max_scroll=d_total - d_cap, animated=animated
                         )
                     return
 
@@ -1478,18 +1769,50 @@ class WorkspaceApp:
                     self._mouse_pos
                 ):
                     desired = 'we'
-            elif self.service.workspace.active_panel == 'discover':
-                discover_widgets = resolved_rects['widgets'].get('discover', {})
+            elif resolved_rects.get('diagram_inspector') is not None:
+                diag_w = resolved_rects['diagram_inspector']
+                assert diag_w is not None
+                if any(
+                    diag_w[key].collidepoint(self._mouse_pos)
+                    for key in ('close', 'zoom_out', 'zoom_reset', 'zoom_in', 'source_toggle')
+                ):
+                    desired = 'hand'
+                elif self._last_layout is not None and self._last_layout.get('diagram_inspector'):
+                    last_diag = self._last_layout['diagram_inspector']
+                    assert last_diag is not None
+                    for _link, link_rect in last_diag.get('link_buttons', ()):
+                        if link_rect.collidepoint(self._mouse_pos):
+                            desired = 'hand'
+                            break
+            elif self.service.workspace.active_panel in ('discover', 'spec', 'plan'):
+                active_panel_id = self.service.workspace.active_panel
+                panel_hit_widgets = resolved_rects['widgets'].get(active_panel_id, {})
                 if (
                     self._last_layout is not None
-                    and 'discover' in self._last_layout['widgets']
-                    and not discover_widgets.get('link_buttons')
+                    and active_panel_id in self._last_layout['widgets']
+                    and not panel_hit_widgets.get('link_buttons')
+                    and not panel_hit_widgets.get('diagram_toggle_buttons')
+                    and not panel_hit_widgets.get('diagram_expand_buttons')
                 ):
-                    discover_widgets = self._last_layout['widgets']['discover']
-                for _link, link_rect in discover_widgets.get('link_buttons', ()):
+                    panel_hit_widgets = self._last_layout['widgets'][active_panel_id]
+                for _link, link_rect in panel_hit_widgets.get('link_buttons', ()):
                     if link_rect.collidepoint(self._mouse_pos):
                         desired = 'hand'
                         break
+                if desired == 'arrow':
+                    for _diagram_key, toggle_rect in panel_hit_widgets.get(
+                        'diagram_toggle_buttons', ()
+                    ):
+                        if toggle_rect.collidepoint(self._mouse_pos):
+                            desired = 'hand'
+                            break
+                if desired == 'arrow':
+                    for _src, _title, expand_rect in panel_hit_widgets.get(
+                        'diagram_expand_buttons', ()
+                    ):
+                        if expand_rect.collidepoint(self._mouse_pos):
+                            desired = 'hand'
+                            break
             if desired == 'arrow' and self._last_layout is not None:
                 if (
                     hit_test_scrollbar(
@@ -1547,6 +1870,13 @@ class WorkspaceApp:
                 return True
             case ToggleFullScreen():
                 self.toggle_full_screen()
+                return True
+            case ScrollActiveView(
+                target=scroll_target, delta_steps=delta_steps, page_delta=page_delta, edge=edge
+            ):
+                self._scroll_active_view(
+                    scroll_target, delta_steps=delta_steps, page_delta=page_delta, edge=edge
+                )
                 return True
             case ActivateField(field=field_name, initial=initial):
                 if field_name != self.active_field:
@@ -1854,6 +2184,10 @@ class WorkspaceApp:
                 self._dragging_image_pan = True
                 self._last_pan_pos = self._mouse_pos
                 return True
+            case StartDiagramPanDrag():
+                self._dragging_diagram_pan = True
+                self._last_pan_pos = self._mouse_pos
+                return True
             case None:
                 return True
 
@@ -2043,6 +2377,7 @@ class WorkspaceApp:
                             console_state.select_entry(idx)
                             self.service.jump_to_console_entry(filtered[idx])
                 self._dragging_image_pan = False
+                self._dragging_diagram_pan = False
                 self._last_pan_pos = None
             elif event.type == pygame.MOUSEMOTION:
                 mapped_pos = self._map_pointer(event.pos)
@@ -2071,6 +2406,13 @@ class WorkspaceApp:
                                 float(delta_x), float(delta_y), animated=False
                             )
                     self._last_pan_pos = mapped_pos
+                elif self._dragging_diagram_pan:
+                    if self._last_pan_pos is not None:
+                        delta_x = mapped_pos[0] - self._last_pan_pos[0]
+                        delta_y = mapped_pos[1] - self._last_pan_pos[1]
+                        if delta_x != 0 or delta_y != 0:
+                            self.service.pan_diagram_inspector(float(-delta_x), float(-delta_y))
+                    self._last_pan_pos = mapped_pos
             elif event.type == pygame.MOUSEWHEEL:
                 raw_pointer = pygame.mouse.get_pos()
                 if raw_pointer == (0, 0) and self._mouse_pos is not None:
@@ -2079,8 +2421,12 @@ class WorkspaceApp:
                     pointer = self._map_pointer(raw_pointer)
                 delta_x = int(getattr(event, 'x', 0))
                 delta_y = int(getattr(event, 'y', 0))
-                shift_held = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
-                self.handle_scroll(delta_y, pointer, delta_x=delta_x, shift_held=shift_held)
+                mods = pygame.key.get_mods()
+                shift_held = bool(mods & pygame.KMOD_SHIFT)
+                ctrl_held = bool(mods & pygame.KMOD_CTRL)
+                self.handle_scroll(
+                    delta_y, pointer, delta_x=delta_x, shift_held=shift_held, ctrl_held=ctrl_held
+                )
         return running
 
     def _map_pointer(self, pos: tuple[int, int]) -> tuple[int, int]:
@@ -2112,6 +2458,7 @@ class WorkspaceApp:
         events.extend(pygame.event.get())
         running = self._process_events(events)
         self._sync_field_focus()
+        self._ensure_selected_items_visible()
         self._apply_pending_window_actions()
 
         if (
@@ -2128,6 +2475,7 @@ class WorkspaceApp:
 
         self.service.tick(elapsed)
         self.service.poll()
+        self._sync_field_focus()
         is_animating = self.service.has_active_motion()
         fingerprint = self._render_fingerprint()
         should_render = (

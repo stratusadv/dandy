@@ -30,6 +30,8 @@ def allowed_scrollbar_targets(rects: SceneLayout) -> set[str] | None:
         return {'question_inspector'}
     if rects['deviation_inspector'] is not None:
         return {'deviation_inspector'}
+    if rects['diagram_inspector'] is not None:
+        return {'diagram_inspector_v', 'diagram_inspector_h'}
     if rects['keymap'] is not None:
         return set()
     if rects['settings'] is not None:
@@ -115,11 +117,11 @@ def focus_scrollbar_target(target: str, service: IdeService) -> None:
         service.explorer.explorer.focus_area = 'viewer'
     elif target == 'discover_messages':
         service.discover.set_focus_area('chat')
-    elif target in ('spec_end_state', 'spec_zero_state', 'spec_criteria'):
+    elif target == 'spec_detail':
         service.set_spec_focus_area('detail')
     elif target == 'spec_list':
         service.set_spec_focus_area('list')
-    elif target in ('plan_state', 'plan_tasks'):
+    elif target == 'plan_detail':
         service.set_plan_focus_area('tasks')
     elif target == 'plan_list':
         service.set_plan_focus_area('plans')
@@ -169,30 +171,24 @@ def apply_scrollbar_drag(
     if target == 'spec_list':
         service.workspace.spec_list_scroll = int_value
         return
-    if target == 'spec_end_state':
-        service.workspace.spec_end_state_scroll = int_value
-        return
-    if target == 'spec_context':
-        service.workspace.spec_context_scroll = int_value
-        return
-    if target == 'spec_zero_state':
-        service.workspace.spec_zero_state_scroll = int_value
-        return
-    if target == 'spec_criteria':
-        service.workspace.spec_criteria_scroll = int_value
+    if target == 'spec_detail':
+        service.workspace.spec_detail_scroll = int_value
         return
     if target == 'plan_list':
         service.workspace.plan_list_scroll = int_value
         return
-    if target == 'plan_state':
-        service.workspace.plan_state_scroll = int_value
-        return
-    if target == 'plan_tasks':
-        service.workspace.plan_tasks_scroll = int_value
+    if target == 'plan_detail':
+        service.workspace.plan_detail_scroll = int_value
         return
     if target == 'deviation_inspector':
         service.workspace.deviation_inspector_scroll = int_value
         return
     if target == 'question_inspector':
         service.workspace.question_inspector_scroll = int_value
+        return
+    if target == 'diagram_inspector_v' and service.workspace.inspected_diagram is not None:
+        service.workspace.inspected_diagram.scroll_y = max(0.0, value)
+        return
+    if target == 'diagram_inspector_h' and service.workspace.inspected_diagram is not None:
+        service.workspace.inspected_diagram.scroll_x = max(0.0, value)
         return

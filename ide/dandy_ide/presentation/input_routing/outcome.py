@@ -141,6 +141,11 @@ class StartImagePanDrag:
 
 
 @dataclass(frozen=True)
+class StartDiagramPanDrag:
+    pass
+
+
+@dataclass(frozen=True)
 class ToggleMaximizeWindow:
     pass
 
@@ -148,6 +153,14 @@ class ToggleMaximizeWindow:
 @dataclass(frozen=True)
 class ToggleFullScreen:
     pass
+
+
+@dataclass(frozen=True)
+class ScrollActiveView:
+    target: str
+    delta_steps: float = 0.0
+    page_delta: float = 0.0
+    edge: str | None = None
 
 
 RoutingOutcome = (
@@ -177,7 +190,9 @@ RoutingOutcome = (
     | StartScrollbarDrag
     | StartConsoleSplitterDrag
     | StartImagePanDrag
+    | StartDiagramPanDrag
     | ToggleMaximizeWindow
     | ToggleFullScreen
+    | ScrollActiveView
     | None
 )

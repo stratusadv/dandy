@@ -43,9 +43,19 @@ def handle_click(
             service.select_discover_chat(chat_id)
             return HandledClick()
 
+    for diagram_key, toggle_rect in widgets.get('diagram_toggle_buttons', []):
+        if toggle_rect.collidepoint(position):
+            service.discover.toggle_diagram_source(diagram_key)
+            return HandledClick()
+
     for link, chip_rect in widgets.get('link_buttons', []):
         if chip_rect.collidepoint(position):
             service.open_ide_link(link)
+            return HandledClick()
+
+    for source_text, title_text, expand_rect in widgets.get('diagram_expand_buttons', []):
+        if expand_rect.collidepoint(position):
+            service.open_diagram_inspector(source_text, title_text)
             return HandledClick()
 
     if 'send' in widgets and widgets['send'].collidepoint(position):

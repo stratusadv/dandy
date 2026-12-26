@@ -1134,8 +1134,7 @@ def _s70_spec_scrollable_overflow(root: Path, *, theme_mode: str = 'dark') -> Re
     ide.add_criterion('Zero State box scrolls cleanly when facts overflow', spec.id)
     ide.select_panel('spec')
     ide.tick(1.0)
-    ide.scroll_spec_end_state(2)
-    ide.scroll_spec_zero_state(4)
+    ide.scroll_spec_detail(140)
     ide.notice = ''
     ide._notice_remaining = 0.0
     return RenderContext(ide=ide)
@@ -3621,6 +3620,113 @@ def _s210_synapse_surge_rose_pine(root: Path) -> RenderContext:
     return RenderContext(ide=ide, synapse_bolts=bolts)
 
 
+def _s211_connection_dropdown_models_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.agent import ConnectionInfo, ConnectionStatus, EndpointConnection
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.workspace_service.connection = ConnectionInfo(
+        status=ConnectionStatus.CONNECTED,
+        provider='2 hosts',
+        host='https://ai.api.lc.ca.stratusadv.com',
+        models=(
+            ('DEFAULT', 'stratus.thinking'),
+            ('THINKING', 'stratus.thinking'),
+            ('DEEPSEEK', 'deepseek-v4.1-flash-1214'),
+        ),
+        skills=('dandy', 'pytest'),
+        mcp_servers=('dandy-ide mcp (stdio)', 'docs'),
+        detail='All 2 connections reachable',
+        available_configs=(
+            ('DEFAULT', 'stratus.thinking'),
+            ('THINKING', 'stratus.thinking'),
+            ('DEEPSEEK', 'deepseek-v4.1-flash-1214'),
+        ),
+        default_agent_config=(
+            ('CODING', 'DEEPSEEK'),
+            ('THINKING', 'DEEPSEEK'),
+            ('SIMPLE', 'DEEPSEEK'),
+            ('VISION', 'DEEPSEEK'),
+            ('AUDIO', None),
+        ),
+        config_sources=('~/.config/dandy/dandy.json', '.dandy/dandy.json'),
+        endpoints=(
+            EndpointConnection(
+                provider='ai.api.lc.ca.stratusadv.com',
+                host='https://ai.api.lc.ca.stratusadv.com',
+                status=ConnectionStatus.CONNECTED,
+                config_names=('DEFAULT', 'THINKING'),
+                detail='Connected',
+            ),
+            EndpointConnection(
+                provider='token-plan.maas.qwencloudapi.com',
+                host='https://token-plan.maas.qwencloudapi.com/compatible-mode',
+                status=ConnectionStatus.CONNECTED,
+                config_names=('DEEPSEEK',),
+                detail='Connected',
+            ),
+        ),
+    )
+    ide.workspace.agent_config_overrides = {'CODING': 'THINKING'}
+    ide.workspace.connection_dropdown_open = True
+    ide.workspace.connection_editing = False
+    ide.workspace.connection_role_picker = 'VISION'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s212_connection_dropdown_models_light(root: Path) -> RenderContext:
+    from dandy_ide.domain.agent import ConnectionInfo, ConnectionStatus, EndpointConnection
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.workspace_service.connection = ConnectionInfo(
+        status=ConnectionStatus.CONNECTED,
+        provider='1/2 hosts',
+        host='https://api.openai.com',
+        models=(('DEFAULT', 'gpt-4o-mini'), ('QWEN_LOCAL', 'qwen3-coder'), ('THINKING', 'o3-mini')),
+        skills=('dandy',),
+        mcp_servers=('dandy-ide mcp (stdio)',),
+        detail='1 of 2 connections reachable',
+        available_configs=(
+            ('DEFAULT', 'gpt-4o-mini'),
+            ('THINKING', 'o3-mini'),
+            ('QWEN_LOCAL', 'qwen3-coder'),
+            ('VISION_PRO', 'gpt-4o'),
+        ),
+        default_agent_config=(
+            ('CODING', 'THINKING'),
+            ('THINKING', 'THINKING'),
+            ('SIMPLE', 'DEFAULT'),
+            ('VISION', None),
+            ('AUDIO', None),
+        ),
+        config_sources=('~/.config/dandy/dandy.json',),
+        endpoints=(
+            EndpointConnection(
+                provider='api.openai.com',
+                host='https://api.openai.com',
+                status=ConnectionStatus.CONNECTED,
+                config_names=('DEFAULT', 'THINKING', 'VISION_PRO'),
+                detail='Connected',
+            ),
+            EndpointConnection(
+                provider='localhost:11434',
+                host='http://localhost:11434',
+                status=ConnectionStatus.DISCONNECTED,
+                config_names=('QWEN_LOCAL',),
+                detail='Unreachable',
+            ),
+        ),
+    )
+    ide.workspace.agent_config_overrides = {'CODING': 'QWEN_LOCAL', 'VISION': None}
+    ide.workspace.connection_dropdown_open = True
+    ide.workspace.connection_editing = False
+    ide.workspace.connection_role_picker = 'CODING'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
 def _s196_palette_commands_shortcut_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
@@ -3644,8 +3750,8 @@ def _s197_spec_scrollbar_hovered_dark(root: Path) -> RenderContext:
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     rects = layout((1440, 900), ide)
-    criteria_box = rects['widgets']['spec']['criteria_box']
-    return RenderContext(ide=ide, mouse_pos=criteria_box.center)
+    detail_viewport = rects['widgets']['spec']['detail_viewport']
+    return RenderContext(ide=ide, mouse_pos=detail_viewport.center)
 
 
 def _s198_plan_scrollbar_hovered_light(root: Path) -> RenderContext:
@@ -3662,8 +3768,8 @@ def _s198_plan_scrollbar_hovered_light(root: Path) -> RenderContext:
     ide.set_plan_focus_area('tasks')
     ide.tick(1.0)
     rects = layout((1440, 900), ide)
-    tasks_area = rects['widgets']['plan']['tasks_list_area']
-    return RenderContext(ide=ide, mouse_pos=tasks_area.center)
+    detail_viewport = rects['widgets']['plan']['detail_viewport']
+    return RenderContext(ide=ide, mouse_pos=detail_viewport.center)
 
 
 def _s199_settings_app_controls_scroll_speed_light(root: Path) -> RenderContext:
@@ -3828,6 +3934,438 @@ def _s205_discover_empty_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     ide.select_panel('discover')
     ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s213_spec_unified_scroll_context_bottom_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    chat = ide.create_discover_chat('Unified Scroll Architecture')
+    spec = ide.planning.create_spec(
+        'Spec detail renders End State, Zero State, Completion Criteria, and optional Discovery Context as one continuous scrollable document.',
+        str(root),
+        name='Unified Spec Document',
+        mode='full',
+        context=(
+            'Discussed moving optional Discovery Context to the bottom below Completion Criteria '
+            'so core requirements stay front and center while notes remain easy to read and edit.'
+        ),
+        source_chat_id=chat.id,
+    )
+    spec.complete_zero_state(
+        [
+            'Spec detail previously used four nested scrollboxes.',
+            'Unified viewport scrolls End State, Zero State, Criteria, and Discovery Context together.',
+        ]
+    )
+    ide.add_criterion('End State, Zero State, and Criteria appear above Discovery Context', spec.id)
+    ide.add_criterion(
+        'Arrow keys and PageUp/PageDown scroll the full Spec document when detail is focused',
+        spec.id,
+    )
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s214_spec_unified_scroll_context_bottom_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    chat = ide.create_discover_chat('Unified Scroll Notes')
+    spec = ide.planning.create_spec(
+        'Spec detail renders as one continuous scrollable document with Discovery Context anchored at the bottom.',
+        str(root),
+        name='Unified Spec Light',
+        mode='full',
+        context=(
+            'Optional context notes from Discover stay neatly at the bottom after all completion criteria '
+            'with a single clean scrollbar on the right edge.'
+        ),
+        source_chat_id=chat.id,
+    )
+    spec.complete_zero_state(
+        [f'Architecture fact #{index}: verified in codebase.' for index in range(1, 7)]
+    )
+    for index in range(1, 7):
+        ide.add_criterion(f'Completion criterion #{index}: verified via automated test.', spec.id)
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.scroll_spec_detail(240)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s215_plan_unified_scroll_detail_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    plan = ide.create_plan(
+        'Unified Plan Scroll',
+        (
+            'Planned State and Tasks flow inside one unified scrollable document viewport.\n'
+            'No cramped nested Planned State scrollbar — long plan descriptions breathe naturally '
+            'and scroll seamlessly into the task list below.'
+        ),
+        spec_id=spec.id,
+    )
+    for index in range(1, 13):
+        ide.create_task(
+            f'Step {index}: implement and verify unified scroll behavior across keyboard and wheel.',
+            plan.id,
+        )
+    ide.select_plan(plan.id)
+    ide.select_panel('plan')
+    ide.set_plan_focus_area('tasks')
+    ide.tick(1.0)
+    ide.scroll_plan_detail(110)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+_DISCOVER_FLOWCHART_TD_REPLY = (
+    'Here is how a prompt flows through `LlmConnector` with cache and retry handling:\n\n'
+    '```mermaid\n'
+    'flowchart TD\n'
+    '    Start([User Prompt]) --> Prep[Build Request Body]\n'
+    '    subgraph Inference Pipeline\n'
+    '        Prep --> Cache{Cache Hit?}\n'
+    '        Cache -->|Yes| Store[(SQLite Cache)]\n'
+    '        Cache -->|No| Http[Stream SSE Request]\n'
+    '        Http --> Valid{Valid Intel?}\n'
+    '        Valid -.->|Retry| Http\n'
+    '    end\n'
+    '    Store --> Done([Return BaseIntel])\n'
+    '    Valid -->|Yes| Done\n'
+    '    click Http "ide://file/core/dandy/infrastructure/http/connector.py#L42"\n'
+    '```\n\n'
+    'Click **Stream SSE Request** to jump directly to '
+    '[connector.py](ide://file/core/dandy/infrastructure/http/connector.py#L42).'
+)
+
+_DISCOVER_SEQUENCE_REPLY = (
+    'Here is the Discover request lifecycle between the UI, service layer, and background worker:\n\n'
+    '```mermaid\n'
+    'sequenceDiagram\n'
+    '    autonumber\n'
+    '    actor User as Developer\n'
+    '    participant UI as Discover Panel\n'
+    '    participant Agent as IdeDiscoverAgent\n'
+    '    User->>+UI: Ask architecture question\n'
+    '    UI->>+Agent: start_discover_reply()\n'
+    '    Agent->>Agent: Batch read-only tools\n'
+    '    Note over UI,Agent: Strictly read-only project access\n'
+    '    alt Cached file context\n'
+    '        Agent-->>UI: Return concise answer\n'
+    '    else Deep trace needed\n'
+    '        Agent-->>-UI: Return diagram + deep-links\n'
+    '    end\n'
+    '    UI-->>-User: Render Markdown & Mermaid\n'
+    '```'
+)
+
+_DISCOVER_FLOWCHART_LR_LIGHT_REPLY = (
+    'Data flows left-to-right across the DDD layers:\n\n'
+    '```mermaid\n'
+    'flowchart LR\n'
+    '    MD([Markdown Fence]) --> Parse[Mermaid Parser]\n'
+    '    Parse --> Layout[Sugiyama Layout]\n'
+    '    Layout --> Render[Cached Surface]\n'
+    '    Render --> Paint([Discover Panel])\n'
+    '```\n\n'
+    'Unsupported Mermaid types gracefully fall back to source blocks:\n\n'
+    '```mermaid\n'
+    'classDiagram\n'
+    '    BaseIntel <|-- DefaultIntel\n'
+    '```'
+)
+
+
+def _s216_discover_flowchart_diagram_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    chat = ide.discover.create_chat('LLM Connector Data & Retry Flow')
+    chat.add_user_message('Can you draw the data flow and retry loop for LlmConnector?')
+    chat.add_assistant_message(_DISCOVER_FLOWCHART_TD_REPLY, mark_unread=False)
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s217_discover_sequence_diagram_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    chat = ide.discover.create_chat('Discover Turn Sequence Trace')
+    chat.add_user_message('Show a sequence diagram of how a Discover turn executes.')
+    chat.add_assistant_message(_DISCOVER_SEQUENCE_REPLY, mark_unread=False)
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s218_discover_flowchart_lr_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    chat = ide.discover.create_chat('Diagram Pipeline & Fallback')
+    chat.add_user_message('How does diagram rendering flow left-to-right?')
+    chat.add_assistant_message(_DISCOVER_FLOWCHART_LR_LIGHT_REPLY, mark_unread=False)
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s219_discover_diagram_source_toggle_dark(root: Path) -> RenderContext:
+    from dandy_ide.infrastructure.workspace_renderer.diagram_renderer import diagram_source_key
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    mermaid_body = (
+        'flowchart LR\n'
+        '    MD([Markdown Fence]) --> Parse[Mermaid Parser]\n'
+        '    Parse --> Layout[Sugiyama Layout]\n'
+        '    Layout --> Render[Cached Surface]\n'
+        '    Render --> Paint([Discover Panel])'
+    )
+    chat = ide.discover.create_chat('Inspect Diagram Source Mode')
+    chat.add_user_message('Show the flowchart toggled to raw Mermaid source.')
+    chat.add_assistant_message(
+        f'Click **Diagram** in the card header to return to the visual view:\n\n'
+        f'```mermaid\n{mermaid_body}\n```',
+        mark_unread=False,
+    )
+    ide.discover.toggle_diagram_source(diagram_source_key(mermaid_body))
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s220_discover_diagram_modal_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    chat = ide.discover.create_chat('LLM Connector Data & Retry Flow')
+    chat.add_user_message('Can you draw the data flow and retry loop for LlmConnector?')
+    chat.add_assistant_message(_DISCOVER_FLOWCHART_TD_REPLY, mark_unread=False)
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    flowchart_source = (
+        'flowchart TD\n'
+        '    Start([User Prompt]) --> Prep[Build Request Body]\n'
+        '    subgraph Inference Pipeline\n'
+        '        Prep --> Cache{Cache Hit?}\n'
+        '        Cache -->|Yes| Store[(SQLite Cache)]\n'
+        '        Cache -->|No| Http[Stream SSE Request]\n'
+        '        Http --> Valid{Valid Intel?}\n'
+        '        Valid -.->|Retry| Http\n'
+        '    end\n'
+        '    Store --> Done([Return BaseIntel])\n'
+        '    Valid -->|Yes| Done\n'
+        '    click Http "ide://file/core/dandy/infrastructure/http/connector.py#L42"'
+    )
+    ide.open_diagram_inspector(flowchart_source, 'Flowchart · TD')
+    return RenderContext(ide=ide)
+
+
+def _s221_discover_diagram_modal_light_zoomed(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    chat = ide.discover.create_chat('Discover Turn Sequence Trace')
+    chat.add_user_message('Show a sequence diagram of how a Discover turn executes.')
+    chat.add_assistant_message(_DISCOVER_SEQUENCE_REPLY, mark_unread=False)
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    sequence_source = (
+        'sequenceDiagram\n'
+        '    autonumber\n'
+        '    actor User as Developer\n'
+        '    participant UI as Discover Panel\n'
+        '    participant Agent as IdeDiscoverAgent\n'
+        '    User->>+UI: Ask architecture question\n'
+        '    UI->>+Agent: start_discover_reply()\n'
+        '    Agent->>Agent: Batch read-only tools\n'
+        '    Note over UI,Agent: Strictly read-only project access\n'
+        '    alt Cached file context\n'
+        '        Agent-->>UI: Return concise answer\n'
+        '    else Deep trace needed\n'
+        '        Agent-->>-UI: Return diagram + deep-links\n'
+        '    end\n'
+        '    UI-->>-User: Render Markdown & Mermaid'
+    )
+    ide.open_diagram_inspector(sequence_source, 'Sequence')
+    ide.zoom_diagram_inspector(0.25)
+    return RenderContext(ide=ide)
+
+
+def _s222_discover_architecture_subgraphs_modal_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    arch_source = (
+        'flowchart TD\n'
+        '    subgraph L3["application/ — use cases"]\n'
+        '        Coding["coding/ CodingAgent"] --> Agent["agent/ Agent"]\n'
+        '        Diligence["diligence/"] --> Bot\n'
+        '        Agent --> Bot["bot/ Bot (mixin composition root)"]\n'
+        '        Bot --> Decision["decision/ Decision"]\n'
+        '        Bot --> LlmSvc["llm/ LlmService"]\n'
+        '        Bot --> ToolSvc["tool/ ToolService"]\n'
+        '        Bot --> SkillSvc["skill/ SkillService"]\n'
+        '        Bot --> McpSvc["mcp/ McpService"]\n'
+        '    end\n'
+        '    subgraph L4["infrastructure/ — adapters"]\n'
+        '        Recorder["recorder/ Recorder"]\n'
+        '        FileSvc["file/ FileService"]\n'
+        '        LlmConn["llm/ LlmConnector"] --> Http["http/ HttpConnector"]\n'
+        '        McpHub["mcp/ McpHub"]\n'
+        '        Cache["cache/ MemoryCache · SqliteCache"]\n'
+        '        Future["future/ DaemonThreadPool"]\n'
+        '    end\n'
+        '    subgraph L2["domain/ — pure policy"]\n'
+        '        D1["intel/ BaseIntel"]\n'
+        '        D2["message/ MessageHistory"]\n'
+        '        D3["prompt/ Prompt"]\n'
+        '        D4["tool/ BaseTool"]\n'
+        '        D5["guard/ GuardChain"]\n'
+        '        D6["skill/ BaseSkill"]\n'
+        '        D7["tokens/ estimate"]\n'
+        '        D8["request/ LlmOptions"]\n'
+        '    end\n'
+        '    subgraph L1["shared/ — shared kernel"]\n'
+        '        S1["settings/ DandySettings"]\n'
+        '        S2["paths.py · env.py"]\n'
+        '        S3["cancellation.py"]\n'
+        '        S4["context.py"]\n'
+        '        S5["exceptions.py"]\n'
+        '        S6["service/ ABCs"]\n'
+        '    end\n'
+        '    LlmSvc --> LlmConn\n'
+        '    McpSvc --> McpHub\n'
+        '    Bot --> Recorder\n'
+        '    Bot --> FileSvc\n'
+        '    L3 --> L2\n'
+        '    L2 --> L1\n'
+        '    L4 -.->|TYPE_CHECKING only| L3\n'
+        '    click Coding "ide://file/core/dandy/application/coding/coding_agent.py#L1"\n'
+        '    click Bot "ide://file/core/dandy/application/bot/bot.py#L1"\n'
+    )
+    chat = ide.discover.create_chat('Dandy Core DDD Layers')
+    chat.add_user_message('Map out the DDD architecture of core/dandy/')
+    chat.add_assistant_message(f'```mermaid\n{arch_source}\n```', mark_unread=False)
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    ide.open_diagram_inspector(arch_source, 'Flowchart · TD')
+    return RenderContext(ide=ide)
+
+
+def _s223_spec_markdown_rich_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    spec = ide.create_spec(
+        (
+            'Render **rich Markdown** inside `Spec` and `Plan` detail sections — including '
+            'inline code pills, **bold** emphasis, bullet lists, and clickable links like '
+            '`core/dandy/application/bot/bot.py:42`.'
+        ),
+        name='Rich Markdown Spec & Plan',
+    )
+    spec.context = (
+        '### Agreed Architecture\n'
+        '- Share `measure_markdown` & `draw_markdown` across `spec.py` and `plan.py`\n'
+        '- Preserve inline editing on click while making `ide://` links jump directly\n\n'
+        '```python\n'
+        'measured = measure_markdown(painter, parse_markdown(text), width)\n'
+        '```'
+    )
+    spec.complete_zero_state(
+        [
+            'Existing `draw_markdown` supports headings, lists, inline `code`, tables, and Mermaid',
+            'Spec and Plan already use unified scrollable viewports (`spec_detail`, `plan_detail`)',
+        ]
+    )
+    ide.add_criterion('Render **End State**, **Zero State**, and **Context** as Markdown', spec.id)
+    ide.add_criterion('Clickable `file.py:line` references jump straight to Explore', spec.id)
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s224_plan_markdown_rich_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    plan = ide.create_plan(
+        'Markdown Plan Rendering',
+        (
+            '### Planned Implementation\n'
+            '- Measure **Planned State** and **Task** instructions with `measure_markdown`\n'
+            '- Route clickable `ide://` links in `presentation/input_routing/plan.py:160` before edit clicks\n'
+            '- Keep `wrapped_field` intact whenever editing `plan_edit_state` or `plan_edit_task`'
+        ),
+        spec_id=spec.id,
+    )
+    ide.create_task(
+        'Wire `measure_markdown` into `layout_plan.py` and store `plan_state_markdown` + `task_markdown`.',
+        plan.id,
+    )
+    ide.create_task(
+        'Draw **Markdown** inside `plan.py` with `copy_scope="plan"` and clickable `file.py:42` deep-links.',
+        plan.id,
+    )
+    ide.select_plan(plan.id)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s225_discover_dense_labeled_flowchart_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    dense_source = (
+        'flowchart TD\n'
+        '    Browser["Browser / embed iframe"] -->|HTTP 8500| Web["web-app (Django + /agents/api/)"]\n'
+        '    Web -->|poll messages/?after=| Browser\n'
+        '    Web -->|"INSERT request row (add_request) -> session=processing"| DB[("Postgres postgres-web")]\n'
+        '    DB -->|SELECT new rows| Web\n'
+        '    Web -->|"presigned GET (302)"| S3[("S3 bucket storage")]\n'
+        '    Agent["agent container(s) manage.py run_agent_loop (AGENT_REPLICAS, no ports)"] -->|"claim_next_request FOR UPDATE SKIP LOCKED + lease"| DB\n'
+        '    Agent -->|"response + block rows, status=complete, release_claim (one commit)"| DB\n'
+        '    Agent -->|"one chat completion per turn AI_API_HOST=http://gateway:8002"| GW["gateway (FastAPI)"]\n'
+        '    Agent -->|"read/write files over S3 API"| S3\n'
+        '    Agent -->|"connector HTTP (GitHub, Jira..)"| Ext["3rd-party APIs"]\n'
+        '    GW --> Vllm["vLLM upstream(s)"]\n'
+    )
+    chat = ide.discover.create_chat('Dense Multi-Service Flow')
+    chat.add_user_message('Map out the web-app, agent loop, postgres, gateway, and S3 flow.')
+    chat.add_assistant_message(f'```mermaid\n{dense_source}\n```', mark_unread=False)
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    ide.open_diagram_inspector(dense_source, 'Flowchart · TD')
     return RenderContext(ide=ide)
 
 
@@ -4876,5 +5414,80 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '210_synapse_surge_rose_pine',
         'Rose Pine theme Synapse surge mode firing multi-filament rose-accent arcs and landing spark bursts',
         _s210_synapse_surge_rose_pine,
+    ),
+    VisualScenario(
+        '211_connection_dropdown_models_dark',
+        'Dark theme Connection dropdown with all 5 workspace model role selectors, Coding override, Vision picker expanded showing None/Disabled, and Reset/Config/Credentials/Reload actions',
+        _s211_connection_dropdown_models_dark,
+    ),
+    VisualScenario(
+        '212_connection_dropdown_models_light',
+        'Light theme Connection dropdown with Coding role picker expanded showing merged global+project dandy.json catalog',
+        _s212_connection_dropdown_models_light,
+    ),
+    VisualScenario(
+        '213_spec_unified_scroll_context_bottom_dark',
+        'Dark theme Spec FULL unified scrollable detail with Discovery Context placed at the bottom below Completion Criteria',
+        _s213_spec_unified_scroll_context_bottom_dark,
+    ),
+    VisualScenario(
+        '214_spec_unified_scroll_context_bottom_light',
+        'Light theme Spec FULL scrolled down inside unified document viewport showing Discovery Context at the bottom and single scrollbar',
+        _s214_spec_unified_scroll_context_bottom_light,
+    ),
+    VisualScenario(
+        '215_plan_unified_scroll_detail_dark',
+        'Dark theme Plan FULL unified scrollable detail with Planned State flowing seamlessly into Tasks and single scrollbar',
+        _s215_plan_unified_scroll_detail_dark,
+    ),
+    VisualScenario(
+        '216_discover_flowchart_diagram_dark',
+        'Dark theme Discover FULL rendering a native Mermaid flowchart TD with subgraphs, decision diamond, cylinder cache, retry back-edge, and clickable ide:// node',
+        _s216_discover_flowchart_diagram_dark,
+    ),
+    VisualScenario(
+        '217_discover_sequence_diagram_dark',
+        'Dark theme Discover FULL rendering a native Mermaid sequenceDiagram with actor, participants, activation bars, self-message, Note over, and alt/else block',
+        _s217_discover_sequence_diagram_dark,
+    ),
+    VisualScenario(
+        '218_discover_flowchart_lr_light',
+        'Light theme Discover FULL rendering a native Mermaid flowchart LR pipeline alongside graceful code-block fallback for unsupported classDiagram',
+        _s218_discover_flowchart_lr_light,
+    ),
+    VisualScenario(
+        '219_discover_diagram_source_toggle_dark',
+        'Dark theme Discover FULL with Mermaid flowchart toggled to Source view showing the Diagram toggle pill and code lines',
+        _s219_discover_diagram_source_toggle_dark,
+    ),
+    VisualScenario(
+        '220_discover_diagram_modal_dark',
+        'Dark theme expanded Diagram Inspector modal showing Flowchart TD at crisp full scale with zoom, Source, Copy, Close controls, and pan/zoom hints',
+        _s220_discover_diagram_modal_dark,
+    ),
+    VisualScenario(
+        '221_discover_diagram_modal_light_zoomed',
+        'Light theme expanded Diagram Inspector modal zoomed to 125% showing Sequence diagram with scrollbars and crisp header controls',
+        _s221_discover_diagram_modal_light_zoomed,
+    ),
+    VisualScenario(
+        '222_discover_architecture_subgraphs_modal_light',
+        'Light theme expanded Diagram Inspector modal showing 4-layer compound DDD subgraphs with wrapped node grids, orthogonal routing, and subgraph-to-subgraph edges',
+        _s222_discover_architecture_subgraphs_modal_light,
+    ),
+    VisualScenario(
+        '223_spec_markdown_rich_dark',
+        'Dark theme Spec FULL rendering rich Markdown (bold, inline code pills, bullets, headings, code block, clickable file refs) in End State, Zero State, Criteria, and Discovery Context',
+        _s223_spec_markdown_rich_dark,
+    ),
+    VisualScenario(
+        '224_plan_markdown_rich_light',
+        'Light theme Plan FULL rendering rich Markdown in Planned State and Task instructions with crisp inline code pills and clickable file links',
+        _s224_plan_markdown_rich_light,
+    ),
+    VisualScenario(
+        '225_discover_dense_labeled_flowchart_light',
+        'Light theme expanded Diagram Inspector modal rendering a dense multi-service flowchart with verbose multi-line edge labels and back-edges cleanly separated from all nodes',
+        _s225_discover_dense_labeled_flowchart_light,
     ),
 )

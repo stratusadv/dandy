@@ -101,6 +101,51 @@ class TestLoadSettingsFromJsonFile(JsonSettingsTestCase):
 
             self.assertEqual(namespace.AGENT_CONFIG, {'CODING': 'CODING_MODEL', 'VISION': None})
 
+    def test_expands_env_references_in_json_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_directory_str:
+            temp_directory = Path(temp_directory_str)
+            json_file_path = Path(temp_directory, 'settings.json')
+            json_file_path.write_text(
+                json.dumps(
+                    {
+                        'base_path': '$TEST_BASE_PATH',
+                        'llm_configs': {
+                            'default': {
+                                'host': '${AI_API_HOST}:443/v1',
+                                'port': '$AI_API_PORT',
+                                'api_key': '$AI_API_KEY',
+                                'model': '{env:LLM_MODEL}',
+                                'context_size': '${LLM_CTX}',
+                                'headers': {'X-Cost': '$$5 and $5', 'X-Missing': '$UNSET_VAR'},
+                            }
+                        },
+                        'agent_config': {'coding': '$AGENT_TARGET'},
+                    }
+                )
+            )
+
+            env = {
+                'TEST_BASE_PATH': str(temp_directory),
+                'AI_API_HOST': 'https://llm.example.com',
+                'AI_API_PORT': '8443',
+                'AI_API_KEY': 'sk-live-$not-expanded',
+                'LLM_MODEL': 'gpt-test',
+                'LLM_CTX': '131072',
+                'AGENT_TARGET': 'thinking',
+            }
+            with mock.patch.dict(os.environ, env, clear=True):
+                namespace = load_settings_from_json_file(json_file_path)
+
+            default_cfg = namespace.LLM_CONFIGS['DEFAULT']
+            self.assertEqual(namespace.BASE_PATH, temp_directory)
+            self.assertEqual(default_cfg['HOST'], 'https://llm.example.com:443/v1')
+            self.assertEqual(default_cfg['PORT'], 8443)
+            self.assertEqual(default_cfg['API_KEY'], 'sk-live-$not-expanded')
+            self.assertEqual(default_cfg['MODEL'], 'gpt-test')
+            self.assertEqual(default_cfg['CONTEXT_SIZE'], 131072)
+            self.assertEqual(default_cfg['HEADERS'], {'X-Cost': '$5 and $5', 'X-Missing': ''})
+            self.assertEqual(namespace.AGENT_CONFIG, {'CODING': 'THINKING'})
+
     def test_normalizes_llm_config_inner_keys_but_not_option_keys(self) -> None:
         with tempfile.TemporaryDirectory() as temp_directory_str:
             json_file_path = Path(temp_directory_str, 'settings.json')

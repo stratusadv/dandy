@@ -85,6 +85,9 @@ class DiscoverService:
         next_area = 'chat' if self.library.focus_area == 'sidebar' else 'sidebar'
         return self.set_focus_area(next_area)
 
+    def toggle_diagram_source(self, diagram_key: str) -> bool:
+        return self.library.toggle_diagram_source(diagram_key)
+
     def send_message(
         self,
         text: str,

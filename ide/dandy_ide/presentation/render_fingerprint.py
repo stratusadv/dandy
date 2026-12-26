@@ -53,11 +53,18 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         workspace.branch_dropdown_open,
         workspace.connection_dropdown_open,
         workspace.connection_editing,
+        workspace.connection_role_picker,
+        tuple(sorted(workspace.agent_config_overrides.items())),
         workspace.llm_draft_host,
         workspace.llm_draft_default_model,
         workspace.llm_draft_thinking_model,
         workspace.system_dropdown_open,
         workspace.inspected_deviation_id,
+        (
+            (dev_ctx[3].acknowledged, workspace.pending_deviation_advance is not None)
+            if (dev_ctx := service.inspected_deviation_context()) is not None
+            else None
+        ),
         workspace.deviation_inspector_scroll,
         (
             workspace.deviation_slide.outgoing_id,
@@ -67,7 +74,25 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         if workspace.deviation_slide.active
         else None,
         workspace.inspected_question_id,
+        (
+            (q_ctx[1].answered, q_ctx[1].answer, workspace.pending_question_advance is not None)
+            if (q_ctx := service.inspected_question_context()) is not None
+            else None
+        ),
         workspace.question_inspector_scroll,
+        (
+            (
+                workspace.inspected_diagram.source,
+                workspace.inspected_diagram.block_index,
+                len(workspace.inspected_diagram.blocks),
+                round(workspace.inspected_diagram.scroll_x, 1),
+                round(workspace.inspected_diagram.scroll_y, 1),
+                round(workspace.inspected_diagram.zoom, 3),
+                workspace.inspected_diagram.show_source,
+            )
+            if workspace.inspected_diagram is not None
+            else None
+        ),
         (
             workspace.question_slide.outgoing_id,
             workspace.question_slide.direction,
@@ -77,14 +102,10 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         else None,
         workspace.task_deviations_scroll,
         workspace.spec_list_scroll,
-        workspace.spec_end_state_scroll,
-        workspace.spec_context_scroll,
-        workspace.spec_zero_state_scroll,
-        workspace.spec_criteria_scroll,
+        workspace.spec_detail_scroll,
         workspace.spec_focus_area,
         workspace.plan_list_scroll,
-        workspace.plan_state_scroll,
-        workspace.plan_tasks_scroll,
+        workspace.plan_detail_scroll,
         workspace.plan_focus_area,
         workspace.plan_steering_open,
         round(workspace.spinner.angle_degrees, 1),
@@ -113,6 +134,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         len(connection.models),
         len(connection.skills),
         len(connection.mcp_servers),
+        tuple((ep.provider, ep.status, ep.detail) for ep in connection.endpoints),
         explorer_state.selected_file,
         (
             service.discover.library.selected_chat_id,
@@ -147,6 +169,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
                 if service.discover.library.selected_chat is not None
                 else None
             ),
+            tuple(sorted(service.discover.library.diagram_source_keys)),
         ),
         (
             (
@@ -360,6 +383,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         console_state.expanded_height,
         console_state.active_filter,
         console_state.follow_tail,
+        console_state.entries_version,
         len(console_state.entries),
         latest_console,
         console_state.unread_count,

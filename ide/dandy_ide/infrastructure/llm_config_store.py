@@ -1,14 +1,22 @@
+from __future__ import annotations
+
 import contextlib
+import json
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dotenv import dotenv_values
 
+from dandy.shared.paths import DandyPaths
 from dandy.shared.settings.inspect import inspect_runtime_config
 from dandy_ide.domain.agent import LlmConfigValues
 from dandy_ide.infrastructure.connection_monitor import EXTRA_ENV_PATHS
 from dandy_ide.infrastructure.intelligence.bootstrap import refresh_dandy_settings
 from dandy_ide.infrastructure.state_paths import user_env_path
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 _MANAGED_KEYS: tuple[str, ...] = (
     'AI_API_HOST',
@@ -42,6 +50,38 @@ class EnvLlmConfigRepository:
 
     def target_path(self) -> Path:
         return self._env_path if self._env_path is not None else user_env_path()
+
+    def apply_workspace_overrides(
+        self, project_root: str, overrides: Mapping[str, str | None]
+    ) -> None:
+        refresh_dandy_settings(project_root, agent_config_overrides=overrides)
+
+    def ensure_global_json_config(self) -> Path:
+        """Return ``~/.config/dandy/dandy.json``, writing a secret-free starter if missing."""
+        path = DandyPaths.user_json_file()
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            starter = {
+                'llm_configs': {
+                    'DEFAULT': {
+                        'host': '$AI_API_HOST',
+                        'port': 443,
+                        'api_key': '$AI_API_KEY',
+                        'model': '$LLM_DEFAULT_MODEL',
+                        'context_size': 65536,
+                    },
+                    'THINKING': {'model': '$LLM_THINKING_MODEL', 'context_size': 262144},
+                },
+                'agent_config': {
+                    'CODING': 'THINKING',
+                    'THINKING': 'THINKING',
+                    'SIMPLE': 'DEFAULT',
+                    'VISION': None,
+                    'AUDIO': None,
+                },
+            }
+            path.write_text(f'{json.dumps(starter, indent=2)}\n', encoding='utf-8')
+        return path
 
     def load(self, project_root: str) -> LlmConfigValues:
         if self._env_path is not None:

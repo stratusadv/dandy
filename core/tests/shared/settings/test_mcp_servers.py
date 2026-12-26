@@ -45,6 +45,23 @@ class TestGetMcpServers(TestCase):
         )
         self.assertEqual(servers['local']['env'], {'TOKEN': 'tok', 'PLAIN': 'kept'})
 
+    def test_dollar_and_braced_env_references_are_also_expanded(self) -> None:
+        raw = {
+            'docs': {
+                'url': 'https://example.com/mcp',
+                'headers': {'Authorization': 'Bearer $DOC_TOKEN', 'X-Host': '${DOC_HOST}:443/v1'},
+                'env': {'TOKEN': '${DOC_TOKEN}', 'LITERAL': '$$DOC_TOKEN'},
+            }
+        }
+        with mock.patch.dict(os.environ, {'DOC_TOKEN': 'tok', 'DOC_HOST': 'api.example.com'}):
+            servers = self.servers_from(raw)
+
+        self.assertEqual(
+            servers['docs']['headers'],
+            {'Authorization': 'Bearer tok', 'X-Host': 'api.example.com:443/v1'},
+        )
+        self.assertEqual(servers['docs']['env'], {'TOKEN': 'tok', 'LITERAL': '$DOC_TOKEN'})
+
     def test_an_unset_variable_substitutes_to_nothing(self) -> None:
         environment = {key: value for key, value in os.environ.items() if key != 'DOC_TOKEN'}
 

@@ -2,9 +2,11 @@ import pygame
 
 from dandy_ide.domain.discover.links import IdeLink
 from dandy_ide.infrastructure.workspace_renderer.code_view import draw_code_block
+from dandy_ide.infrastructure.workspace_renderer.diagram_renderer import draw_diagram_block
 from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
     MeasuredBlock,
     MeasuredCode,
+    MeasuredDiagram,
     MeasuredHeading,
     MeasuredLine,
     MeasuredList,
@@ -28,6 +30,7 @@ from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 __all__ = [
     'MeasuredBlock',
     'MeasuredCode',
+    'MeasuredDiagram',
     'MeasuredHeading',
     'MeasuredLine',
     'MeasuredList',
@@ -294,6 +297,8 @@ def draw_markdown(
     base_color: tuple[int, int, int] | None = None,
     inline_code_bg: tuple[int, int, int] | None = None,
     link_buttons: list[tuple[IdeLink, pygame.Rect]] | None = None,
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]] | None = None,
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]] | None = None,
     mouse_pos: tuple[int, int] | None = None,
     copy_scope: str | None = None,
 ) -> None:
@@ -371,6 +376,26 @@ def draw_markdown(
                 clip_rect=clip_rect,
             )
 
+        elif isinstance(block, MeasuredDiagram):
+            diagram_rect = pygame.Rect(origin_x, cursor_y, width, block.height)
+            draw_diagram_block(
+                painter,
+                diagram_rect,
+                diagram=block.diagram,
+                laid_out=block.laid_out,
+                fit_scale=block.fit_scale,
+                source_lines=block.lines,
+                tokens=block.tokens,
+                diagram_key=block.diagram_key,
+                show_source=block.show_source,
+                copy_scope=copy_scope,
+                mouse_pos=mouse_pos,
+                clip_rect=clip_rect,
+                link_buttons=link_buttons,
+                diagram_toggle_buttons=diagram_toggle_buttons,
+                diagram_expand_buttons=diagram_expand_buttons,
+            )
+
         elif isinstance(block, MeasuredList):
             item_y = cursor_y
             for item_index, item in enumerate(block.items):
@@ -446,6 +471,8 @@ def draw_markdown(
                 base_color=theme.muted,
                 inline_code_bg=_code_pill_bg(theme.background, theme.border),
                 link_buttons=link_buttons,
+                diagram_toggle_buttons=diagram_toggle_buttons,
+                diagram_expand_buttons=diagram_expand_buttons,
                 mouse_pos=mouse_pos,
                 copy_scope=copy_scope,
             )

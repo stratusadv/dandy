@@ -133,6 +133,7 @@ class Painter:
         self._scaled_cache: dict[float, int] = {}
         self._scaled_cache_scale: float = scale
         self._chat_layout_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
+        self._diagram_surface_cache: OrderedDict[tuple[object, ...], pygame.Surface] = OrderedDict()
         self.message_blocks: MessageBlockSource = (
             message_blocks if message_blocks is not None else InlineParseMessageBlocks()
         )
@@ -152,6 +153,7 @@ class Painter:
         self._font_metrics_cache.clear()
         self._scaled_cache.clear()
         self._chat_layout_cache.clear()
+        self._diagram_surface_cache.clear()
         self._scaled_cache_scale = self.scale
         self.icons.clear_cache()
         self.images.clear()

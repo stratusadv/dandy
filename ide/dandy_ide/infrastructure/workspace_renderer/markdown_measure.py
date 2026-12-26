@@ -1,9 +1,10 @@
 from dataclasses import dataclass
 import re
-from collections.abc import Sequence
+from collections.abc import Sequence, Set as AbstractSet
 
 import pygame
 
+from dandy_ide.domain.diagram import LaidOutDiagram, ParsedDiagram, parse_mermaid
 from dandy_ide.domain.discover.links import IdeLink
 from dandy_ide.domain.highlight import Token, tokenize
 from dandy_ide.domain.markdown import (
@@ -18,6 +19,10 @@ from dandy_ide.domain.markdown import (
     TableBlock,
 )
 from dandy_ide.infrastructure.workspace_renderer.code_view import measure_code_block_height
+from dandy_ide.infrastructure.workspace_renderer.diagram_renderer import (
+    diagram_source_key,
+    measure_diagram_block,
+)
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 _WORD_SPLIT_PATTERN = re.compile(r'\S+|\s+')
@@ -64,6 +69,18 @@ class MeasuredCode:
     display_language: str
     lines: tuple[str, ...]
     tokens: tuple[list[Token], ...]
+    height: int
+
+
+@dataclass(frozen=True)
+class MeasuredDiagram:
+    diagram: ParsedDiagram
+    laid_out: LaidOutDiagram | None
+    fit_scale: float
+    lines: tuple[str, ...]
+    tokens: tuple[list[Token], ...]
+    diagram_key: str
+    show_source: bool
     height: int
 
 
@@ -118,6 +135,7 @@ MeasuredBlock = (
     MeasuredHeading
     | MeasuredParagraph
     | MeasuredCode
+    | MeasuredDiagram
     | MeasuredList
     | MeasuredQuote
     | MeasuredRule
@@ -139,6 +157,36 @@ def _blend_rgb(
         round(first[1] + (second[1] - first[1]) * factor),
         round(first[2] + (second[2] - first[2]) * factor),
     )
+
+
+def measured_markdown_lines(measured: MeasuredMarkdown) -> list[str]:
+    """Flatten measured Markdown blocks into rendered visual line strings."""
+    lines: list[str] = []
+    for block in measured.blocks:
+        if isinstance(block, (MeasuredHeading, MeasuredParagraph)):
+            lines.extend(''.join(run.text for run in line.runs) for line in block.lines)
+        elif isinstance(block, MeasuredList):
+            for item in block.items:
+                lines.extend(''.join(run.text for run in line.runs) for line in item.lines)
+        elif isinstance(block, (MeasuredCode, MeasuredDiagram)):
+            lines.extend(block.lines)
+        elif isinstance(block, MeasuredQuote):
+            lines.extend(measured_markdown_lines(block.inner))
+        elif isinstance(block, MeasuredTable):
+            lines.append(
+                ' | '.join(
+                    ''.join(run.text for line in cell.lines for run in line.runs)
+                    for cell in block.header.cells
+                )
+            )
+            lines.extend(
+                ' | '.join(
+                    ''.join(run.text for line in cell.lines for run in line.runs)
+                    for cell in row.cells
+                )
+                for row in block.rows
+            )
+    return lines or ['']
 
 
 def measured_markdown_content_width(
@@ -713,6 +761,7 @@ def measure_markdown(
     max_width: int,
     *,
     wrap_cache: WrapCache | None = None,
+    diagram_source_keys: AbstractSet[str] | None = None,
 ) -> MeasuredMarkdown:
     safe_width = max(40, max_width)
     active_cache = wrap_cache if wrap_cache is not None else {}
@@ -754,6 +803,34 @@ def measure_markdown(
 
         elif isinstance(block, CodeBlock):
             code_lines = block.lines
+            if block.display_language.strip().lower() == 'mermaid' and code_lines:
+                raw_source = '\n'.join(code_lines)
+                parsed_diagram = parse_mermaid(raw_source)
+                if parsed_diagram is not None:
+                    d_key = diagram_source_key(raw_source)
+                    show_source = diagram_source_keys is not None and d_key in diagram_source_keys
+                    laid_out, height, fit_scale = measure_diagram_block(
+                        painter, parsed_diagram, code_lines, safe_width, show_source=show_source
+                    )
+                    source_tokens = (
+                        tuple(tokenize(code_line, block.language) for code_line in code_lines)
+                        if show_source
+                        else ()
+                    )
+                    measured_blocks.append(
+                        MeasuredDiagram(
+                            diagram=parsed_diagram,
+                            laid_out=laid_out,
+                            fit_scale=fit_scale,
+                            lines=code_lines,
+                            tokens=source_tokens,
+                            diagram_key=d_key,
+                            show_source=show_source,
+                            height=height,
+                        )
+                    )
+                    total_height += height
+                    continue
             precomputed_tokens = tuple(
                 tokenize(code_line, block.language) for code_line in code_lines
             )
@@ -807,7 +884,13 @@ def measure_markdown(
 
         elif isinstance(block, QuoteBlock):
             inner_width = max(24, safe_width - quote_bar_width - quote_pad_left - quote_pad_right)
-            inner_measured = measure_markdown(painter, block.blocks, inner_width)
+            inner_measured = measure_markdown(
+                painter,
+                block.blocks,
+                inner_width,
+                wrap_cache=active_cache,
+                diagram_source_keys=diagram_source_keys,
+            )
             height = inner_measured.height + 2 * quote_pad_y
             measured_blocks.append(MeasuredQuote(inner=inner_measured, height=height))
             total_height += height

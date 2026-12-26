@@ -20,6 +20,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     MoveCursor,
     PasteField,
     RoutingOutcome,
+    ScrollActiveView,
     SelectAllField,
 )
 
@@ -430,6 +431,11 @@ def handle_field_key(
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
             service.scroll_question_inspector(6)
             return HandledClick()
+    if active_field == 'discover_input':
+        if event.key == pygame.K_PAGEUP and not ctrl and not alt:
+            return ScrollActiveView('discover_chat', page_delta=-1.0)
+        if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
+            return ScrollActiveView('discover_chat', page_delta=1.0)
     if active_field == 'explore_find':
         if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and shift and not ctrl and not alt:
             service.explorer_step_find(-1)

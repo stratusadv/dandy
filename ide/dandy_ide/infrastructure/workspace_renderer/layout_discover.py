@@ -150,6 +150,8 @@ def widgets(
             'input': input_rect,
             'send': send_button,
             'link_buttons': [],
+            'diagram_toggle_buttons': [],
+            'diagram_expand_buttons': [],
             'user_message_rects': [],
         }
     )

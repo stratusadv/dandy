@@ -2,12 +2,19 @@ import math
 
 import pygame
 
+from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.planning import Specification, SpecificationLibrary, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_BUTTON_PX, ICON_INLINE_PX
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
 from dandy_ide.infrastructure.workspace_renderer.icons import draw_spinner_icon
 from dandy_ide.infrastructure.workspace_renderer.layout_spec import wrap_criterion_text
+from dandy_ide.infrastructure.workspace_renderer.markdown import (
+    MeasuredMarkdown,
+    draw_markdown,
+    measure_markdown,
+)
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
 from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     ROW_CORNER_RADIUS,
@@ -419,6 +426,132 @@ def _draw_spec_list(
         )
 
 
+def _draw_discovery_context_section(
+    painter: Painter,
+    widgets: PanelWidgets,
+    selected: Specification,
+    *,
+    active_field: str | None,
+    buffer: str,
+    cursor: int | None,
+    mouse_pos: tuple[int, int] | None,
+    accent: tuple[int, int, int],
+    inner_x: int,
+    inner_right: int,
+    clip_rect: pygame.Rect,
+    link_buttons: list[tuple[IdeLink, pygame.Rect]],
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]],
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]],
+) -> None:
+    if 'context_box' not in widgets:
+        return
+    theme = painter.theme
+    in_viewport = mouse_pos is not None and clip_rect.collidepoint(mouse_pos)
+    if 'divider_criteria_context_y' in widgets:
+        draw_section_divider(painter, inner_x, inner_right, widgets['divider_criteria_context_y'])
+
+    ctx_box: pygame.Rect = widgets['context_box']
+    ctx_header: pygame.Rect = widgets['context_header']
+    ctx_active = active_field == 'spec_edit_context'
+    ctx_hovered = in_viewport and mouse_pos is not None and ctx_box.collidepoint(mouse_pos)
+    source_btn: pygame.Rect | None = widgets.get('source_chat_btn')
+    ctx_label_right = (
+        source_btn.left - painter.scaled_pixels(6) if source_btn is not None else ctx_header.right
+    )
+    if selected.context.strip() and not ctx_active:
+        copy_sz = max(14, min(ctx_header.height, painter.scaled_pixels(18)))
+        ctx_copy_rect = pygame.Rect(
+            ctx_label_right - copy_sz, ctx_header.centery - copy_sz // 2, copy_sz, copy_sz
+        )
+        if ctx_copy_rect.left > ctx_header.left + painter.scaled_pixels(50):
+            painter.copy_button(
+                ctx_copy_rect,
+                selected.context,
+                'Copied discovery context',
+                scope='spec',
+                mouse_pos=mouse_pos,
+                accent=accent,
+                clip_rect=clip_rect,
+                icon_px=11,
+            )
+            ctx_label_right = ctx_copy_rect.left - painter.scaled_pixels(4)
+    painter.clipped(
+        'DISCOVERY CONTEXT',
+        pygame.Rect(
+            ctx_header.left,
+            ctx_header.top,
+            max(10, ctx_label_right - ctx_header.left),
+            ctx_header.height,
+        ),
+        accent if ctx_active else theme.muted,
+        small=True,
+        pad=0,
+        font=painter.hint_font,
+    )
+    if source_btn is not None:
+        src_hovered = in_viewport and mouse_pos is not None and source_btn.collidepoint(mouse_pos)
+        src_label = '' if source_btn.width < painter.scaled_pixels(64) else 'Open Chat'
+        if src_label:
+            draw_theme_button(
+                painter,
+                source_btn,
+                src_label,
+                solid=False,
+                hovered=src_hovered,
+                icon_name='panels/discover',
+            )
+        else:
+            draw_ghost_button(
+                painter,
+                source_btn,
+                '',
+                color=theme.icon_active if src_hovered else theme.icon,
+                hovered=src_hovered,
+                icon_name='panels/discover',
+            )
+    if ctx_active:
+        painter.wrapped_field(
+            ctx_box,
+            buffer,
+            active=True,
+            placeholder='Notes, agreed approach, target files, or constraints...',
+            cursor=cursor,
+        )
+    elif selected.context.strip():
+        if ctx_hovered and not selected.archived:
+            pygame.draw.rect(
+                painter.surface,
+                theme.surface,
+                ctx_box.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
+                border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
+            )
+        ctx_width = int(widgets.get('target_inner_width', ctx_box.width))
+        measured_ctx = widgets.get('context_markdown')
+        if not isinstance(measured_ctx, MeasuredMarkdown):
+            measured_ctx = measure_markdown(painter, parse_markdown(selected.context), ctx_width)
+        draw_markdown(
+            painter,
+            measured_ctx,
+            ctx_box.left,
+            ctx_box.top,
+            ctx_width,
+            clip_rect,
+            base_color=theme.muted if selected.archived else theme.text,
+            link_buttons=link_buttons,
+            diagram_toggle_buttons=diagram_toggle_buttons,
+            diagram_expand_buttons=diagram_expand_buttons,
+            mouse_pos=mouse_pos,
+            copy_scope='spec',
+        )
+    else:
+        painter.centered(
+            'Click to add discovery notes or implementation context',
+            ctx_box,
+            theme.muted,
+            small=True,
+        )
+
+
 def draw(
     painter: Painter,
     panel_rect: pygame.Rect,
@@ -429,11 +562,8 @@ def draw(
     cursor: int | None = None,
     pulse_clock: float = 0.0,
     show_archived: bool = False,
-    end_state_scroll: int = 0,
-    context_scroll: int = 0,
-    zero_state_scroll: int = 0,
     list_scroll: int = 0,
-    criteria_scroll: int = 0,
+    detail_scroll: int = 0,
     focus_area: str = 'list',
     mouse_pos: tuple[int, int] | None = None,
     spec_draft_name: str = '',
@@ -758,617 +888,613 @@ def draw(
             )
 
     inner_x = detail_pane.left + painter.scaled_pixels(12)
-    inner_right = detail_pane.right - painter.scaled_pixels(12)
-
-    end_box: pygame.Rect = widgets['end_state_box']
-    end_active = active_field == 'spec_edit_end_state'
-    end_hovered = mouse_pos is not None and end_box.collidepoint(mouse_pos)
-    if selected.classifying:
-        end_heading = 'YOUR INPUT'
-    elif selected.is_quick:
-        end_heading = 'REQUEST'
-    elif selected.can_revise:
-        end_heading = 'END STATE'
-    elif selected.plans and not selected.archived:
-        end_heading = 'END STATE · locked'
-    else:
-        end_heading = 'END STATE'
-    end_header: pygame.Rect = widgets['end_state_header']
-    end_label_right = end_header.right
-    if selected.end_state.strip() and not end_active:
-        copy_sz = max(14, min(end_header.height, painter.scaled_pixels(18)))
-        end_copy_rect = pygame.Rect(
-            end_label_right - copy_sz, end_header.centery - copy_sz // 2, copy_sz, copy_sz
-        )
-        if end_copy_rect.left > end_header.left + painter.scaled_pixels(40):
-            painter.copy_button(
-                end_copy_rect,
-                selected.end_state,
-                'Copied spec end state',
-                scope='spec',
-                mouse_pos=mouse_pos,
-                accent=accent,
-                icon_px=11,
-            )
-            end_label_right = end_copy_rect.left - painter.scaled_pixels(4)
-    painter.clipped(
-        end_heading,
-        pygame.Rect(
-            end_header.left,
-            end_header.top,
-            max(10, end_label_right - end_header.left),
-            end_header.height,
-        ),
-        accent if end_active else theme.muted,
-        small=True,
-        pad=0,
-        font=painter.hint_font,
+    detail_viewport: pygame.Rect = widgets['detail_viewport']
+    detail_total = int(widgets.get('detail_total', 0))
+    detail_capacity = int(widgets.get('detail_capacity', 0))
+    effective_detail_scroll = int(widgets.get('detail_scroll', detail_scroll))
+    has_detail_scrollbar = detail_capacity > 0 and detail_total > detail_capacity
+    inner_right = (
+        detail_pane.right
+        - painter.scaled_pixels(12)
+        - (painter.scaled_pixels(10) if has_detail_scrollbar else 0)
     )
-    if end_active:
-        painter.wrapped_field(
-            end_box,
-            buffer,
-            active=True,
-            placeholder='Describe the desired end state...',
-            cursor=cursor,
-        )
-    else:
-        if end_hovered and selected.can_revise:
-            pygame.draw.rect(
-                painter.surface,
-                theme.surface,
-                end_box.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
-                border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
-            )
-        target_inner_width = int(widgets.get('target_inner_width', end_box.width))
-        painter.wrapped_text(
-            end_box,
-            selected.end_state,
-            color=theme.muted if selected.archived else theme.text,
-            small=True,
-            pad=0,
-            scroll_lines=end_state_scroll,
-            show_scrollbar=True,
-            scrollbar_color=theme.accent if end_hovered else None,
-            scroll_target='spec_end_state',
-            wrap_width=target_inner_width,
-            font=painter.small_font,
-        )
+    in_viewport = mouse_pos is not None and detail_viewport.collidepoint(mouse_pos)
 
-    draw_section_divider(painter, inner_x, inner_right, widgets['divider_end_zero_y'])
+    link_buttons: list[tuple[IdeLink, pygame.Rect]] = []
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]] = []
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]] = []
+    widgets['link_buttons'] = link_buttons
+    widgets['diagram_toggle_buttons'] = diagram_toggle_buttons
+    widgets['diagram_expand_buttons'] = diagram_expand_buttons
 
-    if 'context_box' in widgets:
-        ctx_box: pygame.Rect = widgets['context_box']
-        ctx_header: pygame.Rect = widgets['context_header']
-        ctx_active = active_field == 'spec_edit_context'
-        ctx_hovered = mouse_pos is not None and ctx_box.collidepoint(mouse_pos)
-        source_btn: pygame.Rect | None = widgets.get('source_chat_btn')
-        ctx_label_right = (
-            source_btn.left - painter.scaled_pixels(6)
-            if source_btn is not None
-            else ctx_header.right
-        )
-        if selected.context.strip() and not ctx_active:
-            copy_sz = max(14, min(ctx_header.height, painter.scaled_pixels(18)))
-            ctx_copy_rect = pygame.Rect(
-                ctx_label_right - copy_sz, ctx_header.centery - copy_sz // 2, copy_sz, copy_sz
+    previous_clip = painter.surface.get_clip()
+    effective_clip = (
+        previous_clip.clip(detail_viewport) if previous_clip is not None else detail_viewport
+    )
+    painter.surface.set_clip(effective_clip)
+    try:
+        end_box: pygame.Rect = widgets['end_state_box']
+        end_active = active_field == 'spec_edit_end_state'
+        end_hovered = in_viewport and mouse_pos is not None and end_box.collidepoint(mouse_pos)
+        if selected.classifying:
+            end_heading = 'YOUR INPUT'
+        elif selected.is_quick:
+            end_heading = 'REQUEST'
+        elif selected.can_revise:
+            end_heading = 'END STATE'
+        elif selected.plans and not selected.archived:
+            end_heading = 'END STATE · locked'
+        else:
+            end_heading = 'END STATE'
+        end_header: pygame.Rect = widgets['end_state_header']
+        end_label_right = end_header.right
+        if selected.end_state.strip() and not end_active:
+            copy_sz = max(14, min(end_header.height, painter.scaled_pixels(18)))
+            end_copy_rect = pygame.Rect(
+                end_label_right - copy_sz, end_header.centery - copy_sz // 2, copy_sz, copy_sz
             )
-            if ctx_copy_rect.left > ctx_header.left + painter.scaled_pixels(50):
+            if end_copy_rect.left > end_header.left + painter.scaled_pixels(40):
                 painter.copy_button(
-                    ctx_copy_rect,
-                    selected.context,
-                    'Copied discovery context',
+                    end_copy_rect,
+                    selected.end_state,
+                    'Copied spec end state',
                     scope='spec',
                     mouse_pos=mouse_pos,
                     accent=accent,
-                    icon_px=11,
-                )
-                ctx_label_right = ctx_copy_rect.left - painter.scaled_pixels(4)
-        painter.clipped(
-            'DISCOVERY CONTEXT',
-            pygame.Rect(
-                ctx_header.left,
-                ctx_header.top,
-                max(10, ctx_label_right - ctx_header.left),
-                ctx_header.height,
-            ),
-            accent if ctx_active else theme.muted,
-            small=True,
-            pad=0,
-            font=painter.hint_font,
-        )
-        if source_btn is not None:
-            src_hovered = mouse_pos is not None and source_btn.collidepoint(mouse_pos)
-            src_label = '' if source_btn.width < painter.scaled_pixels(64) else 'Open Chat'
-            if src_label:
-                draw_theme_button(
-                    painter,
-                    source_btn,
-                    src_label,
-                    solid=False,
-                    hovered=src_hovered,
-                    icon_name='panels/discover',
-                )
-            else:
-                draw_ghost_button(
-                    painter,
-                    source_btn,
-                    '',
-                    color=theme.icon_active if src_hovered else theme.icon,
-                    hovered=src_hovered,
-                    icon_name='panels/discover',
-                )
-        if ctx_active:
-            painter.wrapped_field(
-                ctx_box,
-                buffer,
-                active=True,
-                placeholder='Notes, agreed approach, target files, or constraints...',
-                cursor=cursor,
-            )
-        elif selected.context.strip():
-            if ctx_hovered and not selected.archived:
-                pygame.draw.rect(
-                    painter.surface,
-                    theme.surface,
-                    ctx_box.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
-                    border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
-                )
-            painter.wrapped_text(
-                ctx_box,
-                selected.context,
-                color=theme.muted if selected.archived else theme.text,
-                small=True,
-                pad=0,
-                scroll_lines=context_scroll,
-                show_scrollbar=True,
-                scrollbar_color=theme.accent if ctx_hovered else None,
-                scroll_target='spec_context',
-                wrap_width=int(widgets.get('target_inner_width', ctx_box.width)),
-                font=painter.small_font,
-            )
-        else:
-            painter.centered(
-                'Click to add discovery notes or implementation context',
-                ctx_box,
-                theme.muted,
-                small=True,
-            )
-        draw_section_divider(painter, inner_x, inner_right, widgets['divider_context_next_y'])
-
-    if 'classifying_box' in widgets:
-        dots = '.' * (int(pulse_clock * 3) % 4)
-        painter.clipped(
-            f'SHAPING SPEC · analyzing{dots}',
-            widgets['classifying_header'],
-            accent,
-            small=True,
-            pad=0,
-            font=painter.hint_font,
-        )
-        cls_box: pygame.Rect = widgets['classifying_box']
-        sweep_width = max(painter.scaled_pixels(36), cls_box.width // 4)
-        phase = 0.5 - 0.5 * math.cos(pulse_clock * 3.2)
-        sweep_x = cls_box.left + int(phase * max(0, cls_box.width - sweep_width))
-        pygame.draw.rect(
-            painter.surface,
-            accent,
-            (sweep_x, cls_box.top, sweep_width, EDGE_STROKE_WIDTH),
-            border_radius=1,
-        )
-        painter.centered(
-            f'Converting input into an end state & checking scope{dots}',
-            cls_box,
-            theme.muted,
-            small=True,
-        )
-        return
-
-    if 'quick_summary_box' in widgets:
-        painter.clipped(
-            'QUICK EXECUTION',
-            widgets['quick_summary_header'],
-            theme.muted,
-            small=True,
-            pad=0,
-            font=painter.hint_font,
-        )
-        summary_box: pygame.Rect = widgets['quick_summary_box']
-        lines: list[str] = []
-        if selected.classification_reason:
-            lines.append(f'Auto-detected Quick: {selected.classification_reason}')
-        if selected.pending_quick_approval and selected.asking_questions:
-            lines.append(
-                'Reviewing your answers for any follow-up questions before auto-approving...'
-            )
-        elif selected.pending_quick_approval and selected.has_unanswered_questions:
-            lines.append(
-                f'Waiting on {selected.unanswered_question_count} clarifying '
-                f'question{"s" if selected.unanswered_question_count != 1 else ""} '
-                'before auto-approving.'
-            )
-        active_plans = selected.active_plans
-        if active_plans:
-            primary_plan = active_plans[0]
-            if primary_plan.approval_countdown > 0.0:
-                seconds_left = max(1, math.ceil(primary_plan.approval_countdown))
-                lines.append(
-                    f'Auto-approved plan · starting in {seconds_left}s — open the Plan panel to inspect, steer, or cancel.'
-                )
-            else:
-                done = primary_plan.completed_task_count
-                total = len(primary_plan.active_tasks)
-                lines.append(
-                    f'{len(active_plans)} plan · {primary_plan.status.label} ({done}/{total} tasks).'
-                )
-        else:
-            lines.append('No active plans.')
-        lines.append(
-            'Zero state and completion criteria are skipped. Use Convert to Full if this change grows.'
-        )
-        painter.wrapped_text(
-            summary_box,
-            '\n\n'.join(lines),
-            color=theme.muted,
-            small=True,
-            pad=0,
-            wrap_width=int(widgets.get('target_inner_width', summary_box.width)),
-        )
-        if 'question_banner' in widgets:
-            _draw_question_banner(painter, widgets, selected, mouse_pos=mouse_pos)
-        return
-
-    zero_box: pygame.Rect = widgets['zero_state_box']
-    zero_hovered = mouse_pos is not None and zero_box.collidepoint(mouse_pos)
-    dots = '.' * (int(pulse_clock * 3) % 4)
-    zero_header: pygame.Rect = widgets['zero_state_header']
-    regen_rect: pygame.Rect | None = widgets.get('regenerate_zero_state')
-
-    if selected.zero_state_working:
-        zero_label = f'ZERO STATE · analyzing{dots}'
-        zero_color = accent
-    elif selected.zero_state_ready:
-        zero_label = f'ZERO STATE · {len(selected.zero_state)} facts ✓'
-        zero_color = theme.muted
-    else:
-        zero_label = 'ZERO STATE · pending'
-        zero_color = theme.muted
-
-    label_right = (
-        regen_rect.left - painter.scaled_pixels(6) if regen_rect is not None else zero_header.right
-    )
-    if selected.zero_state and not selected.zero_state_working:
-        copy_sz = max(14, min(zero_header.height, painter.scaled_pixels(18)))
-        zero_copy_rect = pygame.Rect(
-            label_right - copy_sz, zero_header.centery - copy_sz // 2, copy_sz, copy_sz
-        )
-        if zero_copy_rect.left > zero_header.left + painter.scaled_pixels(50):
-            painter.copy_button(
-                zero_copy_rect,
-                '\n'.join(f'- {fact}' for fact in selected.zero_state),
-                'Copied zero state',
-                scope='spec',
-                mouse_pos=mouse_pos,
-                accent=accent,
-                icon_px=11,
-            )
-            label_right = zero_copy_rect.left - painter.scaled_pixels(4)
-    painter.clipped(
-        zero_label,
-        pygame.Rect(
-            zero_header.left,
-            zero_header.top,
-            max(10, label_right - zero_header.left),
-            zero_header.height,
-        ),
-        zero_color,
-        small=True,
-        pad=0,
-        font=painter.hint_font,
-    )
-    if regen_rect is not None:
-        rg_hovered = mouse_pos is not None and regen_rect.collidepoint(mouse_pos)
-        rg_label = (
-            ''
-            if regen_rect.width < painter.scaled_pixels(64)
-            else ('Restart' if selected.zero_state_working else 'Regenerate')
-        )
-        if rg_label:
-            draw_theme_button(
-                painter,
-                regen_rect,
-                rg_label,
-                solid=False,
-                hovered=rg_hovered,
-                icon_name='ui/refresh',
-            )
-        else:
-            draw_ghost_button(
-                painter,
-                regen_rect,
-                '',
-                color=theme.icon_active if rg_hovered else theme.icon,
-                hovered=rg_hovered,
-                icon_name='ui/refresh',
-            )
-
-    if selected.zero_state_working:
-        sweep_width = max(painter.scaled_pixels(36), zero_box.width // 4)
-        phase = 0.5 - 0.5 * math.cos(pulse_clock * 3.2)
-        sweep_x = zero_box.left + int(phase * max(0, zero_box.width - sweep_width))
-        pygame.draw.rect(
-            painter.surface,
-            accent,
-            (sweep_x, zero_box.top, sweep_width, EDGE_STROKE_WIDTH),
-            border_radius=1,
-        )
-        painter.centered(
-            f'Agent gathering project zero state{dots}', zero_box, theme.muted, small=True
-        )
-    elif selected.zero_state:
-        facts_text = '\n'.join(f'• {fact}' for fact in selected.zero_state)
-        target_inner_width = int(widgets.get('target_inner_width', zero_box.width))
-        painter.wrapped_text(
-            zero_box,
-            facts_text,
-            color=theme.text,
-            small=True,
-            pad=0,
-            scroll_lines=zero_state_scroll,
-            show_scrollbar=True,
-            scrollbar_color=theme.accent if zero_hovered else None,
-            scroll_target='spec_zero_state',
-            wrap_width=target_inner_width,
-            font=painter.small_font,
-        )
-    else:
-        painter.centered('Zero state pending', zero_box, theme.muted, small=True)
-
-    draw_section_divider(painter, inner_x, inner_right, widgets['divider_zero_criteria_y'])
-
-    criteria_box: pygame.Rect = widgets['criteria_box']
-    criteria_header: pygame.Rect = widgets['criteria_header']
-    validate_rect: pygame.Rect | None = widgets.get('validate_criteria')
-    suggest_rect: pygame.Rect | None = widgets.get('suggest_criteria')
-    criteria_heading = _criteria_heading(selected, pulse_clock=pulse_clock)
-    right_action_rect = validate_rect if validate_rect is not None else suggest_rect
-    criteria_label_right = (
-        right_action_rect.left - painter.scaled_pixels(6)
-        if right_action_rect is not None
-        else criteria_header.right
-    )
-    if selected.criteria:
-        copy_sz = max(14, min(criteria_header.height, painter.scaled_pixels(18)))
-        crit_copy_rect = pygame.Rect(
-            criteria_label_right - copy_sz, criteria_header.centery - copy_sz // 2, copy_sz, copy_sz
-        )
-        if crit_copy_rect.left > criteria_header.left + painter.scaled_pixels(50):
-            crit_text = '\n'.join(
-                f'[{"x" if selected.is_criterion_complete(i) else " "}] {c}'
-                for i, c in enumerate(selected.criteria)
-            )
-            painter.copy_button(
-                crit_copy_rect,
-                crit_text,
-                'Copied criteria',
-                scope='spec',
-                mouse_pos=mouse_pos,
-                accent=accent,
-                icon_px=11,
-            )
-            criteria_label_right = crit_copy_rect.left - painter.scaled_pixels(4)
-    painter.clipped(
-        criteria_heading,
-        pygame.Rect(
-            criteria_header.left,
-            criteria_header.top,
-            max(10, criteria_label_right - criteria_header.left),
-            criteria_header.height,
-        ),
-        theme.color('status_complete')
-        if selected.all_criteria_complete
-        else (
-            accent if selected.validating_criteria or selected.suggesting_criteria else theme.muted
-        ),
-        small=True,
-        pad=0,
-        font=painter.hint_font,
-    )
-    if validate_rect is not None:
-        val_hovered = mouse_pos is not None and validate_rect.collidepoint(mouse_pos)
-        val_label = '' if validate_rect.width < painter.scaled_pixels(64) else 'Validate'
-        draw_theme_button(
-            painter,
-            validate_rect,
-            val_label,
-            solid=False,
-            hovered=val_hovered,
-            icon_name='ui/check',
-        )
-    elif suggest_rect is not None:
-        sug_hovered = mouse_pos is not None and suggest_rect.collidepoint(mouse_pos)
-        is_suggesting = selected.suggesting_criteria
-        sug_label = (
-            ''
-            if suggest_rect.width < painter.scaled_pixels(64)
-            else ('Drafting...' if is_suggesting else 'Suggest')
-        )
-        draw_theme_button(
-            painter,
-            suggest_rect,
-            sug_label,
-            solid=False,
-            hovered=sug_hovered and not is_suggesting,
-            disabled=is_suggesting,
-            icon_name=None if (is_suggesting and sug_label) else 'ui/refresh',
-        )
-    if selected.validating_criteria or selected.suggesting_criteria:
-        sweep_y = min(criteria_box.top - EDGE_STROKE_WIDTH, criteria_header.bottom + 1)
-        track_rect = pygame.Rect(criteria_box.left, sweep_y, criteria_box.width, EDGE_STROKE_WIDTH)
-        pygame.draw.rect(painter.surface, theme.border, track_rect, border_radius=1)
-        sweep_width = max(painter.scaled_pixels(36), criteria_box.width // 4)
-        phase = 0.5 - 0.5 * math.cos(pulse_clock * 3.2)
-        sweep_x = criteria_box.left + int(phase * max(0, criteria_box.width - sweep_width))
-        pygame.draw.rect(
-            painter.surface,
-            accent,
-            (sweep_x, sweep_y, sweep_width, EDGE_STROKE_WIDTH),
-            border_radius=1,
-        )
-    if not selected.criteria:
-        sug_dots = '.' * (((int(pulse_clock * 3) + 2) % 3) + 1)
-        if selected.suggesting_criteria:
-            empty_msg = f'Drafting suggested completion criteria{sug_dots}'
-        elif selected.zero_state_working or selected.classifying:
-            empty_msg = 'Criteria will be suggested once Zero State finishes'
-        elif selected.can_suggest_criteria:
-            empty_msg = (
-                'No criteria yet — click Suggest or add one below (c) to unlock Generate Plans'
-            )
-        else:
-            empty_msg = 'Add criteria below to define when this spec is complete'
-        empty_color = accent if selected.suggesting_criteria else theme.muted
-        wrap_w = max(40, criteria_box.width - painter.scaled_pixels(16))
-        wrapped_empty, empty_lh = wrap_criterion_text(
-            empty_msg, wrap_w, metrics_for_scale(painter.scale), painter=painter
-        )
-        total_h = len(wrapped_empty) * empty_lh
-        start_y = criteria_box.top + max(0, (criteria_box.height - total_h) // 2)
-        prev_clip = painter.surface.get_clip()
-        eff_clip = prev_clip.clip(criteria_box) if prev_clip is not None else criteria_box
-        painter.surface.set_clip(eff_clip)
-        try:
-            for idx, line_text in enumerate(wrapped_empty):
-                if not line_text:
-                    continue
-                line_rect = pygame.Rect(
-                    criteria_box.left + painter.scaled_pixels(8),
-                    start_y + idx * empty_lh,
-                    wrap_w,
-                    empty_lh,
-                )
-                painter.centered(line_text, line_rect, empty_color, small=True)
-        finally:
-            painter.surface.set_clip(prev_clip)
-    else:
-        icon_size = painter.scaled_pixels(ICON_INLINE_PX)
-        criteria_row_lines: dict[int, tuple[list[str], int, int]] = widgets.get(
-            'criteria_row_lines', {}
-        )
-        previous_clip = painter.surface.get_clip()
-        effective_clip = (
-            previous_clip.clip(criteria_box) if previous_clip is not None else criteria_box
-        )
-        painter.surface.set_clip(effective_clip)
-        try:
-            for criterion_index, row_rect, remove_rect in widgets.get('criteria_rows', []):
-                is_validated = selected.is_criterion_complete(criterion_index)
-                in_box = mouse_pos is not None and criteria_box.collidepoint(mouse_pos)
-                row_hovered = in_box and row_rect.collidepoint(mouse_pos)
-                rm_hovered = in_box and remove_rect.collidepoint(mouse_pos)
-                if row_hovered:
-                    pygame.draw.rect(
-                        painter.surface,
-                        theme.box,
-                        row_rect,
-                        border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
-                    )
-                text_left = row_rect.left + painter.scaled_pixels(20)
-                text_width = max(10, remove_rect.left - text_left - painter.scaled_pixels(4))
-                line_meta = criteria_row_lines.get(criterion_index)
-                if line_meta is not None:
-                    wrapped_lines, line_height, pad_y = line_meta
-                else:
-                    pad_y = painter.scaled_pixels(4)
-                    wrapped_lines, line_height = wrap_criterion_text(
-                        selected.criteria[criterion_index],
-                        text_width,
-                        metrics_for_scale(painter.scale),
-                        painter=painter,
-                    )
-                first_line_cy = row_rect.top + pad_y + line_height // 2
-                icon_center = (row_rect.left + painter.scaled_pixels(8), first_line_cy)
-                if is_validated:
-                    painter.icon('ui/check', icon_center, icon_size, theme.color('status_complete'))
-                else:
-                    pygame.draw.circle(
-                        painter.surface,
-                        theme.border_strong,
-                        icon_center,
-                        painter.scaled_pixels(4),
-                        1,
-                    )
-                text_color = theme.color('status_complete') if is_validated else theme.text
-                line_clip = effective_clip.clip(
-                    pygame.Rect(text_left, row_rect.top, text_width, row_rect.height)
-                )
-                painter.surface.set_clip(line_clip)
-                try:
-                    for line_idx, line_text in enumerate(wrapped_lines):
-                        if not line_text:
-                            continue
-                        surf = painter.glyphs(painter.small_font, line_text, text_color)
-                        line_y = (
-                            row_rect.top
-                            + pad_y
-                            + line_idx * line_height
-                            + (line_height - surf.get_height()) // 2
-                        )
-                        painter.surface.blit(surf, (text_left, line_y))
-                finally:
-                    painter.surface.set_clip(effective_clip)
-                if row_hovered or rm_hovered:
-                    painter.centered(
-                        '×', remove_rect, theme.text if rm_hovered else theme.muted, small=True
-                    )
-                crit_row_copy_sz = painter.scaled_pixels(16)
-                crit_row_copy_rect = pygame.Rect(
-                    remove_rect.left - crit_row_copy_sz - painter.scaled_pixels(2),
-                    remove_rect.centery - crit_row_copy_sz // 2,
-                    crit_row_copy_sz,
-                    crit_row_copy_sz,
-                )
-                painter.copy_button(
-                    crit_row_copy_rect,
-                    selected.criteria[criterion_index],
-                    'Copied criterion',
-                    scope='spec',
-                    mouse_pos=mouse_pos,
-                    accent=accent,
-                    idle_visible=row_hovered or rm_hovered,
                     clip_rect=effective_clip,
                     icon_px=11,
                 )
-        finally:
-            painter.surface.set_clip(previous_clip)
-
-        c_total = int(widgets.get('criteria_total', 0))
-        c_cap = int(widgets.get('criteria_capacity', 0))
-        effective_scroll = int(widgets.get('criteria_scroll', criteria_scroll))
-        if c_cap > 0 and c_total > c_cap:
-            c_hot = mouse_pos is not None and criteria_box.collidepoint(mouse_pos)
-            painter._draw_vertical_scrollbar(
-                criteria_box,
-                c_total,
-                c_cap,
-                effective_scroll,
-                thumb_color=theme.accent if c_hot else None,
-                scroll_target='spec_criteria',
+                end_label_right = end_copy_rect.left - painter.scaled_pixels(4)
+        painter.clipped(
+            end_heading,
+            pygame.Rect(
+                end_header.left,
+                end_header.top,
+                max(10, end_label_right - end_header.left),
+                end_header.height,
+            ),
+            accent if end_active else theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        if end_active:
+            painter.wrapped_field(
+                end_box,
+                buffer,
+                active=True,
+                placeholder='Describe the desired end state...',
+                cursor=cursor,
             )
+        else:
+            if end_hovered and selected.can_revise:
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.surface,
+                    end_box.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
+                    border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
+                )
+            target_inner_width = int(widgets.get('target_inner_width', end_box.width))
+            if selected.end_state.strip():
+                measured_end = widgets.get('end_state_markdown')
+                if not isinstance(measured_end, MeasuredMarkdown):
+                    measured_end = measure_markdown(
+                        painter, parse_markdown(selected.end_state), target_inner_width
+                    )
+                draw_markdown(
+                    painter,
+                    measured_end,
+                    end_box.left,
+                    end_box.top,
+                    target_inner_width,
+                    effective_clip,
+                    base_color=theme.muted if selected.archived else theme.text,
+                    link_buttons=link_buttons,
+                    diagram_toggle_buttons=diagram_toggle_buttons,
+                    diagram_expand_buttons=diagram_expand_buttons,
+                    mouse_pos=mouse_pos,
+                    copy_scope='spec',
+                )
+
+        draw_section_divider(painter, inner_x, inner_right, widgets['divider_end_zero_y'])
+
+        if 'classifying_box' in widgets:
+            dots = '.' * (int(pulse_clock * 3) % 4)
+            painter.clipped(
+                f'SHAPING SPEC · analyzing{dots}',
+                widgets['classifying_header'],
+                accent,
+                small=True,
+                pad=0,
+                font=painter.hint_font,
+            )
+            cls_box: pygame.Rect = widgets['classifying_box']
+            sweep_width = max(painter.scaled_pixels(36), cls_box.width // 4)
+            phase = 0.5 - 0.5 * math.cos(pulse_clock * 3.2)
+            sweep_x = cls_box.left + int(phase * max(0, cls_box.width - sweep_width))
+            pygame.draw.rect(
+                painter.surface,
+                accent,
+                (sweep_x, cls_box.top, sweep_width, EDGE_STROKE_WIDTH),
+                border_radius=1,
+            )
+            painter.centered(
+                f'Converting input into an end state & checking scope{dots}',
+                cls_box,
+                theme.muted,
+                small=True,
+            )
+        elif 'quick_summary_box' in widgets:
+            painter.clipped(
+                'QUICK EXECUTION',
+                widgets['quick_summary_header'],
+                theme.muted,
+                small=True,
+                pad=0,
+                font=painter.hint_font,
+            )
+            summary_box: pygame.Rect = widgets['quick_summary_box']
+            lines: list[str] = []
+            if selected.classification_reason:
+                lines.append(f'Auto-detected Quick: {selected.classification_reason}')
+            if selected.pending_quick_approval and selected.asking_questions:
+                lines.append(
+                    'Reviewing your answers for any follow-up questions before auto-approving...'
+                )
+            elif selected.pending_quick_approval and selected.has_unanswered_questions:
+                lines.append(
+                    f'Waiting on {selected.unanswered_question_count} clarifying '
+                    f'question{"s" if selected.unanswered_question_count != 1 else ""} '
+                    'before auto-approving.'
+                )
+            active_plans = selected.active_plans
+            if active_plans:
+                primary_plan = active_plans[0]
+                if primary_plan.approval_countdown > 0.0:
+                    seconds_left = max(1, math.ceil(primary_plan.approval_countdown))
+                    lines.append(
+                        f'Auto-approved plan · starting in {seconds_left}s — open the Plan panel to inspect, steer, or cancel.'
+                    )
+                else:
+                    done = primary_plan.completed_task_count
+                    total = len(primary_plan.active_tasks)
+                    lines.append(
+                        f'{len(active_plans)} plan · {primary_plan.status.label} ({done}/{total} tasks).'
+                    )
+            else:
+                lines.append('No active plans.')
+            lines.append(
+                'Zero state and completion criteria are skipped. Use Convert to Full if this change grows.'
+            )
+            painter.wrapped_text(
+                summary_box,
+                '\n\n'.join(lines),
+                color=theme.muted,
+                small=True,
+                pad=0,
+                wrap_width=int(widgets.get('target_inner_width', summary_box.width)),
+            )
+            _draw_discovery_context_section(
+                painter,
+                widgets,
+                selected,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+                accent=accent,
+                inner_x=inner_x,
+                inner_right=inner_right,
+                clip_rect=effective_clip,
+                link_buttons=link_buttons,
+                diagram_toggle_buttons=diagram_toggle_buttons,
+                diagram_expand_buttons=diagram_expand_buttons,
+            )
+        else:
+            zero_box: pygame.Rect = widgets['zero_state_box']
+            dots = '.' * (int(pulse_clock * 3) % 4)
+            zero_header: pygame.Rect = widgets['zero_state_header']
+            regen_rect: pygame.Rect | None = widgets.get('regenerate_zero_state')
+
+            if selected.zero_state_working:
+                zero_label = f'ZERO STATE · analyzing{dots}'
+                zero_color = accent
+            elif selected.zero_state_ready:
+                zero_label = f'ZERO STATE · {len(selected.zero_state)} facts ✓'
+                zero_color = theme.muted
+            else:
+                zero_label = 'ZERO STATE · pending'
+                zero_color = theme.muted
+
+            label_right = (
+                regen_rect.left - painter.scaled_pixels(6)
+                if regen_rect is not None
+                else zero_header.right
+            )
+            if selected.zero_state and not selected.zero_state_working:
+                copy_sz = max(14, min(zero_header.height, painter.scaled_pixels(18)))
+                zero_copy_rect = pygame.Rect(
+                    label_right - copy_sz, zero_header.centery - copy_sz // 2, copy_sz, copy_sz
+                )
+                if zero_copy_rect.left > zero_header.left + painter.scaled_pixels(50):
+                    painter.copy_button(
+                        zero_copy_rect,
+                        '\n'.join(f'- {fact}' for fact in selected.zero_state),
+                        'Copied zero state',
+                        scope='spec',
+                        mouse_pos=mouse_pos,
+                        accent=accent,
+                        clip_rect=effective_clip,
+                        icon_px=11,
+                    )
+                    label_right = zero_copy_rect.left - painter.scaled_pixels(4)
+            painter.clipped(
+                zero_label,
+                pygame.Rect(
+                    zero_header.left,
+                    zero_header.top,
+                    max(10, label_right - zero_header.left),
+                    zero_header.height,
+                ),
+                zero_color,
+                small=True,
+                pad=0,
+                font=painter.hint_font,
+            )
+            if regen_rect is not None:
+                rg_hovered = (
+                    in_viewport and mouse_pos is not None and regen_rect.collidepoint(mouse_pos)
+                )
+                rg_label = (
+                    ''
+                    if regen_rect.width < painter.scaled_pixels(64)
+                    else ('Restart' if selected.zero_state_working else 'Regenerate')
+                )
+                if rg_label:
+                    draw_theme_button(
+                        painter,
+                        regen_rect,
+                        rg_label,
+                        solid=False,
+                        hovered=rg_hovered,
+                        icon_name='ui/refresh',
+                    )
+                else:
+                    draw_ghost_button(
+                        painter,
+                        regen_rect,
+                        '',
+                        color=theme.icon_active if rg_hovered else theme.icon,
+                        hovered=rg_hovered,
+                        icon_name='ui/refresh',
+                    )
+
+            if selected.zero_state_working:
+                sweep_width = max(painter.scaled_pixels(36), zero_box.width // 4)
+                phase = 0.5 - 0.5 * math.cos(pulse_clock * 3.2)
+                sweep_x = zero_box.left + int(phase * max(0, zero_box.width - sweep_width))
+                pygame.draw.rect(
+                    painter.surface,
+                    accent,
+                    (sweep_x, zero_box.top, sweep_width, EDGE_STROKE_WIDTH),
+                    border_radius=1,
+                )
+                painter.centered(
+                    f'Agent gathering project zero state{dots}', zero_box, theme.muted, small=True
+                )
+            elif selected.zero_state:
+                target_inner_width = int(widgets.get('target_inner_width', zero_box.width))
+                measured_zero = widgets.get('zero_state_markdown')
+                if not isinstance(measured_zero, MeasuredMarkdown):
+                    facts_md = '\n'.join(f'- {fact}' for fact in selected.zero_state)
+                    measured_zero = measure_markdown(
+                        painter, parse_markdown(facts_md), target_inner_width
+                    )
+                draw_markdown(
+                    painter,
+                    measured_zero,
+                    zero_box.left,
+                    zero_box.top,
+                    target_inner_width,
+                    effective_clip,
+                    base_color=theme.text,
+                    link_buttons=link_buttons,
+                    diagram_toggle_buttons=diagram_toggle_buttons,
+                    diagram_expand_buttons=diagram_expand_buttons,
+                    mouse_pos=mouse_pos,
+                    copy_scope='spec',
+                )
+            else:
+                painter.centered('Zero state pending', zero_box, theme.muted, small=True)
+
+            draw_section_divider(painter, inner_x, inner_right, widgets['divider_zero_criteria_y'])
+
+            criteria_box: pygame.Rect = widgets['criteria_box']
+            criteria_header: pygame.Rect = widgets['criteria_header']
+            validate_rect: pygame.Rect | None = widgets.get('validate_criteria')
+            suggest_rect: pygame.Rect | None = widgets.get('suggest_criteria')
+            criteria_heading = _criteria_heading(selected, pulse_clock=pulse_clock)
+            right_action_rect = validate_rect if validate_rect is not None else suggest_rect
+            criteria_label_right = (
+                right_action_rect.left - painter.scaled_pixels(6)
+                if right_action_rect is not None
+                else criteria_header.right
+            )
+            if selected.criteria:
+                copy_sz = max(14, min(criteria_header.height, painter.scaled_pixels(18)))
+                crit_copy_rect = pygame.Rect(
+                    criteria_label_right - copy_sz,
+                    criteria_header.centery - copy_sz // 2,
+                    copy_sz,
+                    copy_sz,
+                )
+                if crit_copy_rect.left > criteria_header.left + painter.scaled_pixels(50):
+                    crit_text = '\n'.join(
+                        f'[{"x" if selected.is_criterion_complete(i) else " "}] {c}'
+                        for i, c in enumerate(selected.criteria)
+                    )
+                    painter.copy_button(
+                        crit_copy_rect,
+                        crit_text,
+                        'Copied criteria',
+                        scope='spec',
+                        mouse_pos=mouse_pos,
+                        accent=accent,
+                        clip_rect=effective_clip,
+                        icon_px=11,
+                    )
+                    criteria_label_right = crit_copy_rect.left - painter.scaled_pixels(4)
+            painter.clipped(
+                criteria_heading,
+                pygame.Rect(
+                    criteria_header.left,
+                    criteria_header.top,
+                    max(10, criteria_label_right - criteria_header.left),
+                    criteria_header.height,
+                ),
+                theme.color('status_complete')
+                if selected.all_criteria_complete
+                else (
+                    accent
+                    if selected.validating_criteria or selected.suggesting_criteria
+                    else theme.muted
+                ),
+                small=True,
+                pad=0,
+                font=painter.hint_font,
+            )
+            if validate_rect is not None:
+                val_hovered = (
+                    in_viewport and mouse_pos is not None and validate_rect.collidepoint(mouse_pos)
+                )
+                val_label = '' if validate_rect.width < painter.scaled_pixels(64) else 'Validate'
+                draw_theme_button(
+                    painter,
+                    validate_rect,
+                    val_label,
+                    solid=False,
+                    hovered=val_hovered,
+                    icon_name='ui/check',
+                )
+            elif suggest_rect is not None:
+                sug_hovered = (
+                    in_viewport and mouse_pos is not None and suggest_rect.collidepoint(mouse_pos)
+                )
+                is_suggesting = selected.suggesting_criteria
+                sug_label = (
+                    ''
+                    if suggest_rect.width < painter.scaled_pixels(64)
+                    else ('Drafting...' if is_suggesting else 'Suggest')
+                )
+                draw_theme_button(
+                    painter,
+                    suggest_rect,
+                    sug_label,
+                    solid=False,
+                    hovered=sug_hovered and not is_suggesting,
+                    disabled=is_suggesting,
+                    icon_name=None if (is_suggesting and sug_label) else 'ui/refresh',
+                )
+            if selected.validating_criteria or selected.suggesting_criteria:
+                sweep_y = min(criteria_box.top - EDGE_STROKE_WIDTH, criteria_header.bottom + 1)
+                track_rect = pygame.Rect(
+                    criteria_box.left, sweep_y, criteria_box.width, EDGE_STROKE_WIDTH
+                )
+                pygame.draw.rect(painter.surface, theme.border, track_rect, border_radius=1)
+                sweep_width = max(painter.scaled_pixels(36), criteria_box.width // 4)
+                phase = 0.5 - 0.5 * math.cos(pulse_clock * 3.2)
+                sweep_x = criteria_box.left + int(phase * max(0, criteria_box.width - sweep_width))
+                pygame.draw.rect(
+                    painter.surface,
+                    accent,
+                    (sweep_x, sweep_y, sweep_width, EDGE_STROKE_WIDTH),
+                    border_radius=1,
+                )
+            if not selected.criteria:
+                sug_dots = '.' * (((int(pulse_clock * 3) + 2) % 3) + 1)
+                if selected.suggesting_criteria:
+                    empty_msg = f'Drafting suggested completion criteria{sug_dots}'
+                elif selected.zero_state_working or selected.classifying:
+                    empty_msg = 'Criteria will be suggested once Zero State finishes'
+                elif selected.can_suggest_criteria:
+                    empty_msg = 'No criteria yet — click Suggest or add one below (c) to unlock Generate Plans'
+                else:
+                    empty_msg = 'Add criteria below to define when this spec is complete'
+                empty_color = accent if selected.suggesting_criteria else theme.muted
+                wrap_w = max(40, criteria_box.width - painter.scaled_pixels(16))
+                wrapped_empty, empty_lh = wrap_criterion_text(
+                    empty_msg, wrap_w, metrics_for_scale(painter.scale), painter=painter
+                )
+                total_h = len(wrapped_empty) * empty_lh
+                start_y = criteria_box.top + max(0, (criteria_box.height - total_h) // 2)
+                for idx, line_text in enumerate(wrapped_empty):
+                    if not line_text:
+                        continue
+                    line_rect = pygame.Rect(
+                        criteria_box.left + painter.scaled_pixels(8),
+                        start_y + idx * empty_lh,
+                        wrap_w,
+                        empty_lh,
+                    )
+                    painter.centered(line_text, line_rect, empty_color, small=True)
+            else:
+                icon_size = painter.scaled_pixels(ICON_INLINE_PX)
+                criteria_row_lines: dict[int, tuple[list[str], int, int]] = widgets.get(
+                    'criteria_row_lines', {}
+                )
+                for criterion_index, row_rect, remove_rect in widgets.get('criteria_rows', []):
+                    is_validated = selected.is_criterion_complete(criterion_index)
+                    row_hovered = (
+                        in_viewport and mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+                    )
+                    rm_hovered = (
+                        in_viewport
+                        and mouse_pos is not None
+                        and remove_rect.collidepoint(mouse_pos)
+                    )
+                    if row_hovered:
+                        pygame.draw.rect(
+                            painter.surface,
+                            theme.box,
+                            row_rect,
+                            border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
+                        )
+                    text_left = row_rect.left + painter.scaled_pixels(20)
+                    text_width = max(10, remove_rect.left - text_left - painter.scaled_pixels(4))
+                    line_meta = criteria_row_lines.get(criterion_index)
+                    if line_meta is not None:
+                        wrapped_lines, line_height, pad_y = line_meta
+                    else:
+                        pad_y = painter.scaled_pixels(4)
+                        wrapped_lines, line_height = wrap_criterion_text(
+                            selected.criteria[criterion_index],
+                            text_width,
+                            metrics_for_scale(painter.scale),
+                            painter=painter,
+                        )
+                    first_line_cy = row_rect.top + pad_y + line_height // 2
+                    icon_center = (row_rect.left + painter.scaled_pixels(8), first_line_cy)
+                    if is_validated:
+                        painter.icon(
+                            'ui/check', icon_center, icon_size, theme.color('status_complete')
+                        )
+                    else:
+                        pygame.draw.circle(
+                            painter.surface,
+                            theme.border_strong,
+                            icon_center,
+                            painter.scaled_pixels(4),
+                            1,
+                        )
+                    text_color = theme.color('status_complete') if is_validated else theme.text
+                    line_clip = effective_clip.clip(
+                        pygame.Rect(text_left, row_rect.top, text_width, row_rect.height)
+                    )
+                    criteria_md_map = widgets.get('criteria_markdown', {})
+                    measured_crit = criteria_md_map.get(criterion_index)
+                    painter.surface.set_clip(line_clip)
+                    try:
+                        if isinstance(measured_crit, MeasuredMarkdown):
+                            draw_markdown(
+                                painter,
+                                measured_crit,
+                                text_left,
+                                row_rect.top + pad_y,
+                                text_width,
+                                line_clip,
+                                base_color=text_color,
+                                link_buttons=link_buttons,
+                                diagram_toggle_buttons=diagram_toggle_buttons,
+                                diagram_expand_buttons=diagram_expand_buttons,
+                                mouse_pos=mouse_pos,
+                                copy_scope='spec',
+                            )
+                        else:
+                            for line_idx, line_text in enumerate(wrapped_lines):
+                                if not line_text:
+                                    continue
+                                surf = painter.glyphs(painter.small_font, line_text, text_color)
+                                line_y = (
+                                    row_rect.top
+                                    + pad_y
+                                    + line_idx * line_height
+                                    + (line_height - surf.get_height()) // 2
+                                )
+                                painter.surface.blit(surf, (text_left, line_y))
+                    finally:
+                        painter.surface.set_clip(effective_clip)
+                    if row_hovered or rm_hovered:
+                        painter.centered(
+                            '×', remove_rect, theme.text if rm_hovered else theme.muted, small=True
+                        )
+                    crit_row_copy_sz = painter.scaled_pixels(16)
+                    crit_row_copy_rect = pygame.Rect(
+                        remove_rect.left - crit_row_copy_sz - painter.scaled_pixels(2),
+                        remove_rect.centery - crit_row_copy_sz // 2,
+                        crit_row_copy_sz,
+                        crit_row_copy_sz,
+                    )
+                    painter.copy_button(
+                        crit_row_copy_rect,
+                        selected.criteria[criterion_index],
+                        'Copied criterion',
+                        scope='spec',
+                        mouse_pos=mouse_pos,
+                        accent=accent,
+                        idle_visible=row_hovered or rm_hovered,
+                        clip_rect=effective_clip,
+                        icon_px=11,
+                    )
+
+            _draw_discovery_context_section(
+                painter,
+                widgets,
+                selected,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+                accent=accent,
+                inner_x=inner_x,
+                inner_right=inner_right,
+                clip_rect=effective_clip,
+                link_buttons=link_buttons,
+                diagram_toggle_buttons=diagram_toggle_buttons,
+                diagram_expand_buttons=diagram_expand_buttons,
+            )
+    finally:
+        painter.surface.set_clip(previous_clip)
+
+    if has_detail_scrollbar:
+        sb_rect = pygame.Rect(
+            detail_viewport.left,
+            detail_viewport.top + painter.scaled_pixels(6),
+            detail_viewport.width - painter.scaled_pixels(4),
+            max(16, detail_viewport.height - painter.scaled_pixels(12)),
+        )
+        painter._draw_vertical_scrollbar(
+            sb_rect,
+            detail_total,
+            detail_capacity,
+            effective_detail_scroll,
+            thumb_color=theme.accent if in_viewport else None,
+            scroll_target='spec_detail',
+        )
 
     if 'question_banner' in widgets:
         _draw_question_banner(painter, widgets, selected, mouse_pos=mouse_pos)
 
-    criteria_active = active_field == 'spec_criterion'
-    painter.field(
-        widgets['criterion_field'],
-        buffer if criteria_active else '',
-        active=criteria_active,
-        placeholder='Add completion criterion... (c)',
-        cursor=cursor if criteria_active else None,
-    )
-    add_rect: pygame.Rect = widgets['add_criterion']
-    add_hovered = mouse_pos is not None and add_rect.collidepoint(mouse_pos)
-    draw_theme_button(
-        painter, add_rect, 'Add', solid=False, hovered=add_hovered, active=criteria_active
-    )
+    if 'criterion_field' in widgets and 'add_criterion' in widgets:
+        criteria_active = active_field == 'spec_criterion'
+        painter.field(
+            widgets['criterion_field'],
+            buffer if criteria_active else '',
+            active=criteria_active,
+            placeholder='Add completion criterion... (c)',
+            cursor=cursor if criteria_active else None,
+        )
+        add_rect: pygame.Rect = widgets['add_criterion']
+        add_hovered = mouse_pos is not None and add_rect.collidepoint(mouse_pos)
+        draw_theme_button(
+            painter, add_rect, 'Add', solid=False, hovered=add_hovered, active=criteria_active
+        )

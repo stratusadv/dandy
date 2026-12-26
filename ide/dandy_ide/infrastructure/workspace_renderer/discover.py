@@ -247,8 +247,12 @@ def draw(
 
     messages_area: pygame.Rect = widgets['messages_area']
     link_buttons: list[tuple[IdeLink, pygame.Rect]] = []
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]] = []
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]] = []
     user_message_rects: list[pygame.Rect] = []
     widgets['link_buttons'] = link_buttons
+    widgets['diagram_toggle_buttons'] = diagram_toggle_buttons
+    widgets['diagram_expand_buttons'] = diagram_expand_buttons
     widgets['user_message_rects'] = user_message_rects
     widgets['messages_max_scroll'] = 0
 
@@ -289,6 +293,7 @@ def draw(
             last_message.timestamp,
             len(last_message.content),
             len(last_message.links),
+            frozenset(library.diagram_source_keys),
             content_width,
             painter.scale,
         )
@@ -309,7 +314,11 @@ def draw(
                     f'{selected_chat.id}#{message_index}', message.content
                 )
                 measured_body = measure_markdown(
-                    painter, parsed_blocks, measure_width, wrap_cache=shared_wrap_cache
+                    painter,
+                    parsed_blocks,
+                    measure_width,
+                    wrap_cache=shared_wrap_cache,
+                    diagram_source_keys=library.diagram_source_keys,
                 )
                 body_height = max(min_body_height, measured_body.height)
                 if is_user:
@@ -469,6 +478,8 @@ def draw(
                     messages_area,
                     inline_code_bg=inline_code_bg,
                     link_buttons=link_buttons,
+                    diagram_toggle_buttons=diagram_toggle_buttons,
+                    diagram_expand_buttons=diagram_expand_buttons,
                     mouse_pos=mouse_pos,
                     copy_scope='discover',
                 )

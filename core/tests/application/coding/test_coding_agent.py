@@ -425,6 +425,11 @@ class TestCodingAgentCompaction(TestCase):
         self.assertEqual(self.agent._compaction_target_token_count(), 700)
         self.assertEqual(self.agent._compaction_trigger_token_count(), 800)
 
+        # 256k cap applies when 70% of max_context_tokens exceeds 262_144.
+        self.agent.max_context_tokens = 1_000_000
+        self.assertEqual(self.agent._compaction_target_token_count(), 262_144)
+        self.assertEqual(self.agent._compaction_trigger_token_count(), 299_593)
+
     @mock.patch('dandy.infrastructure.http.connector.HttpConnector.request_to_response')
     def test_agent_compacts_history_before_sending(self, mock_post_request: mock.MagicMock) -> None:
         mock_post_request.side_effect = [

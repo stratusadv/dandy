@@ -111,20 +111,6 @@ def handle_click(
             service.generate_plan_tasks()
         return HandledClick()
 
-    if 'toggle_steer' in widgets and widgets['toggle_steer'].collidepoint(position):
-        opened = not service.workspace.plan_steering_open
-        service.workspace.plan_steering_open = opened
-        service.emit(FeedbackEvent.NAVIGATE)
-        if opened:
-            return ActivateField('plan_steer', '')
-        return HandledClick()
-
-    if 'toggle_archived_tasks' in widgets and widgets['toggle_archived_tasks'].collidepoint(
-        position
-    ):
-        service.toggle_show_archived('task')
-        return HandledClick()
-
     if 'steer_send' in widgets and widgets['steer_send'].collidepoint(position):
         return CommitField()
 
@@ -147,14 +133,6 @@ def handle_click(
         service.inspect_deviation()
         return HandledClick()
 
-    if 'checkpoint_diff' in widgets and widgets['checkpoint_diff'].collidepoint(position):
-        service.view_plan_checkpoint_diff()
-        return HandledClick()
-
-    if 'checkpoint_rollback' in widgets and widgets['checkpoint_rollback'].collidepoint(position):
-        service.arm_plan_rollback()
-        return HandledClick()
-
     if 'rollback_cancel' in widgets and widgets['rollback_cancel'].collidepoint(position):
         service.cancel_plan_rollback()
         return HandledClick()
@@ -163,8 +141,59 @@ def handle_click(
         service.confirm_plan_rollback()
         return ClearField()
 
-    tasks_area = widgets.get('tasks_list_area')
-    if tasks_area is None or tasks_area.collidepoint(position):
+    plan = service.planning.library.selected_plan
+    if (
+        plan is not None
+        and 'edit_plan_name' in widgets
+        and widgets['edit_plan_name'].collidepoint(position)
+    ):
+        if not plan.archived:
+            return ActivateField('plan_edit_name', plan.name)
+        return HandledClick()
+
+    in_viewport = (
+        widgets['detail_viewport'].collidepoint(position) if 'detail_viewport' in widgets else True
+    )
+    if in_viewport:
+        for diagram_key, toggle_rect in widgets.get('diagram_toggle_buttons', []):
+            if toggle_rect.collidepoint(position):
+                service.discover.toggle_diagram_source(diagram_key)
+                return HandledClick()
+
+        for link, link_rect in widgets.get('link_buttons', []):
+            if link_rect.collidepoint(position):
+                service.open_ide_link(link)
+                return HandledClick()
+
+        for source_text, title_text, expand_rect in widgets.get('diagram_expand_buttons', []):
+            if expand_rect.collidepoint(position):
+                service.open_diagram_inspector(source_text, title_text)
+                return HandledClick()
+
+        if 'toggle_steer' in widgets and widgets['toggle_steer'].collidepoint(position):
+            opened = not service.workspace.plan_steering_open
+            service.workspace.plan_steering_open = opened
+            service.emit(FeedbackEvent.NAVIGATE)
+            if opened:
+                return ActivateField('plan_steer', '')
+            return HandledClick()
+
+        if 'toggle_archived_tasks' in widgets and widgets['toggle_archived_tasks'].collidepoint(
+            position
+        ):
+            service.toggle_show_archived('task')
+            return HandledClick()
+
+        if 'checkpoint_diff' in widgets and widgets['checkpoint_diff'].collidepoint(position):
+            service.view_plan_checkpoint_diff()
+            return HandledClick()
+
+        if 'checkpoint_rollback' in widgets and widgets['checkpoint_rollback'].collidepoint(
+            position
+        ):
+            service.arm_plan_rollback()
+            return HandledClick()
+
         for task_id, row_rect, status_rect in widgets.get('task_rows', []):
             if status_rect.collidepoint(position):
                 service.set_plan_focus_area('tasks')
@@ -176,13 +205,11 @@ def handle_click(
                 service.select_task(task_id)
                 return HandledClick()
 
-    plan = service.planning.library.selected_plan
-    if plan is not None:
-        if 'edit_plan_name' in widgets and widgets['edit_plan_name'].collidepoint(position):
-            if not plan.archived:
-                return ActivateField('plan_edit_name', plan.name)
-            return HandledClick()
-        if 'edit_plan_state' in widgets and widgets['edit_plan_state'].collidepoint(position):
+        if (
+            plan is not None
+            and 'edit_plan_state' in widgets
+            and widgets['edit_plan_state'].collidepoint(position)
+        ):
             if not plan.archived:
                 return ActivateField('plan_edit_state', plan.planned_state)
             return HandledClick()

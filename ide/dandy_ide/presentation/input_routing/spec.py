@@ -125,6 +125,11 @@ def handle_click(
                 service.generate_plans_and_tasks()
         return HandledClick()
 
+    if 'detail_viewport' in widgets:
+        in_viewport = widgets['detail_viewport'].collidepoint(position)
+    else:
+        in_viewport = True
+
     spec = service.planning.library.selected_spec
     if spec is not None:
         if (
@@ -135,75 +140,90 @@ def handle_click(
             service.set_spec_focus_area('detail')
             return ActivateField('spec_edit_name', spec.name or spec.default_name)
 
-        if (
-            'end_state_box' in widgets
-            and widgets['end_state_box'].collidepoint(position)
-            and spec.can_revise
-        ):
-            service.set_spec_focus_area('detail')
-            return ActivateField('spec_edit_end_state', spec.end_state)
-
-        if (
-            'source_chat_btn' in widgets
-            and widgets['source_chat_btn'].collidepoint(position)
-            and spec.source_chat_id
-        ):
-            service.open_spec_source_chat(spec.id)
-            return ClearField()
-
-        if (
-            'context_box' in widgets
-            and widgets['context_box'].collidepoint(position)
-            and not spec.archived
-        ):
-            service.set_spec_focus_area('detail')
-            return ActivateField('spec_edit_context', spec.context)
-
         if ('question_action' in widgets and widgets['question_action'].collidepoint(position)) or (
             'question_banner' in widgets and widgets['question_banner'].collidepoint(position)
         ):
             service.inspect_spec_question(spec_id=spec.id)
             return HandledClick()
 
-        if (
-            'regenerate_zero_state' in widgets
-            and widgets['regenerate_zero_state'].collidepoint(position)
-            and spec.can_revise
-        ):
-            with contextlib.suppress(DandyUsageError):
-                service.regenerate_spec_zero_state(spec.id)
-            return HandledClick()
+        if 'criterion_field' in widgets and widgets['criterion_field'].collidepoint(position):
+            service.set_spec_focus_area('detail')
+            return ActivateField('spec_criterion', '')
 
-        if (
-            'validate_criteria' in widgets
-            and widgets['validate_criteria'].collidepoint(position)
-            and spec.can_validate_criteria
-        ):
-            service.validate_spec_criteria(spec.id)
-            return HandledClick()
+        if 'add_criterion' in widgets and widgets['add_criterion'].collidepoint(position):
+            return CommitField()
 
-        if (
-            'suggest_criteria' in widgets
-            and widgets['suggest_criteria'].collidepoint(position)
-            and spec.can_suggest_criteria
-        ):
-            service.suggest_spec_criteria(spec.id)
-            return HandledClick()
+        if in_viewport:
+            for diagram_key, toggle_rect in widgets.get('diagram_toggle_buttons', []):
+                if toggle_rect.collidepoint(position):
+                    service.discover.toggle_diagram_source(diagram_key)
+                    return HandledClick()
 
-    criteria_box = widgets.get('criteria_box')
-    if criteria_box is None or criteria_box.collidepoint(position):
+            for link, link_rect in widgets.get('link_buttons', []):
+                if link_rect.collidepoint(position):
+                    service.open_ide_link(link)
+                    return HandledClick()
+
+            for source_text, title_text, expand_rect in widgets.get('diagram_expand_buttons', []):
+                if expand_rect.collidepoint(position):
+                    service.open_diagram_inspector(source_text, title_text)
+                    return HandledClick()
+
+            if (
+                'end_state_box' in widgets
+                and widgets['end_state_box'].collidepoint(position)
+                and spec.can_revise
+            ):
+                service.set_spec_focus_area('detail')
+                return ActivateField('spec_edit_end_state', spec.end_state)
+
+            if (
+                'source_chat_btn' in widgets
+                and widgets['source_chat_btn'].collidepoint(position)
+                and spec.source_chat_id
+            ):
+                service.open_spec_source_chat(spec.id)
+                return ClearField()
+
+            if (
+                'context_box' in widgets
+                and widgets['context_box'].collidepoint(position)
+                and not spec.archived
+            ):
+                service.set_spec_focus_area('detail')
+                return ActivateField('spec_edit_context', spec.context)
+
+            if (
+                'regenerate_zero_state' in widgets
+                and widgets['regenerate_zero_state'].collidepoint(position)
+                and spec.can_revise
+            ):
+                with contextlib.suppress(DandyUsageError):
+                    service.regenerate_spec_zero_state(spec.id)
+                return HandledClick()
+
+            if (
+                'validate_criteria' in widgets
+                and widgets['validate_criteria'].collidepoint(position)
+                and spec.can_validate_criteria
+            ):
+                service.validate_spec_criteria(spec.id)
+                return HandledClick()
+
+            if (
+                'suggest_criteria' in widgets
+                and widgets['suggest_criteria'].collidepoint(position)
+                and spec.can_suggest_criteria
+            ):
+                service.suggest_spec_criteria(spec.id)
+                return HandledClick()
+
+    if in_viewport:
         for criterion_index, _row_rect, remove_rect in widgets.get('criteria_rows', []):
             if remove_rect.collidepoint(position):
                 service.set_spec_focus_area('detail')
                 service.remove_criterion(criterion_index)
                 return HandledClick()
-
-    if 'criterion_field' in widgets and widgets['criterion_field'].collidepoint(position):
-        service.set_spec_focus_area('detail')
-        return ActivateField('spec_criterion', '')
-
-    if 'add_criterion' in widgets and widgets['add_criterion'].collidepoint(position):
-        return CommitField()
 
     if 'detail_pane' in widgets and widgets['detail_pane'].collidepoint(position):
         service.set_spec_focus_area('detail')

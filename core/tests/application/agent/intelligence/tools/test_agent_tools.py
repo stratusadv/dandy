@@ -197,6 +197,67 @@ class TestRunCommandTool(TestCase):
             stop_signal=stop_signal,
         )
 
+    def test_action_output_strips_redundant_project_root_cd_variants(self) -> None:
+        tool = RunCommandTool()
+        project_root = self.temp_directory_path
+        cases = [
+            f'cd {project_root} && pytest -q',
+            f'cd {project_root}/ && pytest -q',
+            f'cd "{project_root}" && pytest -q',
+            f"cd '{project_root}' && pytest -q",
+            f'cd -- {project_root} && pytest -q',
+            f'cd {project_root}; pytest -q',
+            f'cd {project_root} ; pytest -q',
+            'cd . && pytest -q',
+            'cd ./ && pytest -q',
+            f'  cd {project_root} && pytest -q',
+        ]
+
+        for command in cases:
+            with self.subTest(command=command):
+                self.assertEqual(tool.action_output(command=command), 'pytest -q')
+
+    def test_action_output_strips_redundant_cd_with_spaces_in_project_path(self) -> None:
+        spaced_project_root = self.temp_directory_path / 'my project'
+        spaced_project_root.mkdir()
+        session.project_base_path = spaced_project_root
+        tool = RunCommandTool()
+        escaped_path = str(spaced_project_root).replace(' ', r'\ ')
+
+        for command in (
+            f'cd "{spaced_project_root}" && ruff check',
+            f"cd '{spaced_project_root}' && ruff check",
+            f'cd {escaped_path} && ruff check',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(tool.action_output(command=command), 'ruff check')
+
+    def test_action_output_preserves_non_redundant_cd_and_standalone_cd(self) -> None:
+        subdirectory = self.temp_directory_path / 'sub'
+        subdirectory.mkdir()
+        tool = RunCommandTool()
+        cases = [
+            'cd sub && pytest -q',
+            f'cd {subdirectory} && pytest -q',
+            'cd /tmp && pytest -q',
+            f'cd {self.temp_directory_path}',
+            f'cd {self.temp_directory_path} || echo failed',
+            'pytest -q',
+        ]
+
+        for command in cases:
+            with self.subTest(command=command):
+                self.assertEqual(tool.action_output(command=command), command)
+
+    def test_action_output_preserves_background_suffix_after_stripping_cd(self) -> None:
+        tool = RunCommandTool()
+        command = f'cd {self.temp_directory_path} && python -m http.server'
+
+        self.assertEqual(
+            tool.action_output(command=command, background=True),
+            'python -m http.server (background)',
+        )
+
 
 class TestGitTools(TestCase):
     def setUp(self) -> None:

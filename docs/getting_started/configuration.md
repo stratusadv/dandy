@@ -53,19 +53,30 @@ completions only**. Any host implementing that endpoint works — OpenAI, vLLM, 
 local gateways. Response parsing reads `choices[0].message.content` (and
 `choices[0].message.tool_calls` when tools are in play).
 
-## The `dandy.json` fallback
+## The `dandy.json` fallback (merged global + project)
 
-If no usable settings module imports, the framework falls back to JSON:
-`.dandy/dandy.json` in the working directory, then `~/.config/dandy/dandy.json` in the
-user's home directory (resolved with `expanduser`, so on Windows it is
-`%USERPROFILE%\.config\dandy\dandy.json`). Top-level keys, config names, config fields,
-and `AGENT_CONFIG` entries are read case-insensitively (upper-cased on load); `OPTIONS`
+If no usable settings module imports, the framework loads and deep-merges JSON settings
+from `~/.config/dandy/dandy.json` (user-global defaults, resolved with `expanduser`, so
+on Windows it is `%USERPROFILE%\.config\dandy\dandy.json`) with `<project>/.dandy/dandy.json`
+layered on top. Named `LLM_CONFIGS` (including nested `OPTIONS`), `AGENT_CONFIG`,
+`MCP_SERVERS`, and `TEST_COMMANDS` merge by key so project overrides extend rather than
+erase your global model catalog. Top-level keys, config names, config fields, and
+`AGENT_CONFIG` entries are read case-insensitively (upper-cased on load); `OPTIONS`
 sub-keys stay lowercase because they are `LlmOptions` field names; `BASE_PATH` /
 `CACHE_SQLITE_DATABASE_PATH` strings become absolute paths; a missing `BASE_PATH`
 defaults to the working directory.
 
-Hosts such as **Dandy IDE** (`dandy-ide`) can also supply settings programmatically via
-`configure_settings(...)` without mutating `sys.path`.
+String values in `dandy.json` (and `env` / `headers` entries in `MCP_SERVERS`) expand
+environment variables from `os.environ` in three forms — `$VAR`, `${VAR}`, and
+`{env:VAR}` (for example `"api_key": "$AI_API_KEY"` or `"host": "${AI_API_HOST}:443/v1"`).
+Use `$$` to escape a literal `$`; unset variables expand to an empty string; numeric
+`PORT`, `CONTEXT_SIZE`, and `PROMPT_RETRY_COUNT` strings coerce automatically to integers.
+
+Hosts such as **Dandy IDE** (`dandy-ide`) supply the merged catalog programmatically via
+`configure_settings(...)` without mutating `sys.path`, and let each workspace pick
+per-role `AGENT_CONFIG` overrides (`CODING`, `THINKING`, `SIMPLE`, `VISION`, `AUDIO`,
+with `None` disabling `VISION`/`AUDIO`) by symbolic config name only — API keys and
+credentials live strictly in `.env` and are never written to workspace state files.
 
 ## Environment variables
 

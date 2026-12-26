@@ -69,9 +69,12 @@ class DiscoverChat:
 
     def scroll_by(self, delta_px: float, *, max_scroll: float, animated: bool = True) -> float:
         limit = max(0.0, float(max_scroll))
-        if self.follow_tail and delta_px < 0.0:
+        if self.follow_tail:
             self.scroll_offset = limit
             self.target_scroll_offset = limit
+        else:
+            self.scroll_offset = max(0.0, min(limit, self.scroll_offset))
+            self.target_scroll_offset = max(0.0, min(limit, self.target_scroll_offset))
         target = max(0.0, min(limit, self.target_scroll_offset + float(delta_px)))
         self.target_scroll_offset = target
         if not animated:
@@ -80,6 +83,8 @@ class DiscoverChat:
             self.follow_tail = False
         elif target >= limit - 2.0:
             self.follow_tail = True
+            self.scroll_offset = limit
+            self.target_scroll_offset = limit
         return self.scroll_offset
 
     def jump_to_scroll(self, offset: float, *, max_scroll: float) -> float:
@@ -209,6 +214,7 @@ class DiscoverLibrary:
         self.sidebar_width: int = self._clamp_width(sidebar_width)
         self.sidebar_scroll: int = 0
         self.focus_area: str = 'sidebar'
+        self.diagram_source_keys: set[str] = set()
         self.auto_archive_limit: int = max(1, auto_archive_limit)
         self.enforce_auto_archive()
         if self.selected_chat_id is None and self.active_chats:
@@ -225,6 +231,13 @@ class DiscoverLibrary:
     def set_sidebar_width(self, width: int) -> int:
         self.sidebar_width = self._clamp_width(width)
         return self.sidebar_width
+
+    def toggle_diagram_source(self, diagram_key: str) -> bool:
+        if diagram_key in self.diagram_source_keys:
+            self.diagram_source_keys.remove(diagram_key)
+            return False
+        self.diagram_source_keys.add(diagram_key)
+        return True
 
     def _ordered(self, items: list[DiscoverChat]) -> list[DiscoverChat]:
         return sorted(items, key=lambda chat: chat.updated_at, reverse=True)

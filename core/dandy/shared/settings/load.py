@@ -6,10 +6,10 @@ keep seeing one import path.
 """
 
 import os
-import re
 from typing import Any
 
 from dandy.shared.constants import DEFAULT_SETTINGS_MODULE
+from dandy.shared.env import expand_env_references
 from dandy.shared.settings.json_load import (
     find_settings_json_file,
     get_settings_json_candidates,
@@ -59,8 +59,6 @@ def get_agent_llm_config(task: str) -> str:
     return 'DEFAULT'
 
 
-_ENV_SUBSTITUTION_PATTERN = re.compile(r'\{env:([A-Za-z_][A-Za-z0-9_]*)\}')
-
 _ENV_SUBSTITUTION_ENTRY_KEYS = ('env', 'headers')
 
 
@@ -71,9 +69,9 @@ def get_mcp_servers() -> dict[str, Any]:
     `dandy.json` fallback), so an entry's shape is whatever the user wrote and
     validating it belongs to the layer that connects to it.
 
-    `{env:NAME}` inside an entry's `env` or `headers` values is replaced from the
-    process environment, so a token can travel in the environment instead of the
-    settings file.
+    ``$NAME``, ``${NAME}``, and ``{env:NAME}`` inside an entry's `env` or
+    `headers` values are replaced from the process environment, so a token can
+    travel in the environment instead of the settings file.
     """
     from dandy.shared.settings.settings import settings  # noqa: PLC0415
 
@@ -108,10 +106,7 @@ def _expand_mcp_entry(entry: dict) -> dict:
 
 
 def _expand_env_reference(value: Any) -> Any:
-    if not isinstance(value, str) or '{env:' not in value:
-        return value
-
-    return _ENV_SUBSTITUTION_PATTERN.sub(lambda match: os.environ.get(match.group(1), ''), value)
+    return expand_env_references(value)
 
 
 def has_agent_llm_config(task: str) -> bool:

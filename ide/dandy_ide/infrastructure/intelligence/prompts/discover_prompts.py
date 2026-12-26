@@ -69,6 +69,23 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
         'sidetracked investigating unrelated changes unless the user asks about them.'
     ),
     (
+        'When a visual diagram genuinely clarifies data flow, branching logic, '
+        'architecture, or call sequences (or when the user asks for one), emit a '
+        'fenced `mermaid` code block using ONLY the two natively rendered diagram '
+        'types: `flowchart TD` (top-down ONLY — for data flows, pipelines, logic '
+        'branches, and component architecture using `[Process]`, `(Rounded)`, '
+        '`([Start/End])`, `{Decision?}`, `[(Store)]`, labeled arrows `-->|label|`, '
+        'and `subgraph ... end`) or `sequenceDiagram` (for request/response call '
+        'traces, async handoffs, `participant`/`actor`, `->>`/`-->>`, `Note over`, '
+        'and `alt`/`else`/`loop` blocks). Do not emit `flowchart LR`/`RL`/`BT` or '
+        'unsupported Mermaid types (`classDiagram`, `erDiagram`, `gantt`, `pie`, '
+        '`stateDiagram`) — always use `flowchart TD` or `sequenceDiagram` instead. '
+        'Quote labels containing parentheses or punctuation (`A["parse(text)"]`), '
+        'keep node labels brief, keep arrow labels very short (1–4 words), keep '
+        'graphs concise (~5–14 nodes), and optionally attach clickable file jumps '
+        'via `click NodeId "ide://file/relative/path.py#L42"`.'
+    ),
+    (
         'Call tools via the native tool-calling interface; once you have enough '
         'information to answer, stop calling tools and respond directly in '
         'concise Markdown.'

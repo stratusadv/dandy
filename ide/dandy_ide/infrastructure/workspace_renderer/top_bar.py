@@ -615,6 +615,16 @@ def draw_connection_dropdown(
     y += line_h
 
     if widgets['editing']:
+        security_h = painter.scaled_pixels(16)
+        painter.clipped(
+            'Saved to ~/.config/dandy/.env · never written to workspace',
+            pygame.Rect(rect.left + pad, y, inner_w, security_h),
+            theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        y += security_h
         divider_y = y + painter.scaled_pixels(6)
         pygame.draw.line(
             painter.surface,
@@ -704,65 +714,311 @@ def draw_connection_dropdown(
             )
         return
 
-    y += painter.scaled_pixels(4)
-
-    painter.text('MODELS', (rect.left + pad, y), theme.muted, small=True)
-    y += line_h
-    if info.models:
-        for role, model in info.models:
-            painter.clipped(
-                f'  {role}: {model}',
-                pygame.Rect(rect.left + pad, y, inner_w, line_h),
-                theme.text,
-                small=True,
-                pad=0,
-            )
-            y += line_h
-    else:
+    y += painter.scaled_pixels(2)
+    source_text = ' + '.join(info.config_sources) if info.config_sources else info.detail
+    # Replace the plain detail line with concise config source info when connected.
+    if info.status == ConnectionStatus.CONNECTED and info.config_sources:
+        sub_rect = pygame.Rect(rect.left + pad, rect.top + pad + line_h, inner_w, line_h)
+        pygame.draw.rect(painter.surface, theme.overlay, sub_rect)
         painter.clipped(
-            '  (none configured)',
-            pygame.Rect(rect.left + pad, y, inner_w, line_h),
+            f'Config: {source_text}',
+            sub_rect,
             theme.muted,
             small=True,
             pad=0,
+            font=painter.hint_font,
         )
-        y += line_h
 
-    y += painter.scaled_pixels(4)
-    painter.text('SKILLS', (rect.left + pad, y), theme.muted, small=True)
-    y += line_h
-    skills_text = ', '.join(info.skills) if info.skills else '(none discovered)'
+    ep_rows = widgets['endpoint_rows']
+    ep_section_h = painter.scaled_pixels(18)
+    if ep_rows:
+        ep_header_y = ep_rows[0][1].top - ep_section_h
+        painter.clipped(
+            'CONNECTIONS',
+            pygame.Rect(rect.left + pad, ep_header_y, inner_w, ep_section_h),
+            theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        ep_dot_r = painter.scaled_pixels(3)
+        for ep_idx, ep_rect in ep_rows:
+            if ep_idx >= len(info.endpoints):
+                continue
+            ep = info.endpoints[ep_idx]
+            ep_dot_color = theme.color(ep.status.value)
+            dot_cx = ep_rect.left + painter.scaled_pixels(6) + ep_dot_r
+            pygame.draw.circle(painter.surface, ep_dot_color, (dot_cx, ep_rect.centery), ep_dot_r)
+
+            if len(ep.config_names) <= 2:
+                tags = ', '.join(ep.config_names)
+            else:
+                tags = f'{ep.config_names[0]}, {ep.config_names[1]} +{len(ep.config_names) - 2}'
+            if ep.status == ConnectionStatus.DISCONNECTED and ep.detail:
+                right_text = f'{tags} · {ep.detail}' if tags else ep.detail
+                right_color = ep_dot_color
+            else:
+                right_text = tags
+                right_color = theme.muted
+
+            right_limit = ep_rect.right - painter.scaled_pixels(4)
+            if right_text:
+                max_right_w = max(painter.scaled_pixels(64), int(ep_rect.width * 0.46))
+                right_surf = painter.glyphs(painter.hint_font, right_text, right_color)
+                if right_surf.get_width() <= max_right_w:
+                    right_x = right_limit - right_surf.get_width()
+                    painter.surface.blit(
+                        right_surf, (right_x, ep_rect.centery - right_surf.get_height() // 2)
+                    )
+                    right_limit = right_x - painter.scaled_pixels(8)
+                else:
+                    right_rect = pygame.Rect(
+                        right_limit - max_right_w, ep_rect.top, max_right_w, ep_rect.height
+                    )
+                    painter.clipped(
+                        right_text,
+                        right_rect,
+                        right_color,
+                        small=True,
+                        pad=0,
+                        font=painter.hint_font,
+                    )
+                    right_limit = right_rect.left - painter.scaled_pixels(8)
+
+            host_left = dot_cx + ep_dot_r + painter.scaled_pixels(7)
+            painter.clipped(
+                ep.provider,
+                pygame.Rect(
+                    host_left, ep_rect.top, max(40, right_limit - host_left), ep_rect.height
+                ),
+                theme.text if ep.status == ConnectionStatus.CONNECTED else theme.muted,
+                small=True,
+                pad=0,
+                font=painter.hint_font,
+            )
+
+    section_h = painter.scaled_pixels(20)
+    if widgets['role_rows']:
+        section_y = widgets['role_rows'][0][1].top - section_h
+    elif ep_rows:
+        section_y = ep_rows[-1][1].bottom + painter.scaled_pixels(8)
+    else:
+        section_y = rect.top + pad + painter.scaled_pixels(38) + painter.scaled_pixels(8)
     painter.clipped(
-        f'  {skills_text}',
-        pygame.Rect(rect.left + pad, y, inner_w, line_h),
-        theme.text if info.skills else theme.muted,
+        'WORKSPACE MODELS',
+        pygame.Rect(rect.left + pad, section_y, inner_w, section_h),
+        theme.muted,
         small=True,
         pad=0,
+        font=painter.hint_font,
     )
-    y += line_h
+    reset_roles = widgets['reset_roles']
+    if reset_roles is not None:
+        painter.button(
+            reset_roles,
+            'Reset',
+            theme.accent,
+            hovered=mouse_pos is not None and reset_roles.collidepoint(mouse_pos),
+        )
 
-    y += painter.scaled_pixels(4)
-    painter.text('MCP', (rect.left + pad, y), theme.muted, small=True)
-    y += line_h
-    for srv in info.mcp_servers or ('dandy-ide mcp',):
+    model_by_config = dict(info.available_configs)
+    default_map = dict(info.default_agent_config)
+    open_role = ide.workspace.connection_role_picker
+    radius = painter.scaled_pixels(4)
+    last_bottom = section_y + section_h
+
+    for role, row_rect in widgets['role_rows']:
+        cfg_name, is_overridden, model_name = ide.effective_role_assignment(role)
+        row_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        is_expanded = open_role == role
+        fill = theme.selected_row if (row_hovered or is_expanded) else theme.surface
+        border = (
+            theme.accent
+            if is_expanded
+            else (theme.border_strong if is_overridden else theme.border)
+        )
+        painter.box(row_rect, border=border, fill=fill, radius=radius)
+
+        role_x = row_rect.left + painter.scaled_pixels(8)
+        role_w = painter.scaled_pixels(72)
+        if is_overridden:
+            ov_r = painter.scaled_pixels(3)
+            pygame.draw.circle(
+                painter.surface, theme.accent, (role_x + ov_r, row_rect.centery), ov_r
+            )
+            role_x += ov_r * 2 + painter.scaled_pixels(5)
+            role_w -= ov_r * 2 + painter.scaled_pixels(5)
         painter.clipped(
-            f'  {srv}',
-            pygame.Rect(rect.left + pad, y, inner_w, line_h),
+            role.title(),
+            pygame.Rect(role_x, row_rect.top, max(30, role_w), row_rect.height),
             theme.text,
             small=True,
             pad=0,
         )
-        y += line_h
 
+        if cfg_name is None:
+            val_label = 'Disabled' if is_overridden else 'Default (Disabled)'
+            val_color = theme.muted
+        else:
+            short_model = f' · {model_name}' if model_name else ''
+            val_label = (
+                f'{cfg_name}{short_model}'
+                if is_overridden
+                else f'Default ({cfg_name}{short_model})'
+            )
+            val_color = theme.accent if is_overridden else theme.muted
+        chevron = '▴' if is_expanded else '▾'
+        val_x = row_rect.left + painter.scaled_pixels(84)
+        val_w = max(40, row_rect.right - val_x - painter.scaled_pixels(18))
+        painter.clipped(
+            val_label,
+            pygame.Rect(val_x, row_rect.top, val_w, row_rect.height),
+            val_color,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        painter.clipped(
+            chevron,
+            pygame.Rect(
+                row_rect.right - painter.scaled_pixels(16),
+                row_rect.top,
+                painter.scaled_pixels(12),
+                row_rect.height,
+            ),
+            theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        last_bottom = row_rect.bottom
+
+        if is_expanded:
+            for opt_role, opt_val, is_default_reset, opt_rect in widgets['role_options']:
+                if opt_role != role:
+                    continue
+                opt_hovered = mouse_pos is not None and opt_rect.collidepoint(mouse_pos)
+                if is_default_reset:
+                    is_selected = role not in ide.workspace.agent_config_overrides
+                    def_name = default_map.get(role)
+                    if def_name is None:
+                        opt_label = 'Use Config Default (Disabled)'
+                    else:
+                        def_model = model_by_config.get(def_name, '')
+                        suffix = f' · {def_model}' if def_model else ''
+                        opt_label = f'Use Config Default ({def_name}{suffix})'
+                elif opt_val is None:
+                    is_selected = (
+                        role in ide.workspace.agent_config_overrides
+                        and ide.workspace.agent_config_overrides[role] is None
+                    )
+                    opt_label = 'None / Disabled'
+                else:
+                    is_selected = (
+                        role in ide.workspace.agent_config_overrides
+                        and ide.workspace.agent_config_overrides[role] == opt_val
+                    )
+                    opt_model = model_by_config.get(opt_val, '')
+                    opt_label = f'{opt_val} · {opt_model}' if opt_model else opt_val
+
+                opt_fill = theme.selected_row if opt_hovered else theme.box
+                opt_border = theme.accent if is_selected else theme.border
+                painter.box(opt_rect, border=opt_border, fill=opt_fill, radius=radius)
+                check_w = painter.scaled_pixels(16)
+                if is_selected:
+                    painter.clipped(
+                        '✓',
+                        pygame.Rect(
+                            opt_rect.left + painter.scaled_pixels(6),
+                            opt_rect.top,
+                            check_w,
+                            opt_rect.height,
+                        ),
+                        theme.accent,
+                        small=True,
+                        pad=0,
+                        font=painter.hint_font,
+                    )
+                text_left = opt_rect.left + painter.scaled_pixels(6) + check_w
+                painter.clipped(
+                    opt_label,
+                    pygame.Rect(
+                        text_left,
+                        opt_rect.top,
+                        max(20, opt_rect.right - text_left - painter.scaled_pixels(6)),
+                        opt_rect.height,
+                    ),
+                    theme.accent if is_selected else theme.text,
+                    small=True,
+                    pad=0,
+                    font=painter.hint_font,
+                )
+                last_bottom = opt_rect.bottom
+
+    footer_top = widgets['edit_toggle'].top - painter.scaled_pixels(6)
+    info_line_h = painter.scaled_pixels(19)
+    y = last_bottom + painter.scaled_pixels(8)
+    if y + info_line_h * 2 <= footer_top:
+        painter.clipped(
+            'SKILLS',
+            pygame.Rect(rect.left + pad, y, inner_w, info_line_h),
+            theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        y += info_line_h
+        skills_text = ', '.join(info.skills) if info.skills else '(none discovered)'
+        painter.clipped(
+            f'  {skills_text}',
+            pygame.Rect(rect.left + pad, y, inner_w, info_line_h),
+            theme.text if info.skills else theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        y += info_line_h + painter.scaled_pixels(4)
+
+    if y + info_line_h * 2 <= footer_top:
+        painter.clipped(
+            'MCP',
+            pygame.Rect(rect.left + pad, y, inner_w, info_line_h),
+            theme.muted,
+            small=True,
+            pad=0,
+            font=painter.hint_font,
+        )
+        y += info_line_h
+        for srv in (info.mcp_servers or ('dandy-ide mcp',))[:3]:
+            if y + info_line_h > footer_top:
+                break
+            painter.clipped(
+                f'  {srv}',
+                pygame.Rect(rect.left + pad, y, inner_w, info_line_h),
+                theme.text,
+                small=True,
+                pad=0,
+                font=painter.hint_font,
+            )
+            y += info_line_h
+
+    open_config = widgets['open_config']
+    if open_config is not None:
+        painter.button(
+            open_config,
+            'Config',
+            theme.accent,
+            hovered=mouse_pos is not None and open_config.collidepoint(mouse_pos),
+        )
     painter.button(
         widgets['edit_toggle'],
-        'Edit Setup',
-        theme.accent,
+        'Credentials',
+        theme.muted,
         hovered=mouse_pos is not None and widgets['edit_toggle'].collidepoint(mouse_pos),
     )
     painter.button(
         widgets['refresh'],
-        'Refresh',
+        'Reload',
         theme.muted,
         hovered=mouse_pos is not None and widgets['refresh'].collidepoint(mouse_pos),
     )

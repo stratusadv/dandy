@@ -1316,10 +1316,10 @@ def test_spec_criteria_wrap_full_text_inline_with_pixel_scroll(tmp_path: Path) -
         first_line_cy = long_row.top + pad_y + line_height // 2
         assert abs(long_remove.centery - first_line_cy) <= 1
 
-        total_h = spec_widgets['criteria_total']
-        cap_h = spec_widgets['criteria_capacity']
+        total_h = spec_widgets['detail_total']
+        cap_h = spec_widgets['detail_capacity']
         assert total_h > cap_h
-        ide.scroll_spec_criteria(total_h - cap_h, max_scroll=total_h - cap_h)
+        ide.scroll_spec_detail(total_h - cap_h, max_scroll=total_h - cap_h)
         scrolled_rects = renderer.render(ide)
         scrolled_indices = [
             idx for idx, _row, _rm in scrolled_rects['widgets']['spec']['criteria_rows']
@@ -1759,13 +1759,13 @@ def test_all_panel_scrollbars_use_accent_and_border_strong_colors(tmp_path: Path
         ide.tick(1.0)
         idle_spec = renderer.render(ide, mouse_pos=(0, 0))
         spec_bar = next(
-            handle for handle in idle_spec['scrollbars'] if handle.target == 'spec_criteria'
+            handle for handle in idle_spec['scrollbars'] if handle.target == 'spec_detail'
         )
         assert surface.get_at(spec_bar.thumb.center)[:3] == ide.theme.border_strong
 
         hovered_spec = renderer.render(ide, mouse_pos=spec_bar.thumb.center)
         spec_bar_hot = next(
-            handle for handle in hovered_spec['scrollbars'] if handle.target == 'spec_criteria'
+            handle for handle in hovered_spec['scrollbars'] if handle.target == 'spec_detail'
         )
         assert surface.get_at(spec_bar_hot.thumb.center)[:3] == ide.theme.accent
         assert surface.get_at(spec_bar_hot.thumb.center)[:3] != ide.theme.panel('spec')
@@ -1774,13 +1774,13 @@ def test_all_panel_scrollbars_use_accent_and_border_strong_colors(tmp_path: Path
         ide.tick(1.0)
         idle_plan = renderer.render(ide, mouse_pos=(0, 0))
         plan_bar = next(
-            handle for handle in idle_plan['scrollbars'] if handle.target == 'plan_tasks'
+            handle for handle in idle_plan['scrollbars'] if handle.target == 'plan_detail'
         )
         assert surface.get_at(plan_bar.thumb.center)[:3] == ide.theme.border_strong
 
         hovered_plan = renderer.render(ide, mouse_pos=plan_bar.thumb.center)
         plan_bar_hot = next(
-            handle for handle in hovered_plan['scrollbars'] if handle.target == 'plan_tasks'
+            handle for handle in hovered_plan['scrollbars'] if handle.target == 'plan_detail'
         )
         assert surface.get_at(plan_bar_hot.thumb.center)[:3] == ide.theme.accent
         assert surface.get_at(plan_bar_hot.thumb.center)[:3] != ide.theme.panel('plan')

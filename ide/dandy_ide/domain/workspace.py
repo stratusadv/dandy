@@ -15,6 +15,18 @@ from dandy_ide.domain.exceptions import UnknownPanelUsageError
 
 PANEL_IDS: tuple[str, ...] = ('explore', 'discover', 'spec', 'plan')
 
+INSPECTOR_ADVANCE_DELAY_SECONDS: float = 0.5
+
+
+@dataclass
+class PendingInspectorAdvance:
+    """Delayed auto-advance (or close) after answering a question or acknowledging a deviation."""
+
+    source_id: str
+    target_id: str | None
+    target_task_id: str | None = None
+    remaining: float = INSPECTOR_ADVANCE_DELAY_SECONDS
+
 
 class PanelViewState(StrEnum):
     COMPACT = 'compact'
@@ -269,6 +281,74 @@ def target_ratios_for(active_panel: str) -> dict[str, float]:
     return ratios
 
 
+DIAGRAM_MODAL_MIN_ZOOM = 0.5
+DIAGRAM_MODAL_MAX_ZOOM = 2.5
+DIAGRAM_MODAL_ZOOM_STEP = 0.25
+
+
+@dataclass(frozen=True)
+class InspectableBlock:
+    source: str
+    title: str
+    language: str = 'plain'
+    is_diagram: bool = False
+
+
+@dataclass
+class DiagramModalState:
+    source: str
+    title: str = 'Diagram'
+    language: str = 'plain'
+    is_diagram: bool = True
+    blocks: tuple[InspectableBlock, ...] = ()
+    block_index: int = 0
+    scroll_x: float = 0.0
+    scroll_y: float = 0.0
+    zoom: float = 1.0
+    show_source: bool = False
+    max_scroll_x: float = 0.0
+    max_scroll_y: float = 0.0
+
+    def pan(self, delta_x: float, delta_y: float) -> None:
+        self.scroll_x = max(0.0, min(self.max_scroll_x, self.scroll_x + delta_x))
+        self.scroll_y = max(0.0, min(self.max_scroll_y, self.scroll_y + delta_y))
+
+    def clamp_scroll(self, max_scroll_x: float, max_scroll_y: float) -> None:
+        self.max_scroll_x = max(0.0, max_scroll_x)
+        self.max_scroll_y = max(0.0, max_scroll_y)
+        self.scroll_x = max(0.0, min(self.max_scroll_x, self.scroll_x))
+        self.scroll_y = max(0.0, min(self.max_scroll_y, self.scroll_y))
+
+    def adjust_zoom(self, delta: float) -> float:
+        updated = round((self.zoom + delta) / DIAGRAM_MODAL_ZOOM_STEP) * DIAGRAM_MODAL_ZOOM_STEP
+        self.zoom = max(DIAGRAM_MODAL_MIN_ZOOM, min(DIAGRAM_MODAL_MAX_ZOOM, updated))
+        return self.zoom
+
+    def reset_view(self) -> None:
+        self.zoom = 1.0
+        self.scroll_x = 0.0
+        self.scroll_y = 0.0
+
+    def step_block(self, delta: int) -> bool:
+        total = len(self.blocks)
+        if total <= 1:
+            return False
+        next_index = (self.block_index + delta) % total
+        chosen = self.blocks[next_index]
+        self.block_index = next_index
+        self.source = chosen.source
+        self.title = chosen.title
+        self.language = chosen.language
+        self.is_diagram = chosen.is_diagram
+        self.show_source = not chosen.is_diagram
+        self.zoom = 1.0
+        self.scroll_x = 0.0
+        self.scroll_y = 0.0
+        self.max_scroll_x = 0.0
+        self.max_scroll_y = 0.0
+        return True
+
+
 class Workspace:
     def __init__(
         self, active_panel: str = 'explore', transition_seconds: float = TRANSITION_SECONDS
@@ -290,6 +370,8 @@ class Workspace:
         self.spec_create_mode: str = 'auto'
         self.connection_dropdown_open = False
         self.connection_editing = False
+        self.connection_role_picker: str | None = None
+        self.agent_config_overrides: dict[str, str | None] = {}
         self.llm_draft_host: str = ''
         self.llm_draft_api_key: str = ''
         self.llm_draft_default_model: str = ''
@@ -297,20 +379,19 @@ class Workspace:
         self.system_dropdown_open = False
         self.inspected_deviation_id: str | None = None
         self.deviation_slide = SlideTransition()
+        self.pending_deviation_advance: PendingInspectorAdvance | None = None
         self.inspected_question_id: str | None = None
         self.question_slide = SlideTransition()
+        self.pending_question_advance: PendingInspectorAdvance | None = None
+        self.inspected_diagram: DiagramModalState | None = None
         self.task_deviations_scroll: int = 0
         self._smooth_scrolls: dict[str, SmoothScroll] = {
             'deviation_inspector': SmoothScroll(),
             'question_inspector': SmoothScroll(),
             'spec_list': SmoothScroll(),
-            'spec_end_state': SmoothScroll(),
-            'spec_context': SmoothScroll(),
-            'spec_zero_state': SmoothScroll(),
-            'spec_criteria': SmoothScroll(),
+            'spec_detail': SmoothScroll(),
             'plan_list': SmoothScroll(),
-            'plan_state': SmoothScroll(),
-            'plan_tasks': SmoothScroll(),
+            'plan_detail': SmoothScroll(),
         }
         self.spec_focus_area: str = 'list'
         self.plan_focus_area: str = 'plans'
@@ -377,36 +458,12 @@ class Workspace:
         self._smooth_scrolls['spec_list'].snap(value)
 
     @property
-    def spec_end_state_scroll(self) -> int:
-        return self._smooth_scrolls['spec_end_state'].int_value
+    def spec_detail_scroll(self) -> int:
+        return self._smooth_scrolls['spec_detail'].int_value
 
-    @spec_end_state_scroll.setter
-    def spec_end_state_scroll(self, value: float) -> None:
-        self._smooth_scrolls['spec_end_state'].snap(value)
-
-    @property
-    def spec_context_scroll(self) -> int:
-        return self._smooth_scrolls['spec_context'].int_value
-
-    @spec_context_scroll.setter
-    def spec_context_scroll(self, value: float) -> None:
-        self._smooth_scrolls['spec_context'].snap(value)
-
-    @property
-    def spec_zero_state_scroll(self) -> int:
-        return self._smooth_scrolls['spec_zero_state'].int_value
-
-    @spec_zero_state_scroll.setter
-    def spec_zero_state_scroll(self, value: float) -> None:
-        self._smooth_scrolls['spec_zero_state'].snap(value)
-
-    @property
-    def spec_criteria_scroll(self) -> int:
-        return self._smooth_scrolls['spec_criteria'].int_value
-
-    @spec_criteria_scroll.setter
-    def spec_criteria_scroll(self, value: float) -> None:
-        self._smooth_scrolls['spec_criteria'].snap(value)
+    @spec_detail_scroll.setter
+    def spec_detail_scroll(self, value: float) -> None:
+        self._smooth_scrolls['spec_detail'].snap(value)
 
     @property
     def plan_list_scroll(self) -> int:
@@ -417,20 +474,12 @@ class Workspace:
         self._smooth_scrolls['plan_list'].snap(value)
 
     @property
-    def plan_state_scroll(self) -> int:
-        return self._smooth_scrolls['plan_state'].int_value
+    def plan_detail_scroll(self) -> int:
+        return self._smooth_scrolls['plan_detail'].int_value
 
-    @plan_state_scroll.setter
-    def plan_state_scroll(self, value: float) -> None:
-        self._smooth_scrolls['plan_state'].snap(value)
-
-    @property
-    def plan_tasks_scroll(self) -> int:
-        return self._smooth_scrolls['plan_tasks'].int_value
-
-    @plan_tasks_scroll.setter
-    def plan_tasks_scroll(self, value: float) -> None:
-        self._smooth_scrolls['plan_tasks'].snap(value)
+    @plan_detail_scroll.setter
+    def plan_detail_scroll(self, value: float) -> None:
+        self._smooth_scrolls['plan_detail'].snap(value)
 
     def smooth_scroll_by(
         self, key: str, delta: float, *, max_scroll: float | None = None, animated: bool = False
@@ -438,6 +487,16 @@ class Workspace:
         scroller = self._smooth_scrolls[key]
         scroller.scroll_by(delta, max_scroll=max_scroll, animated=animated)
         return scroller.int_value
+
+    def smooth_scroll_to(
+        self, key: str, value: float, *, max_scroll: float | None = None, animated: bool = False
+    ) -> int:
+        scroller = self._smooth_scrolls[key]
+        scroller.scroll_to(value, max_scroll=max_scroll, animated=animated)
+        return scroller.int_value
+
+    def smooth_scroll_target(self, key: str) -> float:
+        return self._smooth_scrolls[key].target
 
     @property
     def is_panel_transitioning(self) -> bool:
