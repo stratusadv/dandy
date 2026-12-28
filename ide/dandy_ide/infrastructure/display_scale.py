@@ -6,6 +6,7 @@ import math
 import os
 import shutil
 import subprocess
+import time
 
 from dandy_ide.domain.settings import MINIMUM_UI_SCALE, clamp_refresh_rate, clamp_ui_scale
 
@@ -21,7 +22,10 @@ XRDB_TIMEOUT_SECONDS = 2.0
 XRDB_DPI_RESOURCE = 'Xft.dpi'
 KSCREEN_EXECUTABLE = 'kscreen-doctor'
 KSCREEN_TIMEOUT_SECONDS = 1.5
+KSCREEN_CACHE_TTL_SECONDS = 1.0
 REFERENCE_DPI = 96.0
+
+_KSCREEN_CACHE: list[tuple[float, object, object, tuple['MonitorGeometry', ...]]] = []
 
 
 @dataclass(frozen=True)
@@ -177,6 +181,15 @@ def parse_kscreen_outputs(raw_stdout: str) -> tuple[MonitorGeometry, ...]:
 
 
 def query_kscreen_monitors() -> tuple[MonitorGeometry, ...]:
+    now = time.monotonic()
+    if _KSCREEN_CACHE:
+        cached_at, cached_run, cached_which, cached_monitors = _KSCREEN_CACHE[0]
+        if (
+            (now - cached_at) < KSCREEN_CACHE_TTL_SECONDS
+            and cached_run is subprocess.run
+            and cached_which is shutil.which
+        ):
+            return cached_monitors
     if shutil.which(KSCREEN_EXECUTABLE) is None:
         return ()
     try:
@@ -189,7 +202,9 @@ def query_kscreen_monitors() -> tuple[MonitorGeometry, ...]:
         )
     except (OSError, subprocess.SubprocessError):
         return ()
-    return parse_kscreen_outputs(getattr(completed, 'stdout', '') or '')
+    monitors = parse_kscreen_outputs(getattr(completed, 'stdout', '') or '')
+    _KSCREEN_CACHE[:] = [(now, subprocess.run, shutil.which, monitors)]
+    return monitors
 
 
 def _contains_point(x: int, y: int, width: int, height: int, px: float, py: float) -> bool:

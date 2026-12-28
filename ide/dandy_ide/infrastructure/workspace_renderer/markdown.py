@@ -169,7 +169,9 @@ def _draw_measured_line(
         cursor_x += run.width
 
 
-def _draw_checkbox(painter: Painter, box_rect: pygame.Rect, *, checked: bool) -> None:
+def _draw_checkbox(
+    painter: Painter, box_rect: pygame.Rect, *, checked: bool, hovered: bool = False
+) -> None:
     theme = painter.theme
     radius = max(1, painter.scaled_pixels(2))
     if checked:
@@ -191,10 +193,20 @@ def _draw_checkbox(painter: Painter, box_rect: pygame.Rect, *, checked: bool) ->
             [left_pt, mid_pt, right_pt],
             max(1, painter.scaled_pixels(1.5)),
         )
+        if hovered:
+            pygame.draw.rect(
+                painter.surface, theme.accent, box_rect.inflate(2, 2), width=1, border_radius=radius
+            )
     else:
-        pygame.draw.rect(painter.surface, theme.field, box_rect, border_radius=radius)
         pygame.draw.rect(
-            painter.surface, theme.border_strong, box_rect, width=1, border_radius=radius
+            painter.surface, theme.box if hovered else theme.field, box_rect, border_radius=radius
+        )
+        pygame.draw.rect(
+            painter.surface,
+            theme.accent if hovered else theme.border_strong,
+            box_rect,
+            width=1,
+            border_radius=radius,
         )
 
 
@@ -297,6 +309,7 @@ def draw_markdown(
     base_color: tuple[int, int, int] | None = None,
     inline_code_bg: tuple[int, int, int] | None = None,
     link_buttons: list[tuple[IdeLink, pygame.Rect]] | None = None,
+    checkbox_buttons: list[tuple[int, pygame.Rect]] | None = None,
     diagram_toggle_buttons: list[tuple[str, pygame.Rect]] | None = None,
     diagram_expand_buttons: list[tuple[str, str, pygame.Rect]] | None = None,
     mouse_pos: tuple[int, int] | None = None,
@@ -423,7 +436,16 @@ def draw_markdown(
                         box_size,
                         box_size,
                     )
-                    _draw_checkbox(painter, box_rect, checked=item.checked)
+                    hit_rect = box_rect.inflate(painter.scaled_pixels(4), painter.scaled_pixels(4))
+                    is_box_hovered = (
+                        checkbox_buttons is not None
+                        and mouse_pos is not None
+                        and hit_rect.collidepoint(mouse_pos)
+                        and clip_rect.collidepoint(mouse_pos)
+                    )
+                    if checkbox_buttons is not None and hit_rect.colliderect(clip_rect):
+                        checkbox_buttons.append((item.source_line, hit_rect.clip(clip_rect)))
+                    _draw_checkbox(painter, box_rect, checked=item.checked, hovered=is_box_hovered)
                 elif item.marker:
                     marker_surface = painter.glyphs(painter.small_font, item.marker, theme.muted)
                     marker_draw_y = item_y + (first_line_height - marker_surface.get_height()) // 2
@@ -471,6 +493,7 @@ def draw_markdown(
                 base_color=theme.muted,
                 inline_code_bg=_code_pill_bg(theme.background, theme.border),
                 link_buttons=link_buttons,
+                checkbox_buttons=checkbox_buttons,
                 diagram_toggle_buttons=diagram_toggle_buttons,
                 diagram_expand_buttons=diagram_expand_buttons,
                 mouse_pos=mouse_pos,

@@ -1,11 +1,6 @@
 import pygame
 
-from dandy_ide.domain.explorer import (
-    CHANGE_SCOPE_STAGED,
-    CHANGE_SCOPE_UNTRACKED,
-    Explorer,
-    GitChangeItem,
-)
+from dandy_ide.domain.explorer import CHANGE_SCOPE_STAGED, Explorer, GitChangeItem
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
@@ -115,49 +110,138 @@ def widgets(
         panel_rect.height,
     )
 
-    mode_height = metrics.scaled_pixels(26)
-    mode_total_width = max(40, tree_pane.width - 2 * pad)
-    mode_top = tree_pane.top + pad
+    new_file: pygame.Rect | None = None
     mode_history: pygame.Rect | None = None
-    if explorer.git_changes.is_git_repo and header_rect is not None:
+    if header_rect is not None:
         cell_width = header_rect.height
+        search_rect = pygame.Rect(
+            header_rect.left, header_rect.top, tree_pane.width, header_rect.height
+        )
         if header_rect.width >= cell_width * 2:
-            mode_history = pygame.Rect(
+            new_file = pygame.Rect(
                 header_rect.right - cell_width, header_rect.top, cell_width, header_rect.height
             )
-    mode_switch = pygame.Rect(tree_pane.left + pad, mode_top, mode_total_width, mode_height)
-    files_width = max(36, round(mode_total_width * 0.42))
-    mode_files = pygame.Rect(mode_switch.left, mode_switch.top, files_width, mode_switch.height)
-    mode_changes = pygame.Rect(
-        mode_files.right,
-        mode_switch.top,
-        max(36, mode_switch.right - mode_files.right),
-        mode_switch.height,
-    )
-
-    search_rect = pygame.Rect(
-        tree_pane.left + pad,
-        mode_switch.bottom + gap,
-        max(40, tree_pane.width - 2 * pad),
-        metrics.input_height,
-    )
+        right_limit = new_file.left if new_file is not None else header_rect.right
+        selector_left = search_rect.right + 1
+        mode_files = pygame.Rect(selector_left, header_rect.top, cell_width, header_rect.height)
+        mode_changes = pygame.Rect(
+            mode_files.right, header_rect.top, cell_width, header_rect.height
+        )
+        if explorer.git_changes.is_git_repo and mode_changes.right + cell_width <= right_limit:
+            mode_history = pygame.Rect(
+                mode_changes.right, header_rect.top, cell_width, header_rect.height
+            )
+    else:
+        cell_width = metrics.scaled_pixels(26)
+        search_rect = pygame.Rect(
+            tree_pane.left, tree_pane.top, tree_pane.width, metrics.input_height
+        )
+        mode_files = pygame.Rect(search_rect.right + 1, tree_pane.top, cell_width, cell_width)
+        mode_changes = pygame.Rect(mode_files.right, tree_pane.top, cell_width, cell_width)
+        if explorer.git_changes.is_git_repo:
+            mode_history = pygame.Rect(mode_changes.right, tree_pane.top, cell_width, cell_width)
 
     commit_panel: pygame.Rect | None = None
     commit_input: pygame.Rect | None = None
     commit_ai_btn: pygame.Rect | None = None
+    commit_amend_btn: pygame.Rect | None = None
     commit_submit_btn: pygame.Rect | None = None
     commit_undo_btn: pygame.Rect | None = None
     discard_banner: pygame.Rect | None = None
     discard_confirm: pygame.Rect | None = None
     discard_cancel: pygame.Rect | None = None
+    repo_op_banner: pygame.Rect | None = None
+    repo_op_continue: pygame.Rect | None = None
+    repo_op_abort: pygame.Rect | None = None
+    file_action_bar: pygame.Rect | None = None
+    file_action_input: pygame.Rect | None = None
+    delete_banner: pygame.Rect | None = None
+    delete_confirm: pygame.Rect | None = None
+    delete_cancel: pygame.Rect | None = None
 
+    list_top = tree_pane.top + pad
     list_bottom = tree_pane.bottom - pad
+    if (
+        explorer.is_changes_mode
+        and explorer.git_changes.is_git_repo
+        and explorer.git_changes.repo_state.is_in_operation
+    ):
+        op_h = metrics.scaled_pixels(48)
+        if list_bottom - list_top >= op_h + metrics.scaled_pixels(48):
+            repo_op_banner = pygame.Rect(
+                tree_pane.left + pad, list_top, max(40, tree_pane.width - 2 * pad), op_h
+            )
+            b_pad = metrics.scaled_pixels(5)
+            b_h = metrics.scaled_pixels(20)
+            b_y = repo_op_banner.bottom - b_pad - b_h
+            b_gap = metrics.scaled_pixels(5)
+            b_inner = max(20, repo_op_banner.width - 2 * b_pad)
+            abort_w = max(metrics.scaled_pixels(44), (b_inner - b_gap) // 2)
+            repo_op_abort = pygame.Rect(repo_op_banner.left + b_pad, b_y, abort_w, b_h)
+            repo_op_continue = pygame.Rect(
+                repo_op_abort.right + b_gap,
+                b_y,
+                max(metrics.scaled_pixels(44), b_inner - b_gap - abort_w),
+                b_h,
+            )
+            list_top = repo_op_banner.bottom + gap
+    if (
+        not explorer.is_changes_mode
+        and not explorer.is_history_mode
+        and explorer.file_action_mode in ('create', 'rename')
+    ):
+        action_label_h = metrics.scaled_pixels(16)
+        action_pad = metrics.scaled_pixels(6)
+        action_h = (
+            action_pad
+            + action_label_h
+            + metrics.scaled_pixels(3)
+            + metrics.input_height
+            + action_pad
+        )
+        if list_bottom - list_top >= action_h + metrics.scaled_pixels(36):
+            file_action_bar = pygame.Rect(
+                tree_pane.left + pad, list_top, max(40, tree_pane.width - 2 * pad), action_h
+            )
+            file_action_input = pygame.Rect(
+                file_action_bar.left + action_pad,
+                file_action_bar.bottom - action_pad - metrics.input_height,
+                max(30, file_action_bar.width - 2 * action_pad),
+                metrics.input_height,
+            )
+            list_top = file_action_bar.bottom + gap
+
+    if (
+        not explorer.is_changes_mode
+        and not explorer.is_history_mode
+        and explorer.pending_delete_path is not None
+    ):
+        banner_h = metrics.scaled_pixels(52)
+        if list_bottom - banner_h >= list_top + metrics.scaled_pixels(28):
+            banner_top = list_bottom - banner_h
+            delete_banner = pygame.Rect(
+                tree_pane.left + pad, banner_top, max(40, tree_pane.width - 2 * pad), banner_h
+            )
+            b_pad = metrics.scaled_pixels(6)
+            b_h = metrics.scaled_pixels(22)
+            b_y = delete_banner.bottom - b_pad - b_h
+            b_gap = metrics.scaled_pixels(6)
+            b_inner = max(20, delete_banner.width - 2 * b_pad)
+            c_w = max(metrics.scaled_pixels(48), (b_inner - b_gap) // 2)
+            delete_cancel = pygame.Rect(delete_banner.left + b_pad, b_y, c_w, b_h)
+            delete_confirm = pygame.Rect(
+                delete_cancel.right + b_gap,
+                b_y,
+                max(metrics.scaled_pixels(48), b_inner - b_gap - c_w),
+                b_h,
+            )
+            list_bottom = delete_banner.top - gap
     if explorer.is_changes_mode and explorer.git_changes.is_git_repo:
-        commit_btn_h = metrics.scaled_pixels(26)
-        commit_input_h = metrics.input_height
+        commit_btn_h = metrics.scaled_pixels(24)
+        commit_input_h = metrics.scaled_pixels(50)
         commit_inner_gap = metrics.scaled_pixels(6)
         commit_h = commit_input_h + commit_inner_gap + commit_btn_h + metrics.scaled_pixels(8)
-        if list_bottom - commit_h >= search_rect.bottom + gap + metrics.scaled_pixels(48):
+        if list_bottom - commit_h >= list_top + metrics.scaled_pixels(48):
             commit_top = list_bottom - commit_h
             commit_panel = pygame.Rect(
                 tree_pane.left + pad, commit_top, max(40, tree_pane.width - 2 * pad), commit_h
@@ -169,35 +253,37 @@ def widgets(
                 commit_input_h,
             )
             btn_y = commit_input.bottom + commit_inner_gap
-            btn_gap = metrics.scaled_pixels(5)
-            ai_w = metrics.scaled_pixels(28)
+            btn_gap = metrics.scaled_pixels(4)
+            ai_w = metrics.scaled_pixels(26)
             commit_ai_btn = pygame.Rect(commit_panel.left, btn_y, ai_w, commit_btn_h)
-            undo_w = 0
+            left_cursor = commit_ai_btn.right + btn_gap
             if (
-                explorer.git_changes.ahead_behind.ahead > 0
-                and commit_panel.width >= metrics.scaled_pixels(180)
+                explorer.git_changes.repo_state.head_exists
+                and commit_panel.width >= metrics.scaled_pixels(185)
             ):
-                undo_w = metrics.scaled_pixels(46)
-                commit_undo_btn = pygame.Rect(
-                    commit_panel.right - undo_w, btn_y, undo_w, commit_btn_h
-                )
-            submit_left = commit_ai_btn.right + btn_gap
-            submit_right = (
-                commit_undo_btn.left - btn_gap
-                if commit_undo_btn is not None
-                else commit_panel.right
-            )
+                amend_w = metrics.scaled_pixels(44)
+                commit_amend_btn = pygame.Rect(left_cursor, btn_y, amend_w, commit_btn_h)
+                left_cursor = commit_amend_btn.right + btn_gap
+            right_cursor = commit_panel.right
+            if (
+                explorer.git_changes.repo_state.head_exists
+                and commit_panel.width >= metrics.scaled_pixels(225)
+            ):
+                undo_w = metrics.scaled_pixels(40)
+                commit_undo_btn = pygame.Rect(right_cursor - undo_w, btn_y, undo_w, commit_btn_h)
+                right_cursor = commit_undo_btn.left - btn_gap
             commit_submit_btn = pygame.Rect(
-                submit_left, btn_y, max(40, submit_right - submit_left), commit_btn_h
+                left_cursor, btn_y, max(40, right_cursor - left_cursor), commit_btn_h
             )
             list_bottom = commit_panel.top - gap
 
         if (
             explorer.git_changes.pending_discard_key is not None
             or explorer.git_changes.pending_discard_hunk is not None
+            or explorer.git_changes.pending_undo_commit
         ):
             banner_h = metrics.scaled_pixels(52)
-            if list_bottom - banner_h >= search_rect.bottom + gap + metrics.scaled_pixels(28):
+            if list_bottom - banner_h >= list_top + metrics.scaled_pixels(28):
                 banner_top = list_bottom - banner_h
                 discard_banner = pygame.Rect(
                     tree_pane.left + pad, banner_top, max(40, tree_pane.width - 2 * pad), banner_h
@@ -219,77 +305,133 @@ def widgets(
 
     tree_list_rect = pygame.Rect(
         tree_pane.left + pad,
-        search_rect.bottom + gap,
+        list_top,
         max(40, tree_pane.width - 2 * pad),
-        max(0, list_bottom - search_rect.bottom - gap),
+        max(0, list_bottom - list_top),
     )
 
     tree_rows: list[tuple[str, bool, pygame.Rect]] = []
+    tree_row_actions: dict[str, tuple[pygame.Rect, pygame.Rect]] = {}
     change_rows: list[tuple[str, str, pygame.Rect]] = []
+    change_row_actions: dict[str, tuple[pygame.Rect, pygame.Rect | None, pygame.Rect]] = {}
     section_actions: list[tuple[str, pygame.Rect]] = []
     commit_rows: list[tuple[str, pygame.Rect]] = []
+    history_load_more: pygame.Rect | None = None
+    scrollbar_lane = metrics.scaled_pixels(10)
+    list_total = 0
+    list_capacity = 0
+    list_scroll = 0
     if explorer.is_history_mode:
         row_h = metrics.scaled_pixels(EXPLORE_ROW_HEIGHT)
         row_gap = metrics.scaled_pixels(EXPLORE_ROW_GAP)
         commits = explorer.git_changes.filtered_commits()
+        extra_load_row = 1 if explorer.git_changes.history_has_more else 0
+        list_total = len(commits) + extra_load_row
+        list_capacity = max(1, (tree_list_rect.height + row_gap) // max(1, row_h + row_gap))
+        max_scroll = max(0, list_total - list_capacity)
+        list_scroll = min(explorer.git_changes.commit_list_scroll, max_scroll)
+        row_width = max(
+            40, tree_list_rect.width - (scrollbar_lane if list_total > list_capacity else 0)
+        )
         cursor_y = tree_list_rect.top
-        for commit in commits[explorer.git_changes.commit_list_scroll :]:
+        for commit in commits[list_scroll:]:
             if cursor_y + row_h > tree_list_rect.bottom:
                 break
             commit_rows.append(
-                (
-                    commit.sha,
-                    pygame.Rect(tree_list_rect.left, cursor_y, tree_list_rect.width, row_h),
-                )
+                (commit.sha, pygame.Rect(tree_list_rect.left, cursor_y, row_width, row_h))
             )
             cursor_y += row_h + row_gap
+        if explorer.git_changes.history_has_more and cursor_y + row_h <= tree_list_rect.bottom:
+            history_load_more = pygame.Rect(tree_list_rect.left, cursor_y, row_width, row_h)
     elif explorer.is_changes_mode:
         section_height = metrics.scaled_pixels(EXPLORE_ROW_HEIGHT)
         item_height = metrics.scaled_pixels(EXPLORE_ROW_HEIGHT)
         row_gap = metrics.scaled_pixels(EXPLORE_ROW_GAP)
+        act_size = metrics.scaled_pixels(16)
+        act_gap = metrics.scaled_pixels(2)
+        act_pad = metrics.scaled_pixels(3)
         visible_changes = explorer.git_changes.visible_rows()
+        list_total = len(visible_changes)
+        list_capacity = max(1, (tree_list_rect.height + row_gap) // max(1, item_height + row_gap))
+        max_scroll = max(0, list_total - list_capacity)
+        list_scroll = min(explorer.git_changes.list_scroll, max_scroll)
+        row_width = max(
+            40, tree_list_rect.width - (scrollbar_lane if list_total > list_capacity else 0)
+        )
         cursor_y = tree_list_rect.top
-        for offset_index, (row_kind, payload) in enumerate(
-            visible_changes[explorer.git_changes.list_scroll :]
-        ):
+        for offset_index, (row_kind, payload) in enumerate(visible_changes[list_scroll:]):
             if row_kind == 'section' and offset_index > 0:
                 cursor_y += metrics.scaled_pixels(4)
             row_height = section_height if row_kind == 'section' else item_height
             if cursor_y + row_height > tree_list_rect.bottom:
                 break
             identifier = payload.key if isinstance(payload, GitChangeItem) else str(payload)
-            row_rect = pygame.Rect(tree_list_rect.left, cursor_y, tree_list_rect.width, row_height)
+            row_rect = pygame.Rect(tree_list_rect.left, cursor_y, row_width, row_height)
             change_rows.append((row_kind, identifier, row_rect))
             if row_kind == 'section':
-                act_size = metrics.scaled_pixels(18)
+                sec_act_size = metrics.scaled_pixels(18)
                 action_kind = 'unstage_all' if str(payload).startswith('STAGED') else 'stage_all'
                 section_actions.append(
                     (
                         action_kind,
                         pygame.Rect(
-                            row_rect.right - act_size - metrics.scaled_pixels(2),
-                            row_rect.centery - act_size // 2,
-                            act_size,
-                            act_size,
+                            row_rect.right - sec_act_size - metrics.scaled_pixels(2),
+                            row_rect.centery - sec_act_size // 2,
+                            sec_act_size,
+                            sec_act_size,
                         ),
                     )
                 )
+            elif isinstance(payload, GitChangeItem) and row_rect.width >= metrics.scaled_pixels(
+                120
+            ):
+                btn_y = row_rect.centery - act_size // 2
+                stage_rect = pygame.Rect(
+                    row_rect.right - act_pad - act_size, btn_y, act_size, act_size
+                )
+                if payload.scope != CHANGE_SCOPE_STAGED:
+                    discard_rect: pygame.Rect | None = pygame.Rect(
+                        stage_rect.left - act_gap - act_size, btn_y, act_size, act_size
+                    )
+                    open_rect = pygame.Rect(
+                        discard_rect.left - act_gap - act_size, btn_y, act_size, act_size
+                    )
+                else:
+                    discard_rect = None
+                    open_rect = pygame.Rect(
+                        stage_rect.left - act_gap - act_size, btn_y, act_size, act_size
+                    )
+                change_row_actions[identifier] = (stage_rect, discard_rect, open_rect)
             cursor_y += row_height + row_gap
     else:
         row_h = metrics.scaled_pixels(EXPLORE_ROW_HEIGHT)
         row_gap = metrics.scaled_pixels(EXPLORE_ROW_GAP)
+        act_size = metrics.scaled_pixels(16)
+        act_gap = metrics.scaled_pixels(2)
+        act_pad = metrics.scaled_pixels(4)
         visible = explorer.visible_rows()
+        list_total = len(visible)
+        list_capacity = max(1, (tree_list_rect.height + row_gap) // max(1, row_h + row_gap))
+        max_scroll = max(0, list_total - list_capacity)
+        list_scroll = min(explorer.tree_scroll, max_scroll)
+        row_width = max(
+            40, tree_list_rect.width - (scrollbar_lane if list_total > list_capacity else 0)
+        )
         y = tree_list_rect.top
-        for node, _depth in visible[explorer.tree_scroll :]:
+        for node, _depth in visible[list_scroll:]:
             if y + row_h > tree_list_rect.bottom:
                 break
-            tree_rows.append(
-                (
-                    node.path,
-                    node.is_dir,
-                    pygame.Rect(tree_list_rect.left, y, tree_list_rect.width, row_h),
+            row_rect = pygame.Rect(tree_list_rect.left, y, row_width, row_h)
+            tree_rows.append((node.path, node.is_dir, row_rect))
+            if row_rect.width >= metrics.scaled_pixels(120):
+                btn_y = row_rect.centery - act_size // 2
+                delete_rect = pygame.Rect(
+                    row_rect.right - act_pad - act_size, btn_y, act_size, act_size
                 )
-            )
+                rename_rect = pygame.Rect(
+                    delete_rect.left - act_gap - act_size, btn_y, act_size, act_size
+                )
+                tree_row_actions[node.path] = (rename_rect, delete_rect)
             y += row_h + row_gap
 
     viewer_header = pygame.Rect(
@@ -297,6 +439,8 @@ def widgets(
     )
 
     diff_view_toggle: pygame.Rect | None = None
+    diff_split_toggle: pygame.Rect | None = None
+    stage_lines_btn: pygame.Rect | None = None
     prev_hunk: pygame.Rect | None = None
     next_hunk: pygame.Rect | None = None
     stage_hunk: pygame.Rect | None = None
@@ -304,17 +448,50 @@ def widgets(
     conflict_ours: pygame.Rect | None = None
     conflict_theirs: pygame.Rect | None = None
     conflict_resolved: pygame.Rect | None = None
+    commit_action_branch: pygame.Rect | None = None
+    commit_action_cherry: pygame.Rect | None = None
+    commit_action_revert: pygame.Rect | None = None
     button_height = metrics.scaled_pixels(22)
     button_y = viewer_header.centery - button_height // 2
     right_edge = viewer_header.right - metrics.scaled_pixels(8)
     selected_change = explorer.git_changes.selected_item() if explorer.is_changes_mode else None
-    if selected_change is not None:
-        toggle_width = metrics.scaled_pixels(54)
+    selected_commit = explorer.git_changes.selected_commit() if explorer.is_history_mode else None
+
+    if selected_commit is not None:
+        if viewer_header.width > metrics.scaled_pixels(260):
+            split_w = metrics.scaled_pixels(58)
+            diff_split_toggle = pygame.Rect(right_edge - split_w, button_y, split_w, button_height)
+            right_edge = diff_split_toggle.left - metrics.scaled_pixels(6)
+        if viewer_header.width > metrics.scaled_pixels(420):
+            act_gap = metrics.scaled_pixels(4)
+            rev_w = metrics.scaled_pixels(48)
+            pick_w = metrics.scaled_pixels(40)
+            br_w = metrics.scaled_pixels(52)
+            commit_action_revert = pygame.Rect(right_edge - rev_w, button_y, rev_w, button_height)
+            commit_action_cherry = pygame.Rect(
+                commit_action_revert.left - act_gap - pick_w, button_y, pick_w, button_height
+            )
+            commit_action_branch = pygame.Rect(
+                commit_action_cherry.left - act_gap - br_w, button_y, br_w, button_height
+            )
+            right_edge = commit_action_branch.left - metrics.scaled_pixels(6)
+    elif selected_change is not None:
+        toggle_width = metrics.scaled_pixels(48)
         if viewer_header.width > toggle_width + metrics.scaled_pixels(90):
             diff_view_toggle = pygame.Rect(
                 right_edge - toggle_width, button_y, toggle_width, button_height
             )
             right_edge = diff_view_toggle.left - metrics.scaled_pixels(6)
+            if (
+                explorer.is_showing_diff
+                and not explorer.git_changes.active_diff.is_binary
+                and viewer_header.width > metrics.scaled_pixels(280)
+            ):
+                split_w = metrics.scaled_pixels(58)
+                diff_split_toggle = pygame.Rect(
+                    right_edge - split_w, button_y, split_w, button_height
+                )
+                right_edge = diff_split_toggle.left - metrics.scaled_pixels(6)
             if selected_change.status_code == 'U' and viewer_header.width > metrics.scaled_pixels(
                 300
             ):
@@ -342,17 +519,14 @@ def widgets(
                 )
                 right_edge = prev_hunk.left - metrics.scaled_pixels(6)
                 if (
-                    selected_change.scope != CHANGE_SCOPE_UNTRACKED
+                    explorer.git_changes.has_stageable_line_selection()
                     and viewer_header.width > metrics.scaled_pixels(360)
                 ):
-                    if selected_change.scope != CHANGE_SCOPE_STAGED:
-                        discard_hunk = pygame.Rect(
-                            right_edge - step_size, button_y, step_size, button_height
-                        )
-                        right_edge = discard_hunk.left - step_gap
-                    stage_w = metrics.scaled_pixels(54)
-                    stage_hunk = pygame.Rect(right_edge - stage_w, button_y, stage_w, button_height)
-                    right_edge = stage_hunk.left - metrics.scaled_pixels(6)
+                    lines_w = metrics.scaled_pixels(58)
+                    stage_lines_btn = pygame.Rect(
+                        right_edge - lines_w, button_y, lines_w, button_height
+                    )
+                    right_edge = stage_lines_btn.left - metrics.scaled_pixels(6)
 
     image_zoom_in: pygame.Rect | None = None
     image_zoom_reset: pygame.Rect | None = None
@@ -400,6 +574,9 @@ def widgets(
     edit_toggle: pygame.Rect | None = None
     edit_save: pygame.Rect | None = None
     edit_done: pygame.Rect | None = None
+    md_mode_read: pygame.Rect | None = None
+    md_mode_source: pygame.Rect | None = None
+    md_outline_toggle: pygame.Rect | None = None
     if not explorer.is_showing_diff and explorer.can_edit_viewer():
         min_title_reserve = metrics.scaled_pixels(90)
         if explorer.is_editing:
@@ -417,8 +594,100 @@ def widgets(
             if right_edge - viewer_header.left > edit_w + min_title_reserve:
                 edit_toggle = pygame.Rect(right_edge - edit_w, button_y, edit_w, button_height)
                 right_edge = edit_toggle.left - metrics.scaled_pixels(6)
+            if explorer.is_reading_markdown and explorer.is_dirty:
+                save_w = metrics.scaled_pixels(50)
+                if right_edge - viewer_header.left > save_w + min_title_reserve:
+                    edit_save = pygame.Rect(right_edge - save_w, button_y, save_w, button_height)
+                    right_edge = edit_save.left - metrics.scaled_pixels(6)
+
+    if explorer.is_markdown_file:
+        min_title_reserve = metrics.scaled_pixels(90)
+        if explorer.is_reading_markdown:
+            outline_w = metrics.scaled_pixels(56)
+            if right_edge - viewer_header.left > outline_w + min_title_reserve:
+                md_outline_toggle = pygame.Rect(
+                    right_edge - outline_w, button_y, outline_w, button_height
+                )
+                right_edge = md_outline_toggle.left - metrics.scaled_pixels(6)
+        read_w = metrics.scaled_pixels(44)
+        source_w = metrics.scaled_pixels(54)
+        if right_edge - viewer_header.left > read_w + source_w + min_title_reserve:
+            md_mode_source = pygame.Rect(right_edge - source_w, button_y, source_w, button_height)
+            md_mode_read = pygame.Rect(
+                md_mode_source.left - read_w, button_y, read_w, button_height
+            )
+            right_edge = md_mode_read.left - metrics.scaled_pixels(6)
 
     viewer_body_top = viewer_header.bottom + 1
+    commit_files_bar: pygame.Rect | None = None
+    commit_file_chips: list[tuple[str | None, pygame.Rect]] = []
+    if (
+        explorer.is_history_mode
+        and selected_commit is not None
+        and (explorer.git_changes.active_commit_files or explorer.git_changes.active_commit_body)
+        and viewer_pane.height > metrics.detail_header_height + metrics.scaled_pixels(90)
+    ):
+        body_extra = metrics.scaled_pixels(20) if explorer.git_changes.active_commit_body else 0
+        files_bar_h = metrics.scaled_pixels(28) + body_extra
+        commit_files_bar = pygame.Rect(
+            viewer_pane.left, viewer_body_top, viewer_pane.width, files_bar_h
+        )
+        chip_y = commit_files_bar.top + body_extra + metrics.scaled_pixels(4)
+        chip_h = metrics.scaled_pixels(20)
+        chip_x = commit_files_bar.left + metrics.scaled_pixels(8)
+        chip_gap = metrics.scaled_pixels(4)
+        chip_limit = commit_files_bar.right - metrics.scaled_pixels(8)
+        if len(explorer.git_changes.active_commit_files) > 1:
+            all_w = metrics.scaled_pixels(58)
+            if chip_x + all_w <= chip_limit:
+                commit_file_chips.append((None, pygame.Rect(chip_x, chip_y, all_w, chip_h)))
+                chip_x += all_w + chip_gap
+        for commit_file in explorer.git_changes.active_commit_files:
+            short_name = commit_file.path.rsplit('/', 1)[-1]
+            chip_w = min(
+                metrics.scaled_pixels(160), metrics.scaled_pixels(max(52, len(short_name) * 7 + 22))
+            )
+            if chip_x + chip_w > chip_limit:
+                break
+            commit_file_chips.append(
+                (commit_file.path, pygame.Rect(chip_x, chip_y, chip_w, chip_h))
+            )
+            chip_x += chip_w + chip_gap
+        viewer_body_top = commit_files_bar.bottom + 1
+
+    gutter_peek_bar: pygame.Rect | None = None
+    gutter_peek_prev: pygame.Rect | None = None
+    gutter_peek_next: pygame.Rect | None = None
+    gutter_peek_revert: pygame.Rect | None = None
+    gutter_peek_close: pygame.Rect | None = None
+    if (
+        not explorer.is_showing_diff
+        and not explorer.is_previewing_image
+        and explorer.peeked_gutter_hunk_line is not None
+        and explorer.gutter_changes.hunk_at_line(explorer.peeked_gutter_hunk_line) is not None
+        and viewer_pane.height > metrics.detail_header_height + metrics.scaled_pixels(120)
+    ):
+        peek_hunk = explorer.gutter_changes.hunk_at_line(explorer.peeked_gutter_hunk_line)
+        preview_rows = min(4, max(1, len(peek_hunk.old_lines))) if peek_hunk is not None else 1
+        peek_header_h = metrics.scaled_pixels(26)
+        peek_h = (
+            peek_header_h + preview_rows * metrics.scaled_pixels(16) + metrics.scaled_pixels(10)
+        )
+        gutter_peek_bar = pygame.Rect(viewer_pane.left, viewer_body_top, viewer_pane.width, peek_h)
+        pb_h = metrics.scaled_pixels(20)
+        pb_y = gutter_peek_bar.top + (peek_header_h - pb_h) // 2
+        pb_gap = metrics.scaled_pixels(4)
+        close_w = metrics.scaled_pixels(22)
+        step_w = metrics.scaled_pixels(22)
+        rev_w = metrics.scaled_pixels(58)
+        gutter_peek_close = pygame.Rect(
+            gutter_peek_bar.right - metrics.scaled_pixels(8) - close_w, pb_y, close_w, pb_h
+        )
+        gutter_peek_next = pygame.Rect(gutter_peek_close.left - pb_gap - step_w, pb_y, step_w, pb_h)
+        gutter_peek_prev = pygame.Rect(gutter_peek_next.left - pb_gap - step_w, pb_y, step_w, pb_h)
+        gutter_peek_revert = pygame.Rect(gutter_peek_prev.left - pb_gap - rev_w, pb_y, rev_w, pb_h)
+        viewer_body_top = gutter_peek_bar.bottom + 1
+
     conflict_bar: pygame.Rect | None = None
     conflict_reload: pygame.Rect | None = None
     conflict_keep: pygame.Rect | None = None
@@ -528,6 +797,19 @@ def widgets(
         viewer_pane.width,
         max(0, viewer_pane.bottom - viewer_body_top),
     )
+    git_init_btn: pygame.Rect | None = None
+    if explorer.is_changes_mode and not explorer.git_changes.is_git_repo:
+        init_w = min(
+            metrics.scaled_pixels(190), max(80, viewer_body.width - metrics.scaled_pixels(24))
+        )
+        init_h = metrics.scaled_pixels(28)
+        if viewer_body.height >= metrics.scaled_pixels(80):
+            git_init_btn = pygame.Rect(
+                viewer_body.centerx - init_w // 2,
+                viewer_body.centery + metrics.scaled_pixels(16),
+                init_w,
+                init_h,
+            )
     canvas_pad = metrics.scaled_pixels(18)
     image_canvas = pygame.Rect(
         viewer_body.left + canvas_pad,
@@ -556,19 +838,35 @@ def widgets(
         'tree_pane': tree_pane,
         'splitter': splitter,
         'viewer_pane': viewer_pane,
-        'mode_switch': mode_switch,
         'mode_files': mode_files,
         'mode_changes': mode_changes,
         'mode_history': mode_history,
+        'new_file': new_file,
         'search': search_rect,
+        'file_action_bar': file_action_bar,
+        'file_action_input': file_action_input,
         'tree_list': tree_list_rect,
+        'list_total': list_total,
+        'list_capacity': list_capacity,
+        'list_scroll': list_scroll,
         'tree_rows': tree_rows,
+        'tree_row_actions': tree_row_actions,
+        'delete_banner': delete_banner,
+        'delete_confirm': delete_confirm,
+        'delete_cancel': delete_cancel,
         'change_rows': change_rows,
+        'change_row_actions': change_row_actions,
         'section_actions': section_actions,
+        'repo_op_banner': repo_op_banner,
+        'repo_op_continue': repo_op_continue,
+        'repo_op_abort': repo_op_abort,
+        'git_init_btn': git_init_btn,
         'commit_rows': commit_rows,
+        'history_load_more': history_load_more,
         'commit_panel': commit_panel,
         'commit_input': commit_input,
         'commit_ai_btn': commit_ai_btn,
+        'commit_amend_btn': commit_amend_btn,
         'commit_submit_btn': commit_submit_btn,
         'commit_undo_btn': commit_undo_btn,
         'discard_banner': discard_banner,
@@ -576,21 +874,44 @@ def widgets(
         'discard_cancel': discard_cancel,
         'viewer_header': viewer_header,
         'diff_view_toggle': diff_view_toggle,
+        'diff_split_toggle': diff_split_toggle,
+        'stage_lines_btn': stage_lines_btn,
         'prev_hunk': prev_hunk,
         'next_hunk': next_hunk,
         'stage_hunk': stage_hunk,
         'discard_hunk': discard_hunk,
+        'inline_hunk_buttons': [],
         'conflict_ours': conflict_ours,
         'conflict_theirs': conflict_theirs,
         'conflict_resolved': conflict_resolved,
+        'commit_action_branch': commit_action_branch,
+        'commit_action_cherry': commit_action_cherry,
+        'commit_action_revert': commit_action_revert,
+        'commit_files_bar': commit_files_bar,
+        'commit_file_chips': commit_file_chips,
+        'gutter_peek_bar': gutter_peek_bar,
+        'gutter_peek_prev': gutter_peek_prev,
+        'gutter_peek_next': gutter_peek_next,
+        'gutter_peek_revert': gutter_peek_revert,
+        'gutter_peek_close': gutter_peek_close,
         'image_zoom_in': image_zoom_in,
         'image_zoom_reset': image_zoom_reset,
         'image_zoom_out': image_zoom_out,
         'image_backdrop': image_backdrop,
         'image_source_toggle': image_source_toggle,
+        'md_mode_read': md_mode_read,
+        'md_mode_source': md_mode_source,
+        'md_outline_toggle': md_outline_toggle,
         'edit_toggle': edit_toggle,
         'edit_save': edit_save,
         'edit_done': edit_done,
+        'link_buttons': [],
+        'diagram_toggle_buttons': [],
+        'diagram_expand_buttons': [],
+        'markdown_checkboxes': [],
+        'markdown_blocks': [],
+        'markdown_outline_rows': [],
+        'markdown_doc_area': None,
         'conflict_bar': conflict_bar,
         'conflict_reload': conflict_reload,
         'conflict_keep': conflict_keep,

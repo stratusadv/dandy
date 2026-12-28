@@ -4,7 +4,10 @@ from dandy_ide.domain.discover import DiscoverChat, DiscoverLibrary, IdeLink
 from dandy_ide.domain.planning import WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.discover_thinking import draw_thinking_badge
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.infrastructure.workspace_renderer.markdown import (
     WrapCache,
     draw_markdown,
@@ -14,6 +17,7 @@ from dandy_ide.infrastructure.workspace_renderer.markdown import (
 from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     draw_detail_header,
     draw_ghost_button,
+    draw_list_section_divider,
     draw_status_dot,
 )
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
@@ -68,12 +72,13 @@ def _draw_compact(
 
     selected_id = library.selected_chat.id if library.selected_chat else None
     chats_by_id = {chat.id: chat for chat in active_chats}
-    for chat_id, row_rect in chat_rows:
+    hovered_compact_idx = hovered_vertical_row_index(mouse_pos, [r for _id, r in chat_rows])
+    for row_idx, (chat_id, row_rect) in enumerate(chat_rows):
         chat = chats_by_id.get(chat_id)
         if chat is None:
             continue
         is_selected = chat.id == selected_id
-        is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        is_hovered = row_idx == hovered_compact_idx
         if is_selected:
             pygame.draw.rect(
                 painter.surface,
@@ -139,15 +144,6 @@ def draw(
         1,
     )
 
-    search_active = active_field == 'discover_search'
-    painter.field(
-        widgets['search'],
-        buffer if search_active else library.search_query,
-        active=search_active,
-        placeholder='Filter chats...',
-        cursor=cursor if search_active else None,
-    )
-
     chat_focused = library.focus_area == 'chat' or active_field == 'discover_input'
 
     visible_chats = library.visible_chats(include_archived=show_archived)
@@ -163,12 +159,15 @@ def draw(
         )
         painter.centered(empty_label, widgets['list_area'], theme.muted, small=True)
     else:
-        for chat_id, row_rect in chat_rows:
+        for label, divider_rect in widgets.get('section_dividers', []):
+            draw_list_section_divider(painter, label, divider_rect)
+        hovered_chat_idx = hovered_vertical_row_index(mouse_pos, [r for _id, r in chat_rows])
+        for row_idx, (chat_id, row_rect) in enumerate(chat_rows):
             chat = chats_by_id.get(chat_id)
             if chat is None:
                 continue
             is_selected = chat.id == selected_id
-            is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+            is_hovered = row_idx == hovered_chat_idx
             if is_selected:
                 pygame.draw.rect(
                     painter.surface,
@@ -204,6 +203,20 @@ def draw(
                 )
             )
             painter.clipped(chat.title, title_rect, title_color, small=True, pad=0)
+
+        list_area: pygame.Rect | None = widgets.get('list_area')
+        list_total = int(widgets.get('list_total', 0))
+        list_capacity = int(widgets.get('list_capacity', 0))
+        if list_area is not None and list_capacity > 0 and list_total > list_capacity:
+            hot = mouse_pos is not None and sidebar_pane.collidepoint(mouse_pos)
+            painter._draw_vertical_scrollbar(
+                list_area,
+                list_total,
+                list_capacity,
+                library.sidebar_scroll,
+                thumb_color=theme.accent if hot else None,
+                scroll_target='discover_list',
+            )
 
     chat_header: pygame.Rect = widgets['chat_header']
     draw_detail_header(painter, chat_header, focused=chat_focused)

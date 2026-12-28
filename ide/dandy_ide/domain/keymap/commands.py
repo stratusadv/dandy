@@ -42,7 +42,7 @@ COMMANDS: dict[str, CommandSpec] = {
             'archive_item', 'Archive or restore selected item', GLOBAL_SCOPE, 'ctrl+shift+a'
         ),
         CommandSpec('toggle_archived', 'Toggle showing archived items', GLOBAL_SCOPE, 'alt+h'),
-        CommandSpec('settings', 'Toggle Settings menu', GLOBAL_SCOPE, 'ctrl+,'),
+        CommandSpec('settings', 'Toggle Settings menu', GLOBAL_SCOPE, 'alt+s'),
         CommandSpec('keybindings', 'Toggle Keymap panel', GLOBAL_SCOPE, 'ctrl+k'),
         CommandSpec('escape', 'Dismiss overlay', GLOBAL_SCOPE, 'escape'),
         CommandSpec('quit', 'Quit Dandy IDE', GLOBAL_SCOPE, 'ctrl+q'),

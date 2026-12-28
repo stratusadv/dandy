@@ -1,5 +1,8 @@
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.infrastructure.workspace_renderer.geometry import SceneLayout
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    SceneLayout,
+    hovered_vertical_row_index,
+)
 from dandy_ide.presentation.input_routing.outcome import (
     HandledClick,
     RoutingOutcome,
@@ -50,8 +53,11 @@ def handle_click(
 
     filtered = service.console.console.filtered_entries()
     console_vp = rects.get('text_viewports', {}).get('console')
-    for entry_index, row_rect in widgets['entry_rows']:
-        if row_rect.collidepoint(position) and 0 <= entry_index < len(filtered):
+    entry_rows = widgets['entry_rows']
+    hit_entry = hovered_vertical_row_index(position, [r for _idx, r in entry_rows])
+    if hit_entry is not None:
+        entry_index, _row_rect = entry_rows[hit_entry]
+        if 0 <= entry_index < len(filtered):
             in_message = console_vp is not None and console_vp.text_rect.collidepoint(position)
             if in_message:
                 return StartTextSelectionDrag(surface='console', line_mode=False)

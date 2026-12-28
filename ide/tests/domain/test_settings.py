@@ -51,11 +51,37 @@ def test_defaults_from_schema():
         "typography.interface_font_size",
         "typography.code_font_size",
         "performance.frame_rate",
-        "app_controls.maximize_window",
-        "app_controls.toggle_full_screen",
         "app_controls.key_repeat",
         "app_controls.key_repeat_speed",
         "app_controls.scroll_speed",
+        "keybindings.panel_explore",
+        "keybindings.panel_discover",
+        "keybindings.panel_spec",
+        "keybindings.panel_plan",
+        "keybindings.navigate_back",
+        "keybindings.explore_changes",
+        "keybindings.find_in_file",
+        "keybindings.search_in_files",
+        "keybindings.goto_line",
+        "keybindings.agent_console",
+        "keybindings.command_palette",
+        "keybindings.command_palette_commands",
+        "keybindings.promote_plan",
+        "keybindings.demote_plan",
+        "keybindings.archive_item",
+        "keybindings.toggle_archived",
+        "keybindings.settings",
+        "keybindings.keybindings",
+        "keybindings.escape",
+        "keybindings.quit",
+        "keybindings.maximize_window",
+        "keybindings.toggle_full_screen",
+        "keybindings.ui_zoom_in",
+        "keybindings.ui_zoom_out",
+        "keybindings.ui_zoom_reset",
+        "keybindings.field_commit",
+        "keybindings.field_cancel",
+        "keybindings.field_backspace",
     ]
 
 
@@ -291,6 +317,7 @@ def test_schema_groups_open_as_flyouts():
         "typography",
         "performance",
         "app_controls",
+        "keybindings",
     ]
     assert settings.kind("appearance") == "group"
     assert settings.label("appearance") == "Appearance"
@@ -466,16 +493,17 @@ def test_theme_cycles_through_system_light_dark():
         assert settings.theme_choice == expected
 
 
-def test_app_controls_declares_window_chords_and_repeat_defaults():
+def test_app_controls_declares_repeat_defaults_and_keybindings_declares_window_chords():
     settings = WorkspaceSettings()
     assert settings.entries_at(("app_controls",)) == [
-        "app_controls.maximize_window",
-        "app_controls.toggle_full_screen",
         "app_controls.key_repeat",
         "app_controls.key_repeat_speed",
         "app_controls.scroll_speed",
     ]
-    assert settings.label("app_controls") == "Application Controls"
+    assert settings.label("app_controls") == "Controls"
+    assert settings.label("keybindings") == "Keybindings"
+    assert "keybindings.maximize_window" in settings.entries_at(("keybindings",))
+    assert "keybindings.toggle_full_screen" in settings.entries_at(("keybindings",))
     assert settings.chord_command("maximize_window") == "maximize_window"
     assert settings.chord_command("toggle_full_screen") == "toggle_full_screen"
     assert settings.get("maximize_window") == "alt+enter"
@@ -498,16 +526,19 @@ def test_app_controls_declares_window_chords_and_repeat_defaults():
 def test_chord_rows_mirror_the_keymap_and_are_never_persisted():
     settings = WorkspaceSettings(
         values={
-            "app_controls": {
+            "keybindings": {
                 "maximize_window": "ctrl+shift+up",
                 "toggle_full_screen": "f11",
+            },
+            "app_controls": {
                 "key_repeat": False,
                 "key_repeat_speed": "fast",
-            }
+            },
         }
     )
     assert settings.get("maximize_window") == "alt+enter"
     assert settings.has_value("maximize_window") is False
+    assert "keybindings" not in settings.values()
     assert "maximize_window" not in settings.values()["app_controls"]
     assert settings.key_repeat_millis is None
     settings.key_repeat = True

@@ -72,7 +72,9 @@ from dandy_ide.presentation.scrollbar_drag import (
 from dandy_ide.presentation.input_routing import (
     ActivateField,
     AppendTypedText,
+    BeginExploreEdit,
     ClearField,
+    ClickMarkdownLine,
     CommitField,
     CopyField,
     CopySurface,
@@ -84,6 +86,7 @@ from dandy_ide.presentation.input_routing import (
     DeleteWordForward,
     HandledClick,
     MoveCursor,
+    PAGE_SCROLL_VIEWPORT_FRACTION,
     PasteField,
     QuitRequested,
     RemakeSpec,
@@ -107,6 +110,7 @@ from dandy_ide.presentation.input_routing import (
     discover,
     explorer,
     overlays,
+    page_step_for_capacity,
     plan,
     spec,
     text_entry,
@@ -115,17 +119,21 @@ from dandy_ide.presentation.input_routing import (
 
 _PANEL_BY_FIELD: dict[str, str] = {
     'explore_search': 'explore',
+    'explore_new_file': 'explore',
+    'explore_rename': 'explore',
     'explore_find': 'explore',
     'explore_goto_line': 'explore',
     'git_commit_message': 'explore',
     'discover_search': 'discover',
     'discover_input': 'discover',
+    'spec_search': 'spec',
     'spec_end_state': 'spec',
     'spec_new_name': 'spec',
     'spec_edit_name': 'spec',
     'spec_edit_end_state': 'spec',
     'spec_edit_context': 'spec',
     'spec_criterion': 'spec',
+    'plan_search': 'plan',
     'plan_new_name': 'plan',
     'plan_new_state': 'plan',
     'plan_edit_name': 'plan',
@@ -268,6 +276,7 @@ class WorkspaceApp:
             self._dragging_console_splitter: bool = False
             self._dragging_horizontal_scroll: bool = False
             self._scrollbar_drag: ActiveScrollbarDrag | None = None
+            self._last_md_block_click: tuple[float, int] = (0.0, -1)
             self._text_selection_drag: tuple[str, bool, tuple[int, int]] | None = None
             self._last_text_click_at: float = 0.0
             self._last_text_click_pos: tuple[int, int] | None = None
@@ -414,6 +423,8 @@ class WorkspaceApp:
                 self.toggle_full_screen()
 
     def _blur_field(self) -> None:
+        if self.active_field in ('explore_new_file', 'explore_rename'):
+            self.service.explorer_cancel_file_action()
         self.active_field = None
         self.buffer = ''
         self.cursor = 0
@@ -578,6 +589,15 @@ class WorkspaceApp:
             return
 
         if surface == 'code':
+            if (
+                line_mode
+                and not shift_held
+                and not explorer_state.is_editing
+                and explorer_state.gutter_changes.hunk_at_line(text_pos.line + 1) is not None
+            ):
+                self.service.explorer_peek_gutter_hunk(text_pos.line + 1)
+                self._text_selection_drag = None
+                return
             if shift_held and explorer_state.text_selection is not None:
                 explorer_state.extend_viewer_selection(
                     text_pos, line_mode=line_mode or explorer_state.text_selection.line_mode
@@ -642,10 +662,16 @@ class WorkspaceApp:
         elif self.active_field == 'git_commit_message':
             self.service.git_set_commit_message(self.buffer)
         elif self.active_field == 'git_branch_filter':
-            self.service.explorer.explorer.git_changes.branch_filter = self.buffer
-            self.service.explorer.explorer.git_changes.branch_dropdown_scroll = 0
+            changes = self.service.explorer.explorer.git_changes
+            changes.branch_filter = self.buffer
+            changes.branch_dropdown_scroll = 0
+            changes.branch_dropdown_selected_index = 0
         elif self.active_field == 'discover_search':
             self.service.discover.set_search(self.buffer)
+        elif self.active_field == 'spec_search':
+            self.service.set_spec_search(self.buffer)
+        elif self.active_field == 'plan_search':
+            self.service.set_plan_search(self.buffer)
         elif self.active_field == 'plan_new_name':
             self._plan_draft_name = self.buffer
         elif self.active_field == 'plan_new_state':
@@ -721,11 +747,25 @@ class WorkspaceApp:
                     and not self.service.explorer.explorer.goto_line.open
                 )
                 or (
+                    self.active_field == 'explore_new_file'
+                    and self.service.explorer.explorer.file_action_mode != 'create'
+                )
+                or (
+                    self.active_field == 'explore_rename'
+                    and self.service.explorer.explorer.file_action_mode != 'rename'
+                )
+                or (
                     self.active_field == 'repo_search_query'
                     and not self.service.explorer.explorer.repo_search.open
                 )
             ):
                 self._blur_field()
+        if self.active_field == 'git_commit_message':
+            external_commit_msg = self.service.explorer.explorer.git_changes.commit_message
+            if external_commit_msg != self.buffer:
+                self.buffer = external_commit_msg
+                self.cursor = len(self.buffer)
+                self.selection_anchor = None
         if entered_discover and self.active_field is None:
             self.service.discover.set_focus_area('sidebar')
         current_question_id = self.service.workspace.inspected_question_id
@@ -1041,7 +1081,7 @@ class WorkspaceApp:
             max_scroll = float(discover_widgets.get('messages_max_scroll', 0))
             messages_area = discover_widgets.get('messages_area')
             page_px = (
-                max(float(step_px), messages_area.height * 0.80)
+                max(float(step_px), messages_area.height * PAGE_SCROLL_VIEWPORT_FRACTION)
                 if messages_area is not None
                 else float(step_px * 6)
             )
@@ -1063,6 +1103,112 @@ class WorkspaceApp:
             active_field=self.active_field,
             painter=painter,
         )
+        if target == 'explore_viewer':
+            explore_widgets = rects['widgets'].get('explore', {})
+            viewer_body = explore_widgets.get('viewer_body')
+            line_h = max(1, code_line_height(painter))
+            visible_lines = max(1, viewer_body.height // line_h) if viewer_body is not None else 24
+            page_lines = page_step_for_capacity(visible_lines, minimum=4)
+            explorer_state = self.service.explorer.explorer
+            if explorer_state.is_reading_markdown:
+                reader = explorer_state.markdown_reader
+                doc_area = (
+                    self._last_layout['widgets'].get('explore', {}).get('markdown_doc_area')
+                    if self._last_layout is not None
+                    else None
+                ) or viewer_body
+                page_px = (
+                    max(float(step_px), doc_area.height * PAGE_SCROLL_VIEWPORT_FRACTION)
+                    if doc_area is not None
+                    else float(step_px * 6)
+                )
+                if edge == 'top':
+                    reader.jump_to(0.0, animated=animated)
+                elif edge == 'bottom':
+                    reader.jump_to(reader.max_scroll, animated=animated)
+                else:
+                    delta_px = delta_steps * step_px + page_delta * page_px
+                    if delta_px != 0.0:
+                        reader.scroll_by(delta_px, animated=animated)
+                return
+            if explorer_state.is_showing_diff:
+                if edge == 'top':
+                    self.service.explorer.jump_to(0, animated=animated)
+                elif edge == 'bottom':
+                    self.service.explorer.jump_end(animated=animated)
+                elif delta_steps != 0.0:
+                    self.service.explorer.scroll_content(delta_steps * 3.0, animated=animated)
+                elif page_delta != 0.0:
+                    self.service.explorer.scroll_content(page_delta * page_lines, animated=animated)
+            elif edge == 'top':
+                explorer_state.jump_browse_line(0, visible_lines=visible_lines, animated=animated)
+            elif edge == 'bottom':
+                explorer_state.jump_browse_line(
+                    max(0, len(explorer_state.lines) - 1),
+                    visible_lines=visible_lines,
+                    animated=animated,
+                )
+            elif delta_steps != 0.0:
+                explorer_state.move_browse_line(int(delta_steps), visible_lines, animated=animated)
+            elif page_delta != 0.0:
+                explorer_state.page_browse_line(
+                    round(page_delta * page_lines), visible_lines, animated=animated
+                )
+            return
+        if target == 'repo_search':
+            repo_w = rects['repo_search']
+            visible_cap = repo_w['visible_capacity'] if repo_w is not None else 10
+            step = page_step_for_capacity(visible_cap, minimum=3)
+            direction = 1 if page_delta > 0 else -1
+            if page_delta != 0.0:
+                self.service.move_repo_search(direction * step)
+            return
+        if target == 'deviation_inspector':
+            dev_w = rects['deviation_inspector']
+            modal_line_h = max(1, painter.small_font.get_height() + painter.scaled_pixels(5))
+            visible_lines = (
+                max(1, dev_w['body'].height // modal_line_h) if dev_w is not None else 16
+            )
+            step = page_step_for_capacity(visible_lines, minimum=4)
+            if page_delta != 0.0:
+                self.service.scroll_deviation_inspector(page_delta * step)
+            return
+        if target == 'question_inspector':
+            q_w = rects['question_inspector']
+            text_line_h = max(1, painter.small_font.get_height() + painter.scaled_pixels(4))
+            visible_lines = max(1, q_w['body'].height // text_line_h) if q_w is not None else 12
+            step = page_step_for_capacity(visible_lines, minimum=4)
+            if page_delta != 0.0:
+                self.service.scroll_question_inspector(page_delta * step)
+            return
+        if target == 'diagram_inspector':
+            diag_w = rects['diagram_inspector']
+            viewport_h = diag_w['body'].height if diag_w is not None else 400
+            page_px = max(80.0, viewport_h * PAGE_SCROLL_VIEWPORT_FRACTION)
+            if page_delta != 0.0:
+                self.service.pan_diagram_inspector(0.0, page_delta * page_px)
+            return
+        if target == 'settings_rows':
+            settings_w = rects['settings']
+            row_h = max(1, painter.scaled_pixels(42))
+            visible_rows = (
+                max(1, settings_w['content_pane'].height // row_h) if settings_w is not None else 8
+            )
+            step = page_step_for_capacity(visible_rows, minimum=3)
+            direction = 1 if page_delta > 0 else -1
+            if page_delta != 0.0:
+                self.service.settings_step_row(direction * step)
+            return
+        if target == 'settings_dropdown':
+            settings_w = rects['settings']
+            dropdown = settings_w['dropdown'] if settings_w is not None else None
+            visible_items = len(dropdown['items']) if dropdown is not None else 8
+            step = page_step_for_capacity(visible_items, minimum=3)
+            direction = 1 if page_delta > 0 else -1
+            if page_delta != 0.0:
+                self.service.settings_step_dropdown(direction * step)
+            return
+
         if target == 'spec_detail':
             panel_widgets = rects['widgets'].get('spec', {})
             scroll_by = self.service.scroll_spec_detail
@@ -1079,7 +1225,7 @@ class WorkspaceApp:
         max_scroll = max(0, total - capacity)
         if max_scroll <= 0:
             return
-        page_px = max(float(step_px), capacity * 0.80)
+        page_px = max(float(step_px), capacity * PAGE_SCROLL_VIEWPORT_FRACTION)
         if edge == 'top':
             scroll_to(0.0, max_scroll=max_scroll, animated=animated)
         elif edge == 'bottom':
@@ -1115,7 +1261,7 @@ class WorkspaceApp:
     def _carry_discover_hit_targets(self, rects: SceneLayout) -> None:
         if self._last_layout is None:
             return
-        for panel_id in ('discover', 'spec', 'plan'):
+        for panel_id in ('explore', 'discover', 'spec', 'plan'):
             if panel_id not in rects['widgets']:
                 continue
             last_panel = self._last_layout['widgets'].get(panel_id, {})
@@ -1126,6 +1272,17 @@ class WorkspaceApp:
                 target_panel['diagram_toggle_buttons'] = list(last_panel['diagram_toggle_buttons'])
             if 'diagram_expand_buttons' in last_panel:
                 target_panel['diagram_expand_buttons'] = list(last_panel['diagram_expand_buttons'])
+            if panel_id == 'explore':
+                for key in (
+                    'markdown_checkboxes',
+                    'markdown_blocks',
+                    'markdown_outline_rows',
+                    'inline_hunk_buttons',
+                ):
+                    if key in last_panel:
+                        target_panel[key] = list(last_panel[key])
+                if 'markdown_doc_area' in last_panel:
+                    target_panel['markdown_doc_area'] = last_panel['markdown_doc_area']
         last_diag = self._last_layout.get('diagram_inspector')
         curr_diag = rects.get('diagram_inspector')
         if last_diag is not None and curr_diag is not None:
@@ -1361,13 +1518,60 @@ class WorkspaceApp:
             header_rect = rects['headers'][panel_id]
             panel_widgets = rects['widgets'][panel_id]
             if header_rect.collidepoint(position):
+                search_rect = panel_widgets.get('search')
+                if search_rect is not None and search_rect.collidepoint(position):
+                    if panel_id == 'explore':
+                        self.service.explorer.explorer.focus_area = 'tree'
+                        return ActivateField(
+                            'explore_search', self.service.explorer.explorer.active_search_query
+                        )
+                    if panel_id == 'discover':
+                        self.service.discover.set_focus_area('sidebar')
+                        return ActivateField(
+                            'discover_search', self.service.discover.library.search_query
+                        )
+                    if panel_id == 'spec':
+                        self.service.set_spec_focus_area('list')
+                        return ActivateField(
+                            'spec_search', self.service.planning.library.search_query
+                        )
+                    if panel_id == 'plan':
+                        self.service.set_plan_focus_area('plans')
+                        selected_spec = self.service.planning.library.selected_spec
+                        plan_q = (
+                            selected_spec.plan_search_query if selected_spec is not None else ''
+                        )
+                        return ActivateField('plan_search', plan_q)
+                if (
+                    panel_id == 'explore'
+                    and panel_widgets.get('mode_files') is not None
+                    and panel_widgets['mode_files'].collidepoint(position)
+                ):
+                    self.service.explorer_set_mode('files')
+                    self.service.explorer.explorer.focus_area = 'tree'
+                    return HandledClick()
+                if (
+                    panel_id == 'explore'
+                    and panel_widgets.get('mode_changes') is not None
+                    and panel_widgets['mode_changes'].collidepoint(position)
+                ):
+                    self.service.explorer_set_mode('changes')
+                    self.service.explorer.explorer.focus_area = 'tree'
+                    return HandledClick()
+                if (
+                    panel_id == 'explore'
+                    and panel_widgets.get('new_file') is not None
+                    and panel_widgets['new_file'].collidepoint(position)
+                ):
+                    if self.service.explorer_start_create_entry():
+                        return ActivateField('explore_new_file', '')
+                    return HandledClick()
                 if (
                     panel_id == 'explore'
                     and panel_widgets.get('mode_history') is not None
                     and panel_widgets['mode_history'].collidepoint(position)
                 ):
                     self.service.explorer_toggle_history()
-                    self.service.explorer.explorer.focus_area = 'tree'
                     return HandledClick()
                 if (
                     panel_id in ('discover', 'spec', 'plan')
@@ -1523,10 +1727,13 @@ class WorkspaceApp:
             and branch_dropdown['rect'].collidepoint(mouse_pos)
         ):
             changes = self.service.explorer.explorer.git_changes
-            max_scroll = max(0, len(changes.filtered_branches()) - 7)
-            row_stride = self._row_stride_pixels(
-                [r for _name, r in branch_dropdown['branch_rows']], painter.scaled_pixels(26)
-            )
+            if changes.branch_dropdown_tab == 'stashes':
+                max_scroll = max(0, len(changes.stashes) - 7)
+                row_rects = [row for _ref, row in branch_dropdown.get('stash_rows', ())]
+            else:
+                max_scroll = max(0, len(changes.filtered_branches()) - 7)
+                row_rects = [row for _name, row in branch_dropdown['branch_rows']]
+            row_stride = self._row_stride_pixels(row_rects, painter.scaled_pixels(26))
             changes.scroll_branch_dropdown(
                 -delta_y * (base_px / row_stride), max_scroll=max_scroll, animated=animated
             )
@@ -1587,7 +1794,9 @@ class WorkspaceApp:
                 and panel_widgets['tree_pane'].collidepoint(mouse_pos)
             ):
                 self.service.explorer.scroll_tree(
-                    -delta_y * (base_px / explore_row_stride), animated=animated
+                    -delta_y * (base_px / explore_row_stride),
+                    visible_count=panel_widgets.get('list_capacity'),
+                    animated=animated,
                 )
                 return
             if 'viewer_pane' in panel_widgets and panel_widgets['viewer_pane'].collidepoint(
@@ -1611,6 +1820,12 @@ class WorkspaceApp:
                                 self.service.explorer_zoom_image(
                                     1 if delta_y > 0 else -1, reference_scale=reference_scale
                                 )
+                    return
+                if self.service.explorer.explorer.is_reading_markdown:
+                    if delta_y != 0:
+                        self.service.explorer.explorer.markdown_reader.scroll_by(
+                            -delta_y * base_px, animated=animated
+                        )
                     return
                 if self.service.explorer.explorer.is_editing:
                     self.service.explorer.explorer.notify_editor_activity()
@@ -1769,6 +1984,24 @@ class WorkspaceApp:
                     self._mouse_pos
                 ):
                     desired = 'we'
+            elif resolved_rects.get('project_dropdown') is not None:
+                proj_dd = resolved_rects['project_dropdown']
+                assert proj_dd is not None
+                if (
+                    any(
+                        btn_rect.collidepoint(self._mouse_pos)
+                        for _path, btn_rect in proj_dd['recent_remove_buttons']
+                    )
+                    or any(
+                        row_rect.collidepoint(self._mouse_pos)
+                        for _path, row_rect in proj_dd['recent_rows']
+                    )
+                    or any(
+                        proj_dd[key] is not None and proj_dd[key].collidepoint(self._mouse_pos)
+                        for key in ('open_path_btn', 'reset', 'cancel_reset', 'confirm_reset')
+                    )
+                ):
+                    desired = 'hand'
             elif resolved_rects.get('diagram_inspector') is not None:
                 diag_w = resolved_rects['diagram_inspector']
                 assert diag_w is not None
@@ -1784,7 +2017,7 @@ class WorkspaceApp:
                         if link_rect.collidepoint(self._mouse_pos):
                             desired = 'hand'
                             break
-            elif self.service.workspace.active_panel in ('discover', 'spec', 'plan'):
+            elif self.service.workspace.active_panel in ('explore', 'discover', 'spec', 'plan'):
                 active_panel_id = self.service.workspace.active_panel
                 panel_hit_widgets = resolved_rects['widgets'].get(active_panel_id, {})
                 if (
@@ -1793,6 +2026,9 @@ class WorkspaceApp:
                     and not panel_hit_widgets.get('link_buttons')
                     and not panel_hit_widgets.get('diagram_toggle_buttons')
                     and not panel_hit_widgets.get('diagram_expand_buttons')
+                    and not panel_hit_widgets.get('markdown_checkboxes')
+                    and not panel_hit_widgets.get('markdown_outline_rows')
+                    and not panel_hit_widgets.get('inline_hunk_buttons')
                 ):
                     panel_hit_widgets = self._last_layout['widgets'][active_panel_id]
                 for _link, link_rect in panel_hit_widgets.get('link_buttons', ()):
@@ -1811,6 +2047,30 @@ class WorkspaceApp:
                         'diagram_expand_buttons', ()
                     ):
                         if expand_rect.collidepoint(self._mouse_pos):
+                            desired = 'hand'
+                            break
+                if desired == 'arrow' and active_panel_id == 'plan':
+                    for dev_rect in panel_hit_widgets.get('task_deviation_banners', {}).values():
+                        if dev_rect.collidepoint(self._mouse_pos):
+                            desired = 'hand'
+                            break
+                if desired == 'arrow':
+                    for _line, box_rect in panel_hit_widgets.get('markdown_checkboxes', ()):
+                        if box_rect.collidepoint(self._mouse_pos):
+                            desired = 'hand'
+                            break
+                if desired == 'arrow':
+                    for _idx, outline_rect in panel_hit_widgets.get('markdown_outline_rows', ()):
+                        if outline_rect.collidepoint(self._mouse_pos):
+                            desired = 'hand'
+                            break
+                if desired == 'arrow':
+                    for _ord, stage_rect, discard_rect in panel_hit_widgets.get(
+                        'inline_hunk_buttons', ()
+                    ):
+                        if stage_rect.collidepoint(self._mouse_pos) or (
+                            discard_rect is not None and discard_rect.collidepoint(self._mouse_pos)
+                        ):
                             desired = 'hand'
                             break
             if desired == 'arrow' and self._last_layout is not None:
@@ -1877,6 +2137,33 @@ class WorkspaceApp:
                 self._scroll_active_view(
                     scroll_target, delta_steps=delta_steps, page_delta=page_delta, edge=edge
                 )
+                return True
+            case BeginExploreEdit():
+                visible_lines: int | None = None
+                if self._last_layout is not None:
+                    explore_widgets = self._last_layout['widgets'].get('explore', {})
+                    viewer_body = explore_widgets.get('viewer_body')
+                    if viewer_body is not None:
+                        line_h = max(1, code_line_height(self.renderer.painter))
+                        visible_lines = max(1, viewer_body.height // line_h)
+                self.service.explorer_begin_edit(visible_lines=visible_lines)
+                return True
+            case ClickMarkdownLine(source_line=source_line):
+                now_ts = time.monotonic()
+                prev_ts, prev_line = self._last_md_block_click
+                self._last_md_block_click = (now_ts, source_line)
+                if prev_line == source_line and (now_ts - prev_ts) <= 0.40:
+                    self._last_md_block_click = (0.0, -1)
+                    visible_lines: int | None = None
+                    if self._last_layout is not None:
+                        explore_widgets = self._last_layout['widgets'].get('explore', {})
+                        viewer_body = explore_widgets.get('viewer_body')
+                        if viewer_body is not None:
+                            line_h = max(1, code_line_height(self.renderer.painter))
+                            visible_lines = max(1, viewer_body.height // line_h)
+                    self.service.explorer_begin_edit(
+                        visible_lines=visible_lines, cursor_line=source_line
+                    )
                 return True
             case ActivateField(field=field_name, initial=initial):
                 if field_name != self.active_field:
@@ -2065,6 +2352,10 @@ class WorkspaceApp:
                         'plan_steer',
                         'question_answer',
                     )
+                    committed_file_action = self.active_field in (
+                        'explore_new_file',
+                        'explore_rename',
+                    )
                     try:
                         clear_spec, clear_plan = text_entry.commit_field_value(
                             self.active_field,
@@ -2077,6 +2368,11 @@ class WorkspaceApp:
                         )
                     except (DandyUsageError, ValueError):
                         clear_spec, clear_plan = False, False
+                    if (
+                        committed_file_action
+                        and self.service.explorer.explorer.file_action_mode is not None
+                    ):
+                        return True
                     if clear_spec:
                         self.creating_spec = False
                         self._spec_draft_name = ''
@@ -2259,7 +2555,7 @@ class WorkspaceApp:
             elif (
                 _WINDOW_FOCUS_GAINED_EVENT is not None and event.type == _WINDOW_FOCUS_GAINED_EVENT
             ):
-                self.service.set_window_focused(True)
+                self.service.on_window_focus_gained()
                 if (
                     self._display_sync.probe is not None
                     and time.monotonic() - self._display_sync.last_display_check_at
@@ -2320,9 +2616,11 @@ class WorkspaceApp:
                     )
                     or (
                         isinstance(outcome, ActivateField)
-                        and outcome.field == 'explore_search'
+                        and outcome.field
+                        in ('explore_search', 'explore_new_file', 'explore_rename')
                         and raw_unicode
                     )
+                    or (isinstance(outcome, BeginExploreEdit) and raw_unicode)
                     or (
                         question_before is None
                         and self.service.workspace.inspected_question_id is not None

@@ -1,4 +1,5 @@
 from pathlib import Path
+import shutil
 
 from dandy_ide.domain.exceptions import DocumentNotReadableExternalError
 
@@ -27,3 +28,46 @@ class FileDocumentRepository:
         except OSError:
             return None
         return (file_stat.st_mtime_ns, file_stat.st_size)
+
+    def create_file(self, path: str, text: str = '') -> None:
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('x', encoding='utf-8') as handle:
+            if text:
+                handle.write(text)
+
+    def create_directory(self, path: str) -> None:
+        Path(path).mkdir(parents=True, exist_ok=False)
+
+    def rename_path(self, source: str, destination: str) -> None:
+        src = Path(source)
+        dst = Path(destination)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        src.rename(dst)
+
+    def delete_path(self, path: str) -> None:
+        target = Path(path)
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+
+    def path_exists(self, path: str) -> bool:
+        target = Path(path)
+        return target.exists() or target.is_symlink()
+
+    def count_directory_entries(self, path: str, *, limit: int = 500) -> int:
+        target = Path(path)
+        if not target.is_dir() or target.is_symlink():
+            return 0
+        count = 0
+        try:
+            for _item in target.rglob('*'):
+                count += 1
+                if count >= limit:
+                    return limit
+        except OSError:
+            return count
+        return count

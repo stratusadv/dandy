@@ -3,8 +3,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from dandy_ide.domain.markdown import parse_markdown
-from dandy_ide.domain.planning import SpecificationLibrary, Task, WorkStatus
+from dandy_ide.domain.planning import Plan, SpecificationLibrary, Task, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
 from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
@@ -15,13 +14,15 @@ from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
 from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
     MeasuredMarkdown,
     WrapCache,
-    measure_markdown,
+    measure_markdown_text,
     measured_markdown_lines,
 )
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
 
 if TYPE_CHECKING:
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
+
+_PLAN_LAYOUT_CACHE_LIMIT = 32
 
 
 def task_crew_tag(task: Task) -> tuple[str, bool]:
@@ -78,52 +79,111 @@ def _compact_widgets(
     )
 
     spec = library.selected_spec
-    active_plans = spec.active_plans if spec is not None else []
+    active_plans = spec.visible_plans(include_archived=False) if spec is not None else []
     row_height = metrics.scaled_pixels(EXPLORE_ROW_HEIGHT)
     row_gap = metrics.scaled_pixels(EXPLORE_ROW_GAP)
+    compact_divider_gap = metrics.scaled_pixels(8)
     rows: list[tuple[str, pygame.Rect]] = []
+    compact_divider_y: int | None = None
+    has_open_row = False
     cursor_y = compact_area.top
     for plan in active_plans:
+        if plan.status == WorkStatus.COMPLETE and has_open_row and compact_divider_y is None:
+            if cursor_y + compact_divider_gap + row_height > compact_area.bottom:
+                break
+            compact_divider_y = cursor_y + (compact_divider_gap - row_gap) // 2
+            cursor_y += compact_divider_gap
         if cursor_y + row_height > compact_area.bottom:
             break
         rows.append((plan.id, pygame.Rect(inner_left, cursor_y, inner_width, row_height)))
+        if plan.status != WorkStatus.COMPLETE:
+            has_open_row = True
         cursor_y += row_height + row_gap
 
-    return {'view_state': view_state, 'compact_area': compact_area, 'compact_rows': rows}
+    result: PanelWidgets = {
+        'view_state': view_state,
+        'compact_area': compact_area,
+        'compact_rows': rows,
+    }
+    if compact_divider_y is not None:
+        result['compact_divider_y'] = compact_divider_y
+    return result
 
 
 def _build_plan_list_geometry(
-    container: pygame.Rect, plan_ids: list[str], metrics: Metrics, scroll: int
-) -> tuple[list[tuple[str, pygame.Rect]], pygame.Rect, int, int, int]:
+    container: pygame.Rect, visible_plans: list[Plan], metrics: Metrics, scroll: int
+) -> tuple[
+    list[tuple[str, pygame.Rect]], list[tuple[str, pygame.Rect]], pygame.Rect, int, int, int
+]:
     pad_x = metrics.scaled_pixels(PANEL_LIST_PADDING)
     pad_top = metrics.scaled_pixels(PANEL_LIST_PADDING)
     pad_bottom = metrics.scaled_pixels(PANEL_LIST_PADDING)
     row_height = metrics.card_height
     row_gap = metrics.card_gap
     step = row_height + row_gap
+    divider_h_mid = metrics.scaled_pixels(20)
+    divider_h_top = metrics.scaled_pixels(18)
     list_area = pygame.Rect(
         container.left + pad_x,
         container.top + pad_top,
         max(20, container.width - 2 * pad_x),
         max(0, container.height - pad_top - pad_bottom),
     )
-    capacity = (
-        max(0, (list_area.height + row_gap) // max(1, step))
-        if list_area.height >= row_height
-        else 0
+    has_completed = any(
+        not plan.archived and plan.status == WorkStatus.COMPLETE for plan in visible_plans
     )
-    total = len(plan_ids)
+    has_archived = any(plan.archived for plan in visible_plans)
+    divider_count = int(has_completed) + int(has_archived)
+    if list_area.height < row_height:
+        capacity = 0
+    elif divider_count > 0:
+        divider_budget = divider_count * (divider_h_mid + row_gap)
+        effective_height = max(0, list_area.height - divider_budget)
+        if effective_height >= row_height:
+            capacity = max(1, (effective_height + row_gap) // max(1, step))
+        elif list_area.height >= divider_h_top + row_gap + row_height:
+            capacity = 1
+        else:
+            capacity = 0
+    else:
+        capacity = max(0, (list_area.height + row_gap) // max(1, step))
+    total = len(visible_plans)
     clamped_scroll = max(0, min(scroll, max(0, total - max(1, capacity))))
     needs_scrollbar = capacity > 0 and total > capacity
     row_width = max(20, list_area.width - (metrics.scaled_pixels(10) if needs_scrollbar else 0))
     rects: list[tuple[str, pygame.Rect]] = []
+    section_dividers: list[tuple[str, pygame.Rect]] = []
+    completed_divider_placed = False
+    archived_divider_placed = False
     cursor_y = list_area.top
-    for plan_id in plan_ids[clamped_scroll : clamped_scroll + capacity]:
+    for plan in visible_plans[clamped_scroll:]:
+        if (
+            not plan.archived
+            and plan.status == WorkStatus.COMPLETE
+            and not completed_divider_placed
+        ):
+            div_h = divider_h_mid if rects else divider_h_top
+            if cursor_y + div_h + row_gap + row_height > list_area.bottom:
+                break
+            section_dividers.append(
+                ('COMPLETED', pygame.Rect(list_area.left, cursor_y, row_width, div_h))
+            )
+            cursor_y += div_h + row_gap
+            completed_divider_placed = True
+        elif plan.archived and not archived_divider_placed:
+            div_h = divider_h_mid if rects else divider_h_top
+            if cursor_y + div_h + row_gap + row_height > list_area.bottom:
+                break
+            section_dividers.append(
+                ('ARCHIVED', pygame.Rect(list_area.left, cursor_y, row_width, div_h))
+            )
+            cursor_y += div_h + row_gap
+            archived_divider_placed = True
         if cursor_y + row_height > list_area.bottom:
             break
-        rects.append((plan_id, pygame.Rect(list_area.left, cursor_y, row_width, row_height)))
+        rects.append((plan.id, pygame.Rect(list_area.left, cursor_y, row_width, row_height)))
         cursor_y += step
-    return rects, list_area, total, capacity, clamped_scroll
+    return rects, section_dividers, list_area, total, capacity, clamped_scroll
 
 
 def widgets(
@@ -158,11 +218,10 @@ def widgets(
         if specification is not None
         else []
     )
-    plan_ids = [plan.id for plan in visible_plans]
 
     if view_state == PanelViewState.INFO:
-        cards, list_area, total, capacity, _ = _build_plan_list_geometry(
-            panel_rect, plan_ids, metrics, list_scroll
+        cards, section_dividers, list_area, total, capacity, _ = _build_plan_list_geometry(
+            panel_rect, visible_plans, metrics, list_scroll
         )
         effective_target_width = (
             max(panel_rect.width, target_panel_width)
@@ -175,6 +234,7 @@ def widgets(
                 'list_total': total,
                 'list_capacity': capacity,
                 'cards': cards,
+                'section_dividers': section_dividers,
                 'target_card_width': max(
                     20, effective_target_width - 2 * metrics.scaled_pixels(PANEL_LIST_PADDING)
                 ),
@@ -218,6 +278,9 @@ def widgets(
     )
     out['list_pane'] = list_pane
     out['detail_pane'] = detail_pane
+    out['search'] = pygame.Rect(
+        header_rect.left, header_rect.top, list_pane.width, header_rect.height
+    )
 
     effective_target_width = (
         max(panel_rect.width, target_panel_width)
@@ -234,8 +297,8 @@ def widgets(
         20, target_list_width - 2 * metrics.scaled_pixels(PANEL_LIST_PADDING)
     )
 
-    base_rows, list_area, total, capacity, _ = _build_plan_list_geometry(
-        list_pane, plan_ids, metrics, list_scroll
+    base_rows, section_dividers, list_area, total, capacity, _ = _build_plan_list_geometry(
+        list_pane, visible_plans, metrics, list_scroll
     )
     btn_size = metrics.scaled_pixels(16)
     btn_gap = metrics.scaled_pixels(2)
@@ -254,6 +317,7 @@ def widgets(
             'list_total': total,
             'list_capacity': capacity,
             'plan_rows': plan_rows,
+            'section_dividers': section_dividers,
         }
     )
 
@@ -459,24 +523,6 @@ def widgets(
         bottom_cursor = rb_banner.top - gap
         headroom -= rb_h + gap
 
-    if (
-        selected_task is not None
-        and selected_task.deviations
-        and headroom >= min_viewport_height + metrics.scaled_pixels(46)
-    ):
-        dev_h = metrics.scaled_pixels(38)
-        dev_rect = pygame.Rect(inner_x, bottom_cursor - dev_h, inner_width, dev_h)
-        ack_w = metrics.scaled_pixels(52)
-        ack_rect = pygame.Rect(
-            dev_rect.right - metrics.scaled_pixels(6) - ack_w,
-            dev_rect.centery - metrics.scaled_pixels(11),
-            ack_w,
-            metrics.scaled_pixels(22),
-        )
-        out['deviation_banner'] = dev_rect
-        out['deviation_ack'] = ack_rect
-        bottom_cursor = dev_rect.top - gap
-
     detail_viewport = pygame.Rect(
         detail_pane.left, viewport_top, detail_pane.width, max(40, bottom_cursor - viewport_top)
     )
@@ -490,6 +536,9 @@ def widgets(
     pad_bottom = metrics.scaled_pixels(5)
     meta_gap = metrics.scaled_pixels(2)
     meta_height = metrics.scaled_pixels(15)
+    dev_gap_top = metrics.scaled_pixels(6)
+    dev_height = metrics.scaled_pixels(30)
+    dev_gap_bottom = metrics.scaled_pixels(4)
     task_row_gap = metrics.scaled_pixels(4)
 
     shared_wrap_cache: WrapCache = {}
@@ -500,9 +549,9 @@ def widgets(
         if not selected_plan.planned_state.strip():
             return None, min_h
         if not is_editing and painter is not None:
-            measured_md = measure_markdown(
+            measured_md = measure_markdown_text(
                 painter,
-                parse_markdown(selected_plan.planned_state),
+                selected_plan.planned_state,
                 width,
                 wrap_cache=shared_wrap_cache,
                 diagram_source_keys=diagram_source_keys,
@@ -515,26 +564,35 @@ def widgets(
 
     def _measure_tasks(
         row_width: int,
-    ) -> tuple[list[tuple[Task, list[str], int, int, int, MeasuredMarkdown | None]], int]:
-        measured: list[tuple[Task, list[str], int, int, int, MeasuredMarkdown | None]] = []
+    ) -> tuple[list[tuple[str, list[str], int, int, int, MeasuredMarkdown | None]], int]:
+        measured: list[tuple[str, list[str], int, int, int, MeasuredMarkdown | None]] = []
         total_h = 0
         text_width = max(40, row_width - pad_left - pad_right - metrics.scaled_pixels(4))
         for index, task in enumerate(visible_tasks):
             is_editing_task = task.id == selected_task_id and active_field == 'plan_edit_task'
+            dev_extra_h = (dev_gap_top + dev_height + dev_gap_bottom) if task.deviations else 0
+            gap_before_meta = 0 if task.deviations else meta_gap
             if not is_editing_task and painter is not None and task.instructions.strip():
-                md_task = measure_markdown(
+                md_task = measure_markdown_text(
                     painter,
-                    parse_markdown(task.instructions),
+                    task.instructions,
                     text_width,
                     wrap_cache=shared_wrap_cache,
                     diagram_source_keys=diagram_source_keys,
                 )
                 line_height = painter.small_font.get_height() + painter.scaled_pixels(4)
                 text_block_h = max(line_height, md_task.height)
-                row_height = pad_top + text_block_h + meta_gap + meta_height + pad_bottom
+                row_height = (
+                    pad_top
+                    + text_block_h
+                    + dev_extra_h
+                    + gap_before_meta
+                    + meta_height
+                    + pad_bottom
+                )
                 measured.append(
                     (
-                        task,
+                        task.id,
                         measured_markdown_lines(md_task),
                         line_height,
                         text_block_h,
@@ -549,8 +607,15 @@ def widgets(
                 text_block_h = len(lines) * line_height
                 if is_editing_task:
                     text_block_h = max(text_block_h, metrics.scaled_pixels(36))
-                row_height = pad_top + text_block_h + meta_gap + meta_height + pad_bottom
-                measured.append((task, lines, line_height, text_block_h, row_height, None))
+                row_height = (
+                    pad_top
+                    + text_block_h
+                    + dev_extra_h
+                    + gap_before_meta
+                    + meta_height
+                    + pad_bottom
+                )
+                measured.append((task.id, lines, line_height, text_block_h, row_height, None))
             total_h += row_height
             if index > 0:
                 total_h += task_row_gap
@@ -561,7 +626,7 @@ def widgets(
     ) -> tuple[
         MeasuredMarkdown | None,
         int,
-        list[tuple[Task, list[str], int, int, int, MeasuredMarkdown | None]],
+        list[tuple[str, list[str], int, int, int, MeasuredMarkdown | None]],
         int,
         int,
     ]:
@@ -585,16 +650,53 @@ def widgets(
         )
         return state_md, state_h, measured_tasks, tasks_box_h, total_h
 
-    target_content_w = max(40, int(out.get('target_inner_width', inner_width)))
-    state_md, state_height, measured_tasks, tasks_box_h, detail_total = _measure_detail(
-        target_content_w
+    diagram_cache_key = frozenset(diagram_source_keys) if diagram_source_keys else ()
+    plan_content_key: tuple[object, ...] = (
+        selected_plan.id,
+        selected_plan.planned_state,
+        active_field == 'plan_edit_state',
+        selected_task_id if active_field == 'plan_edit_task' else None,
+        tuple((task.id, task.instructions, bool(task.deviations)) for task in visible_tasks),
+        metrics.scale,
+        diagram_cache_key,
+    )
+
+    def _measure_detail_cached(
+        measure_width: int,
+    ) -> tuple[
+        MeasuredMarkdown | None,
+        int,
+        list[tuple[str, list[str], int, int, int, MeasuredMarkdown | None]],
+        int,
+        int,
+    ]:
+        if painter is None:
+            return _measure_detail(measure_width)
+        cache_key = (plan_content_key, measure_width)
+        cached = painter._plan_layout_cache.get(cache_key)
+        if cached is not None:
+            painter._plan_layout_cache.move_to_end(cache_key)
+            return cached  # type: ignore[return-value]
+        computed = _measure_detail(measure_width)
+        if len(painter._plan_layout_cache) >= _PLAN_LAYOUT_CACHE_LIMIT:
+            painter._plan_layout_cache.popitem(last=False)
+        painter._plan_layout_cache[cache_key] = computed
+        return computed
+
+    base_target_content_w = max(40, int(out.get('target_inner_width', inner_width)))
+    scrolled_target_w = max(40, base_target_content_w - scrollbar_lane)
+    state_md, state_height, measured_tasks, tasks_box_h, detail_total = _measure_detail_cached(
+        scrolled_target_w
     )
     needs_detail_sb = detail_total > detail_viewport.height
     if needs_detail_sb:
-        target_content_w = max(40, target_content_w - scrollbar_lane)
-        state_md, state_height, measured_tasks, tasks_box_h, detail_total = _measure_detail(
+        target_content_w = scrolled_target_w
+    else:
+        target_content_w = base_target_content_w
+        state_md, state_height, measured_tasks, tasks_box_h, detail_total = _measure_detail_cached(
             target_content_w
         )
+        needs_detail_sb = detail_total > detail_viewport.height
     content_width = max(40, inner_width - (scrollbar_lane if needs_detail_sb else 0))
     out['target_inner_width'] = target_content_w
     out['plan_state_markdown'] = state_md
@@ -665,9 +767,15 @@ def widgets(
     task_rows: list[tuple[str, pygame.Rect, pygame.Rect]] = []
     task_row_lines: dict[str, tuple[list[str], int, int]] = {}
     task_markdown: dict[str, MeasuredMarkdown] = {}
+    task_deviation_banners: dict[str, pygame.Rect] = {}
+    task_deviation_acks: dict[str, pygame.Rect] = {}
     selected_task_span: tuple[int, int] | None = None
+    ack_w = metrics.scaled_pixels(50)
+    ack_h = metrics.scaled_pixels(20)
     task_content_y = tasks_top_offset
-    for task, lines, line_height, text_block_h, row_height, md_task in measured_tasks:
+    for task, (_task_id, lines, line_height, text_block_h, row_height, md_task) in zip(
+        visible_tasks, measured_tasks, strict=True
+    ):
         if task.id == selected_task_id:
             selected_task_span = (task_content_y, task_content_y + row_height)
         row_rect = pygame.Rect(inner_x, origin_y + task_content_y, content_width, row_height)
@@ -678,7 +786,25 @@ def widgets(
                 if painter is not None
                 else len(status_label) * metrics.scaled_pixels(6)
             )
-            meta_y = row_rect.top + pad_top + text_block_h + meta_gap
+            if task.deviations:
+                dev_top = row_rect.top + pad_top + text_block_h + dev_gap_top
+                dev_rect = pygame.Rect(
+                    row_rect.left + pad_left,
+                    dev_top,
+                    max(40, row_rect.width - pad_left - pad_right),
+                    dev_height,
+                )
+                ack_rect = pygame.Rect(
+                    dev_rect.right - metrics.scaled_pixels(5) - ack_w,
+                    dev_rect.centery - ack_h // 2,
+                    ack_w,
+                    ack_h,
+                )
+                task_deviation_banners[task.id] = dev_rect
+                task_deviation_acks[task.id] = ack_rect
+                meta_y = dev_rect.bottom + dev_gap_bottom
+            else:
+                meta_y = row_rect.top + pad_top + text_block_h + meta_gap
             max_status_w = max(24, row_rect.width - pad_left - pad_right)
             status_rect = pygame.Rect(
                 row_rect.left + pad_left,
@@ -695,6 +821,8 @@ def widgets(
     out['task_rows'] = task_rows
     out['task_row_lines'] = task_row_lines
     out['task_markdown'] = task_markdown
+    out['task_deviation_banners'] = task_deviation_banners
+    out['task_deviation_acks'] = task_deviation_acks
     out['tasks_total'] = detail_total
     out['tasks_capacity'] = detail_viewport.height
     out['tasks_scroll'] = clamped_detail_scroll

@@ -3,7 +3,6 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.planning import Specification, SpecificationLibrary, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
@@ -15,13 +14,15 @@ from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
 from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
     MeasuredMarkdown,
     WrapCache,
-    measure_markdown,
+    measure_markdown_text,
     measured_markdown_lines,
 )
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
 
 if TYPE_CHECKING:
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
+
+_SPEC_LAYOUT_CACHE_LIMIT = 32
 
 
 def wrap_criterion_text(
@@ -117,10 +118,13 @@ def _build_spec_rows(
     has_completed = any(
         not spec.archived and spec.status == WorkStatus.COMPLETE for spec in visible_specs
     )
+    has_archived = any(spec.archived for spec in visible_specs)
+    divider_count = int(has_completed) + int(has_archived)
     if list_area.height < row_height:
         capacity = 0
-    elif has_completed:
-        effective_height = max(0, list_area.height - (divider_h_mid + row_gap))
+    elif divider_count > 0:
+        divider_budget = divider_count * (divider_h_mid + row_gap)
+        effective_height = max(0, list_area.height - divider_budget)
         if effective_height >= row_height:
             capacity = max(1, (effective_height + row_gap) // max(1, step))
         elif list_area.height >= divider_h_top + row_gap + row_height:
@@ -138,6 +142,7 @@ def _build_spec_rows(
     cards: list[tuple[str, pygame.Rect]] = []
     section_dividers: list[tuple[str, pygame.Rect]] = []
     completed_divider_placed = False
+    archived_divider_placed = False
     cursor_y = list_area.top
     for spec in visible_specs[clamped_scroll:]:
         if (
@@ -153,6 +158,15 @@ def _build_spec_rows(
             )
             cursor_y += div_h + row_gap
             completed_divider_placed = True
+        elif spec.archived and not archived_divider_placed:
+            div_h = divider_h_mid if cards else divider_h_top
+            if cursor_y + div_h + row_gap + row_height > list_area.bottom:
+                break
+            section_dividers.append(
+                ('ARCHIVED', pygame.Rect(list_area.left, cursor_y, row_width, div_h))
+            )
+            cursor_y += div_h + row_gap
+            archived_divider_placed = True
         if cursor_y + row_height > list_area.bottom:
             break
         cards.append((spec.id, pygame.Rect(list_area.left, cursor_y, row_width, row_height)))
@@ -231,6 +245,9 @@ def widgets(
     )
     out['list_pane'] = list_pane
     out['detail_pane'] = detail_pane
+    out['search'] = pygame.Rect(
+        header_rect.left, header_rect.top, list_pane.width, header_rect.height
+    )
 
     effective_target_width = (
         max(panel_rect.width, target_panel_width)
@@ -422,9 +439,9 @@ def widgets(
     ) -> tuple[MeasuredMarkdown | None, int]:
         if is_editing or painter is None or not text.strip():
             return None, _measure_wrapped_block(text, width, min_height=min_height)
-        measured_md = measure_markdown(
+        measured_md = measure_markdown_text(
             painter,
-            parse_markdown(text),
+            text,
             width,
             wrap_cache=shared_wrap_cache,
             diagram_source_keys=diagram_source_keys,
@@ -565,9 +582,9 @@ def widgets(
         )
         for index, criterion_text in enumerate(selected.criteria):
             if painter is not None and criterion_text.strip():
-                md_crit = measure_markdown(
+                md_crit = measure_markdown_text(
                     painter,
-                    parse_markdown(criterion_text),
+                    criterion_text,
                     text_width,
                     wrap_cache=shared_wrap_cache,
                     diagram_source_keys=diagram_source_keys,
@@ -697,7 +714,55 @@ def widgets(
         total_h += viewport_pad_y
         return end_h, zero_h, criteria_h, ctx_h, measured_criteria, total_h, end_md, zero_md, ctx_md
 
-    target_content_w = max(40, int(out.get('target_inner_width', inner_width)))
+    end_editing_flag = active_field == 'spec_edit_end_state'
+    ctx_editing_flag = active_field == 'spec_edit_context'
+    quick_summary = _quick_summary_text() if selected.is_quick else ''
+    diagram_cache_key = frozenset(diagram_source_keys) if diagram_source_keys else ()
+    spec_content_key: tuple[object, ...] = (
+        selected.id,
+        selected.classifying,
+        selected.is_quick,
+        selected.end_state,
+        end_editing_flag,
+        selected.context,
+        ctx_editing_flag,
+        has_context_section,
+        quick_summary,
+        selected.zero_state_working,
+        tuple(selected.zero_state),
+        tuple(selected.criteria),
+        metrics.scale,
+        diagram_cache_key,
+    )
+
+    def _measure_detail_cached(
+        measure_width: int,
+    ) -> tuple[
+        int,
+        int,
+        int,
+        int,
+        list[tuple[int, list[str], int, int, MeasuredMarkdown | None]],
+        int,
+        MeasuredMarkdown | None,
+        MeasuredMarkdown | None,
+        MeasuredMarkdown | None,
+    ]:
+        if painter is None:
+            return _measure_detail(measure_width)
+        cache_key = (spec_content_key, measure_width)
+        cached = painter._spec_layout_cache.get(cache_key)
+        if cached is not None:
+            painter._spec_layout_cache.move_to_end(cache_key)
+            return cached  # type: ignore[return-value]
+        computed = _measure_detail(measure_width)
+        if len(painter._spec_layout_cache) >= _SPEC_LAYOUT_CACHE_LIMIT:
+            painter._spec_layout_cache.popitem(last=False)
+        painter._spec_layout_cache[cache_key] = computed
+        return computed
+
+    base_target_content_w = max(40, int(out.get('target_inner_width', inner_width)))
+    scrolled_target_w = max(40, base_target_content_w - scrollbar_lane)
     (
         end_h,
         second_h,
@@ -708,10 +773,12 @@ def widgets(
         end_md,
         zero_md,
         ctx_md,
-    ) = _measure_detail(target_content_w)
+    ) = _measure_detail_cached(scrolled_target_w)
     needs_detail_sb = detail_total > detail_viewport.height
     if needs_detail_sb:
-        target_content_w = max(40, target_content_w - scrollbar_lane)
+        target_content_w = scrolled_target_w
+    else:
+        target_content_w = base_target_content_w
         (
             end_h,
             second_h,
@@ -722,7 +789,8 @@ def widgets(
             end_md,
             zero_md,
             ctx_md,
-        ) = _measure_detail(target_content_w)
+        ) = _measure_detail_cached(target_content_w)
+        needs_detail_sb = detail_total > detail_viewport.height
     content_width = max(40, inner_width - (scrollbar_lane if needs_detail_sb else 0))
     out['target_inner_width'] = target_content_w
     out['end_state_markdown'] = end_md

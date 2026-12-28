@@ -7,9 +7,12 @@ from pathlib import Path
 
 from dandy_ide.domain.explorer import (
     GitChangeItem,
+    GitRepoState,
     GitStatusResult,
     attach_modified_times,
+    parse_branch_list,
     parse_porcelain_status,
+    parse_stash_list,
 )
 from dandy_ide.domain.repositories import CodeRepository
 from dandy_ide.infrastructure.file_tree import list_project_files
@@ -122,8 +125,14 @@ class GitStatusWorker:
         if indexed_files is None:
             indexed_files = list_project_files(job.root)
         ahead_behind_fn = getattr(repository, 'ahead_behind', None)
-        if callable(ahead_behind_fn):
-            ahead_behind = ahead_behind_fn()
+        ahead_behind = ahead_behind_fn() if callable(ahead_behind_fn) else None
+        repo_state_fn = getattr(repository, 'repo_state', None)
+        repo_state = repo_state_fn() if callable(repo_state_fn) else GitRepoState()
+        list_stashes_fn = getattr(repository, 'list_stashes', None)
+        stashes = parse_stash_list(list_stashes_fn()) if callable(list_stashes_fn) else ()
+        list_branches_fn = getattr(repository, 'list_branches', None)
+        branches = parse_branch_list(list_branches_fn()) if callable(list_branches_fn) else None
+        if ahead_behind is not None:
             return GitStatusResult(
                 sequence=job.sequence,
                 timestamp=time.monotonic(),
@@ -133,6 +142,9 @@ class GitStatusWorker:
                 ahead_behind=ahead_behind,
                 ignored_paths=ignored,
                 indexed_files=indexed_files,
+                repo_state=repo_state,
+                stashes=stashes,
+                branches=branches,
             )
         return GitStatusResult(
             sequence=job.sequence,
@@ -142,6 +154,9 @@ class GitStatusWorker:
             branch=branch,
             ignored_paths=ignored,
             indexed_files=indexed_files,
+            repo_state=repo_state,
+            stashes=stashes,
+            branches=branches,
         )
 
     def _repository_for(self, root: str) -> CodeRepository:

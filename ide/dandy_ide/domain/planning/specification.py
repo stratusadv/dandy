@@ -35,6 +35,7 @@ class Specification:
     pending_quick_approval: bool = False
     context: str = ''
     source_chat_id: str | None = None
+    plan_search_query: str = ''
 
     @classmethod
     def create(
@@ -146,6 +147,18 @@ class Specification:
         )
 
     @property
+    def open_plans(self) -> list[Plan]:
+        return [
+            plan for plan in self.plans if not plan.archived and plan.status != WorkStatus.COMPLETE
+        ]
+
+    @property
+    def completed_plans(self) -> list[Plan]:
+        return [
+            plan for plan in self.plans if not plan.archived and plan.status == WorkStatus.COMPLETE
+        ]
+
+    @property
     def active_plans(self) -> list[Plan]:
         return [plan for plan in self.plans if not plan.archived]
 
@@ -158,9 +171,19 @@ class Specification:
         return len(self.archived_plans)
 
     def visible_plans(self, include_archived: bool = False) -> list[Plan]:
+        ordered = self.open_plans + self.completed_plans
         if include_archived:
-            return self.active_plans + self.archived_plans
-        return self.active_plans
+            ordered = ordered + self.archived_plans
+        needle = self.plan_search_query.strip().lower()
+        if not needle:
+            return ordered
+        return [
+            plan
+            for plan in ordered
+            if needle in plan.name.lower()
+            or needle in plan.planned_state.lower()
+            or any(needle in task.instructions.lower() for task in plan.tasks)
+        ]
 
     @property
     def selected_plan(self) -> Plan | None:
@@ -352,41 +375,45 @@ class Specification:
 
     def promote_plan(self, plan_id: str) -> bool:
         index = self.plan_index(plan_id)
-        if self.plans[index].archived:
+        plan = self.plans[index]
+        if plan.archived or plan.status == WorkStatus.COMPLETE:
             return False
-        previous_active_index = next(
+        previous_open_index = next(
             (
                 candidate_index
                 for candidate_index in range(index - 1, -1, -1)
                 if not self.plans[candidate_index].archived
+                and self.plans[candidate_index].status != WorkStatus.COMPLETE
             ),
             None,
         )
-        if previous_active_index is None:
+        if previous_open_index is None:
             return False
-        self.plans[previous_active_index], self.plans[index] = (
+        self.plans[previous_open_index], self.plans[index] = (
             self.plans[index],
-            self.plans[previous_active_index],
+            self.plans[previous_open_index],
         )
         return True
 
     def demote_plan(self, plan_id: str) -> bool:
         index = self.plan_index(plan_id)
-        if self.plans[index].archived:
+        plan = self.plans[index]
+        if plan.archived or plan.status == WorkStatus.COMPLETE:
             return False
-        next_active_index = next(
+        next_open_index = next(
             (
                 candidate_index
                 for candidate_index in range(index + 1, len(self.plans))
                 if not self.plans[candidate_index].archived
+                and self.plans[candidate_index].status != WorkStatus.COMPLETE
             ),
             None,
         )
-        if next_active_index is None:
+        if next_open_index is None:
             return False
-        self.plans[next_active_index], self.plans[index] = (
+        self.plans[next_open_index], self.plans[index] = (
             self.plans[index],
-            self.plans[next_active_index],
+            self.plans[next_open_index],
         )
         return True
 

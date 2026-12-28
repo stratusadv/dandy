@@ -262,8 +262,8 @@ def test_settings_modal_scrollbar_drags_and_blocks_background_scrollbars(tmp_pat
         assert app.service.settings.scroll_offset > 0
         assert app.service.explorer.explorer.active_scroll_offset == pytest.approx(0.0)
 
-        outside_pos = (bg_bar.track.centerx, bg_bar.track.top + 8)
         settings_rect = app._last_layout["settings"]["rect"]
+        outside_pos = (bg_bar.track.centerx, bg_bar.track.bottom - 8)
         assert not settings_rect.collidepoint(outside_pos)
         app.run_frame(
             0.016,
@@ -274,5 +274,50 @@ def test_settings_modal_scrollbar_drags_and_blocks_background_scrollbars(tmp_pat
         )
         assert app.service.settings.open is False
         assert app.service.explorer.explorer.active_scroll_offset == pytest.approx(0.0)
+    finally:
+        pygame.quit()
+
+
+def test_explore_tree_and_discover_sidebar_scrollbars_drag(tmp_path: Path) -> None:
+    for idx in range(45):
+        (tmp_path / f"module_{idx:02d}.py").write_text(f"VALUE = {idx}\n", encoding="utf-8")
+
+    app = _make_app(tmp_path)
+    try:
+        app.service.select_panel("explore")
+        app.run_frame(1.0)
+        tree_bar = _find_scrollbar(app, "explore_tree")
+        _drag(
+            app,
+            tree_bar.thumb.center,
+            (tree_bar.track.centerx, tree_bar.track.bottom),
+        )
+        assert app.service.explorer.explorer.tree_scroll > 0
+        explore_w = app._last_layout["widgets"]["explore"]
+        max_expected_scroll = max(0, explore_w["list_total"] - explore_w["list_capacity"])
+        assert app.service.explorer.explorer.tree_scroll == max_expected_scroll
+
+        # Wheel scrolling further past the bottom keeps the bottom item in view (does not overscroll).
+        app.handle_scroll(-100, explore_w["tree_pane"].center)
+        app.run_frame(1.0)
+        assert app.service.explorer.explorer.tree_scroll == max_expected_scroll
+        visible_rows = app.service.explorer.explorer.visible_rows()
+        rendered_rows = app._last_layout["widgets"]["explore"]["tree_rows"]
+        assert len(rendered_rows) == explore_w["list_capacity"]
+        assert rendered_rows[-1][0] == visible_rows[-1][0].path
+
+        app.service.select_panel("discover")
+        for idx in range(40):
+            app.service.discover.create_chat(f"Architecture Topic {idx:02d}")
+        app.service.workspace.show_archived_chats = True
+        app.run_frame(1.0)
+        chats_bar = _find_scrollbar(app, "discover_list")
+        _drag(
+            app,
+            chats_bar.thumb.center,
+            (chats_bar.track.centerx, chats_bar.track.bottom),
+        )
+        assert app.service.discover.library.sidebar_scroll > 0
+        assert app.service.discover.library.focus_area == "sidebar"
     finally:
         pygame.quit()

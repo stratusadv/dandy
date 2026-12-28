@@ -95,6 +95,11 @@ def test_scroll_tree_clamps():
     assert explorer.tree_scroll == len(explorer.visible_rows()) - 1
     explorer.scroll_tree(-100)
     assert explorer.tree_scroll == 0
+    total = len(explorer.visible_rows())
+    explorer.scroll_tree(100, visible_count=2)
+    assert explorer.tree_scroll == max(0, total - 2)
+    explorer.scroll_tree(100, visible_count=total + 5)
+    assert explorer.tree_scroll == 0
 
 
 def test_empty_explorer_has_no_rows():
@@ -328,3 +333,36 @@ def test_indexed_files_power_deep_search_hierarchy_and_restore_lazy_tree_on_clea
         "README.md",
     ]
     assert explorer.expanded == {"/root"}
+
+
+def test_indexed_tree_search_avoids_pathlib_relative_to_allocations(monkeypatch) -> None:
+    from pathlib import Path
+
+    explorer = Explorer()
+    root = FileNode(
+        name="root",
+        path="/root",
+        is_dir=True,
+        children=(
+            FileNode(
+                name="pkg",
+                path="/root/pkg",
+                is_dir=True,
+                children=(
+                    FileNode(name="spec_view.py", path="/root/pkg/spec_view.py", is_dir=False),
+                ),
+            ),
+            FileNode(name="README.md", path="/root/README.md", is_dir=False),
+        ),
+    )
+    explorer.set_root(root)
+    explorer.set_indexed_files(("README.md", "pkg/spec_view.py", "pkg/other.py"))
+
+    def _forbid_relative_to(*_args, **_kwargs):
+        raise AssertionError("Path.relative_to should not be called for in-project indexed search")
+
+    monkeypatch.setattr(Path, "relative_to", _forbid_relative_to)
+
+    explorer.set_search("SPEC")
+    rows = explorer.visible_rows()
+    assert [node.name for node, _depth in rows] == ["pkg", "spec_view.py"]

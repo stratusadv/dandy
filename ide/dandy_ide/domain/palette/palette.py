@@ -92,35 +92,42 @@ def match_positions(query: str, text: str) -> tuple[int, ...]:
     return tuple(positions)
 
 
-def match_score(query: str, item: PaletteItem) -> int | None:
-    needle = query.strip().lower()
+def _score_precomputed(
+    needle: str, tokens: tuple[str, ...], title_lower: str, combined_lower: str
+) -> int | None:
     if not needle:
         return 100
-    haystack_title = item.title.lower()
-    haystack_sub = item.subtitle.lower()
-    haystack_cat = item.category.value
-    combined = f'{haystack_cat} {haystack_title} {haystack_sub}'
-
-    if haystack_title == needle:
+    if title_lower == needle:
         return 1000
-    if haystack_title.startswith(needle):
-        return 800 - len(haystack_title)
-    if needle in haystack_title:
-        return 600 - haystack_title.index(needle)
-    if needle in combined:
-        return 400 - combined.index(needle)
+    if title_lower.startswith(needle):
+        return 800 - len(title_lower)
+    title_idx = title_lower.find(needle)
+    if title_idx != -1:
+        return 600 - title_idx
+    combined_idx = combined_lower.find(needle)
+    if combined_idx != -1:
+        return 400 - combined_idx
 
-    tokens = needle.split()
-    if len(tokens) > 1 and all(token in combined for token in tokens):
-        return 500 - len(haystack_title)
+    if len(tokens) > 1 and all(token in combined_lower for token in tokens):
+        return 500 - len(title_lower)
 
     search_position = 0
     for character in needle:
-        found = haystack_title.find(character, search_position)
+        found = title_lower.find(character, search_position)
         if found == -1:
             return None
         search_position = found + 1
     return 200 - (search_position - len(needle))
+
+
+def match_score(query: str, item: PaletteItem) -> int | None:
+    needle = query.strip().lower()
+    if not needle:
+        return 100
+    title_lower = item.title.lower()
+    combined_lower = f'{item.category.value} {title_lower} {item.subtitle.lower()}'
+    tokens = tuple(needle.split()) if ' ' in needle else (needle,)
+    return _score_precomputed(needle, tokens, title_lower, combined_lower)
 
 
 class CommandPalette:
@@ -136,6 +143,8 @@ class CommandPalette:
         self.open_progress: float = 0.0
         self.impact = PulseState(duration=0.32)
         self._items_version: int = 0
+        self._search_index_version: int = -1
+        self._search_index: list[tuple[PaletteCategory, str, str, int, PaletteItem]] = []
         self._filtered_cache_key: tuple[int, str, PaletteCategory | None, int] | None = None
         self._filtered_cache: list[PaletteItem] = []
 
@@ -208,17 +217,44 @@ class CommandPalette:
     def set_cursor(self, cursor: int) -> None:
         self.cursor = max(0, min(cursor, len(self.query)))
 
+    def _ensure_search_index(self) -> list[tuple[PaletteCategory, str, str, int, PaletteItem]]:
+        if self._search_index_version == self._items_version and len(self._search_index) == len(
+            self.items
+        ):
+            return self._search_index
+        index: list[tuple[PaletteCategory, str, str, int, PaletteItem]] = []
+        for item_index, item in enumerate(self.items):
+            title_lower = item.title.lower()
+            combined_lower = f'{item.category.value} {title_lower} {item.subtitle.lower()}'
+            index.append((item.category, title_lower, combined_lower, -item_index, item))
+        self._search_index = index
+        self._search_index_version = self._items_version
+        return index
+
     def filtered(self) -> list[PaletteItem]:
         cache_key = (self._items_version, self.query, self.category_filter, len(self.items))
         if self._filtered_cache_key == cache_key:
             return self._filtered_cache
+        needle = self.query.strip().lower()
+        category_filter = self.category_filter
+        if not needle:
+            if category_filter is None:
+                result = list(self.items)
+            else:
+                result = [item for item in self.items if item.category == category_filter]
+            self._filtered_cache_key = cache_key
+            self._filtered_cache = result
+            return result
+
+        tokens = tuple(needle.split()) if ' ' in needle else (needle,)
+        search_index = self._ensure_search_index()
         scored: list[tuple[int, int, PaletteItem]] = []
-        for item_index, item in enumerate(self.items):
-            if self.category_filter is not None and item.category != self.category_filter:
+        for item_category, title_lower, combined_lower, neg_index, item in search_index:
+            if category_filter is not None and item_category != category_filter:
                 continue
-            score = match_score(self.query, item)
+            score = _score_precomputed(needle, tokens, title_lower, combined_lower)
             if score is not None:
-                scored.append((score, -item_index, item))
+                scored.append((score, neg_index, item))
         scored.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
         result = [item for _, _, item in scored]
         self._filtered_cache_key = cache_key

@@ -19,6 +19,7 @@ from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.background_worker import GitStatusWorker
 from dandy_ide.infrastructure.git_action_worker import GitActionWorker
 from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
+from dandy_ide.infrastructure.git_read_worker import GitReadWorker
 from dandy_ide.infrastructure.image_repository import FileImageRepository
 from dandy_ide.infrastructure.json_keymap import JsonKeymapRepository
 from dandy_ide.infrastructure.json_settings import JsonSettingsRepository
@@ -127,6 +128,7 @@ def default_service(
         search_repository=DiskCodeSearchRepository(),
         status_worker=GitStatusWorker(),
         action_worker=GitActionWorker(),
+        read_worker=GitReadWorker(),
         sentinel_runner=SentinelWorker(),
         usage_monitor=DandyUsageMonitor(),
         workspace_lock=workspace_lock,

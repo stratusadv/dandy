@@ -3,7 +3,10 @@ import contextlib
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.domain.workspace import PanelViewState
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     ClearField,
@@ -20,22 +23,26 @@ def handle_click(
 ) -> RoutingOutcome:
     view_state: PanelViewState = widgets['view_state']
     if view_state == PanelViewState.COMPACT:
-        for spec_id, row_rect in widgets.get('compact_rows', []):
-            if row_rect.collidepoint(position):
-                with service.navigation_transaction():
-                    service.select_spec(spec_id)
-                    service.select_panel('spec')
-                return ClearField()
+        compact_rows = widgets.get('compact_rows', [])
+        hit_compact = hovered_vertical_row_index(position, [r for _id, r in compact_rows])
+        if hit_compact is not None:
+            spec_id, _row_rect = compact_rows[hit_compact]
+            with service.navigation_transaction():
+                service.select_spec(spec_id)
+                service.select_panel('spec')
+            return ClearField()
         service.select_panel('spec')
         return HandledClick()
 
     if view_state == PanelViewState.INFO:
-        for spec_id, card_rect in widgets.get('cards', []):
-            if card_rect.collidepoint(position):
-                with service.navigation_transaction():
-                    service.select_spec(spec_id)
-                    service.select_panel('spec')
-                return ClearField()
+        cards = widgets.get('cards', [])
+        hit_card = hovered_vertical_row_index(position, [r for _id, r in cards])
+        if hit_card is not None:
+            spec_id, _card_rect = cards[hit_card]
+            with service.navigation_transaction():
+                service.select_spec(spec_id)
+                service.select_panel('spec')
+            return ClearField()
         service.select_panel('spec')
         return HandledClick()
 
@@ -50,7 +57,9 @@ def handle_click(
     if spec_rows is not None:
         open_spec_ids = {spec.id for spec in service.planning.library.open_specs}
         can_reorder = len(open_spec_ids) > 1
-        for spec_id, card_rect, promote_rect, demote_rect in spec_rows:
+        hit_spec = hovered_vertical_row_index(position, [r for _id, r, _p, _d in spec_rows])
+        if hit_spec is not None:
+            spec_id, _card_rect, promote_rect, demote_rect = spec_rows[hit_spec]
             if can_reorder and spec_id in open_spec_ids:
                 if promote_rect.collidepoint(position):
                     service.set_spec_focus_area('list')
@@ -60,16 +69,17 @@ def handle_click(
                     service.set_spec_focus_area('list')
                     service.demote_spec(spec_id)
                     return HandledClick()
-            if card_rect.collidepoint(position):
-                service.set_spec_focus_area('list')
-                service.select_spec(spec_id)
-                return ClearField()
+            service.set_spec_focus_area('list')
+            service.select_spec(spec_id)
+            return ClearField()
     else:
-        for spec_id, card_rect in widgets.get('cards', []):
-            if card_rect.collidepoint(position):
-                service.set_spec_focus_area('list')
-                service.select_spec(spec_id)
-                return ClearField()
+        cards = widgets.get('cards', [])
+        hit_card = hovered_vertical_row_index(position, [r for _id, r in cards])
+        if hit_card is not None:
+            spec_id, _card_rect = cards[hit_card]
+            service.set_spec_focus_area('list')
+            service.select_spec(spec_id)
+            return ClearField()
 
     if 'end_state_field' in widgets and widgets['end_state_field'].collidepoint(position):
         return ActivateField('spec_end_state', '')

@@ -50,13 +50,15 @@ WORKSPACE_HINT_FONT_SIZE = 11
 WORKSPACE_HEADING_FONT_SIZE = 16
 WORKSPACE_SUBHEADING_FONT_SIZE = 14
 
-EXPLORE_CHANGES_HINT = 'Space stage · S/U all · x discard · c commit · G AI msg · l history · n/N hunks · v view · i edit'
-EXPLORE_HISTORY_HINT = (
-    '↑↓ commits · Tab list/diff · / filter · g changes · e/d/s/p panels · Ctrl+P palette'
-)
+EXPLORE_CHANGES_HINT = 'Space stage · S/U all · x discard · c commit · G AI msg · s split · n/N hunks · v view · H history'
+EXPLORE_HISTORY_HINT = '↑↓ commits · s split · Tab list/diff · / filter · f files · g changes · H back · e/d/s/p panels'
 EXPLORE_EDIT_HINT = (
     'Ctrl+S save · Ctrl+Z/Y undo · Tab indent · Ctrl+F find · Ctrl+L line · Esc done'
 )
+EXPLORE_MD_READ_HINT = (
+    '↑↓/PgUp/PgDn scroll · i/2×click edit · m source · o outline · Tab tree/viewer'
+)
+EXPLORE_MD_EDIT_HINT = 'Ctrl+S save · Ctrl+B/I/`/K format · Tab indent · Ctrl+F find · Esc read'
 EXPLORE_IMAGE_HINT = (
     'drag/arrows pan · +/- zoom · 0 fit · 1 100% · b backdrop · Tab tree/viewer · e/d/s/p panels'
 )
@@ -65,7 +67,7 @@ EXPLORE_SVG_IMAGE_HINT = (
 )
 
 PANEL_HINTS: dict[str, str] = {
-    'explore': '↑↓ navigate · ←→ pan · Tab tree/viewer · i edit · / filter · g changes · b back · e/d/s/p panels',
+    'explore': '↑↓ navigate · n new · F2 rename · x del · Tab tree/viewer · i edit · / filter · g changes · H history · e/d/s/p',
     'discover': '↑↓ chats · Enter chat · n new · / filter · A archive · b back · e/d/s/p panels',
     'spec': '↑↓ specs · n new · u edit · r rename · c criterion · G plans · b back · e/d/s/p panels',
     'plan': '↑↓ plans · Tab tasks · Ctrl+↑↓ move · Space approve · t task · G gen · b back · e/d/s/p',
@@ -259,6 +261,9 @@ class WorkspaceRenderer:
                 state,
                 ide,
                 panel_widgets,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
                 mouse_pos=mouse_pos,
                 creating_spec=creating_spec,
                 creating_plan=creating_plan,
@@ -404,7 +409,13 @@ class WorkspaceRenderer:
         if rects['system_dropdown'] is not None:
             draw_system_dropdown(self.painter, rects['system_dropdown'], ide)
         if rects['settings'] is not None:
-            draw_settings(self.painter, rects['settings'], ide.settings, mouse_pos=mouse_pos)
+            draw_settings(
+                self.painter,
+                rects['settings'],
+                ide.settings,
+                mouse_pos=mouse_pos,
+                capturing_command=ide.keymap.capturing,
+            )
         if rects['keymap'] is not None:
             draw_keymap(self.painter, rects['keymap'], ide.keymap)
         if rects['deviation_inspector'] is not None:
@@ -452,26 +463,49 @@ class WorkspaceRenderer:
         *,
         icon_color: tuple[int, int, int],
         fill: tuple[int, int, int] | None = None,
+        border_side: str = 'left',
+        active_accent: tuple[int, int, int] | None = None,
+        indicator_dot: tuple[int, int, int] | None = None,
     ) -> None:
         theme = self.painter.theme
         if fill is not None:
             interior = pygame.Rect(
-                button_rect.left + 1,
+                button_rect.left + (1 if border_side == 'left' else 0),
                 button_rect.top,
                 max(0, button_rect.width - 1),
                 max(0, button_rect.height),
             )
             pygame.draw.rect(self.surface, fill, interior)
+        border_x = button_rect.left if border_side == 'left' else button_rect.right - 1
         pygame.draw.line(
             self.surface,
             theme.border,
-            (button_rect.left, button_rect.top),
-            (button_rect.left, button_rect.bottom - 1),
+            (border_x, button_rect.top),
+            (border_x, button_rect.bottom - 1),
             1,
         )
+        if active_accent is not None:
+            rail_h = max(2, self.painter.scaled_pixels(2))
+            pygame.draw.rect(
+                self.surface,
+                active_accent,
+                pygame.Rect(
+                    button_rect.left + (1 if border_side == 'left' else 0),
+                    button_rect.bottom - rail_h + 1,
+                    max(0, button_rect.width - 1),
+                    rail_h,
+                ),
+            )
         self.painter.icon(
             icon_name, button_rect.center, self.painter.scaled_pixels(ICON_HEADER_PX), icon_color
         )
+        if indicator_dot is not None:
+            dot_r = max(2, self.painter.scaled_pixels(2))
+            dot_center = (
+                button_rect.right - self.painter.scaled_pixels(5),
+                button_rect.top + self.painter.scaled_pixels(5),
+            )
+            pygame.draw.circle(self.surface, indicator_dot, dot_center, dot_r)
 
     def _draw_panel_header(
         self,
@@ -481,6 +515,9 @@ class WorkspaceRenderer:
         ide: IdeService,
         widgets: PanelWidgets,
         *,
+        active_field: str | None = None,
+        buffer: str = '',
+        cursor: int | None = None,
         mouse_pos: tuple[int, int] | None = None,
         creating_spec: bool = False,
         creating_plan: bool = False,
@@ -515,35 +552,112 @@ class WorkspaceRenderer:
             self.painter.centered(title, header_rect, header_color, small=True)
             return
 
-        right_bound = header_rect.right - self.painter.scaled_pixels(10)
-        for btn_key in ('mode_history', 'toggle_archived', 'new_chat', 'new_spec', 'new_plan'):
-            btn_rect = widgets.get(btn_key)
-            if btn_rect is not None:
-                right_bound = min(right_bound, btn_rect.left - self.painter.scaled_pixels(8))
+        # Draw flush square header filter input (exact width of the list pane below).
+        search_rect = widgets.get('search')
+        if is_full and search_rect is not None and header_rect.collidepoint(search_rect.center):
+            search_spec: tuple[str, str, str] | None = None
+            if panel_id == 'explore':
+                explorer = ide.explorer.explorer
+                placeholder = (
+                    'Filter commits...'
+                    if explorer.is_history_mode
+                    else ('Filter changes...' if explorer.is_changes_mode else 'Filter files...')
+                )
+                search_spec = ('explore_search', explorer.active_search_query, placeholder)
+            elif panel_id == 'discover':
+                search_spec = (
+                    'discover_search',
+                    ide.discover.library.search_query,
+                    'Filter chats...',
+                )
+            elif panel_id == 'spec':
+                search_spec = ('spec_search', ide.planning.library.search_query, 'Filter specs...')
+            elif panel_id == 'plan':
+                sel_spec = ide.planning.library.selected_spec
+                plan_q = sel_spec.plan_search_query if sel_spec is not None else ''
+                search_spec = ('plan_search', plan_q, 'Filter plans...')
+            if search_spec is not None:
+                field_name, stored_query, placeholder = search_spec
+                is_search_active = active_field == field_name
+                self.painter.header_filter_field(
+                    search_rect,
+                    buffer if is_search_active else stored_query,
+                    active=is_search_active,
+                    placeholder=placeholder,
+                    cursor=cursor if is_search_active else None,
+                    hovered=mouse_pos is not None and search_rect.collidepoint(mouse_pos),
+                )
+
+        # Draw Explore's left-side square mode icon selector (Files | Git Changes | Git History).
+        if panel_id == 'explore' and is_full:
+            explorer = ide.explorer.explorer
+            has_changes = bool(explorer.git_changes.items)
+            mode_buttons: tuple[tuple[str, str, bool, tuple[int, int, int] | None], ...] = (
+                (
+                    'mode_files',
+                    'files/file',
+                    not explorer.is_changes_mode and not explorer.is_history_mode,
+                    None,
+                ),
+                (
+                    'mode_changes',
+                    'files/git',
+                    explorer.is_changes_mode,
+                    theme.color('git_modified') if has_changes else None,
+                ),
+                ('mode_history', 'ui/history', explorer.is_history_mode, None),
+            )
+            for key, icon_name, is_active, dot_color in mode_buttons:
+                btn_rect = widgets.get(key)
+                if btn_rect is None or not header_rect.collidepoint(btn_rect.center):
+                    continue
+                hovered = mouse_pos is not None and btn_rect.collidepoint(mouse_pos)
+                self._draw_header_icon_cell(
+                    btn_rect,
+                    icon_name,
+                    icon_color=(theme.icon_active if (is_active or hovered) else theme.icon_muted),
+                    fill=(theme.field if is_active else (theme.background if hovered else None)),
+                    border_side='right',
+                    active_accent=theme.accent if is_active else None,
+                    indicator_dot=dot_color,
+                )
 
         left_bound = header_rect.left + self.painter.scaled_pixels(10)
-        side_inset = max(left_bound - header_rect.left, header_rect.right - right_bound)
-        centered_width = header_rect.width - 2 * side_inset
+        for left_key in ('search', 'mode_files', 'mode_changes', 'mode_history'):
+            btn_rect = widgets.get(left_key)
+            if btn_rect is not None and header_rect.collidepoint(btn_rect.center):
+                left_bound = max(left_bound, btn_rect.right + self.painter.scaled_pixels(10))
+
+        right_bound = header_rect.right - self.painter.scaled_pixels(10)
+        for btn_key in (
+            'new_file',
+            'toggle_archived',
+            'new_chat',
+            'new_spec',
+            'new_plan',
+            'halt_agent',
+        ):
+            btn_rect = widgets.get(btn_key)
+            if btn_rect is not None and header_rect.collidepoint(btn_rect.center):
+                right_bound = min(right_bound, btn_rect.left - self.painter.scaled_pixels(8))
+
         title_color = theme.text if is_full else header_color
         title_width = self.painter.text_width(title, small=True)
-        if title_width <= centered_width:
-            self.painter.centered(title, header_rect, title_color, small=True)
+        available_title_rect = pygame.Rect(
+            left_bound, header_rect.top, max(10, right_bound - left_bound), header_rect.height
+        )
+        if not is_full:
+            side_inset = max(left_bound - header_rect.left, header_rect.right - right_bound)
+            centered_width = header_rect.width - 2 * side_inset
+            if title_width <= centered_width:
+                self.painter.centered(title, header_rect, title_color, small=True)
+            else:
+                self.painter.clipped(title, available_title_rect, title_color, small=True, pad=0)
+        elif title_width <= available_title_rect.width:
+            self.painter.centered(title, available_title_rect, title_color, small=True)
         else:
-            title_r = pygame.Rect(
-                left_bound, header_rect.top, max(10, right_bound - left_bound), header_rect.height
-            )
-            self.painter.clipped(title, title_r, title_color, small=True, pad=0)
+            self.painter.clipped(title, available_title_rect, title_color, small=True, pad=0)
 
-        history_rect = widgets.get('mode_history')
-        if history_rect is not None and header_rect.collidepoint(history_rect.center):
-            showing_history = ide.explorer.explorer.is_history_mode
-            hovered = mouse_pos is not None and history_rect.collidepoint(mouse_pos)
-            self._draw_header_icon_cell(
-                history_rect,
-                'ui/history',
-                icon_color=(theme.icon_active if showing_history or hovered else theme.icon_muted),
-                fill=(theme.field if showing_history else (theme.background if hovered else None)),
-            )
         if 'toggle_archived' in widgets:
             toggle_rect = widgets['toggle_archived']
             showing_archived = ide.workspace.shows_archived(panel_id)
@@ -555,6 +669,7 @@ class WorkspaceRenderer:
                 fill=(theme.field if showing_archived else (theme.background if hovered else None)),
             )
         for create_key, is_active in (
+            ('new_file', ide.explorer.explorer.file_action_mode == 'create'),
             ('new_chat', False),
             ('new_spec', creating_spec),
             ('new_plan', creating_plan),
@@ -597,7 +712,13 @@ class WorkspaceRenderer:
                 else EXPLORE_IMAGE_HINT
             )
         elif panel_id == 'explore' and ide.explorer.explorer.is_editing:
-            hint = EXPLORE_EDIT_HINT
+            hint = (
+                EXPLORE_MD_EDIT_HINT
+                if ide.explorer.explorer.is_markdown_file
+                else EXPLORE_EDIT_HINT
+            )
+        elif panel_id == 'explore' and ide.explorer.explorer.is_reading_markdown:
+            hint = EXPLORE_MD_READ_HINT
         elif panel_id == 'explore' and ide.explorer.explorer.is_history_mode:
             hint = EXPLORE_HISTORY_HINT
         elif panel_id == 'explore' and ide.explorer.explorer.is_changes_mode:
@@ -770,7 +891,7 @@ class WorkspaceRenderer:
         pad_y = self.painter.scaled_pixels(8)
         toast_w = min(width - self.painter.scaled_pixels(32), surf.get_width() + 2 * pad_x)
         toast_h = surf.get_height() + 2 * pad_y
-        toast_surf = pygame.Surface((toast_w, toast_h), pygame.SRCALPHA)
+        toast_surf = self.painter.acquire_scratch_surface('notice_toast', toast_w, toast_h)
         rad = self.painter.scaled_pixels(6)
         pygame.draw.rect(
             toast_surf, (*theme.overlay, int(240 * alpha)), toast_surf.get_rect(), border_radius=rad

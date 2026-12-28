@@ -12,7 +12,11 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     TextViewportMetrics,
 )
 from dandy_ide.infrastructure.scale import scaled_pixel
-from dandy_ide.infrastructure.workspace_renderer.constants import BORDER_RADIUS, ICON_BUTTON_PX
+from dandy_ide.infrastructure.workspace_renderer.constants import (
+    BORDER_RADIUS,
+    ICON_BUTTON_PX,
+    ICON_MICRO_PX,
+)
 from dandy_ide.infrastructure.workspace_renderer.image_cache import ImageSurfaceCache
 from dandy_ide.infrastructure.workspace_renderer.message_blocks import (
     InlineParseMessageBlocks,
@@ -43,9 +47,12 @@ def _probe_font_metrics(font: pygame.font.Font) -> _FontMetrics:
     if (
         candidate_advance > 0
         and font.size(_PRINTABLE_ASCII)[0] == len(_PRINTABLE_ASCII) * candidate_advance
-        and all(font.size(character)[0] == candidate_advance for character in _PRINTABLE_ASCII)
     ):
-        ascii_advance = candidate_advance
+        ascii_metrics = font.metrics(_PRINTABLE_ASCII)
+        if len(ascii_metrics) == len(_PRINTABLE_ASCII) and all(
+            entry is not None and entry[4] == candidate_advance for entry in ascii_metrics
+        ):
+            ascii_advance = candidate_advance
     return _FontMetrics(
         space_width=space_width,
         ellipsis_width=ellipsis_width,
@@ -133,6 +140,11 @@ class Painter:
         self._scaled_cache: dict[float, int] = {}
         self._scaled_cache_scale: float = scale
         self._chat_layout_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
+        self._spec_layout_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
+        self._plan_layout_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
+        self._markdown_parse_cache: OrderedDict[str, object] = OrderedDict()
+        self._markdown_measure_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
+        self._token_cache: OrderedDict[tuple[str, str], list[Token]] = OrderedDict()
         self._diagram_surface_cache: OrderedDict[tuple[object, ...], pygame.Surface] = OrderedDict()
         self.message_blocks: MessageBlockSource = (
             message_blocks if message_blocks is not None else InlineParseMessageBlocks()
@@ -153,6 +165,11 @@ class Painter:
         self._font_metrics_cache.clear()
         self._scaled_cache.clear()
         self._chat_layout_cache.clear()
+        self._spec_layout_cache.clear()
+        self._plan_layout_cache.clear()
+        self._markdown_parse_cache.clear()
+        self._markdown_measure_cache.clear()
+        self._token_cache.clear()
         self._diagram_surface_cache.clear()
         self._scaled_cache_scale = self.scale
         self.icons.clear_cache()
@@ -802,6 +819,149 @@ class Painter:
             shown = value or placeholder
             color = self.theme.text if value else self.theme.muted
             self.clipped(shown, rect, color, small=True)
+            cursor_x = max(
+                text_left, min(rect.right - self.scaled_pixels(6), text_left + caret_offset)
+            )
+        if active:
+            pygame.draw.rect(
+                self.surface,
+                self.theme.cursor,
+                (
+                    cursor_x,
+                    rect.top + self.scaled_pixels(5),
+                    HAIRLINE_WIDTH + 1,
+                    max(4, rect.height - self.scaled_pixels(10)),
+                ),
+            )
+
+    def header_filter_field(
+        self,
+        rect: pygame.Rect,
+        value: str,
+        *,
+        active: bool = False,
+        placeholder: str = '',
+        cursor: int | None = None,
+        hovered: bool = False,
+    ) -> None:
+        """Draw a seamless square filter input flush inside a panel header bar."""
+        if active:
+            fill = self.theme.field
+        elif hovered:
+            fill = self.theme.background
+        else:
+            fill = None
+        if fill is not None:
+            pygame.draw.rect(
+                self.surface,
+                fill,
+                pygame.Rect(rect.left, rect.top, max(0, rect.width), max(0, rect.height)),
+            )
+
+        # Right hairline aligns cleanly with the left list pane border below.
+        pygame.draw.line(
+            self.surface,
+            self.theme.border,
+            (rect.right, rect.top),
+            (rect.right, rect.bottom - 1),
+            HAIRLINE_WIDTH,
+        )
+        if active:
+            rail_h = max(2, self.scaled_pixels(EDGE_STROKE_WIDTH))
+            pygame.draw.rect(
+                self.surface,
+                self.theme.accent,
+                pygame.Rect(rect.left, rect.bottom - rail_h + 1, max(0, rect.width), rail_h),
+            )
+
+        icon_size = self.scaled_pixels(ICON_MICRO_PX)
+        icon_pad_left = self.scaled_pixels(8)
+        icon_center = (rect.left + icon_pad_left + icon_size // 2, rect.centery)
+        icon_color = (
+            self.theme.accent
+            if (active or bool(value))
+            else (self.theme.icon_active if hovered else self.theme.icon_muted)
+        )
+        self.icon('ui/search', icon_center, icon_size, icon_color)
+
+        font = self.small_font
+        inner_right_pad = self.scaled_pixels(8)
+        text_left = rect.left + icon_pad_left + icon_size + self.scaled_pixels(6)
+        available_width = max(1, rect.right - inner_right_pad - text_left)
+        caret_index = len(value) if cursor is None else max(0, min(cursor, len(value)))
+        caret_offset = self._measure_text(font, value[:caret_index]) if value else 0
+        full_width = self._measure_text(font, value) if value else 0
+
+        if active and value and full_width > available_width:
+            end_margin = self.scaled_pixels(6)
+            lookahead = (
+                min(available_width // 4, self.scaled_pixels(36))
+                if caret_index < len(value)
+                else end_margin
+            )
+            scroll_x = max(0, caret_offset - available_width + lookahead)
+            scroll_x = min(scroll_x, max(0, full_width - available_width + end_margin))
+            if self.active_selection is not None:
+                sel_start = max(0, min(self.active_selection[0], len(value)))
+                sel_end = max(0, min(self.active_selection[1], len(value)))
+                if sel_end > sel_start:
+                    x0 = text_left + self._measure_text(font, value[:sel_start]) - scroll_x
+                    x1 = text_left + self._measure_text(font, value[:sel_end]) - scroll_x
+                    clamped_x0 = max(text_left, min(rect.right - inner_right_pad, x0))
+                    clamped_x1 = max(text_left, min(rect.right - inner_right_pad, x1))
+                    if clamped_x1 > clamped_x0:
+                        pygame.draw.rect(
+                            self.surface,
+                            self.theme.selected_row,
+                            pygame.Rect(
+                                clamped_x0,
+                                rect.top + self.scaled_pixels(4),
+                                clamped_x1 - clamped_x0,
+                                max(4, rect.height - self.scaled_pixels(8)),
+                            ),
+                            border_radius=2,
+                        )
+            image = self.glyphs(font, value, self.theme.text)
+            draw_y = rect.centery - image.get_height() // 2
+            self.surface.blit(
+                image,
+                (text_left, draw_y),
+                area=pygame.Rect(
+                    scroll_x,
+                    0,
+                    min(available_width, max(1, image.get_width() - scroll_x)),
+                    image.get_height(),
+                ),
+            )
+            cursor_x = max(
+                text_left,
+                min(rect.right - self.scaled_pixels(6), text_left + caret_offset - scroll_x),
+            )
+        else:
+            if active and value and self.active_selection is not None:
+                sel_start = max(0, min(self.active_selection[0], len(value)))
+                sel_end = max(0, min(self.active_selection[1], len(value)))
+                if sel_end > sel_start:
+                    x0 = text_left + self._measure_text(font, value[:sel_start])
+                    x1 = text_left + self._measure_text(font, value[:sel_end])
+                    clamped_x0 = max(text_left, min(rect.right - inner_right_pad, x0))
+                    clamped_x1 = max(text_left, min(rect.right - inner_right_pad, x1))
+                    if clamped_x1 > clamped_x0:
+                        pygame.draw.rect(
+                            self.surface,
+                            self.theme.selected_row,
+                            pygame.Rect(
+                                clamped_x0,
+                                rect.top + self.scaled_pixels(4),
+                                clamped_x1 - clamped_x0,
+                                max(4, rect.height - self.scaled_pixels(8)),
+                            ),
+                            border_radius=2,
+                        )
+            shown = value or placeholder
+            color = self.theme.text if value else self.theme.muted
+            text_rect = pygame.Rect(text_left, rect.top, available_width, rect.height)
+            self.clipped(shown, text_rect, color, small=True, pad=0)
             cursor_x = max(
                 text_left, min(rect.right - self.scaled_pixels(6), text_left + caret_offset)
             )

@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 from dandy_ide.domain.animation import smooth_approach
 from dandy_ide.domain.explorer.editor import (
@@ -26,6 +27,19 @@ from dandy_ide.domain.highlight.languages import DEFAULT_LANGUAGE, language_for_
 from dandy_ide.domain.highlight.tokens import Token, tokenize
 
 
+_MD_TASK_RE = re.compile(r'^([ \t]*)([-*+])([ \t]+)\[[ xX]\]([ \t]+)(.*)$')
+_MD_UNORDERED_RE = re.compile(r'^([ \t]*)([-*+])([ \t]+)(.*)$')
+_MD_ORDERED_RE = re.compile(r'^([ \t]*)(\d+)([.)])([ \t]+)(.*)$')
+_MD_QUOTE_PREFIX_RE = re.compile(r'^([ \t]*)(>[ \t]?)(.*)$')
+
+
+def _first_non_ws_col(lines: tuple[str, ...], line_index: int) -> int:
+    if not lines or line_index < 0 or line_index >= len(lines):
+        return 0
+    line = lines[line_index]
+    return len(line) - len(line.lstrip(' \t'))
+
+
 class DocumentViewer:
     def __init__(self) -> None:
         self.selected_file: str | None = None
@@ -45,6 +59,7 @@ class DocumentViewer:
         self.text_selection: TextSelection | None = None
         self.selection_anchor_line: int | None = None
         self.selection_focus_line: int | None = None
+        self.browse_cursor: TextPosition = TextPosition(0, 0)
         self.editor: CodeEditorState = CodeEditorState()
 
     @property
@@ -73,6 +88,12 @@ class DocumentViewer:
     @property
     def line_count(self) -> int:
         return len(self.lines)
+
+    @property
+    def browse_line(self) -> int:
+        if not self.lines:
+            return 0
+        return max(0, min(self.browse_cursor.line, len(self.lines) - 1))
 
     def _clear_line_caches(self) -> None:
         self._token_cache.clear()
@@ -126,12 +147,16 @@ class DocumentViewer:
             )
             self.selection_anchor_line = clamped_anchor.line
             self.selection_focus_line = clamped_focus.line
+            self.browse_cursor = TextPosition(
+                clamped_focus.line, _first_non_ws_col(self.lines, clamped_focus.line)
+            )
         else:
             self.text_selection = TextSelection(
                 anchor=clamped_anchor, focus=clamped_focus, line_mode=False
             )
             self.selection_anchor_line = clamped_anchor.line
             self.selection_focus_line = clamped_focus.line
+            self.browse_cursor = clamped_focus
 
     def extend_text_selection(self, focus: TextPosition, *, line_mode: bool | None = None) -> None:
         if not self.lines:
@@ -152,6 +177,7 @@ class DocumentViewer:
         self.text_selection = sel
         self.selection_anchor_line = sel.anchor.line
         self.selection_focus_line = sel.focus.line
+        self.browse_cursor = sel.focus
 
     def select_line(self, line_index: int, *, extend: bool = False) -> None:
         if not self.lines:
@@ -167,14 +193,18 @@ class DocumentViewer:
             self.selection_anchor_line = clamped
             self.selection_focus_line = clamped
             self.text_selection = full_line_selection(self.lines, clamped)
+        self.browse_cursor = TextPosition(clamped, _first_non_ws_col(self.lines, clamped))
 
-    def select_all_lines(self) -> None:
+    def select_all_lines(self, *, line_bounds: tuple[int, int] | None = None) -> None:
         if not self.lines:
             self.clear_selection()
             return
-        self.selection_anchor_line = 0
-        self.selection_focus_line = len(self.lines) - 1
-        self.text_selection = full_line_selection(self.lines, 0, len(self.lines) - 1)
+        last = len(self.lines) - 1
+        lo = 0 if line_bounds is None else max(0, min(line_bounds[0], last))
+        hi = last if line_bounds is None else max(lo, min(line_bounds[1], last))
+        self.selection_anchor_line = lo
+        self.selection_focus_line = hi
+        self.text_selection = full_line_selection(self.lines, lo, hi)
 
     def selected_text(self) -> str:
         if self.text_selection is not None and not self.text_selection.is_empty:
@@ -195,6 +225,7 @@ class DocumentViewer:
         self.image_preview = None
         self.gutter_changes = FileGutterChanges()
         self.clear_selection()
+        self.browse_cursor = TextPosition(0, 0)
         self.editor.reset_for_content('', ())
         self._clear_line_caches()
         self._reset_scroll()
@@ -206,6 +237,7 @@ class DocumentViewer:
         self.image_preview = None
         self.gutter_changes = FileGutterChanges()
         self.clear_selection()
+        self.browse_cursor = TextPosition(0, 0)
         self.editor.reset_for_content('', ())
         self._clear_line_caches()
         self._reset_scroll()
@@ -271,12 +303,15 @@ class DocumentViewer:
         self._clear_line_caches()
         if preserve_scroll and self.editor.editing:
             self.editor.sync_clean_reload(content, self.lines)
+            self.browse_cursor = clamp_text_position(self.lines, self.editor.cursor)
             self._clamp_scroll()
         else:
             self.editor.reset_for_content(content, self.lines)
             if preserve_scroll:
+                self.browse_cursor = clamp_text_position(self.lines, self.browse_cursor)
                 self._clamp_scroll()
             else:
+                self.browse_cursor = TextPosition(0, _first_non_ws_col(self.lines, 0))
                 self._reset_scroll()
 
     @property
@@ -314,18 +349,92 @@ class DocumentViewer:
             and not self.is_previewing_image
         )
 
-    def enter_edit_mode(self, cursor: TextPosition | None = None) -> bool:
+    def move_browse_line(self, delta: int, visible_lines: int, *, animated: bool = True) -> int:
+        if not self.lines:
+            self.browse_cursor = TextPosition(0, 0)
+            return 0
+        last_line = len(self.lines) - 1
+        vis_rows = max(1, visible_lines)
+        view_top = max(0, min(int(self.target_scroll_offset), last_line))
+        view_bottom = min(last_line, view_top + vis_rows - 1)
+        current_line = self.browse_line
+        if current_line < view_top or current_line > view_bottom:
+            base_line = min(last_line, view_top + vis_rows // 2)
+            target_line = max(0, min(last_line, base_line + delta))
+        else:
+            target_line = max(0, min(last_line, current_line + delta))
+        self.browse_cursor = TextPosition(target_line, _first_non_ws_col(self.lines, target_line))
+        self.clear_selection()
+        margin = min(3, max(0, (vis_rows - 1) // 4))
+        if target_line < self.target_scroll_offset + margin:
+            self.jump_to(float(max(0, target_line - margin)), animated=animated)
+        elif target_line > self.target_scroll_offset + vis_rows - 1 - margin:
+            self.jump_to(float(max(0, target_line - vis_rows + 1 + margin)), animated=animated)
+        return target_line
+
+    def page_browse_line(self, delta: int, visible_lines: int, *, animated: bool = True) -> int:
+        if not self.lines:
+            self.browse_cursor = TextPosition(0, 0)
+            return 0
+        last_line = len(self.lines) - 1
+        vis_rows = max(1, visible_lines)
+        view_top = max(0, min(int(self.target_scroll_offset), last_line))
+        view_bottom = min(last_line, view_top + vis_rows - 1)
+        current_line = self.browse_line
+        if current_line < view_top or current_line > view_bottom:
+            current_line = min(last_line, view_top + vis_rows // 2)
+        self.scroll_content(float(delta), animated=animated)
+        target_line = max(0, min(last_line, current_line + delta))
+        new_top = max(0, min(int(self.target_scroll_offset), last_line))
+        new_bottom = min(last_line, new_top + vis_rows - 1)
+        target_line = max(new_top, min(new_bottom, target_line))
+        self.browse_cursor = TextPosition(target_line, _first_non_ws_col(self.lines, target_line))
+        self.clear_selection()
+        return target_line
+
+    def jump_browse_line(
+        self, line_index: int, visible_lines: int | None = None, *, animated: bool = True
+    ) -> int:
+        if not self.lines:
+            self.browse_cursor = TextPosition(0, 0)
+            return 0
+        last_line = len(self.lines) - 1
+        target_line = max(0, min(last_line, line_index))
+        self.browse_cursor = TextPosition(target_line, _first_non_ws_col(self.lines, target_line))
+        self.clear_selection()
+        if visible_lines is not None and target_line == last_line:
+            scroll_target = max(0, last_line - max(1, visible_lines) + 2)
+            self.jump_to(float(scroll_target), animated=animated)
+        else:
+            self.jump_to(float(target_line), animated=animated)
+        return target_line
+
+    def enter_edit_mode(
+        self, cursor: TextPosition | None = None, *, visible_lines: int | None = None
+    ) -> bool:
         if not self.can_edit():
             return False
         if not self.lines:
             self.lines = ('',)
+        last_line = len(self.lines) - 1
         if cursor is not None:
             resolved = clamp_text_position(self.lines, cursor)
         elif self.text_selection is not None and not self.text_selection.is_empty:
             resolved = clamp_text_position(self.lines, self.text_selection.focus)
         else:
-            top_line = max(0, min(int(self.scroll_offset), len(self.lines) - 1))
-            resolved = TextPosition(top_line, 0)
+            browse = clamp_text_position(self.lines, self.browse_cursor)
+            if visible_lines is not None:
+                vis_rows = max(1, visible_lines)
+                view_top = max(0, min(int(self.scroll_offset), last_line))
+                view_bottom = min(last_line, view_top + vis_rows - 1)
+                if view_top <= browse.line <= view_bottom:
+                    resolved = browse
+                else:
+                    mid_line = min(last_line, view_top + vis_rows // 2)
+                    resolved = TextPosition(mid_line, _first_non_ws_col(self.lines, mid_line))
+            else:
+                resolved = browse
+        self.browse_cursor = resolved
         self.editor.editing = True
         self.editor.cursor = resolved
         self.editor.preferred_column = None
@@ -333,6 +442,8 @@ class DocumentViewer:
         return True
 
     def exit_edit_mode(self) -> None:
+        if self.lines:
+            self.browse_cursor = clamp_text_position(self.lines, self.editor.cursor)
         self.editor.editing = False
         self.editor.preferred_column = None
 
@@ -434,15 +545,67 @@ class DocumentViewer:
         self.editor.push_undo(self.lines, self.text_selection, group=None, now=now)
         lines, pos, _had_sel = self._delete_active_selection_into(list(self.lines))
         current = lines[pos.line]
-        leading_len = len(current) - len(current.lstrip(' \t'))
-        indent = current[: min(leading_len, pos.column)]
         before = current[: pos.column]
         after = current[pos.column :]
+
+        if self.language == 'markdown':
+            task_match = _MD_TASK_RE.match(before)
+            if task_match is not None:
+                indent, bullet, sp1, sp2, body = task_match.groups()
+                if not body.strip() and not after.strip():
+                    lines[pos.line] = indent
+                    self._apply_edited_lines(lines, TextPosition(pos.line, len(indent)))
+                    return True
+                continuation = f'{indent}{bullet}{sp1}[ ]{sp2}'
+                lines[pos.line : pos.line + 1] = [before, continuation + after]
+                self._apply_edited_lines(lines, TextPosition(pos.line + 1, len(continuation)))
+                return True
+
+            unordered_match = _MD_UNORDERED_RE.match(before)
+            if unordered_match is not None:
+                indent, bullet, sp, body = unordered_match.groups()
+                if not body.strip() and not after.strip():
+                    lines[pos.line] = indent
+                    self._apply_edited_lines(lines, TextPosition(pos.line, len(indent)))
+                    return True
+                continuation = f'{indent}{bullet}{sp}'
+                lines[pos.line : pos.line + 1] = [before, continuation + after]
+                self._apply_edited_lines(lines, TextPosition(pos.line + 1, len(continuation)))
+                return True
+
+            ordered_match = _MD_ORDERED_RE.match(before)
+            if ordered_match is not None:
+                indent, number_str, delim, sp, body = ordered_match.groups()
+                if not body.strip() and not after.strip():
+                    lines[pos.line] = indent
+                    self._apply_edited_lines(lines, TextPosition(pos.line, len(indent)))
+                    return True
+                continuation = f'{indent}{int(number_str) + 1}{delim}{sp}'
+                lines[pos.line : pos.line + 1] = [before, continuation + after]
+                self._apply_edited_lines(lines, TextPosition(pos.line + 1, len(continuation)))
+                return True
+
+            quote_match = _MD_QUOTE_PREFIX_RE.match(before)
+            if quote_match is not None:
+                indent, marker, body = quote_match.groups()
+                if not body.strip() and not after.strip():
+                    lines[pos.line] = indent
+                    self._apply_edited_lines(lines, TextPosition(pos.line, len(indent)))
+                    return True
+                continuation = f'{indent}{marker}'
+                lines[pos.line : pos.line + 1] = [before, continuation + after]
+                self._apply_edited_lines(lines, TextPosition(pos.line + 1, len(continuation)))
+                return True
+
+        leading_len = len(current) - len(current.lstrip(' \t'))
+        indent = current[: min(leading_len, pos.column)]
         lines[pos.line : pos.line + 1] = [before, indent + after]
         self._apply_edited_lines(lines, TextPosition(pos.line + 1, len(indent)))
         return True
 
-    def edit_backspace(self, *, by_word: bool = False, now: float = 0.0) -> bool:
+    def edit_backspace(
+        self, *, by_word: bool = False, now: float = 0.0, line_bounds: tuple[int, int] | None = None
+    ) -> bool:
         if not self.editor.editing:
             return False
         if not self.lines:
@@ -453,7 +616,8 @@ class DocumentViewer:
             self._apply_edited_lines(lines, pos)
             return True
         pos = clamp_text_position(self.lines, self.editor.cursor)
-        if pos.line == 0 and pos.column == 0:
+        min_line = 0 if line_bounds is None else max(0, line_bounds[0])
+        if pos.line <= min_line and pos.column == 0:
             return False
         group = 'backspace' if not by_word and pos.column > 0 else None
         self.editor.push_undo(self.lines, self.text_selection, group=group, now=now)
@@ -470,7 +634,9 @@ class DocumentViewer:
         self._apply_edited_lines(lines, TextPosition(pos.line, cut_start))
         return True
 
-    def edit_delete_forward(self, *, by_word: bool = False, now: float = 0.0) -> bool:
+    def edit_delete_forward(
+        self, *, by_word: bool = False, now: float = 0.0, line_bounds: tuple[int, int] | None = None
+    ) -> bool:
         if not self.editor.editing or not self.lines:
             return False
         if self.has_selection:
@@ -480,7 +646,10 @@ class DocumentViewer:
             return True
         pos = clamp_text_position(self.lines, self.editor.cursor)
         current = self.lines[pos.line]
-        if pos.line == len(self.lines) - 1 and pos.column >= len(current):
+        max_line = (
+            len(self.lines) - 1 if line_bounds is None else min(len(self.lines) - 1, line_bounds[1])
+        )
+        if pos.line >= max_line and pos.column >= len(current):
             return False
         group = 'delete' if not by_word and pos.column < len(current) else None
         self.editor.push_undo(self.lines, self.text_selection, group=group, now=now)
@@ -499,11 +668,17 @@ class DocumentViewer:
             return False
         if not self.lines:
             self.lines = ('',)
-        unit = self.editor.indent_unit
+        unit = '  ' if self.language == 'markdown' else self.editor.indent_unit
         sel = self.text_selection
         has_sel = sel is not None and not sel.is_empty
         if not dedent and not has_sel:
-            return self.edit_insert_text(unit, now=now)
+            pos = clamp_text_position(self.lines, self.editor.cursor)
+            is_md_list = self.language == 'markdown' and (
+                _MD_UNORDERED_RE.match(self.lines[pos.line]) is not None
+                or _MD_ORDERED_RE.match(self.lines[pos.line]) is not None
+            )
+            if not is_md_list:
+                return self.edit_insert_text(unit, now=now)
         self.editor.push_undo(self.lines, self.text_selection, group=None, now=now)
         lines = list(self.lines)
         if has_sel and sel is not None:
@@ -559,7 +734,101 @@ class DocumentViewer:
             self._apply_edited_lines(lines, new_cursor)
         return True
 
-    def edit_cut(self, *, now: float = 0.0) -> str:
+    def edit_wrap_markdown(
+        self,
+        prefix: str,
+        suffix: str | None = None,
+        *,
+        select_suffix_inner: str | None = None,
+        now: float = 0.0,
+    ) -> bool:
+        """Wrap or unwrap the active selection with Markdown markers (or insert pair at caret)."""
+        if not self.editor.editing:
+            return False
+        if not self.lines:
+            self.lines = ('',)
+        closing = prefix if suffix is None else suffix
+        self.editor.push_undo(self.lines, self.text_selection, group=None, now=now)
+        lines = list(self.lines)
+
+        sel = self.text_selection
+        if sel is not None and not sel.is_empty:
+            clamped = sel.clamped(lines)
+            if clamped is not None and not clamped.is_empty:
+                start, end = clamped.ordered
+                if clamped.line_mode:
+                    start = TextPosition(start.line, 0)
+                    end = TextPosition(end.line, len(lines[end.line]))
+                if start.line == end.line:
+                    line = lines[start.line]
+                    selected = line[start.column : end.column]
+                    if (
+                        select_suffix_inner is None
+                        and selected.startswith(prefix)
+                        and selected.endswith(closing)
+                        and len(selected) >= len(prefix) + len(closing)
+                    ):
+                        unwrapped = selected[len(prefix) : len(selected) - len(closing)]
+                        lines[start.line] = line[: start.column] + unwrapped + line[end.column :]
+                        new_end = TextPosition(start.line, start.column + len(unwrapped))
+                        self._apply_edited_lines(
+                            lines, new_end, new_selection=TextSelection(start, new_end)
+                        )
+                        return True
+                    if (
+                        select_suffix_inner is None
+                        and start.column >= len(prefix)
+                        and line[start.column - len(prefix) : start.column] == prefix
+                        and line[end.column : end.column + len(closing)] == closing
+                    ):
+                        lines[start.line] = (
+                            line[: start.column - len(prefix)]
+                            + selected
+                            + line[end.column + len(closing) :]
+                        )
+                        new_start = TextPosition(start.line, start.column - len(prefix))
+                        new_end = TextPosition(start.line, new_start.column + len(selected))
+                        self._apply_edited_lines(
+                            lines, new_end, new_selection=TextSelection(new_start, new_end)
+                        )
+                        return True
+                    wrapped = f'{prefix}{selected}{closing}'
+                    lines[start.line] = line[: start.column] + wrapped + line[end.column :]
+                    if select_suffix_inner and select_suffix_inner in closing:
+                        inner_offset = closing.index(select_suffix_inner)
+                        sel_start_col = start.column + len(prefix) + len(selected) + inner_offset
+                        sel_end_col = sel_start_col + len(select_suffix_inner)
+                        new_start = TextPosition(start.line, sel_start_col)
+                        new_end = TextPosition(start.line, sel_end_col)
+                        self._apply_edited_lines(
+                            lines, new_end, new_selection=TextSelection(new_start, new_end)
+                        )
+                        return True
+                    new_start = TextPosition(start.line, start.column + len(prefix))
+                    new_end = TextPosition(start.line, new_start.column + len(selected))
+                    self._apply_edited_lines(
+                        lines, new_end, new_selection=TextSelection(new_start, new_end)
+                    )
+                    return True
+                # Multi-line selection: wrap start and end directly.
+                lines[start.line] = (
+                    lines[start.line][: start.column] + prefix + lines[start.line][start.column :]
+                )
+                lines[end.line] = (
+                    lines[end.line][: end.column] + closing + lines[end.line][end.column :]
+                )
+                new_cursor = TextPosition(end.line, end.column + len(closing))
+                self._apply_edited_lines(lines, new_cursor)
+                return True
+
+        pos = clamp_text_position(lines, self.editor.cursor)
+        line = lines[pos.line]
+        lines[pos.line] = line[: pos.column] + prefix + closing + line[pos.column :]
+        new_cursor = TextPosition(pos.line, pos.column + len(prefix))
+        self._apply_edited_lines(lines, new_cursor)
+        return True
+
+    def edit_cut(self, *, now: float = 0.0, line_bounds: tuple[int, int] | None = None) -> str:
         if not self.editor.editing or not self.lines:
             return ''
         if self.has_selection:
@@ -572,9 +841,11 @@ class DocumentViewer:
         copied = self.lines[pos.line]
         self.editor.push_undo(self.lines, self.text_selection, group=None, now=now)
         lines = list(self.lines)
-        if len(lines) == 1:
-            lines = ['']
-            new_cursor = TextPosition(0, 0)
+        min_line = 0 if line_bounds is None else max(0, line_bounds[0])
+        max_line = len(lines) - 1 if line_bounds is None else min(len(lines) - 1, line_bounds[1])
+        if len(lines) == 1 or min_line >= max_line:
+            lines[pos.line] = ''
+            new_cursor = TextPosition(pos.line, 0)
         else:
             del lines[pos.line]
             new_cursor = TextPosition(min(pos.line, len(lines) - 1), 0)
@@ -589,10 +860,17 @@ class DocumentViewer:
         by_word: bool = False,
         edge: str | None = None,
         extend_selection: bool = False,
+        line_bounds: tuple[int, int] | None = None,
     ) -> None:
         if not self.lines:
             self.lines = ('',)
         pos = clamp_text_position(self.lines, self.editor.cursor)
+        min_line = 0 if line_bounds is None else max(0, min(line_bounds[0], len(self.lines) - 1))
+        max_line = (
+            len(self.lines) - 1
+            if line_bounds is None
+            else max(min_line, min(line_bounds[1], len(self.lines) - 1))
+        )
         anchor = (
             self.text_selection.anchor
             if (extend_selection and self.text_selection is not None)
@@ -621,9 +899,9 @@ class DocumentViewer:
         keep_preferred = False
 
         if edge == 'doc_start':
-            new_line, new_col = 0, 0
+            new_line, new_col = min_line, 0
         elif edge == 'doc_end':
-            new_line = len(self.lines) - 1
+            new_line = max_line
             new_col = len(self.lines[new_line])
         elif edge == 'line_start':
             line_text = self.lines[pos.line]
@@ -639,11 +917,11 @@ class DocumentViewer:
                 else pos.column
             )
             self.editor.preferred_column = pref
-            new_line = max(0, min(len(self.lines) - 1, pos.line + delta_line))
+            new_line = max(min_line, min(max_line, pos.line + delta_line))
             new_col = min(pref, len(self.lines[new_line]))
         elif delta_col < 0:
             if pos.column == 0:
-                if pos.line > 0:
+                if pos.line > min_line:
                     new_line = pos.line - 1
                     new_col = len(self.lines[new_line])
             elif by_word:
@@ -653,7 +931,7 @@ class DocumentViewer:
         elif delta_col > 0:
             line_len = len(self.lines[pos.line])
             if pos.column >= line_len:
-                if pos.line < len(self.lines) - 1:
+                if pos.line < max_line:
                     new_line = pos.line + 1
                     new_col = 0
             elif by_word:
@@ -690,6 +968,18 @@ class DocumentViewer:
         self.editor.trailing_newline = snap.trailing_newline
         self._apply_edited_lines(list(snap.lines), snap.cursor, new_selection=snap.selection)
         return True
+
+    def apply_direct_lines(self, new_lines: tuple[str, ...]) -> None:
+        """Replace buffer lines directly (e.g. toggling a checkbox in Markdown Read mode)."""
+        self.lines = new_lines or ('',)
+        self.max_line_length = max((len(line) for line in self.lines), default=0)
+        self._clear_line_caches()
+        self.content = serialize_buffer(
+            self.lines,
+            line_ending=self.editor.line_ending,
+            trailing_newline=self.editor.trailing_newline,
+        )
+        self.editor.dirty = self.content != self.editor.saved_content
 
     def mark_saved(self, saved_text: str) -> None:
         self.editor.saved_content = saved_text

@@ -39,6 +39,24 @@ class StubDocumentRepository:
     def stat_signature(self, path: str) -> tuple[int, int] | None:
         return None
 
+    def create_file(self, path: str, text: str = '') -> None:
+        return None
+
+    def create_directory(self, path: str) -> None:
+        return None
+
+    def rename_path(self, source: str, destination: str) -> None:
+        return None
+
+    def delete_path(self, path: str) -> None:
+        return None
+
+    def path_exists(self, path: str) -> bool:
+        return False
+
+    def count_directory_entries(self, path: str, *, limit: int = 500) -> int:
+        return 0
+
 
 class StubFileTreeRepository:
     def build_tree(self, path: str, *, expanded_paths: Collection[str] = ()) -> FileNode:

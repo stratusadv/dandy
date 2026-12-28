@@ -259,6 +259,52 @@ def test_project_switcher_and_in_app_llm_setup(ide_fixture) -> None:
     assert llm_store.values.thinking_model == "gpt-think"
 
 
+def test_project_dropdown_remove_recent_project_keeps_dropdown_open(ide_fixture) -> None:
+    app, service, _clip, proj_a, proj_b, _llm = ide_fixture
+    proj_c = proj_a.parent / "project_c"
+    proj_c.mkdir()
+    (proj_c / "app.py").write_text("value = 1\n", encoding="utf-8")
+
+    assert service.switch_project(str(proj_b)) is True
+    assert service.switch_project(str(proj_c)) is True
+    assert Path(service.project.root).resolve() == proj_c.resolve()
+    assert str(proj_a.resolve()) in service.recent_projects()
+    assert str(proj_b.resolve()) in service.recent_projects()
+
+    service.toggle_project_dropdown()
+    app.run_frame(0.016)
+    assert app._last_layout is not None
+    dropdown = app._last_layout["project_dropdown"]
+    assert dropdown is not None
+    remove_map = dict(dropdown["recent_remove_buttons"])
+    assert str(proj_b.resolve()) in remove_map
+
+    remove_pos = remove_map[str(proj_b.resolve())].center
+    pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"button": 1, "pos": remove_pos}))
+    app.run_frame(0.016)
+
+    assert service.workspace.project_dropdown_open is True
+    assert Path(service.project.root).resolve() == proj_c.resolve()
+    assert str(proj_b.resolve()) not in service.recent_projects()
+    assert str(proj_a.resolve()) in service.recent_projects()
+
+    updated_dropdown = app._last_layout["project_dropdown"]
+    assert updated_dropdown is not None
+    row_map = dict(updated_dropdown["recent_rows"])
+    assert str(proj_b.resolve()) not in row_map
+    assert str(proj_a.resolve()) in row_map
+
+    row_rect = row_map[str(proj_a.resolve())]
+    click_row_pos = (row_rect.left + 12, row_rect.centery)
+    pygame.event.post(
+        pygame.event.Event(pygame.MOUSEBUTTONDOWN, {"button": 1, "pos": click_row_pos})
+    )
+    app.run_frame(0.016)
+
+    assert Path(service.project.root).resolve() == proj_a.resolve()
+    assert service.workspace.project_dropdown_open is False
+
+
 def test_discover_click_file_with_line_range_jumps_to_explore(ide_fixture) -> None:
     app, service, _clip, proj_a, _b, _llm = ide_fixture
     nested = proj_a / "pkg"

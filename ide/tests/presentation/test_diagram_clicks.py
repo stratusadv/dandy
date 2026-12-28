@@ -104,6 +104,11 @@ def test_diagram_modal_opens_pans_with_arrows_and_mouse_zooms_and_closes(tmp_pat
         modal_state = service.workspace.inspected_diagram
         assert modal_state is not None
         assert modal_state.max_scroll_y > 0.0
+        modal_rect = app._last_layout['diagram_inspector']['rect']
+        win_w, win_h = app.screen.get_size()
+        assert modal_rect.left == modal_rect.top
+        assert (win_w - modal_rect.right) == modal_rect.top
+        assert (win_h - modal_rect.bottom) == modal_rect.top
 
         pygame.event.post(
             pygame.event.Event(pygame.KEYDOWN, {'key': pygame.K_DOWN, 'mod': 0, 'unicode': ''})

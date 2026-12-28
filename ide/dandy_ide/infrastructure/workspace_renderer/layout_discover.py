@@ -79,29 +79,43 @@ def widgets(
 
     list_pad = metrics.scaled_pixels(PANEL_LIST_PADDING)
     search_rect = pygame.Rect(
-        sidebar_pane.left + list_pad,
-        sidebar_pane.top + list_pad,
-        max(40, sidebar_pane.width - 2 * list_pad),
-        metrics.input_height,
+        header_rect.left, header_rect.top, sidebar_pane.width, header_rect.height
     )
     list_area = pygame.Rect(
         sidebar_pane.left + list_pad,
-        search_rect.bottom + gap,
+        sidebar_pane.top + list_pad,
         max(40, sidebar_pane.width - 2 * list_pad),
-        max(0, sidebar_pane.bottom - search_rect.bottom - gap - list_pad),
+        max(0, sidebar_pane.height - 2 * list_pad),
     )
 
     row_height = metrics.scaled_pixels(EXPLORE_ROW_HEIGHT)
     row_gap = metrics.scaled_pixels(EXPLORE_ROW_GAP)
+    divider_h_mid = metrics.scaled_pixels(20)
+    divider_h_top = metrics.scaled_pixels(18)
     visible_chats = library.visible_chats(include_archived=show_archived)
+    list_total = len(visible_chats)
+    has_archived_divider = any(chat.archived for chat in visible_chats)
+    usable_list_h = list_area.height - (divider_h_mid + row_gap if has_archived_divider else 0)
+    list_capacity = max(1, (usable_list_h + row_gap) // max(1, row_height + row_gap))
+    scrollbar_lane = metrics.scaled_pixels(10) if list_total > list_capacity else 0
+    row_width = max(40, list_area.width - scrollbar_lane)
     chat_rows: list[tuple[str, pygame.Rect]] = []
+    section_dividers: list[tuple[str, pygame.Rect]] = []
+    archived_divider_placed = False
     cursor_y = list_area.top
     for chat in visible_chats[library.sidebar_scroll :]:
+        if chat.archived and not archived_divider_placed:
+            div_h = divider_h_mid if chat_rows else divider_h_top
+            if cursor_y + div_h + row_gap + row_height > list_area.bottom:
+                break
+            section_dividers.append(
+                ('ARCHIVED', pygame.Rect(list_area.left, cursor_y, row_width, div_h))
+            )
+            cursor_y += div_h + row_gap
+            archived_divider_placed = True
         if cursor_y + row_height > list_area.bottom:
             break
-        chat_rows.append(
-            (chat.id, pygame.Rect(list_area.left, cursor_y, list_area.width, row_height))
-        )
+        chat_rows.append((chat.id, pygame.Rect(list_area.left, cursor_y, row_width, row_height)))
         cursor_y += row_height + row_gap
 
     chat_header = pygame.Rect(
@@ -143,7 +157,10 @@ def widgets(
             'chat_pane': chat_pane,
             'search': search_rect,
             'list_area': list_area,
+            'list_total': list_total,
+            'list_capacity': list_capacity,
             'chat_rows': chat_rows,
+            'section_dividers': section_dividers,
             'chat_header': chat_header,
             'messages_area': messages_area,
             'target_messages_width': target_messages_width,

@@ -53,7 +53,7 @@ from dandy_ide.domain.explorer import (
 )
 from dandy_ide.domain.keymap import KeyChord, Keymap, display_spelling
 from dandy_ide.domain.navigation import NavigationHistory, NavigationLocation
-from dandy_ide.domain.ports import ActionWorker, StatusWorker
+from dandy_ide.domain.ports import ActionWorker, ReadWorker, StatusWorker
 from dandy_ide.domain.palette import PaletteCategory, PaletteItem
 from dandy_ide.domain.planning import (
     SPEC_MODE_AUTO,
@@ -184,6 +184,7 @@ class IdeService:
         desktop_notifier: DesktopNotifier | None = None,
         status_worker: StatusWorker | None = None,
         action_worker: ActionWorker | None = None,
+        read_worker: ReadWorker | None = None,
         sentinel_runner: SentinelRunner | None = None,
         usage_monitor: UsageMonitor | None = None,
         workspace_lock: WorkspaceLockPort | None = None,
@@ -217,6 +218,7 @@ class IdeService:
         self._desktop_notifier: DesktopNotifier = desktop_notifier or _NullDesktopNotifier()
         self._window_focused: bool = True
         self._status_worker: StatusWorker | None = status_worker
+        self._read_worker: ReadWorker | None = read_worker
         self._last_applied_sequence: int = 0
         self._pending_git_notify: bool = False
         self._connection_elapsed = 0.0
@@ -224,7 +226,6 @@ class IdeService:
         self._file_reload_elapsed = 0.0
         self.notice: str = ''
         self._notice_remaining: float = 0.0
-        self.keymap_open: bool = False
         self._pending_window_actions: list[str] = []
         self._navigation_history = NavigationHistory()
         self._nav_tx_depth: int = 0
@@ -278,7 +279,13 @@ class IdeService:
         self._record_recent_project(self.project.root)
         self._load_state()
         self._sync_runtime_llm_config()
-        self.explorer.load_project(self.project.root, defer_index=self._status_worker is not None)
+        self.explorer.load_project(
+            self.project.root,
+            defer_index=self._status_worker is not None,
+            defer_git=self._status_worker is not None,
+        )
+        if self._status_worker is not None:
+            self.explorer.explorer.git_changes.is_git_repo = branch is not None
         self.refresh_connection()
         self._surface_startup_notices()
 
@@ -386,6 +393,33 @@ class IdeService:
             existing = [item for item in self._recent_projects if item != normalized]
             self._recent_projects = tuple([normalized, *existing][:12])
 
+    def remove_recent_project(self, path: str) -> bool:
+        cleaned = path.strip()
+        if not cleaned:
+            return False
+        before = self._recent_projects
+        if self._recent_projects_repository is not None:
+            self._recent_projects = self._recent_projects_repository.remove(cleaned)
+        else:
+            target_keys = self._recent_path_keys(cleaned)
+            self._recent_projects = tuple(
+                item
+                for item in self._recent_projects
+                if self._recent_path_keys(item).isdisjoint(target_keys)
+            )
+        if self._recent_projects == before:
+            return False
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    @staticmethod
+    def _recent_path_keys(path: str) -> set[str]:
+        expanded = Path(path).expanduser()
+        keys = {path, str(expanded)}
+        with suppress(OSError):
+            keys.add(str(expanded.resolve()))
+        return keys
+
     def recent_projects(self, *, include_current: bool = False) -> tuple[str, ...]:
         current = str(Path(self.project.root).resolve())
         if include_current:
@@ -473,7 +507,13 @@ class IdeService:
         if load_persisted_state:
             self._load_state()
         self._sync_runtime_llm_config()
-        self.explorer.load_project(self.project.root, defer_index=self._status_worker is not None)
+        self.explorer.load_project(
+            self.project.root,
+            defer_index=self._status_worker is not None,
+            defer_git=self._status_worker is not None,
+        )
+        if self._status_worker is not None:
+            self.explorer.explorer.git_changes.is_git_repo = branch is not None
         self.refresh_connection()
         self.emit(FeedbackEvent.SELECT)
         return self.project
@@ -679,10 +719,14 @@ class IdeService:
                 self.emit(FeedbackEvent.PANEL_SWITCH)
             return changed
 
+    @property
+    def keymap_open(self) -> bool:
+        return self.settings.open and self.settings.active_top_category() == 'keybindings'
+
     def toggle_settings(self) -> bool:
         opened = self.workspace_service.toggle_settings()
+        self.keymap.cancel_capture()
         if opened:
-            self.keymap_open = False
             self.palette.close()
             self.emit(FeedbackEvent.OPEN_OVERLAY)
         else:
@@ -690,13 +734,14 @@ class IdeService:
         return opened
 
     def close_settings(self) -> None:
+        self.keymap.cancel_capture()
         self.workspace_service.close_settings()
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
 
     def toggle_project_dropdown(self) -> bool:
         opened = self.workspace_service.toggle_project_dropdown()
         if opened:
-            self.keymap_open = False
+            self.keymap.cancel_capture()
             self.palette.close()
             self.workspace.inspected_deviation_id = None
             self.workspace.inspected_question_id = None
@@ -726,7 +771,7 @@ class IdeService:
         self.workspace_service.close_settings()
         self.workspace_service.close_connection_dropdown()
         self.workspace_service.close_system_dropdown()
-        self.keymap_open = False
+        self.keymap.cancel_capture()
         self.palette.close()
         self.workspace.inspected_deviation_id = None
         self.workspace.deviation_inspector_scroll = 0
@@ -760,22 +805,39 @@ class IdeService:
     def toggle_branch_dropdown(self) -> bool:
         opened = self.workspace_service.toggle_branch_dropdown()
         if opened:
-            self.keymap_open = False
+            self.keymap.cancel_capture()
             self.palette.close()
             self.workspace.inspected_deviation_id = None
             self.workspace.inspected_question_id = None
-            self.explorer.explorer.git_changes.pending_stash_switch_branch = None
-            self.explorer.refresh_branches()
+            changes = self.explorer.explorer.git_changes
+            changes.pending_stash_switch_branch = None
+            changes.pending_delete_branch = None
+            changes.pending_drop_stash = None
+            changes.branch_dropdown_selected_index = 0
+            if self._read_worker is not None and self.code is not None:
+                code = self.code
+                self._read_worker.submit(
+                    'branches_and_stashes', lambda: (code.list_branches(), code.list_stashes())
+                )
+            else:
+                self.explorer.refresh_branches()
+                self.explorer.refresh_stashes()
             self.emit(FeedbackEvent.OPEN_OVERLAY)
         else:
-            self.explorer.explorer.git_changes.pending_stash_switch_branch = None
+            changes = self.explorer.explorer.git_changes
+            changes.pending_stash_switch_branch = None
+            changes.pending_delete_branch = None
+            changes.pending_drop_stash = None
             self.emit(FeedbackEvent.CLOSE_OVERLAY)
         return opened
 
     def close_branch_dropdown(self) -> None:
         if self.workspace.branch_dropdown_open:
             self.workspace_service.close_branch_dropdown()
-            self.explorer.explorer.git_changes.pending_stash_switch_branch = None
+            changes = self.explorer.explorer.git_changes
+            changes.pending_stash_switch_branch = None
+            changes.pending_delete_branch = None
+            changes.pending_drop_stash = None
             self.emit(FeedbackEvent.CLOSE_OVERLAY)
 
     def _close_overlays_for_block_modal(self) -> None:
@@ -784,7 +846,7 @@ class IdeService:
         self.workspace_service.close_connection_dropdown()
         self.workspace_service.close_system_dropdown()
         self.workspace_service.close_settings()
-        self.keymap_open = False
+        self.keymap.cancel_capture()
         self.palette.close()
         self.explorer.explorer.repo_search.close()
         self.workspace.inspected_deviation_id = None
@@ -890,24 +952,88 @@ class IdeService:
         self.emit(FeedbackEvent.SELECT)
 
     def _apply_git_feedback(self, feedback: GitFeedback) -> bool:
-        if feedback.refresh_branch and self.code is not None:
-            self.project = Project.from_path(
-                self.project.root, git_branch=self.code.current_branch()
-            )
-            self.explorer.explorer.git_changes.ahead_behind = self.code.ahead_behind()
-            if self.workspace.branch_dropdown_open:
-                self.explorer.refresh_branches()
-        if feedback.refresh_branch or feedback.refresh_changes:
-            self.explorer.refresh_tree()
-        if feedback.refresh_changes:
-            self.explorer.refresh_git_changes()
+        if feedback.open_branch_dropdown and not self.workspace.branch_dropdown_open:
+            self.workspace_service.toggle_branch_dropdown()
+        elif feedback.close_branch_dropdown and self.workspace.branch_dropdown_open:
+            self.workspace_service.close_branch_dropdown()
+
+        if feedback.open_changes:
+            self.select_panel('explore')
+            self.explorer.explorer.set_mode(EXPLORE_MODE_CHANGES)
+
+        if self._status_worker is not None and (
+            feedback.refresh_branch or feedback.refresh_changes
+        ):
+            self.trigger_git_refresh()
+            if feedback.refresh_branch and self._read_worker is not None and self.code is not None:
+                code = self.code
+                self._read_worker.submit(
+                    'branches_and_stashes', lambda: (code.list_branches(), code.list_stashes())
+                )
+        else:
+            if feedback.refresh_branch and self.code is not None:
+                self.project = Project.from_path(
+                    self.project.root, git_branch=self.code.current_branch()
+                )
+                self.explorer.explorer.git_changes.ahead_behind = self.code.ahead_behind()
+                if self.workspace.branch_dropdown_open:
+                    self.explorer.refresh_branches()
+                    self.explorer.refresh_stashes()
+            if feedback.refresh_branch or feedback.refresh_changes:
+                self.explorer.refresh_tree()
+            if feedback.refresh_changes:
+                self.explorer.refresh_git_changes()
         if feedback.refresh_history and self.explorer.explorer.is_history_mode:
-            self.explorer.refresh_history()
+            self._trigger_history_refresh()
         if feedback.notice:
             self.show_notice(feedback.notice)
         if feedback.event is not None:
             self.emit(feedback.event)
         return feedback.ok
+
+    def _trigger_history_refresh(self, *, limit: int | None = None) -> None:
+        target_limit = (
+            limit if limit is not None else self.explorer.explorer.git_changes.history_limit
+        )
+        self.explorer.explorer.git_changes.history_limit = target_limit
+        if self._read_worker is not None and self.code is not None:
+            code = self.code
+            self._read_worker.submit(
+                'history_log', lambda: (target_limit, code.log(limit=target_limit + 1))
+            )
+            return
+        self.explorer.refresh_history(limit=target_limit)
+
+    def _trigger_commit_detail_load(self, sha: str) -> None:
+        if self._read_worker is not None and self.code is not None:
+            code = self.code
+            self._read_worker.submit('commit_detail', lambda: (sha, code.show_commit_detail(sha)))
+            return
+        self.explorer.load_selected_commit()
+
+    def _trigger_blame_refresh(self) -> None:
+        changes = self.explorer.explorer.git_changes
+        if not changes.show_blame:
+            changes.blame_lines = {}
+            return
+        selected_file = self.explorer.explorer.selected_file
+        root = self.explorer.explorer.root
+        if selected_file is None or root is None or self.code is None or not changes.is_git_repo:
+            changes.blame_lines = {}
+            return
+        try:
+            relative_path = Path(selected_file).relative_to(Path(root.path)).as_posix()
+        except ValueError:
+            changes.blame_lines = {}
+            return
+        if self._read_worker is not None:
+            code = self.code
+            self._read_worker.submit('blame', lambda: (selected_file, code.blame(relative_path)))
+            return
+        self.explorer.refresh_open_file_blame()
+
+    def git_init_repo(self) -> bool:
+        return self._apply_git_feedback(self.git.init_repo())
 
     def git_stage_path(self, path: str) -> bool:
         return self._apply_git_feedback(self.git.stage_path(path))
@@ -927,20 +1053,35 @@ class IdeService:
     def git_arm_discard_selected(self) -> bool:
         return self._apply_git_feedback(self.git.arm_discard_selected())
 
+    def git_arm_discard_key(self, key: str) -> bool:
+        return self._apply_git_feedback(self.git.arm_discard_key(key))
+
     def git_cancel_discard(self) -> None:
         self.git.cancel_discard()
 
     def git_confirm_discard(self) -> bool:
         return self._apply_git_feedback(self.git.confirm_discard())
 
+    def git_toggle_stage_hunk(self, hunk_ordinal: int) -> bool:
+        return self._apply_git_feedback(self.git.toggle_stage_hunk(hunk_ordinal))
+
     def git_toggle_stage_current_hunk(self) -> bool:
         return self._apply_git_feedback(self.git.toggle_stage_current_hunk())
+
+    def git_toggle_stage_selected_lines(self) -> bool:
+        return self._apply_git_feedback(self.git.toggle_stage_selected_lines())
+
+    def git_arm_discard_hunk(self, hunk_ordinal: int) -> bool:
+        return self._apply_git_feedback(self.git.arm_discard_hunk(hunk_ordinal))
 
     def git_arm_discard_current_hunk(self) -> bool:
         return self._apply_git_feedback(self.git.arm_discard_current_hunk())
 
     def git_resolve_conflict(self, path: str, strategy: str) -> bool:
         return self._apply_git_feedback(self.git.resolve_conflict(path, strategy))
+
+    def git_toggle_amend(self) -> bool:
+        return self._apply_git_feedback(self.git.toggle_amend_mode())
 
     def git_set_commit_message(self, message: str) -> None:
         self.explorer.explorer.git_changes.commit_message = message
@@ -956,30 +1097,59 @@ class IdeService:
         return self._apply_git_feedback(self.git.start_ai_commit_message('; '.join(context_parts)))
 
     def git_commit(
-        self, message: str | None = None, *, stage_all_if_empty: bool = True, amend: bool = False
+        self,
+        message: str | None = None,
+        *,
+        stage_all_if_empty: bool = True,
+        amend: bool | None = None,
     ) -> bool:
         return self._apply_git_feedback(
             self.git.commit(message, stage_all_if_empty=stage_all_if_empty, amend=amend)
         )
 
+    def git_arm_undo_last_commit(self) -> bool:
+        return self._apply_git_feedback(self.git.arm_undo_last_commit())
+
     def git_undo_last_commit(self) -> bool:
         return self._apply_git_feedback(self.git.undo_last_commit())
 
     def git_checkout_branch(self, name: str, *, stash_first: bool = False) -> bool:
-        ok = self._apply_git_feedback(self.git.checkout_branch(name, stash_first=stash_first))
-        if ok and self.explorer.explorer.git_changes.pending_stash_switch_branch is None:
-            self.workspace_service.close_branch_dropdown()
-        return ok
+        return self._apply_git_feedback(self.git.checkout_branch(name, stash_first=stash_first))
 
     def git_cancel_stash_switch(self) -> None:
         self.explorer.explorer.git_changes.pending_stash_switch_branch = None
         self.emit(FeedbackEvent.NAVIGATE)
 
     def git_create_branch(self, name: str) -> bool:
-        ok = self._apply_git_feedback(self.git.create_branch(name))
-        if ok:
-            self.workspace_service.close_branch_dropdown()
-        return ok
+        return self._apply_git_feedback(self.git.create_branch(name))
+
+    def git_create_branch_at_commit(self, sha: str, name: str | None = None) -> bool:
+        branch_name = name or f'from-{sha[:7]}'
+        return self._apply_git_feedback(self.git.create_branch_at(branch_name, sha))
+
+    def git_arm_delete_branch(self, name: str) -> None:
+        changes = self.explorer.explorer.git_changes
+        if changes.pending_delete_branch == name:
+            self.git_delete_branch(name)
+            return
+        changes.pending_delete_branch = name
+        self.show_notice(f"Click × again to delete branch '{name}'")
+        self.emit(FeedbackEvent.DEVIATION)
+
+    def git_delete_branch(self, name: str, *, force: bool = False) -> bool:
+        return self._apply_git_feedback(self.git.delete_branch(name, force=force))
+
+    def git_merge_branch(self, name: str) -> bool:
+        return self._apply_git_feedback(self.git.merge_branch(name))
+
+    def git_rebase_branch(self, name: str) -> bool:
+        return self._apply_git_feedback(self.git.rebase_branch(name))
+
+    def git_abort_operation(self) -> bool:
+        return self._apply_git_feedback(self.git.abort_operation())
+
+    def git_continue_operation(self) -> bool:
+        return self._apply_git_feedback(self.git.continue_operation())
 
     def git_create_spec_branch(self) -> bool:
         spec = self.planning.library.selected_spec
@@ -987,48 +1157,206 @@ class IdeService:
             self.show_notice('Select a Spec first to create a spec branch')
             self.emit(FeedbackEvent.ERROR)
             return False
-        ok = self._apply_git_feedback(self.git.create_spec_branch(spec.title))
-        if ok:
-            self.workspace_service.close_branch_dropdown()
-        return ok
+        return self._apply_git_feedback(self.git.create_spec_branch(spec.title))
 
     def git_fetch(self) -> bool:
         return self._apply_git_feedback(self.git.fetch())
 
-    def git_pull(self) -> bool:
-        return self._apply_git_feedback(self.git.pull())
+    def git_pull(self, *, rebase: bool = False) -> bool:
+        return self._apply_git_feedback(self.git.pull(rebase=rebase))
 
-    def git_push(self) -> bool:
-        return self._apply_git_feedback(self.git.push())
+    def git_push(self, *, force_with_lease: bool = False) -> bool:
+        return self._apply_git_feedback(self.git.push(force_with_lease=force_with_lease))
 
     def git_stash(self, message: str = '') -> bool:
         return self._apply_git_feedback(self.git.stash(message))
 
-    def git_stash_pop(self) -> bool:
-        return self._apply_git_feedback(self.git.stash_pop())
+    def git_stash_pop(self, ref: str = '') -> bool:
+        return self._apply_git_feedback(self.git.stash_pop(ref))
+
+    def git_stash_apply(self, ref: str = '') -> bool:
+        return self._apply_git_feedback(self.git.stash_apply(ref))
+
+    def git_arm_drop_stash(self, ref: str) -> None:
+        changes = self.explorer.explorer.git_changes
+        if changes.pending_drop_stash == ref:
+            self.git_stash_drop(ref)
+            return
+        changes.pending_drop_stash = ref
+        self.show_notice(f'Click × again to drop {ref}')
+        self.emit(FeedbackEvent.DEVIATION)
+
+    def git_stash_drop(self, ref: str) -> bool:
+        return self._apply_git_feedback(self.git.stash_drop(ref))
+
+    def git_preview_stash(self, ref: str) -> bool:
+        if self.code is None:
+            return False
+        self.select_panel('explore')
+        self.explorer.explorer.set_mode(EXPLORE_MODE_CHANGES)
+        self.explorer.explorer.git_changes.show_diff = True
+        self.close_branch_dropdown()
+        if self._read_worker is not None:
+            code = self.code
+            self._read_worker.submit('stash_show', lambda: (ref, code.stash_show(ref)))
+            self.show_notice(f'Loading {ref}…')
+            self.emit(FeedbackEvent.SELECT)
+            return True
+        try:
+            diff_text = self.code.stash_show(ref)
+        except Exception as error:
+            # Declared UI boundary (verified-live): malformed stash refs surface as notices.
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.explorer.preview_stash_diff(ref, diff_text)
+        self.show_notice(f'Previewing {ref}')
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    def git_revert_commit(self, sha: str) -> bool:
+        return self._apply_git_feedback(self.git.revert_commit(sha))
+
+    def git_cherry_pick(self, sha: str) -> bool:
+        return self._apply_git_feedback(self.git.cherry_pick(sha))
+
+    def git_set_branch_dropdown_tab(self, tab: str) -> None:
+        changes = self.explorer.explorer.git_changes
+        changes.branch_dropdown_tab = tab
+        changes.branch_dropdown_selected_index = 0
+        changes.branch_dropdown_scroll = 0
+        changes.pending_delete_branch = None
+        changes.pending_drop_stash = None
+        if tab == 'stashes' and self.code is not None and not changes.stashes:
+            self.explorer.refresh_stashes()
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def explorer_toggle_diff_side_by_side(self) -> bool:
+        split = self.explorer.explorer.git_changes.toggle_diff_side_by_side()
+        self.show_notice('Side-by-side diff' if split else 'Unified diff')
+        self.emit(FeedbackEvent.SELECT)
+        return split
+
+    def explorer_toggle_blame(self) -> bool:
+        changes = self.explorer.explorer.git_changes
+        changes.show_blame = not changes.show_blame
+        if changes.show_blame:
+            self._trigger_blame_refresh()
+            self.show_notice('Inline git blame enabled')
+        else:
+            changes.blame_lines = {}
+            self.show_notice('Inline git blame hidden')
+        self.emit(FeedbackEvent.SELECT)
+        return changes.show_blame
+
+    def explorer_peek_gutter_hunk(self, line_number: int) -> bool:
+        hunk = self.explorer.peek_gutter_hunk(line_number)
+        self.emit(FeedbackEvent.SELECT if hunk is not None else FeedbackEvent.NAVIGATE)
+        return hunk is not None
+
+    def explorer_close_gutter_peek(self) -> None:
+        if self.explorer.explorer.peeked_gutter_hunk_line is not None:
+            self.explorer.explorer.peeked_gutter_hunk_line = None
+            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def explorer_jump_gutter_hunk(self, direction: int) -> int | None:
+        target_line = self.explorer.jump_gutter_hunk(direction, animated=self.settings.animations)
+        if target_line is not None:
+            self.emit(FeedbackEvent.NAVIGATE)
+        else:
+            self.show_notice('No git changes in this file')
+            self.emit(FeedbackEvent.ERROR)
+        return target_line
+
+    def explorer_revert_peeked_gutter_hunk(self) -> bool:
+        hunk = self.explorer.active_peeked_gutter_hunk()
+        selected_file = self.explorer.explorer.selected_file
+        if hunk is None or not selected_file:
+            return False
+        if self.explorer.explorer.is_dirty:
+            self.show_notice('Save or discard unsaved edits before reverting hunk')
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        ok = self._apply_git_feedback(
+            self.git.revert_gutter_hunk(hunk.raw_patch, Path(selected_file).name)
+        )
+        if ok:
+            self.explorer.explorer.peeked_gutter_hunk_line = None
+            self.explorer.open_file(selected_file, preserve_scroll=True)
+        return ok
+
+    def explorer_open_change_path_in_files(self, relative_path: str) -> bool:
+        opened = self.explorer.open_change_path_in_files(relative_path)
+        if opened:
+            self.explorer.explorer.focus_area = 'viewer'
+            self.emit(FeedbackEvent.SELECT)
+        else:
+            self.emit(FeedbackEvent.ERROR)
+        return opened
+
+    def explorer_select_commit_file(self, path: str | None) -> None:
+        self.explorer.select_commit_file(path)
+        self.emit(FeedbackEvent.SELECT)
+
+    def explorer_load_more_history(self) -> None:
+        next_limit = self.explorer.explorer.git_changes.history_limit + 200
+        self._trigger_history_refresh(limit=next_limit)
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def on_window_focus_gained(self) -> None:
+        self._window_focused = True
+        if self.code is not None:
+            self.trigger_git_refresh()
 
     def explorer_toggle_history(self) -> str:
         with self.navigation_transaction():
             self.select_panel('explore')
-            next_mode = (
-                EXPLORE_MODE_CHANGES
-                if self.explorer.explorer.is_history_mode
-                else EXPLORE_MODE_HISTORY
-            )
-            chosen = self.explorer.set_mode(next_mode)
+            explorer = self.explorer.explorer
+            if explorer.is_history_mode:
+                return_mode = (
+                    explorer.history_return_mode
+                    if explorer.history_return_mode in (EXPLORE_MODE_FILES, EXPLORE_MODE_CHANGES)
+                    else EXPLORE_MODE_FILES
+                )
+                chosen = self.explorer.explorer.set_mode(return_mode)
+                if chosen == EXPLORE_MODE_CHANGES:
+                    self.trigger_git_refresh()
+                explorer.focus_area = (
+                    explorer.history_return_focus_area
+                    if explorer.history_return_focus_area in ('tree', 'viewer')
+                    else 'tree'
+                )
+            else:
+                explorer.history_return_mode = (
+                    explorer.mode
+                    if explorer.mode in (EXPLORE_MODE_FILES, EXPLORE_MODE_CHANGES)
+                    else EXPLORE_MODE_FILES
+                )
+                explorer.history_return_focus_area = (
+                    explorer.focus_area if explorer.focus_area in ('tree', 'viewer') else 'tree'
+                )
+                chosen = self.explorer.explorer.set_mode(EXPLORE_MODE_HISTORY)
+                self._trigger_history_refresh()
+                explorer.focus_area = 'tree'
             self.emit(FeedbackEvent.SELECT)
             return chosen
 
     def explorer_select_commit(self, sha: str) -> bool:
         with self.navigation_transaction():
-            selected = self.explorer.select_commit(sha)
+            async_load = self._read_worker is not None and self.code is not None
+            selected = self.explorer.select_commit(sha, load_detail=not async_load)
+            if selected is not None and async_load:
+                self._trigger_commit_detail_load(selected.sha)
             self.emit(FeedbackEvent.SELECT if selected is not None else FeedbackEvent.ERROR)
             return selected is not None
 
     def explorer_move_commit(self, delta: int) -> bool:
         with self.navigation_transaction():
-            selected = self.explorer.move_commit_selection(delta)
+            async_load = self._read_worker is not None and self.code is not None
+            selected = self.explorer.move_commit_selection(delta, load_detail=not async_load)
             if selected is not None:
+                if async_load:
+                    self._trigger_commit_detail_load(selected.sha)
                 self.emit(FeedbackEvent.NAVIGATE)
                 return True
             return False
@@ -1053,7 +1381,7 @@ class IdeService:
     def toggle_connection_dropdown(self) -> bool:
         opened = self.workspace_service.toggle_connection_dropdown()
         if opened:
-            self.keymap_open = False
+            self.keymap.cancel_capture()
             self.palette.close()
             self.workspace.inspected_deviation_id = None
             self.workspace.inspected_question_id = None
@@ -1248,7 +1576,7 @@ class IdeService:
     def toggle_system_dropdown(self) -> bool:
         opened = self.workspace_service.toggle_system_dropdown()
         if opened:
-            self.keymap_open = False
+            self.keymap.cancel_capture()
             self.palette.close()
             self.workspace.inspected_deviation_id = None
             self.workspace.inspected_question_id = None
@@ -1259,29 +1587,32 @@ class IdeService:
         return opened
 
     def toggle_keymap_panel(self) -> bool:
-        self.keymap_open = not self.keymap_open
         if self.keymap_open:
-            self.workspace_service.close_settings()
-            self.workspace_service.close_project_dropdown()
-            self.workspace_service.close_branch_dropdown()
-            self.workspace_service.close_connection_dropdown()
-            self.workspace_service.close_system_dropdown()
-            self.palette.close()
-            self.workspace.inspected_deviation_id = None
-            self.workspace.inspected_question_id = None
-            self.emit(FeedbackEvent.OPEN_OVERLAY)
-        else:
-            self.keymap.cancel_capture()
-            self.emit(FeedbackEvent.CLOSE_OVERLAY)
+            self.close_keymap_panel()
+            return False
+        self.open_keymap_panel()
         return self.keymap_open
 
     def open_keymap_panel(self) -> None:
-        if not self.keymap_open:
-            self.toggle_keymap_panel()
+        if not self.settings.open:
+            self.workspace_service.toggle_settings()
+        self.workspace_service.close_project_dropdown()
+        self.workspace_service.close_branch_dropdown()
+        self.workspace_service.close_connection_dropdown()
+        self.workspace_service.close_system_dropdown()
+        self.palette.close()
+        self.workspace.inspected_deviation_id = None
+        self.workspace.inspected_question_id = None
+        self.keymap.cancel_capture()
+        if self.settings.holds('keybindings') is not None:
+            self.settings.select_group('keybindings')
+            self.settings.focus_rows()
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
 
     def close_keymap_panel(self) -> None:
-        self.keymap_open = False
         self.keymap.cancel_capture()
+        if self.settings.open:
+            self.workspace_service.close_settings()
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
 
     def toggle_agent_console(self, open_state: bool | None = None) -> bool:
@@ -1364,7 +1695,7 @@ class IdeService:
         self.workspace_service.close_branch_dropdown()
         self.workspace_service.close_connection_dropdown()
         self.workspace_service.close_system_dropdown()
-        self.keymap_open = False
+        self.keymap.cancel_capture()
         self.workspace.inspected_deviation_id = None
         self.workspace.inspected_question_id = None
         items = self.palette.build_items(
@@ -1566,6 +1897,9 @@ class IdeService:
         if command_id == 'ui_zoom_reset':
             scale = self.reset_ui_scale()
             return f'UI Scale: Auto ({round(scale * 100)}%)'
+        if command_id == 'git_init':
+            self.git_init_repo()
+            return self.notice or 'Initialized git repository'
         if command_id == 'git_stage_all':
             self.git_stage_all()
             return self.notice or 'Staged all'
@@ -1585,6 +1919,11 @@ class IdeService:
             else:
                 self.show_notice('Press c in Explore Changes to enter commit message')
             return self.notice or 'Git Commit'
+        if command_id == 'git_toggle_amend':
+            self.select_panel('explore')
+            self.explorer_set_mode(EXPLORE_MODE_CHANGES)
+            self.git_toggle_amend()
+            return self.notice or 'Toggled Amend'
         if command_id == 'git_undo_commit':
             self.git_undo_last_commit()
             return self.notice or 'Undid last commit'
@@ -1597,9 +1936,15 @@ class IdeService:
         if command_id == 'git_pull':
             self.git_pull()
             return self.notice or 'Pulling'
+        if command_id == 'git_pull_rebase':
+            self.git_pull(rebase=True)
+            return self.notice or 'Pulling (rebase)'
         if command_id == 'git_push':
             self.git_push()
             return self.notice or 'Pushing'
+        if command_id == 'git_push_force_with_lease':
+            self.git_push(force_with_lease=True)
+            return self.notice or 'Force pushing'
         if command_id == 'git_stash':
             self.git_stash()
             return self.notice or 'Stashed'
@@ -1609,6 +1954,18 @@ class IdeService:
         if command_id == 'git_history':
             self.explorer_toggle_history()
             return 'Opened Commit History'
+        if command_id == 'git_toggle_side_by_side':
+            self.explorer_toggle_diff_side_by_side()
+            return self.notice or 'Toggled Diff Layout'
+        if command_id == 'git_toggle_blame':
+            self.explorer_toggle_blame()
+            return self.notice or 'Toggled Blame'
+        if command_id == 'git_continue_operation':
+            self.git_continue_operation()
+            return self.notice or 'Continuing git operation'
+        if command_id == 'git_abort_operation':
+            self.git_abort_operation()
+            return self.notice or 'Aborting git operation'
         if command_id == 'git_spec_branch':
             self.git_create_spec_branch()
             return self.notice or 'Created Spec Branch'
@@ -1624,13 +1981,16 @@ class IdeService:
 
     def select_setting(self, key: str) -> None:
         if self.settings.is_group(key):
+            self.keymap.cancel_capture()
             self.settings.select_group(key)
             self.emit(FeedbackEvent.NAVIGATE)
             return
         linked_command = self.settings.chord_command(key)
         if linked_command is not None:
             self.settings.close_dropdown()
-            self.open_keymap_panel()
+            if self.settings.holds('keybindings') is not None and not self.keymap_open:
+                self.settings.select_group('keybindings')
+                self.settings.focus_rows(key)
             self.begin_rebind(linked_command)
             return
         self.settings.close_dropdown()
@@ -1656,6 +2016,126 @@ class IdeService:
         if closed:
             self.emit(FeedbackEvent.NAVIGATE)
         return closed
+
+    def settings_step_category(self, delta: int) -> bool:
+        self.keymap.cancel_capture()
+        if self.settings.step_category(delta):
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        return False
+
+    def settings_step_row(self, delta: int) -> bool:
+        if self.settings.step_row(delta):
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        return False
+
+    def settings_jump_row(self, *, to_end: bool) -> bool:
+        if self.settings.jump_row(to_end=to_end):
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        return False
+
+    def settings_focus_rows(self) -> bool:
+        if self.settings.focus_rows():
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        return False
+
+    def settings_focus_categories(self) -> bool:
+        if len(self.settings.menu) > 1:
+            self.settings.leave()
+            self.settings.focus_rows()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        if self.settings.focus_area != 'categories':
+            self.settings.focus_categories()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        return False
+
+    def settings_toggle_focus_area(self) -> None:
+        if self.settings.focus_area == 'rows':
+            self.settings.focus_categories()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return
+        if self.settings.focus_rows():
+            self.emit(FeedbackEvent.NAVIGATE)
+
+    def settings_step_dropdown(self, delta: int) -> bool:
+        if self.settings.step_dropdown_highlight(delta):
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        return False
+
+    def settings_jump_dropdown(self, *, to_end: bool) -> bool:
+        if self.settings.jump_dropdown_highlight(to_end=to_end):
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        return False
+
+    def settings_activate_focused(self) -> bool:
+        if self.settings.open_dropdown is not None:
+            option = self.settings.highlighted_dropdown_option()
+            if option is None:
+                self.close_setting_dropdown()
+                return False
+            self.set_setting_value(self.settings.open_dropdown, option)
+            return True
+        if self.settings.focus_area == 'categories':
+            return self.settings_focus_rows()
+        key = self.settings.focused_key
+        if key is None:
+            return self.settings_focus_rows()
+        if self.settings.is_group(key):
+            self.settings.select_group(key)
+            self.settings.focus_rows()
+            self.emit(FeedbackEvent.NAVIGATE)
+            return True
+        if self.settings.is_inactive(key):
+            return False
+        if self.settings.is_dropdown_choice(key):
+            self.toggle_setting_dropdown(key)
+            return True
+        self.select_setting(key)
+        return True
+
+    def settings_adjust_focused(self, delta: int) -> bool:
+        if self.settings.focus_area != 'rows' or self.settings.focused_key is None:
+            return False
+        key = self.settings.focused_key
+        if self.settings.is_group(key):
+            if delta > 0:
+                self.settings.select_group(key)
+                self.settings.focus_rows()
+                self.emit(FeedbackEvent.NAVIGATE)
+                return True
+            return False
+        if self.settings.is_inactive(key):
+            return False
+        if self.settings.kind(key) == 'choice':
+            if self.settings.step_choice(key, delta):
+                self._save_settings()
+                self.emit(FeedbackEvent.SELECT)
+                return True
+            return True
+        return False
+
+    def settings_preview_focused(self) -> bool:
+        if self.settings.focus_area != 'rows' or self.settings.focused_key is None:
+            return False
+        key = self.settings.focused_key
+        if self.settings.is_inactive(key):
+            return False
+        event = self.settings.sound_event(key)
+        if event is not None:
+            self.preview_sound(event)
+            return True
+        kind = self.settings.notification_kind(key)
+        if kind is not None:
+            self.preview_notification(kind)
+            return True
+        return False
 
     def zoom_ui_scale(self, direction: int) -> float:
         before = self.settings.ui_scale
@@ -1697,6 +2177,8 @@ class IdeService:
 
     def begin_rebind(self, command: str) -> None:
         self.keymap.begin_capture(command)
+        if self.keymap_open and self.keymap.capturing is not None:
+            self.settings.focus_rows(f'keybindings.{command}')
         self.emit(FeedbackEvent.NAVIGATE)
 
     def apply_rebind(self, chord: KeyChord | None) -> bool:
@@ -1719,10 +2201,12 @@ class IdeService:
         self.show_notice('Unsaved changes — save or discard first')
         return True
 
-    def explorer_begin_edit(self) -> bool:
+    def explorer_begin_edit(
+        self, *, visible_lines: int | None = None, cursor_line: int | None = None
+    ) -> bool:
         if self.workspace.active_panel != 'explore':
             self.select_panel('explore')
-        ok, message = self.explorer.begin_edit()
+        ok, message = self.explorer.begin_edit(visible_lines=visible_lines, cursor_line=cursor_line)
         if not ok:
             if message:
                 self.show_notice(message)
@@ -1732,6 +2216,90 @@ class IdeService:
         if self.planning.is_agent_running:
             self.show_notice('Quick Edit active (agent running — disk guard enabled)')
         return True
+
+    def explorer_start_create_entry(self, target_dir: str | None = None) -> bool:
+        if self.workspace.active_panel != 'explore':
+            self.select_panel('explore')
+        if self.explorer.explorer.is_changes_mode or self.explorer.explorer.is_history_mode:
+            self.explorer_set_mode(EXPLORE_MODE_FILES)
+        ok, message = self.explorer.start_create_entry(target_dir=target_dir)
+        if not ok:
+            if message:
+                self.show_notice(message)
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def explorer_commit_create_entry(self, raw_name: str) -> bool:
+        ok, message, _created_path, _is_dir = self.explorer.commit_create_entry(raw_name)
+        if not ok:
+            if message:
+                self.show_notice(message)
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.trigger_git_refresh()
+        if message:
+            self.show_notice(message)
+        self.emit(FeedbackEvent.COMPLETE)
+        return True
+
+    def explorer_start_rename_entry(self, source_path: str | None = None) -> tuple[bool, str]:
+        if self.workspace.active_panel != 'explore':
+            self.select_panel('explore')
+        if self.explorer.explorer.is_changes_mode or self.explorer.explorer.is_history_mode:
+            self.explorer_set_mode(EXPLORE_MODE_FILES)
+        ok, message, initial_name = self.explorer.start_rename_entry(source_path=source_path)
+        if not ok:
+            if message:
+                self.show_notice(message)
+            self.emit(FeedbackEvent.ERROR)
+            return (False, '')
+        self.emit(FeedbackEvent.NAVIGATE)
+        return (True, initial_name)
+
+    def explorer_commit_rename_entry(self, raw_new_name: str) -> bool:
+        ok, message, _new_path = self.explorer.commit_rename_entry(raw_new_name)
+        if not ok:
+            if message:
+                self.show_notice(message)
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.trigger_git_refresh()
+        if message:
+            self.show_notice(message)
+        self.emit(FeedbackEvent.COMPLETE)
+        return True
+
+    def explorer_cancel_file_action(self) -> None:
+        self.explorer.cancel_file_action()
+
+    def explorer_arm_delete_entry(self, target_path: str | None = None) -> bool:
+        ok, message = self.explorer.arm_delete_entry(target_path=target_path)
+        if not ok:
+            if message:
+                self.show_notice(message)
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def explorer_confirm_delete_entry(self) -> bool:
+        ok, message = self.explorer.confirm_delete_entry()
+        if not ok:
+            if message:
+                self.show_notice(message)
+            self.emit(FeedbackEvent.ERROR)
+            return False
+        self.trigger_git_refresh()
+        if message:
+            self.show_notice(message)
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    def explorer_cancel_delete_entry(self) -> None:
+        self.explorer.cancel_delete_entry()
+        self.emit(FeedbackEvent.NAVIGATE)
 
     def explorer_save_file(self, *, force: bool = False) -> bool:
         ok, message = self.explorer.save_active_file(force=force)
@@ -1750,6 +2318,19 @@ class IdeService:
         self.emit(FeedbackEvent.COMPLETE)
         return True
 
+    def _finish_exit_explorer_edit(self) -> None:
+        explorer = self.explorer.explorer
+        return_to_read = (
+            explorer.is_markdown_file and explorer.markdown_reader.return_to_read_on_exit
+        )
+        cursor_line = explorer.editor_cursor.line
+        explorer.exit_edit_mode()
+        if return_to_read:
+            explorer.markdown_reader.return_to_read_on_exit = False
+            explorer.markdown_reader.set_view_mode('read')
+            explorer.markdown_reader.top_visible_line = max(0, cursor_line)
+            explorer.markdown_reader.pending_scroll_to_line = max(0, cursor_line)
+
     def explorer_request_exit_edit(self) -> bool:
         explorer = self.explorer.explorer
         if not explorer.is_editing:
@@ -1759,14 +2340,50 @@ class IdeService:
             self.emit(FeedbackEvent.NAVIGATE)
             self.show_notice('Unsaved changes — save or discard before exiting')
             return False
-        explorer.exit_edit_mode()
+        self._finish_exit_explorer_edit()
         self.emit(FeedbackEvent.NAVIGATE)
         return True
+
+    def explorer_set_markdown_view_mode(self, mode: str) -> str:
+        resolved = self.explorer.set_markdown_view_mode(mode)
+        self.emit(FeedbackEvent.SELECT)
+        return resolved
+
+    def explorer_toggle_markdown_view_mode(self) -> str:
+        resolved = self.explorer.toggle_markdown_view_mode()
+        self.emit(FeedbackEvent.SELECT)
+        return resolved
+
+    def explorer_toggle_markdown_outline(self) -> bool:
+        is_open = self.explorer.toggle_markdown_outline()
+        self.emit(FeedbackEvent.NAVIGATE)
+        return is_open
+
+    def explorer_jump_markdown_line(self, source_line: int) -> int:
+        line = self.explorer.jump_markdown_line(source_line)
+        self.emit(FeedbackEvent.NAVIGATE)
+        return line
+
+    def explorer_toggle_markdown_checkbox(self, source_line: int) -> bool:
+        ok, message = self.explorer.toggle_markdown_checkbox(source_line)
+        if not ok:
+            if message:
+                self.show_notice(message)
+                self.emit(FeedbackEvent.ERROR)
+            return False
+        self.trigger_git_refresh()
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
+    def explorer_toggle_markdown_diagram_source(self, diagram_key: str) -> bool:
+        showing_source = self.explorer.explorer.markdown_reader.toggle_diagram_source(diagram_key)
+        self.emit(FeedbackEvent.NAVIGATE)
+        return showing_source
 
     def _run_pending_unsaved_action(self, action: tuple[str, str]) -> None:
         kind, payload = action
         if kind == 'exit_edit':
-            self.explorer.explorer.exit_edit_mode()
+            self._finish_exit_explorer_edit()
         elif kind == 'open_file' and payload:
             self.explorer.explorer.exit_edit_mode()
             self.explorer_open_file(payload)
@@ -1826,6 +2443,8 @@ class IdeService:
             ok = self.explorer.open_file(path)
             if ok:
                 self._save_state(immediate=False)
+                if self.explorer.explorer.git_changes.show_blame:
+                    self._trigger_blame_refresh()
             self.emit(FeedbackEvent.SELECT if ok else FeedbackEvent.ERROR)
             return ok
 
@@ -1914,12 +2533,14 @@ class IdeService:
         with self.navigation_transaction():
             chosen = self.explorer.explorer.set_mode(mode)
             self._git_changes_elapsed = 0.0
-            if chosen == EXPLORE_MODE_CHANGES and self.code is not None:
-                self.project = Project.from_path(
-                    self.project.root, git_branch=self.code.current_branch()
-                )
             if chosen == EXPLORE_MODE_CHANGES:
+                if self._status_worker is None and self.code is not None:
+                    self.project = Project.from_path(
+                        self.project.root, git_branch=self.code.current_branch()
+                    )
                 self.trigger_git_refresh()
+            elif chosen == EXPLORE_MODE_HISTORY:
+                self._trigger_history_refresh()
             self.emit(FeedbackEvent.NAVIGATE)
             return chosen
 
@@ -2035,10 +2656,6 @@ class IdeService:
 
     def explorer_refresh_git_changes(self, notify: bool = False) -> int:
         self._git_changes_elapsed = 0.0
-        if self.code is not None:
-            self.project = Project.from_path(
-                self.project.root, git_branch=self.code.current_branch()
-            )
         if self._status_worker is not None:
             if notify:
                 self._pending_git_notify = True
@@ -2046,6 +2663,10 @@ class IdeService:
             if notify:
                 self.show_notice('Refreshing git status')
             return len(self.explorer.explorer.git_changes.items)
+        if self.code is not None:
+            self.project = Project.from_path(
+                self.project.root, git_branch=self.code.current_branch()
+            )
         items = self.explorer.refresh_git_changes()
         if notify:
             self._announce_git_changes(items)
@@ -2072,11 +2693,61 @@ class IdeService:
         self._status_worker.trigger(target_root)
 
     def poll(self, now: float | None = None) -> None:
-        if self._status_worker is None:
+        if self._status_worker is not None:
+            reference = time.monotonic() if now is None else now
+            for result in self._status_worker.collect():
+                self._apply_status_result(result, reference)
+        if self._read_worker is not None:
+            for read_result in self._read_worker.collect():
+                self._apply_read_result(read_result)
+
+    def _apply_read_result(self, read_result: object) -> None:
+        from dandy_ide.domain.ports import GitReadResult
+
+        if not isinstance(read_result, GitReadResult):
             return
-        reference = time.monotonic() if now is None else now
-        for result in self._status_worker.collect():
-            self._apply_status_result(result, reference)
+        if read_result.error:
+            if read_result.key == 'stash_show':
+                self.show_notice(read_result.error)
+                self.emit(FeedbackEvent.ERROR)
+            return
+        payload = read_result.payload
+        changes = self.explorer.explorer.git_changes
+        if (
+            read_result.key == 'branches_and_stashes'
+            and isinstance(payload, tuple)
+            and len(payload) == 2
+        ):
+            branches, stashes = payload
+            changes.branches = branches
+            changes.stashes = stashes
+        elif read_result.key == 'history_log' and isinstance(payload, tuple) and len(payload) == 2:
+            requested_limit, commits = payload
+            self.explorer.apply_history_commits(commits, requested_limit=requested_limit)
+            selected = changes.selected_commit()
+            if selected is not None:
+                self._trigger_commit_detail_load(selected.sha)
+        elif (
+            read_result.key == 'commit_detail' and isinstance(payload, tuple) and len(payload) == 2
+        ):
+            sha, detail = payload
+            header, body, name_status, numstat, raw_diff = detail
+            self.explorer.apply_commit_detail(
+                sha,
+                header=header,
+                body=body,
+                name_status=name_status,
+                numstat=numstat,
+                raw_diff=raw_diff,
+            )
+        elif read_result.key == 'stash_show' and isinstance(payload, tuple) and len(payload) == 2:
+            ref, diff_text = payload
+            self.explorer.preview_stash_diff(ref, diff_text)
+            self.show_notice(f'Previewing {ref}')
+        elif read_result.key == 'blame' and isinstance(payload, tuple) and len(payload) == 2:
+            file_path, blame_map = payload
+            if self.explorer.explorer.selected_file == file_path and changes.show_blame:
+                changes.blame_lines = blame_map
 
     def _apply_status_result(self, result: GitStatusResult, _now: float) -> bool:
         if result.sequence <= self._last_applied_sequence:
@@ -2431,6 +3102,16 @@ class IdeService:
         self.emit(FeedbackEvent.CREATE)
         self.show_notice('Back-planning: generating plans and tasks...')
         return job_id
+
+    def set_spec_search(self, query: str) -> None:
+        self.planning.library.search_query = query
+        self.workspace.spec_list_scroll = 0
+
+    def set_plan_search(self, query: str) -> None:
+        spec = self.planning.library.selected_spec
+        if spec is not None:
+            spec.plan_search_query = query
+        self.workspace.plan_list_scroll = 0
 
     def create_plan(self, name: str, planned_state: str = '', spec_id: str | None = None) -> Plan:
         plan = self.planning.create_plan(name, planned_state, spec_id=spec_id)
@@ -2931,6 +3612,8 @@ class IdeService:
             self._usage_monitor.close()
         if self._status_worker is not None:
             self._status_worker.close()
+        if self._read_worker is not None:
+            self._read_worker.close()
 
     def record_deviation(self, summary: str, task_id: str | None = None) -> Deviation:
         dev = self.planning.record_deviation(summary, task_id=task_id)
@@ -2995,7 +3678,7 @@ class IdeService:
         self.workspace_service.close_settings()
         self.workspace_service.close_connection_dropdown()
         self.workspace_service.close_system_dropdown()
-        self.keymap_open = False
+        self.keymap.cancel_capture()
         self.palette.close()
         self.workspace.inspected_question_id = None
         self.workspace.pending_question_advance = None
@@ -3179,7 +3862,7 @@ class IdeService:
         self.workspace_service.close_branch_dropdown()
         self.workspace_service.close_connection_dropdown()
         self.workspace_service.close_system_dropdown()
-        self.keymap_open = False
+        self.keymap.cancel_capture()
         self.palette.close()
         self.workspace.inspected_deviation_id = None
         self.workspace.pending_deviation_advance = None
@@ -3517,6 +4200,12 @@ class IdeService:
             return None
         project_root = Path(self.project.root).resolve()
         candidate = Path(raw)
+        if not candidate.is_absolute():
+            active_file = self.explorer.explorer.selected_file
+            if active_file:
+                rel_to_file = (Path(active_file).parent / candidate).resolve()
+                if rel_to_file.is_relative_to(project_root) and rel_to_file.is_file():
+                    return rel_to_file
         direct = (candidate if candidate.is_absolute() else project_root / candidate).resolve()
         if not direct.is_relative_to(project_root):
             return None
@@ -3620,6 +4309,7 @@ class IdeService:
                             self.settings.open_group(resolved)
                         elif '.' in resolved:
                             self.settings.open_group(resolved.rsplit('.', 1)[0])
+                            self.settings.focus_rows(resolved)
                 return True
         except (DandyUsageError, DandyExternalError):
             return False
@@ -3684,6 +4374,8 @@ class IdeService:
         if self._should_auto_refresh_git_changes():
             candidates.append(max(0.0, GIT_CHANGES_REFRESH_SECONDS - self._git_changes_elapsed))
         if self._status_worker is not None and self._status_worker.pending:
+            candidates.append(GIT_STATUS_POLL_WAKE_SECONDS)
+        if self._read_worker is not None and self._read_worker.pending:
             candidates.append(GIT_STATUS_POLL_WAKE_SECONDS)
         if self.discover.is_running or self.discover.library.running_chat_count > 0:
             candidates.append(0.25)
@@ -3798,6 +4490,9 @@ class IdeService:
             if self._notice_remaining == 0.0:
                 self.notice = ''
 
+        if self._read_worker is not None:
+            for read_result in self._read_worker.collect():
+                self._apply_read_result(read_result)
         for git_fb in self.git.poll_actions():
             self._apply_git_feedback(git_fb)
             if not git_fb.ok and git_fb.notice:

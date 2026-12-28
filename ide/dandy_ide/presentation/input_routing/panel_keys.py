@@ -7,6 +7,7 @@ from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
+    BeginExploreEdit,
     ClearField,
     HandledClick,
     RemakeSpec,
@@ -38,6 +39,17 @@ def handle_explore_keys(
             return HandledClick()
         explorer.focus_area = 'tree'
         return ActivateField('explore_search', explorer.active_search_query)
+    if event.key == pygame.K_f and not ctrl and not alt and not shift:
+        if not is_repeat:
+            if explorer.mode != 'files':
+                service.explorer_set_mode('files')
+            explorer.focus_area = 'tree'
+            service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick()
+    if event.key == pygame.K_h and shift and not ctrl and not alt:
+        if not is_repeat:
+            service.explorer_toggle_history()
+        return HandledClick()
     if ctrl and not alt and event.key == pygame.K_r:
         if is_repeat:
             return HandledClick()
@@ -46,34 +58,39 @@ def handle_explore_keys(
     if (event.key == pygame.K_PAGEUP and not ctrl and not alt) or (
         ctrl and not alt and event.key == pygame.K_u
     ):
-        service.explorer.scroll_content(-14, animated=animated)
-        return HandledClick()
+        return ScrollActiveView('explore_viewer', page_delta=-1.0)
     if (event.key == pygame.K_PAGEDOWN and not ctrl and not alt) or (
         ctrl and not alt and event.key == pygame.K_d
     ):
-        service.explorer.scroll_content(14, animated=animated)
-        return HandledClick()
+        return ScrollActiveView('explore_viewer', page_delta=1.0)
     if event.key == pygame.K_HOME and not ctrl and not alt:
         if is_repeat:
             return HandledClick()
         if shift:
             service.explorer.jump_horizontal(0, animated=animated)
-        else:
-            service.explorer.jump_to(0, animated=animated)
+            service.emit(FeedbackEvent.NAVIGATE)
+            return HandledClick()
         service.emit(FeedbackEvent.NAVIGATE)
-        return HandledClick()
+        return ScrollActiveView('explore_viewer', edge='top')
     if event.key == pygame.K_END and not ctrl and not alt:
         if is_repeat:
             return HandledClick()
-        service.explorer.jump_end(animated=animated)
         service.emit(FeedbackEvent.NAVIGATE)
-        return HandledClick()
+        return ScrollActiveView('explore_viewer', edge='bottom')
 
     if explorer.focus_area == 'viewer':
         if explorer.is_changes_mode and not ctrl and not alt:
             if event.key == pygame.K_v and not shift:
                 if not is_repeat:
                     service.explorer_toggle_change_view()
+                return HandledClick()
+            if event.key == pygame.K_s and not shift:
+                if not is_repeat:
+                    service.explorer_toggle_diff_side_by_side()
+                return HandledClick()
+            if event.key == pygame.K_g and shift:
+                if not is_repeat:
+                    service.git_draft_commit_message()
                 return HandledClick()
             if event.key == pygame.K_r:
                 if not is_repeat:
@@ -98,7 +115,10 @@ def handle_explore_keys(
             if event.key == pygame.K_SPACE and not shift:
                 if not is_repeat:
                     if explorer.is_showing_diff:
-                        service.git_toggle_stage_current_hunk()
+                        if explorer.git_changes.has_stageable_line_selection():
+                            service.git_toggle_stage_selected_lines()
+                        else:
+                            service.git_toggle_stage_current_hunk()
                     else:
                         service.git_toggle_stage_selected()
                 return HandledClick()
@@ -117,10 +137,15 @@ def handle_explore_keys(
                 if not is_repeat:
                     service.explorer_jump_hunk(-1 if shift else 1)
                 return HandledClick()
-        elif explorer.is_history_mode and not ctrl and not alt and event.key == pygame.K_n:
-            if not is_repeat:
-                service.explorer_jump_hunk(-1 if shift else 1)
-            return HandledClick()
+        elif explorer.is_history_mode and not ctrl and not alt:
+            if event.key == pygame.K_s and not shift:
+                if not is_repeat:
+                    service.explorer_toggle_diff_side_by_side()
+                return HandledClick()
+            if event.key == pygame.K_n:
+                if not is_repeat:
+                    service.explorer_jump_hunk(-1 if shift else 1)
+                return HandledClick()
         if (
             explorer.image_preview is not None
             and explorer.image_preview.has_source
@@ -174,28 +199,72 @@ def handle_explore_keys(
                     return HandledClick()
             return None
         if (
-            not explorer.is_changes_mode
-            and not explorer.is_history_mode
-            and event.key == pygame.K_r
+            explorer.is_markdown_file
+            and event.key == pygame.K_m
             and not ctrl
             and not alt
             and not shift
         ):
             if not is_repeat:
-                service.explorer_refresh(notify=True)
+                service.explorer_toggle_markdown_view_mode()
             return HandledClick()
+        if (
+            explorer.is_reading_markdown
+            and event.key == pygame.K_o
+            and not ctrl
+            and not alt
+            and not shift
+        ):
+            if not is_repeat:
+                service.explorer_toggle_markdown_outline()
+            return HandledClick()
+        if (
+            explorer.is_reading_markdown
+            and ctrl
+            and not alt
+            and not shift
+            and event.key == pygame.K_s
+        ):
+            if not is_repeat and explorer.is_dirty:
+                service.explorer_save_file()
+            return HandledClick()
+        if (
+            explorer.is_reading_markdown
+            and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
+            and not ctrl
+            and not alt
+            and not shift
+        ):
+            if not is_repeat:
+                return BeginExploreEdit()
+            return HandledClick()
+        if not explorer.is_changes_mode and not explorer.is_history_mode and not ctrl and not alt:
+            if event.key == pygame.K_r and not shift:
+                if not is_repeat:
+                    service.explorer_refresh(notify=True)
+                return HandledClick()
+            if event.key == pygame.K_b and shift:
+                if not is_repeat:
+                    service.explorer_toggle_blame()
+                return HandledClick()
+            if event.key == pygame.K_RIGHTBRACKET and not shift:
+                if not is_repeat:
+                    service.explorer_jump_gutter_hunk(1)
+                return HandledClick()
+            if event.key == pygame.K_LEFTBRACKET and not shift:
+                if not is_repeat:
+                    service.explorer_jump_gutter_hunk(-1)
+                return HandledClick()
         if (event.key == pygame.K_i and not ctrl and not alt and not shift) or (
             event.key == pygame.K_e and ctrl and not alt and not shift
         ):
             if not is_repeat:
-                service.explorer_begin_edit()
+                return BeginExploreEdit()
             return HandledClick()
         if event.key in (pygame.K_UP, pygame.K_k) and not ctrl and not alt:
-            service.explorer.scroll_content(-3, animated=animated)
-            return HandledClick()
+            return ScrollActiveView('explore_viewer', delta_steps=-1.0)
         if event.key in (pygame.K_DOWN, pygame.K_j) and not ctrl and not alt:
-            service.explorer.scroll_content(3, animated=animated)
-            return HandledClick()
+            return ScrollActiveView('explore_viewer', delta_steps=1.0)
         if event.key in (pygame.K_RIGHT, pygame.K_l) and not ctrl and not alt:
             step = 16.0 if shift else 8.0
             service.explorer.scroll_horizontal(step, animated=animated)
@@ -221,17 +290,14 @@ def handle_explore_keys(
             return HandledClick()
         if event.key == pygame.K_g and not ctrl and not alt:
             if not is_repeat:
-                if shift:
-                    service.explorer.jump_end(animated=animated)
-                else:
-                    service.explorer.jump_to(0, animated=animated)
                 service.emit(FeedbackEvent.NAVIGATE)
+                return ScrollActiveView('explore_viewer', edge='bottom' if shift else 'top')
             return HandledClick()
         return None
 
     if ctrl and not alt and not shift and event.key == pygame.K_e:
         if not is_repeat:
-            service.explorer_begin_edit()
+            return BeginExploreEdit()
         return HandledClick()
 
     if not ctrl and not alt:
@@ -247,10 +313,6 @@ def handle_explore_keys(
                     explorer.focus_area = 'viewer'
                     service.emit(FeedbackEvent.SELECT)
                 return HandledClick()
-            if event.key == pygame.K_l:
-                if not is_repeat:
-                    service.explorer_toggle_history()
-                return HandledClick()
             if event.key == pygame.K_n:
                 if not is_repeat:
                     service.explorer_jump_hunk(-1 if shift else 1)
@@ -258,7 +320,7 @@ def handle_explore_keys(
         elif explorer.is_changes_mode:
             if event.key == pygame.K_i and not shift:
                 if not is_repeat:
-                    service.explorer_begin_edit()
+                    return BeginExploreEdit()
                 return HandledClick()
             if event.key in (pygame.K_UP, pygame.K_k):
                 service.explorer_move_change(-1)
@@ -305,10 +367,6 @@ def handle_explore_keys(
                 if not is_repeat:
                     service.git_draft_commit_message()
                 return HandledClick()
-            if event.key == pygame.K_l and not shift:
-                if not is_repeat:
-                    service.explorer_toggle_history()
-                return HandledClick()
             if event.key == pygame.K_z and not shift:
                 if not is_repeat:
                     service.git_stash()
@@ -353,8 +411,29 @@ def handle_explore_keys(
                 if not is_repeat:
                     service.explorer_refresh(notify=True)
                 return HandledClick()
+            if event.key == pygame.K_n and not shift and not ctrl and not alt:
+                if not is_repeat and service.explorer_start_create_entry():
+                    return ActivateField('explore_new_file', '')
+                return HandledClick()
+            if event.key == pygame.K_F2 and not shift and not ctrl and not alt:
+                if not is_repeat:
+                    ok, initial_name = service.explorer_start_rename_entry()
+                    if ok:
+                        return ActivateField('explore_rename', initial_name)
+                return HandledClick()
+            if event.key in (pygame.K_x, pygame.K_DELETE) and not shift and not ctrl and not alt:
+                if not is_repeat:
+                    selected = explorer.selected_node()
+                    if selected is not None and explorer.pending_delete_path == selected.path:
+                        service.explorer_confirm_delete_entry()
+                    else:
+                        service.explorer_arm_delete_entry()
+                return HandledClick()
             if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                 if is_repeat:
+                    return HandledClick()
+                if explorer.pending_delete_path is not None:
+                    service.explorer_confirm_delete_entry()
                     return HandledClick()
                 kind = service.explorer_activate_selected()
                 if kind == 'file':
@@ -415,6 +494,9 @@ def handle_spec_keys(
         service.set_spec_focus_area('list')
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
+    if event.key == pygame.K_SLASH:
+        service.set_spec_focus_area('list')
+        return ActivateField('spec_search', service.planning.library.search_query)
     if event.key == pygame.K_n:
         return StartCreateSpec()
     if event.key == pygame.K_h:
@@ -639,6 +721,9 @@ def handle_plan_keys(
         service.set_plan_focus_area('plans')
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
+    if event.key == pygame.K_SLASH:
+        service.set_plan_focus_area('plans')
+        return ActivateField('plan_search', spec.plan_search_query)
     if event.key == pygame.K_n:
         return StartCreatePlan()
     if event.key == pygame.K_h:

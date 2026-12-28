@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from dandy_ide.domain.exceptions import (
@@ -8,28 +9,39 @@ from dandy_ide.domain.exceptions import (
 from dandy_ide.domain.explorer import (
     CHANGE_SCOPE_STAGED,
     CHANGE_SCOPE_UNTRACKED,
+    DEFAULT_HISTORY_LIMIT,
     EXPLORE_MODE_CHANGES,
     EXPLORE_MODE_FILES,
     EXPLORE_MODE_HISTORY,
+    MARKDOWN_VIEW_READ,
+    MARKDOWN_VIEW_SOURCE,
     Explorer,
     FileGutterChanges,
     FileNode,
     GitBranch,
     GitChangeItem,
     GitCommit,
+    GitRepoState,
+    GitStash,
     GitStatusResult,
+    GutterHunk,
     ParsedDiff,
     attach_modified_times,
     build_hunk_patch,
+    build_selected_lines_patch,
     build_untracked_diff,
     build_untracked_gutter_changes,
     is_image_path,
     is_vector_image_path,
     parse_branch_list,
+    parse_commit_files_summary,
     parse_commit_log,
     parse_gutter_changes,
     parse_porcelain_status,
+    parse_stash_list,
     parse_unified_diff,
+    source_line_for_diff_index,
+    split_multi_file_diff,
 )
 from dandy_ide.domain.highlight.languages import language_for_path
 from dandy_ide.domain.repositories import (
@@ -62,7 +74,9 @@ class ExplorerService:
     def set_code_repository(self, code_repository: CodeRepository | None) -> None:
         self._code_repository = code_repository
 
-    def load_project(self, root_path: str, *, defer_index: bool = False) -> None:
+    def load_project(
+        self, root_path: str, *, defer_index: bool = False, defer_git: bool = False
+    ) -> None:
         tree = self._tree_repository.build_tree(root_path)
         self.explorer.set_root(tree)
         files = self.explorer.all_files()
@@ -84,7 +98,8 @@ class ExplorerService:
             )
             if preferred is not None:
                 self.open_file(preferred.path)
-        self.refresh_git_changes(include_index=not defer_index)
+        if not defer_git:
+            self.refresh_git_changes(include_index=not defer_index)
 
     def reset(self, root_path: str) -> None:
         self.explorer = Explorer()
@@ -142,20 +157,37 @@ class ExplorerService:
         root = self.explorer.root
         if root is None or not items:
             return False
-        root_path = Path(root.path)
+        root_str = root.path.rstrip('/\\')
+        prefix = root_str + os.sep
+        prefix_len = len(prefix)
+        alt_sep = os.altsep
+        root_path: Path | None = None
         known_relative: set[str] = set()
         unloaded_dirs: set[str] = set()
         stack: list[FileNode] = [root]
         while stack:
             node = stack.pop()
             if node is not root:
-                try:
-                    rel_node = Path(node.path).relative_to(root_path).as_posix()
+                node_path = node.path
+                if node_path.startswith(prefix):
+                    rel_node = node_path[prefix_len:]
+                    if alt_sep:
+                        rel_node = rel_node.replace(alt_sep, '/')
+                    if os.sep != '/':
+                        rel_node = rel_node.replace(os.sep, '/')
                     known_relative.add(rel_node)
                     if node.is_dir and not node.children_loaded:
                         unloaded_dirs.add(rel_node)
-                except ValueError:
-                    pass
+                else:
+                    if root_path is None:
+                        root_path = Path(root.path)
+                    try:
+                        rel_node = Path(node_path).relative_to(root_path).as_posix()
+                        known_relative.add(rel_node)
+                        if node.is_dir and not node.children_loaded:
+                            unloaded_dirs.add(rel_node)
+                    except ValueError:
+                        pass
             if node.is_dir:
                 stack.extend(node.children)
         for item in items:
@@ -178,10 +210,13 @@ class ExplorerService:
         return attach_modified_times(Path(root.path), items)
 
     def apply_status_result(self, result: GitStatusResult) -> tuple[GitChangeItem, ...]:
-        self.explorer.git_changes.ahead_behind = result.ahead_behind
-        self.explorer.git_changes.set_ignored_paths(
-            result.ignored_paths if result.is_git_repo else ()
-        )
+        changes = self.explorer.git_changes
+        changes.ahead_behind = result.ahead_behind
+        changes.repo_state = result.repo_state if result.is_git_repo else GitRepoState()
+        changes.stashes = result.stashes if result.is_git_repo else ()
+        if result.branches is not None:
+            changes.branches = result.branches if result.is_git_repo else ()
+        changes.set_ignored_paths(result.ignored_paths if result.is_git_repo else ())
         if result.indexed_files is not None:
             self.explorer.set_indexed_files(result.indexed_files)
         return self._apply_change_items(result.changes, is_git_repo=result.is_git_repo)
@@ -192,6 +227,8 @@ class ExplorerService:
         if not is_git_repo:
             self.explorer.git_changes.set_changes((), is_git_repo=False)
             self.explorer.git_changes.set_ignored_paths(())
+            self.explorer.git_changes.repo_state = GitRepoState(head_exists=False)
+            self.explorer.git_changes.stashes = ()
             self.explorer.set_gutter_changes(FileGutterChanges())
             return ()
         previous_selected_key = self.explorer.git_changes.selected_key
@@ -201,11 +238,12 @@ class ExplorerService:
         if self._tree_needs_refresh_for_changes(items):
             self.refresh_tree()
         if self.explorer.is_changes_mode:
-            same_selection = (
-                previous_selected_key is not None
-                and previous_selected_key == self.explorer.git_changes.selected_key
-            )
-            self.load_selected_change(preserve_scroll=same_selection)
+            if self.explorer.git_changes.previewed_stash_ref is None:
+                same_selection = (
+                    previous_selected_key is not None
+                    and previous_selected_key == self.explorer.git_changes.selected_key
+                )
+                self.load_selected_change(preserve_scroll=same_selection)
         else:
             self._refresh_open_file_gutter()
         return items
@@ -230,8 +268,15 @@ class ExplorerService:
                 self._refresh_indexed_files_sync(is_git_repo=False)
             return self._apply_change_items((), is_git_repo=False)
         items = self._attach_modified_times(parse_porcelain_status(porcelain_output))
-        self.explorer.git_changes.ahead_behind = self._code_repository.ahead_behind()
-        self.explorer.git_changes.set_ignored_paths(self._code_repository.ignored_paths())
+        changes = self.explorer.git_changes
+        changes.ahead_behind = self._code_repository.ahead_behind()
+        repo_state_fn = getattr(self._code_repository, 'repo_state', None)
+        if callable(repo_state_fn):
+            changes.repo_state = repo_state_fn()
+        list_stashes_fn = getattr(self._code_repository, 'list_stashes', None)
+        if callable(list_stashes_fn):
+            changes.stashes = parse_stash_list(list_stashes_fn())
+        changes.set_ignored_paths(self._code_repository.ignored_paths())
         if include_index:
             self._refresh_indexed_files_sync(is_git_repo=True)
         return self._apply_change_items(items, is_git_repo=True)
@@ -244,24 +289,52 @@ class ExplorerService:
         self.explorer.git_changes.branches = branches
         return branches
 
-    def refresh_history(self, limit: int = 200) -> tuple[GitCommit, ...]:
+    def refresh_stashes(self) -> tuple[GitStash, ...]:
         if self._code_repository is None:
+            self.explorer.git_changes.stashes = ()
+            return ()
+        list_stashes_fn = getattr(self._code_repository, 'list_stashes', None)
+        if not callable(list_stashes_fn):
+            self.explorer.git_changes.stashes = ()
+            return ()
+        stashes = parse_stash_list(list_stashes_fn())
+        self.explorer.git_changes.stashes = stashes
+        return stashes
+
+    def apply_history_commits(
+        self, commits: tuple[GitCommit, ...], *, requested_limit: int
+    ) -> tuple[GitCommit, ...]:
+        changes = self.explorer.git_changes
+        changes.history_has_more = len(commits) > requested_limit
+        trimmed = commits[:requested_limit]
+        changes.set_commits(trimmed)
+        return trimmed
+
+    def refresh_history(self, limit: int | None = None) -> tuple[GitCommit, ...]:
+        target_limit = limit if limit is not None else self.explorer.git_changes.history_limit
+        if target_limit <= 0:
+            target_limit = DEFAULT_HISTORY_LIMIT
+        self.explorer.git_changes.history_limit = target_limit
+        if self._code_repository is None:
+            self.explorer.git_changes.history_has_more = False
             self.explorer.git_changes.set_commits(())
             return ()
         unpushed = self._code_repository.unpushed_commits()
-        commits = parse_commit_log(self._code_repository.log(limit=limit), unpushed_shas=unpushed)
-        self.explorer.git_changes.set_commits(commits)
+        commits = parse_commit_log(
+            self._code_repository.log(limit=target_limit + 1), unpushed_shas=unpushed
+        )
+        trimmed = self.apply_history_commits(commits, requested_limit=target_limit)
         self.load_selected_commit()
-        return commits
+        return trimmed
 
-    def select_commit(self, sha: str) -> GitCommit | None:
+    def select_commit(self, sha: str, *, load_detail: bool = True) -> GitCommit | None:
         self.explorer.git_changes.selected_commit_sha = sha
         selected = self.explorer.git_changes.selected_commit()
-        if selected is not None:
+        if selected is not None and load_detail:
             self.load_selected_commit()
         return selected
 
-    def move_commit_selection(self, delta: int) -> GitCommit | None:
+    def move_commit_selection(self, delta: int, *, load_detail: bool = True) -> GitCommit | None:
         commits = self.explorer.git_changes.filtered_commits()
         if not commits:
             return None
@@ -269,46 +342,209 @@ class ExplorerService:
         idx = next((i for i, c in enumerate(commits) if current and c.sha == current.sha), 0)
         next_idx = max(0, min(len(commits) - 1, idx + delta))
         self.explorer.git_changes.ensure_commit_visible(next_idx)
-        return self.select_commit(commits[next_idx].sha)
+        return self.select_commit(commits[next_idx].sha, load_detail=load_detail)
+
+    def apply_commit_detail(
+        self, sha: str, *, header: str, body: str, name_status: str, numstat: str, raw_diff: str
+    ) -> None:
+        changes = self.explorer.git_changes
+        selected = changes.selected_commit()
+        if selected is not None and selected.sha != sha:
+            return
+        changes.active_commit_header = header
+        changes.active_commit_body = body
+        changes.active_commit_diff = parse_unified_diff(raw_diff)
+        files = parse_commit_files_summary(name_status, numstat)
+        sections = split_multi_file_diff(raw_diff)
+        file_diffs: dict[str, ParsedDiff] = {
+            section_path: parse_unified_diff(section_text)
+            for section_path, section_text in sections
+        }
+        if not files and sections:
+            from dandy_ide.domain.explorer.git_models import GitCommitFile
+
+            files = tuple(
+                GitCommitFile(
+                    path=section_path,
+                    additions=file_diffs[section_path].additions,
+                    deletions=file_diffs[section_path].deletions,
+                )
+                for section_path, _section_text in sections
+            )
+        changes.active_commit_files = files
+        changes.active_commit_file_diffs = file_diffs
+        if files and files[0].path in file_diffs:
+            changes.selected_commit_file = files[0].path
+            changes.active_commit_file_language = language_for_path(files[0].path)
+        else:
+            changes.selected_commit_file = None
+            changes.active_commit_file_language = 'text'
+        changes.clear_diff_selection()
+        changes._reset_diff_scroll()
+
+    def select_commit_file(self, path: str | None) -> None:
+        changes = self.explorer.git_changes
+        if path is None:
+            changes.selected_commit_file = None
+            changes.active_commit_file_language = 'text'
+        elif path in changes.active_commit_file_diffs:
+            changes.selected_commit_file = path
+            changes.active_commit_file_language = language_for_path(path)
+        else:
+            changes.selected_commit_file = path
+            changes.active_commit_file_language = language_for_path(path)
+        changes.clear_diff_selection()
+        changes._reset_diff_scroll()
 
     def load_selected_commit(self) -> None:
         selected = self.explorer.git_changes.selected_commit()
         if selected is None or self._code_repository is None:
-            self.explorer.git_changes.active_commit_header = ''
-            self.explorer.git_changes.active_commit_diff = ParsedDiff()
-            self.explorer.git_changes.clear_diff_selection()
+            changes = self.explorer.git_changes
+            changes.active_commit_header = ''
+            changes.active_commit_body = ''
+            changes.active_commit_diff = ParsedDiff()
+            changes.active_commit_files = ()
+            changes.selected_commit_file = None
+            changes.active_commit_file_diffs = {}
+            changes.active_commit_file_language = 'text'
+            changes.clear_diff_selection()
             return
         try:
-            header, raw_diff = self._code_repository.show_commit(selected.sha)
+            detail_fn = getattr(self._code_repository, 'show_commit_detail', None)
+            if callable(detail_fn):
+                header, body, name_status, numstat, raw_diff = detail_fn(selected.sha)
+            else:
+                header, raw_diff = self._code_repository.show_commit(selected.sha)
+                body, name_status, numstat = '', '', ''
         except GitOperationExternalError:
-            self.explorer.git_changes.active_commit_header = (
-                f'{selected.short_sha} — {selected.subject}'
-            )
-            self.explorer.git_changes.active_commit_diff = ParsedDiff()
-            self.explorer.git_changes.clear_diff_selection()
+            changes = self.explorer.git_changes
+            changes.active_commit_header = f'{selected.short_sha} — {selected.subject}'
+            changes.active_commit_body = ''
+            changes.active_commit_diff = ParsedDiff()
+            changes.active_commit_files = ()
+            changes.selected_commit_file = None
+            changes.active_commit_file_diffs = {}
+            changes.active_commit_file_language = 'text'
+            changes.clear_diff_selection()
             return
-        self.explorer.git_changes.active_commit_header = header
-        self.explorer.git_changes.active_commit_diff = parse_unified_diff(raw_diff)
-        self.explorer.git_changes.clear_diff_selection()
-        self.explorer.git_changes._reset_diff_scroll()
+        self.apply_commit_detail(
+            selected.sha,
+            header=header,
+            body=body,
+            name_status=name_status,
+            numstat=numstat,
+            raw_diff=raw_diff,
+        )
 
-    def build_current_hunk_patch(self) -> tuple[GitChangeItem, str] | None:
+    def preview_stash_diff(self, ref: str, diff_text: str) -> None:
+        changes = self.explorer.git_changes
+        changes.previewed_stash_ref = ref
+        changes.active_diff_raw = diff_text
+        changes.set_diff(parse_unified_diff(diff_text), 'text', preserve_scroll=False)
+
+    def current_hunk_ordinal(self) -> int | None:
+        changes = self.explorer.git_changes
+        hunks = changes._hunk_scroll_indices(changes.active_diff)
+        if not hunks:
+            return None
+        current_line = int(changes.diff_scroll_offset)
+        ordinal = 0
+        for index, line_number in enumerate(hunks):
+            if line_number <= current_line + 2:
+                ordinal = index
+        return ordinal
+
+    def build_hunk_patch_for_ordinal(self, ordinal: int) -> tuple[GitChangeItem, str] | None:
         selected = self.explorer.git_changes.selected_item()
         if selected is None or selected.scope == CHANGE_SCOPE_UNTRACKED:
             return None
         raw = self.explorer.git_changes.active_diff_raw
-        hunks = self.explorer.git_changes.active_diff.hunk_indices
-        if not raw or not hunks:
+        if not raw:
             return None
-        current_line = int(self.explorer.git_changes.diff_scroll_offset)
-        ordinal = 0
-        for idx, line_no in enumerate(hunks):
-            if line_no <= current_line + 2:
-                ordinal = idx
         patch = build_hunk_patch(raw, ordinal)
         if not patch:
             return None
         return selected, patch
+
+    def build_current_hunk_patch(self) -> tuple[GitChangeItem, str] | None:
+        ordinal = self.current_hunk_ordinal()
+        if ordinal is None:
+            return None
+        return self.build_hunk_patch_for_ordinal(ordinal)
+
+    def build_selected_lines_patch(self) -> tuple[GitChangeItem, str, bool] | None:
+        selected = self.explorer.git_changes.selected_item()
+        if selected is None or selected.scope == CHANGE_SCOPE_UNTRACKED:
+            return None
+        changes = self.explorer.git_changes
+        raw = changes.active_diff_raw
+        selected_indices = changes.selected_diff_line_indices(history_mode=False)
+        if not raw or not selected_indices:
+            return None
+        is_staged = selected.scope == CHANGE_SCOPE_STAGED
+        patch = build_selected_lines_patch(raw, selected_indices, reverse=is_staged)
+        if not patch:
+            return None
+        return selected, patch, is_staged
+
+    def peek_gutter_hunk(self, line_number: int) -> GutterHunk | None:
+        hunk = self.explorer.gutter_changes.hunk_at_line(line_number)
+        if hunk is None:
+            self.explorer.peeked_gutter_hunk_line = None
+            return None
+        if self.explorer.peeked_gutter_hunk_line == hunk.new_start:
+            self.explorer.peeked_gutter_hunk_line = None
+            return None
+        self.explorer.peeked_gutter_hunk_line = hunk.new_start
+        return hunk
+
+    def active_peeked_gutter_hunk(self) -> GutterHunk | None:
+        line_number = self.explorer.peeked_gutter_hunk_line
+        if line_number is None:
+            return None
+        hunk = self.explorer.gutter_changes.hunk_at_line(line_number)
+        if hunk is None:
+            self.explorer.peeked_gutter_hunk_line = None
+        return hunk
+
+    def jump_gutter_hunk(self, direction: int, *, animated: bool = True) -> int | None:
+        current_line = (
+            self.explorer.editor_cursor.line + 1
+            if self.explorer.is_editing
+            else self.explorer.browse_line + 1
+        )
+        target_line = self.explorer.gutter_changes.next_hunk_line(current_line, direction)
+        if target_line is None:
+            return None
+        zero_based = max(0, min(target_line - 1, max(0, len(self.explorer.lines) - 1)))
+        self.explorer.jump_browse_line(zero_based, animated=animated)
+        self.explorer.peeked_gutter_hunk_line = target_line
+        return target_line
+
+    def refresh_open_file_blame(self) -> dict[int, str]:
+        changes = self.explorer.git_changes
+        selected_file = self.explorer.selected_file
+        root = self.explorer.root
+        if (
+            not changes.show_blame
+            or selected_file is None
+            or root is None
+            or self._code_repository is None
+            or not changes.is_git_repo
+        ):
+            changes.blame_lines = {}
+            return {}
+        try:
+            relative_path = Path(selected_file).relative_to(Path(root.path)).as_posix()
+        except ValueError:
+            changes.blame_lines = {}
+            return {}
+        blame_fn = getattr(self._code_repository, 'blame', None)
+        if not callable(blame_fn):
+            changes.blame_lines = {}
+            return {}
+        changes.blame_lines = blame_fn(relative_path)
+        return changes.blame_lines
 
     def _refresh_open_file_gutter(self) -> None:
         selected_file = self.explorer.selected_file
@@ -325,16 +561,19 @@ class ExplorerService:
             or not self.explorer.git_changes.is_git_repo
         ):
             self.explorer.set_gutter_changes(FileGutterChanges())
+            self.explorer.peeked_gutter_hunk_line = None
             return
         try:
             relative_path = Path(selected_file).relative_to(Path(root.path)).as_posix()
         except ValueError:
             self.explorer.set_gutter_changes(FileGutterChanges())
+            self.explorer.peeked_gutter_hunk_line = None
             return
 
         status_code = self.explorer.git_changes.status_by_path.get(relative_path)
         if status_code is None:
             self.explorer.set_gutter_changes(FileGutterChanges())
+            self.explorer.peeked_gutter_hunk_line = None
             return
         if status_code in ('?', 'A'):
             self.explorer.set_gutter_changes(
@@ -345,8 +584,11 @@ class ExplorerService:
             raw_diff = self._code_repository.diff_head(relative_path)
         except (GitOperationExternalError, PathOutsideRootUsageError):
             self.explorer.set_gutter_changes(FileGutterChanges())
+            self.explorer.peeked_gutter_hunk_line = None
             return
         self.explorer.set_gutter_changes(parse_gutter_changes(raw_diff))
+        if self.explorer.git_changes.show_blame:
+            self.refresh_open_file_blame()
 
     def set_mode(self, mode: str) -> str:
         chosen_mode = self.explorer.set_mode(mode)
@@ -378,13 +620,32 @@ class ExplorerService:
         return selected
 
     def toggle_change_view_mode(self) -> bool:
-        show_diff = self.explorer.git_changes.toggle_view_mode()
+        changes = self.explorer.git_changes
+        target_line: int | None = None
+        if (
+            changes.show_diff
+            and changes.diff_selection is not None
+            and not changes.diff_selection.is_empty
+        ):
+            target_line = self._current_diff_target_line()
+        show_diff = changes.toggle_view_mode()
         self.load_selected_change()
+        if not show_diff and target_line is not None and self.explorer.lines:
+            zero_based = max(0, min(target_line - 1, len(self.explorer.lines) - 1))
+            self.explorer.jump_browse_line(zero_based, animated=False)
         return show_diff
+
+    def _current_diff_target_line(self) -> int | None:
+        changes = self.explorer.git_changes
+        diff = self._active_displayed_diff()
+        if changes.diff_selection is not None and not changes.diff_selection.is_empty:
+            low_line, _high = changes.diff_selection.line_range
+            return source_line_for_diff_index(diff, low_line)
+        return source_line_for_diff_index(diff, int(changes.diff_scroll_offset))
 
     def _active_displayed_diff(self) -> ParsedDiff:
         if self.explorer.is_history_mode:
-            return self.explorer.git_changes.active_commit_diff
+            return self.explorer.git_changes.displayed_history_diff()
         return self.explorer.git_changes.active_diff
 
     def jump_hunk(self, direction: int, animated: bool = True) -> int | None:
@@ -396,7 +657,19 @@ class ExplorerService:
         selected = self.explorer.git_changes.selected_item()
         if selected is None or self.explorer.root is None:
             return False
+        target_line = self._current_diff_target_line()
         full_path = str(Path(self.explorer.root.path) / selected.path)
+        self.explorer.set_mode(EXPLORE_MODE_FILES)
+        opened = self.open_file(full_path)
+        if opened and target_line is not None and self.explorer.lines:
+            zero_based = max(0, min(target_line - 1, len(self.explorer.lines) - 1))
+            self.explorer.jump_browse_line(zero_based, animated=False)
+        return opened
+
+    def open_change_path_in_files(self, relative_path: str) -> bool:
+        if self.explorer.root is None:
+            return False
+        full_path = str(Path(self.explorer.root.path) / relative_path)
         self.explorer.set_mode(EXPLORE_MODE_FILES)
         return self.open_file(full_path)
 
@@ -501,18 +774,99 @@ class ExplorerService:
                 self.explorer.in_file_search.recompute(self.explorer.lines)
         return reloaded
 
-    def begin_edit(self) -> tuple[bool, str]:
+    def begin_edit(
+        self, *, visible_lines: int | None = None, cursor_line: int | None = None
+    ) -> tuple[bool, str]:
         if self.explorer.is_history_mode:
             return (False, 'Historical commits are read-only')
         if self.explorer.is_showing_diff and not self.open_selected_change_in_files():
             return (False, 'Select a file to edit')
         if not self.explorer.can_edit_viewer():
             return (False, 'This file cannot be edited in Quick Edit')
-        entered = self.explorer.enter_edit_mode()
+        if self.explorer.is_reading_markdown:
+            reader = self.explorer.markdown_reader
+            target_line = cursor_line if cursor_line is not None else reader.top_visible_line
+            reader.return_to_read_on_exit = True
+            reader.set_view_mode(MARKDOWN_VIEW_SOURCE)
+            if self.explorer.lines:
+                clamped_line = max(0, min(target_line, len(self.explorer.lines) - 1))
+                self.explorer.jump_browse_line(
+                    clamped_line, visible_lines=visible_lines, animated=False
+                )
+        elif cursor_line is not None and self.explorer.lines:
+            clamped_line = max(0, min(cursor_line, len(self.explorer.lines) - 1))
+            self.explorer.jump_browse_line(
+                clamped_line, visible_lines=visible_lines, animated=False
+            )
+        entered = self.explorer.enter_edit_mode(visible_lines=visible_lines)
         if not entered:
             return (False, 'Unable to edit file')
         self.explorer.focus_area = 'viewer'
         self.explorer.pending_unsaved_action = None
+        return (True, '')
+
+    def set_markdown_view_mode(self, mode: str) -> str:
+        reader = self.explorer.markdown_reader
+        previous = reader.view_mode
+        if mode == MARKDOWN_VIEW_SOURCE and previous != MARKDOWN_VIEW_SOURCE:
+            target_line = reader.top_visible_line
+            reader.return_to_read_on_exit = False
+            reader.set_view_mode(MARKDOWN_VIEW_SOURCE)
+            if self.explorer.lines:
+                clamped = max(0, min(target_line, len(self.explorer.lines) - 1))
+                self.explorer.jump_browse_line(clamped, animated=False)
+            return reader.view_mode
+
+        if mode == MARKDOWN_VIEW_READ and (
+            previous != MARKDOWN_VIEW_READ or self.explorer.is_editing
+        ):
+            anchor_line = (
+                self.explorer.editor_cursor.line
+                if self.explorer.is_editing
+                else self.explorer.browse_line
+            )
+            if self.explorer.is_editing:
+                self.explorer.exit_edit_mode()
+            reader.return_to_read_on_exit = False
+            reader.set_view_mode(MARKDOWN_VIEW_READ)
+            reader.top_visible_line = max(0, anchor_line)
+            reader.pending_scroll_to_line = max(0, anchor_line)
+            return reader.view_mode
+
+        return reader.set_view_mode(mode)
+
+    def toggle_markdown_view_mode(self) -> str:
+        next_mode = (
+            MARKDOWN_VIEW_SOURCE
+            if self.explorer.markdown_reader.view_mode == MARKDOWN_VIEW_READ
+            else MARKDOWN_VIEW_READ
+        )
+        return self.set_markdown_view_mode(next_mode)
+
+    def toggle_markdown_outline(self) -> bool:
+        return self.explorer.markdown_reader.toggle_outline()
+
+    def jump_markdown_line(self, source_line: int) -> int:
+        clamped = max(0, source_line)
+        reader = self.explorer.markdown_reader
+        reader.top_visible_line = clamped
+        reader.pending_scroll_to_line = clamped
+        if self.explorer.lines:
+            self.explorer.jump_browse_line(
+                min(clamped, len(self.explorer.lines) - 1), animated=False
+            )
+        return clamped
+
+    def toggle_markdown_checkbox(self, source_line: int) -> tuple[bool, str]:
+        if not self.explorer.is_markdown_file or not self.explorer.selected_file:
+            return (False, '')
+        was_clean = not self.explorer.is_dirty
+        if not self.explorer.toggle_markdown_checkbox(source_line):
+            return (False, '')
+        if was_clean:
+            ok, msg = self.save_active_file()
+            if not ok:
+                return (False, msg)
         return (True, '')
 
     def save_active_file(self, *, force: bool = False) -> tuple[bool, str]:
@@ -558,6 +912,288 @@ class ExplorerService:
         self.explorer.set_external_conflict(False)
         if path:
             self._record_active_file_signature(path)
+
+    def _project_root_path(self) -> Path | None:
+        root = self.explorer.root
+        return Path(root.path).resolve() if root is not None else None
+
+    @staticmethod
+    def _is_path_inside_root(candidate: Path, root_path: Path) -> bool:
+        return candidate == root_path or root_path in candidate.parents
+
+    @staticmethod
+    def _is_protected_path(candidate: Path, root_path: Path) -> bool:
+        git_dir = root_path / '.git'
+        return candidate in {root_path, git_dir} or git_dir in candidate.parents
+
+    def default_create_directory(self) -> str | None:
+        root = self.explorer.root
+        if root is None:
+            return None
+        root_path = Path(root.path).resolve()
+        node = self.explorer.selected_node()
+        if node is None:
+            return root.path
+        target = Path(node.path) if node.is_dir else Path(node.path).parent
+        resolved = target.resolve()
+        git_dir = root_path / '.git'
+        if (
+            not self._is_path_inside_root(resolved, root_path)
+            or resolved == git_dir
+            or git_dir in resolved.parents
+        ):
+            return root.path
+        return str(target)
+
+    def start_create_entry(self, target_dir: str | None = None) -> tuple[bool, str]:
+        root = self.explorer.root
+        if root is None:
+            return (False, 'No project loaded')
+        root_path = Path(root.path).resolve()
+        resolved_dir = target_dir or self.default_create_directory() or root.path
+        resolved_candidate = Path(resolved_dir).resolve()
+        git_dir = root_path / '.git'
+        if (
+            not self._is_path_inside_root(resolved_candidate, root_path)
+            or resolved_candidate == git_dir
+            or git_dir in resolved_candidate.parents
+        ):
+            resolved_dir = root.path
+        self.explorer.clear_pending_delete()
+        self.explorer.file_action_mode = 'create'
+        self.explorer.file_action_target_dir = resolved_dir
+        self.explorer.file_action_source_path = None
+        self.explorer.focus_area = 'tree'
+        return (True, resolved_dir)
+
+    def start_rename_entry(self, source_path: str | None = None) -> tuple[bool, str, str]:
+        root_path = self._project_root_path()
+        if root_path is None:
+            return (False, 'No project loaded', '')
+        target_str = source_path
+        if not target_str:
+            node = self.explorer.selected_node()
+            target_str = node.path if node is not None else None
+        if not target_str:
+            return (False, 'Select a file or folder to rename', '')
+        candidate = Path(target_str).resolve()
+        if self._is_protected_path(candidate, root_path):
+            return (False, 'Cannot rename this protected path', '')
+        if self._active_file_is_dirty_under(candidate):
+            return (False, 'Save or discard unsaved edits before renaming', '')
+        self.explorer.clear_pending_delete()
+        self.explorer.file_action_mode = 'rename'
+        self.explorer.file_action_source_path = target_str
+        self.explorer.file_action_target_dir = str(Path(target_str).parent)
+        self.explorer.focus_area = 'tree'
+        return (True, '', Path(target_str).name)
+
+    def cancel_file_action(self) -> None:
+        self.explorer.clear_file_action()
+
+    def _active_file_is_dirty_under(self, target_resolved: Path) -> bool:
+        if not self.explorer.is_dirty or not self.explorer.selected_file:
+            return False
+        open_resolved = Path(self.explorer.selected_file).resolve()
+        return open_resolved == target_resolved or target_resolved in open_resolved.parents
+
+    def commit_create_entry(self, raw_name: str) -> tuple[bool, str, str | None, bool]:
+        """Create a file or directory (trailing '/') inside the active target directory.
+
+        Returns ``(ok, notice, created_path, is_dir)``.
+        """
+        root_path = self._project_root_path()
+        if root_path is None:
+            return (False, 'No project loaded', None, False)
+        base_dir = Path(self.explorer.file_action_target_dir or str(root_path))
+        cleaned = raw_name.strip()
+        if not cleaned or '\x00' in cleaned:
+            return (False, 'Enter a file or folder name', None, False)
+        is_dir = cleaned.endswith(('/', '\\'))
+        relative = cleaned.rstrip('/\\')
+        if not relative or relative in ('.', '..'):
+            return (False, 'Invalid name', None, False)
+        raw_path = Path(relative)
+        if raw_path.is_absolute():
+            return (False, 'Use a relative path inside the folder', None, False)
+        candidate = (base_dir / raw_path).resolve()
+        if not self._is_path_inside_root(candidate, root_path) or self._is_protected_path(
+            candidate, root_path
+        ):
+            return (False, 'Path must stay inside the project', None, False)
+        candidate_str = str(candidate)
+        if self._document_repository.path_exists(candidate_str):
+            return (False, f'{candidate.name} already exists', None, False)
+        try:
+            if is_dir:
+                self._document_repository.create_directory(candidate_str)
+            else:
+                self._document_repository.create_file(candidate_str, '')
+        except OSError as error:
+            return (False, f'Could not create {candidate.name}: {error}', None, False)
+
+        self.explorer.clear_file_action()
+        self.explorer.expand_dir(str(base_dir))
+        self.refresh_tree()
+        self._ensure_ancestors_loaded(candidate_str)
+        if is_dir:
+            self.explorer.expand_dir(candidate_str)
+            self.explorer.select_path(candidate_str)
+            self._refresh_indexed_files_sync(is_git_repo=self.explorer.git_changes.is_git_repo)
+            return (True, f'Created folder {candidate.name}/', candidate_str, True)
+
+        self.open_file(candidate_str)
+        self.explorer.select_path(candidate_str)
+        self._refresh_indexed_files_sync(is_git_repo=self.explorer.git_changes.is_git_repo)
+        self.begin_edit()
+        return (True, f'Created {candidate.name}', candidate_str, False)
+
+    def commit_rename_entry(self, raw_new_name: str) -> tuple[bool, str, str | None]:
+        """Rename the active file/folder inside the project. Returns ``(ok, notice, new_path)``."""
+        root_path = self._project_root_path()
+        source_str = self.explorer.file_action_source_path
+        if root_path is None or not source_str:
+            self.explorer.clear_file_action()
+            return (False, 'No file selected to rename', None)
+        src_path = Path(source_str)
+        src_resolved = src_path.resolve()
+        if self._is_protected_path(src_resolved, root_path):
+            self.explorer.clear_file_action()
+            return (False, 'Cannot rename this protected path', None)
+        if self._active_file_is_dirty_under(src_resolved):
+            return (False, 'Save or discard unsaved edits before renaming', None)
+        cleaned = raw_new_name.strip().rstrip('/\\')
+        if not cleaned or '\x00' in cleaned or cleaned in ('.', '..'):
+            return (False, 'Enter a valid name', None)
+        raw_rel = Path(cleaned)
+        if raw_rel.is_absolute():
+            return (False, 'Use a relative name inside the project', None)
+        dst_path = (src_path.parent / raw_rel).resolve()
+        if not self._is_path_inside_root(dst_path, root_path) or self._is_protected_path(
+            dst_path, root_path
+        ):
+            return (False, 'Path must stay inside the project', None)
+        dst_str = str(dst_path)
+        if dst_str == str(src_resolved):
+            self.explorer.clear_file_action()
+            return (True, '', dst_str)
+        if self._document_repository.path_exists(dst_str):
+            return (False, f'{dst_path.name} already exists', None)
+
+        was_open_file = self.explorer.selected_file
+        was_editing = self.explorer.is_editing
+        try:
+            self._document_repository.rename_path(source_str, dst_str)
+        except OSError as error:
+            return (False, f'Rename failed: {error}', None)
+
+        self.explorer.clear_file_action()
+        old_prefix = source_str.rstrip('/\\') + '/'
+        old_prefix_alt = source_str.rstrip('/\\') + '\\'
+
+        def _remap_path(candidate: str) -> str:
+            if candidate == source_str:
+                return dst_str
+            if candidate.startswith(old_prefix):
+                return str(Path(dst_str) / candidate[len(old_prefix) :])
+            if candidate.startswith(old_prefix_alt):
+                return str(Path(dst_str) / candidate[len(old_prefix_alt) :])
+            return candidate
+
+        remapped_recent = [_remap_path(p) for p in self.explorer.recent_files]
+        self.explorer.set_recent_files(remapped_recent)
+        remapped_expanded = {_remap_path(p) for p in self.explorer.expanded}
+        self.explorer.expanded.clear()
+        self.explorer.expanded.update(remapped_expanded)
+        self.refresh_tree()
+        self._ensure_ancestors_loaded(dst_str)
+        self.explorer.select_path(dst_str)
+        if was_open_file:
+            remapped_open = _remap_path(was_open_file)
+            if remapped_open != was_open_file:
+                self.open_file(remapped_open, preserve_scroll=False)
+                if was_editing:
+                    self.begin_edit()
+        self._refresh_indexed_files_sync(is_git_repo=self.explorer.git_changes.is_git_repo)
+        return (True, f'Renamed to {dst_path.name}', dst_str)
+
+    def arm_delete_entry(self, target_path: str | None = None) -> tuple[bool, str]:
+        root_path = self._project_root_path()
+        if root_path is None:
+            return (False, 'No project loaded')
+        node = (
+            self.explorer.find_node(target_path)
+            if target_path is not None
+            else self.explorer.selected_node()
+        )
+        resolved_str = target_path or (node.path if node is not None else None)
+        if not resolved_str:
+            return (False, 'Select a file or folder to delete')
+        candidate = Path(resolved_str).resolve()
+        if not self._is_path_inside_root(candidate, root_path) or self._is_protected_path(
+            candidate, root_path
+        ):
+            return (False, 'Cannot delete this protected path')
+        if self._active_file_is_dirty_under(candidate):
+            return (False, 'Save or discard unsaved edits before deleting')
+        is_dir = node.is_dir if node is not None else Path(resolved_str).is_dir()
+        child_count = (
+            self._document_repository.count_directory_entries(resolved_str) if is_dir else 0
+        )
+        self.explorer.clear_file_action()
+        self.explorer.pending_delete_path = resolved_str
+        self.explorer.pending_delete_is_dir = is_dir
+        self.explorer.pending_delete_child_count = child_count
+        return (True, '')
+
+    def cancel_delete_entry(self) -> None:
+        self.explorer.clear_pending_delete()
+
+    def confirm_delete_entry(self) -> tuple[bool, str]:
+        target_str = self.explorer.pending_delete_path
+        is_dir = self.explorer.pending_delete_is_dir
+        root_path = self._project_root_path()
+        if not target_str or root_path is None:
+            self.explorer.clear_pending_delete()
+            return (False, 'Nothing selected to delete')
+        candidate = Path(target_str).resolve()
+        if not self._is_path_inside_root(candidate, root_path) or self._is_protected_path(
+            candidate, root_path
+        ):
+            self.explorer.clear_pending_delete()
+            return (False, 'Cannot delete this protected path')
+        if self._active_file_is_dirty_under(candidate):
+            self.explorer.clear_pending_delete()
+            return (False, 'Save or discard unsaved edits before deleting')
+
+        name = candidate.name
+        try:
+            self._document_repository.delete_path(target_str)
+        except OSError as error:
+            self.explorer.clear_pending_delete()
+            return (False, f'Delete failed: {error}')
+
+        self.explorer.clear_pending_delete()
+        old_prefix = target_str.rstrip('/\\') + '/'
+        old_prefix_alt = target_str.rstrip('/\\') + '\\'
+
+        def _is_deleted(path_value: str) -> bool:
+            return path_value == target_str or path_value.startswith((old_prefix, old_prefix_alt))
+
+        self.explorer.set_recent_files(
+            [p for p in self.explorer.recent_files if not _is_deleted(p)]
+        )
+        remaining_expanded = {p for p in self.explorer.expanded if not _is_deleted(p)}
+        self.explorer.expanded.clear()
+        self.explorer.expanded.update(remaining_expanded)
+        if self.explorer.selected_file and _is_deleted(self.explorer.selected_file):
+            self.explorer.exit_edit_mode()
+            self.explorer.reset_viewer()
+            self._active_file_signature = None
+        self.refresh_tree()
+        self._refresh_indexed_files_sync(is_git_repo=self.explorer.git_changes.is_git_repo)
+        label = f'{name}/' if is_dir else name
+        return (True, f'Deleted {label}')
 
     def open_file(self, path: str, *, preserve_scroll: bool = False) -> bool:
         same_open_file = preserve_scroll and self.explorer.selected_file == path
@@ -605,6 +1241,7 @@ class ExplorerService:
             self._ensure_ancestors_loaded(path)
             self.explorer.open_file(path)
             self.explorer.set_content(content)
+            self.explorer.markdown_reader.reset_for_file(preserve_mode=True)
         self._record_active_file_signature(path)
         if self.explorer.in_file_search.open and self.explorer.in_file_search.query:
             self.explorer.in_file_search.recompute(self.explorer.lines)
@@ -706,14 +1343,20 @@ class ExplorerService:
             return True
         return False
 
-    def scroll_tree(self, delta: float, *, animated: bool = False) -> None:
+    def scroll_tree(
+        self, delta: float, visible_count: int | None = None, *, animated: bool = False
+    ) -> None:
         if self.explorer.is_history_mode:
-            self.explorer.git_changes.scroll_commit_list(delta, animated=animated)
+            self.explorer.git_changes.scroll_commit_list(
+                delta, visible_count=visible_count, animated=animated
+            )
             return
         if self.explorer.is_changes_mode:
-            self.explorer.git_changes.scroll_list(delta, animated=animated)
+            self.explorer.git_changes.scroll_list(
+                delta, visible_count=visible_count, animated=animated
+            )
             return
-        self.explorer.scroll_tree(delta, animated=animated)
+        self.explorer.scroll_tree(delta, visible_count=visible_count, animated=animated)
 
     def scroll_recent_files(
         self, delta: float, visible_count: int | None = None, *, animated: bool = False

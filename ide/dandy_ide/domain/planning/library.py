@@ -13,6 +13,7 @@ class SpecificationLibrary:
     ) -> None:
         self.specifications: list[Specification] = list(specifications or [])
         self.selected_spec_id: str | None = selected_spec_id
+        self.search_query: str = ''
         if self.selected_spec_id is None and self.active_specs:
             self.selected_spec_id = self.active_specs[0].id
         elif self.selected_spec_id and not any(
@@ -49,9 +50,18 @@ class SpecificationLibrary:
         return len(self.archived_specs)
 
     def visible_specs(self, include_archived: bool = False) -> list[Specification]:
-        if include_archived:
-            return self.active_specs + self.archived_specs
-        return self.active_specs
+        ordered = self.active_specs + self.archived_specs if include_archived else self.active_specs
+        needle = self.search_query.strip().lower()
+        if not needle:
+            return ordered
+        return [
+            spec
+            for spec in ordered
+            if needle in spec.title.lower()
+            or needle in spec.name.lower()
+            or needle in spec.end_state.lower()
+            or any(needle in criterion.lower() for criterion in spec.criteria)
+        ]
 
     @property
     def selected_spec(self) -> Specification | None:

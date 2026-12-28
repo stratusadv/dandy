@@ -289,24 +289,10 @@ NOTIFICATIONS_GROUP = {
     },
 }
 
-# registry block: the app_controls contract. The two window rows are chord-linked settings: they name
-# the keymap command they mirror via `command` and carry no chord literal of their own, so their
-# default resolves through `binding_default` from the keymap registry in domain.keymap.commands. The
-# keymap artifact tests assert every linked command exists and that this group holds no chord literal.
 APP_CONTROLS_GROUP = {
     'type': 'object',
-    'title': 'Application Controls',
+    'title': 'Controls',
     'properties': {
-        'maximize_window': {
-            'type': 'string',
-            'title': 'Maximize Window',
-            'command': 'maximize_window',
-        },
-        'toggle_full_screen': {
-            'type': 'string',
-            'title': 'Toggle Full Screen',
-            'command': 'toggle_full_screen',
-        },
         'key_repeat': {'type': 'boolean', 'default': True, 'title': 'Key Repeat'},
         'key_repeat_speed': {
             'type': 'string',
@@ -320,6 +306,18 @@ APP_CONTROLS_GROUP = {
             'default': SCROLL_SPEED_NORMAL,
             'title': 'Scroll Speed',
         },
+    },
+}
+
+# registry block: the keybindings contract. Every row mirrors a keymap command via `command` and
+# carries no chord literal of its own, so its default resolves through `binding_default` from the
+# keymap registry in domain.keymap.commands and live values stay owned by keymap.json.
+KEYBINDINGS_GROUP = {
+    'type': 'object',
+    'title': 'Keybindings',
+    'properties': {
+        spec.identifier: {'type': 'string', 'title': spec.title, 'command': spec.identifier}
+        for spec in COMMANDS.values()
     },
 }
 
@@ -430,6 +428,7 @@ DEFAULT_SCHEMA = {
     'typography': TYPOGRAPHY_GROUP,
     'performance': PERFORMANCE_GROUP,
     'app_controls': APP_CONTROLS_GROUP,
+    'keybindings': KEYBINDINGS_GROUP,
 }
 
 

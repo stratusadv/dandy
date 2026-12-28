@@ -22,6 +22,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     RoutingOutcome,
     ScrollActiveView,
     SelectAllField,
+    page_step_for_capacity,
 )
 
 
@@ -267,10 +268,12 @@ def handle_palette_key(
         service.palette_set_cursor(move_cursor(palette.query, palette.cursor, edge='end'))
         return HandledClick()
     if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
-        service.palette_move(5, visible_rows=visible_rows)
+        page = page_step_for_capacity(visible_rows, minimum=3)
+        service.palette_move(page, visible_rows=visible_rows)
         return HandledClick()
     if event.key == pygame.K_PAGEUP and not ctrl and not alt:
-        service.palette_move(-5, visible_rows=visible_rows)
+        page = page_step_for_capacity(visible_rows, minimum=3)
+        service.palette_move(-page, visible_rows=visible_rows)
         return HandledClick()
     if event.key == pygame.K_TAB and not ctrl and not alt:
         service.palette_cycle_category(-1 if shift else 1)
@@ -306,6 +309,7 @@ _MULTILINE_FIELDS: frozenset[str] = frozenset(
         'task_instructions',
         'discover_input',
         'question_answer',
+        'git_commit_message',
     }
 )
 
@@ -324,6 +328,16 @@ def handle_field_key(
     typed_character: str | None = None,
 ) -> RoutingOutcome:
     command = service.keymap.command_for(chord, FIELD_SCOPE)
+    ctrl = bool(event.mod & pygame.KMOD_CTRL)
+    alt = bool(event.mod & pygame.KMOD_ALT)
+    shift = bool(event.mod & pygame.KMOD_SHIFT)
+    if (
+        active_field == 'git_commit_message'
+        and ctrl
+        and not alt
+        and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
+    ):
+        return HandledClick() if is_repeat else CommitField()
     if command == 'field_cancel':
         return HandledClick() if is_repeat else ClearField()
     if command == 'field_commit':
@@ -335,9 +349,6 @@ def handle_field_key(
         return DeleteBackward()
     if backspace_kind == 'word':
         return DeleteWordBackward()
-    ctrl = bool(event.mod & pygame.KMOD_CTRL)
-    alt = bool(event.mod & pygame.KMOD_ALT)
-    shift = bool(event.mod & pygame.KMOD_SHIFT)
     if ctrl and not alt:
         if event.key == pygame.K_a and not shift:
             return SelectAllField()
@@ -426,11 +437,9 @@ def handle_field_key(
             service.step_inspected_question(1)
             return HandledClick()
         if event.key == pygame.K_PAGEUP and not ctrl and not alt:
-            service.scroll_question_inspector(-6)
-            return HandledClick()
+            return ScrollActiveView('question_inspector', page_delta=-1.0)
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
-            service.scroll_question_inspector(6)
-            return HandledClick()
+            return ScrollActiveView('question_inspector', page_delta=1.0)
     if active_field == 'discover_input':
         if event.key == pygame.K_PAGEUP and not ctrl and not alt:
             return ScrollActiveView('discover_chat', page_delta=-1.0)
@@ -454,11 +463,9 @@ def handle_field_key(
             service.move_repo_search(-1)
             return HandledClick()
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
-            service.move_repo_search(5)
-            return HandledClick()
+            return ScrollActiveView('repo_search', page_delta=1.0)
         if event.key == pygame.K_PAGEUP and not ctrl and not alt:
-            service.move_repo_search(-5)
-            return HandledClick()
+            return ScrollActiveView('repo_search', page_delta=-1.0)
         if alt and not ctrl and event.key == pygame.K_c:
             service.toggle_repo_search_case()
             return HandledClick()
@@ -480,6 +487,36 @@ def handle_field_key(
             else:
                 service.explorer.move_selection(-1)
                 service.emit(FeedbackEvent.NAVIGATE)
+            return HandledClick()
+    if active_field == 'discover_search':
+        if event.key == pygame.K_DOWN:
+            service.step_discover_chat(1)
+            return HandledClick()
+        if event.key == pygame.K_UP:
+            service.step_discover_chat(-1)
+            return HandledClick()
+    if active_field == 'spec_search':
+        if event.key == pygame.K_DOWN:
+            service.step_spec(1)
+            return HandledClick()
+        if event.key == pygame.K_UP:
+            service.step_spec(-1)
+            return HandledClick()
+    if active_field == 'git_branch_filter':
+        if event.key == pygame.K_DOWN and not ctrl and not alt:
+            service.explorer.explorer.git_changes.move_branch_dropdown_selection(1)
+            service.emit(FeedbackEvent.NAVIGATE)
+            return HandledClick()
+        if event.key == pygame.K_UP and not ctrl and not alt:
+            service.explorer.explorer.git_changes.move_branch_dropdown_selection(-1)
+            service.emit(FeedbackEvent.NAVIGATE)
+            return HandledClick()
+    if active_field == 'plan_search':
+        if event.key == pygame.K_DOWN:
+            service.step_plan(1)
+            return HandledClick()
+        if event.key == pygame.K_UP:
+            service.step_plan(-1)
             return HandledClick()
     character = typed_character if typed_character is not None else getattr(event, 'unicode', '')
     if character and character.isprintable() and not ctrl and not alt:
@@ -514,8 +551,20 @@ def commit_field_value(
             service.explorer.explorer.focus_area = 'viewer'
             service.emit(FeedbackEvent.SELECT)
         return False, False
+    if field_name == 'explore_new_file':
+        service.explorer_commit_create_entry(buffer)
+        return False, False
+    if field_name == 'explore_rename':
+        service.explorer_commit_rename_entry(buffer)
+        return False, False
     if field_name == 'discover_search':
         service.discover.set_search(buffer)
+        return False, False
+    if field_name == 'spec_search':
+        service.set_spec_search(buffer)
+        return False, False
+    if field_name == 'plan_search':
+        service.set_plan_search(buffer)
         return False, False
     if field_name == 'discover_input':
         if text:
@@ -599,11 +648,16 @@ def commit_field_value(
             service.git_commit(text)
         return False, False
     if field_name == 'git_branch_filter':
-        service.explorer.explorer.git_changes.branch_filter = buffer
-        matches = service.explorer.explorer.git_changes.filtered_branches()
+        changes = service.explorer.explorer.git_changes
+        changes.branch_filter = buffer
+        matches = changes.filtered_branches()
         if matches:
-            non_current = [branch for branch in matches if not branch.is_current]
-            chosen = non_current[0] if non_current else matches[0]
+            selected_index = changes.branch_dropdown_selected_index
+            if 0 <= selected_index < len(matches):
+                chosen = matches[selected_index]
+            else:
+                non_current = [branch for branch in matches if not branch.is_current]
+                chosen = non_current[0] if non_current else matches[0]
             service.git_checkout_branch(chosen.name)
         return False, False
     if field_name in ('llm_host', 'llm_api_key', 'llm_default_model', 'llm_thinking_model'):

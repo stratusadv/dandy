@@ -4,7 +4,10 @@ from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.domain.workspace import PanelViewState
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     ClearField,
@@ -20,22 +23,26 @@ def handle_click(
 ) -> RoutingOutcome:
     view_state: PanelViewState = widgets['view_state']
     if view_state == PanelViewState.COMPACT:
-        for plan_id, row_rect in widgets.get('compact_rows', []):
-            if row_rect.collidepoint(position):
-                with service.navigation_transaction():
-                    service.select_plan(plan_id)
-                    service.select_panel('plan')
-                return ClearField()
+        compact_rows = widgets.get('compact_rows', [])
+        hit_compact = hovered_vertical_row_index(position, [r for _id, r in compact_rows])
+        if hit_compact is not None:
+            plan_id, _row_rect = compact_rows[hit_compact]
+            with service.navigation_transaction():
+                service.select_plan(plan_id)
+                service.select_panel('plan')
+            return ClearField()
         service.select_panel('plan')
         return HandledClick()
 
     if view_state == PanelViewState.INFO:
-        for plan_id, card_rect in widgets.get('cards', []):
-            if card_rect.collidepoint(position):
-                with service.navigation_transaction():
-                    service.select_plan(plan_id)
-                    service.select_panel('plan')
-                return ClearField()
+        cards = widgets.get('cards', [])
+        hit_card = hovered_vertical_row_index(position, [r for _id, r in cards])
+        if hit_card is not None:
+            plan_id, _card_rect = cards[hit_card]
+            with service.navigation_transaction():
+                service.select_plan(plan_id)
+                service.select_panel('plan')
+            return ClearField()
         service.select_panel('plan')
         return HandledClick()
 
@@ -50,19 +57,27 @@ def handle_click(
     if 'new_plan' in widgets and widgets['new_plan'].collidepoint(position):
         return StartCreatePlan()
 
-    for plan_id, row_rect, promote_rect, demote_rect in widgets.get('plan_rows', []):
-        if promote_rect.collidepoint(position):
-            service.set_plan_focus_area('plans')
-            service.promote_plan(plan_id)
-            return HandledClick()
-        if demote_rect.collidepoint(position):
-            service.set_plan_focus_area('plans')
-            service.demote_plan(plan_id)
-            return HandledClick()
-        if row_rect.collidepoint(position):
-            service.set_plan_focus_area('plans')
-            service.select_plan(plan_id)
-            return ClearField()
+    plan_rows = widgets.get('plan_rows', [])
+    hit_plan = hovered_vertical_row_index(position, [r for _id, r, _p, _d in plan_rows])
+    if hit_plan is not None:
+        plan_id, _row_rect, promote_rect, demote_rect = plan_rows[hit_plan]
+        selected_spec = service.planning.library.selected_spec
+        open_plan_ids = (
+            {p.id for p in selected_spec.open_plans} if selected_spec is not None else set()
+        )
+        can_reorder = len(open_plan_ids) > 1
+        if can_reorder and plan_id in open_plan_ids:
+            if promote_rect.collidepoint(position):
+                service.set_plan_focus_area('plans')
+                service.promote_plan(plan_id)
+                return HandledClick()
+            if demote_rect.collidepoint(position):
+                service.set_plan_focus_area('plans')
+                service.demote_plan(plan_id)
+                return HandledClick()
+        service.set_plan_focus_area('plans')
+        service.select_plan(plan_id)
+        return ClearField()
 
     if 'new_plan_name' in widgets and widgets['new_plan_name'].collidepoint(position):
         return ActivateField('plan_new_name', '')
@@ -123,15 +138,6 @@ def handle_click(
     if 'new_task_input' in widgets and widgets['new_task_input'].collidepoint(position):
         service.set_plan_focus_area('tasks')
         return ActivateField('plan_task_input', '')
-
-    if 'deviation_ack' in widgets and widgets['deviation_ack'].collidepoint(position):
-        if service.acknowledge_next_deviation() is None:
-            service.inspect_deviation()
-        return HandledClick()
-
-    if 'deviation_banner' in widgets and widgets['deviation_banner'].collidepoint(position):
-        service.inspect_deviation()
-        return HandledClick()
 
     if 'rollback_cancel' in widgets and widgets['rollback_cancel'].collidepoint(position):
         service.cancel_plan_rollback()
@@ -194,16 +200,46 @@ def handle_click(
             service.arm_plan_rollback()
             return HandledClick()
 
-        for task_id, row_rect, status_rect in widgets.get('task_rows', []):
+        for task_id, ack_rect in widgets.get('task_deviation_acks', {}).items():
+            if ack_rect.collidepoint(position):
+                service.select_task(task_id)
+                clicked_task = (
+                    next((t for t in plan.tasks if t.id == task_id), None)
+                    if plan is not None
+                    else None
+                )
+                if clicked_task is not None and clicked_task.unacknowledged_deviations:
+                    service.acknowledge_deviation(clicked_task.unacknowledged_deviations[0].id)
+                elif clicked_task is not None and clicked_task.deviations:
+                    service.inspect_deviation(clicked_task.deviations[-1].id)
+                return HandledClick()
+
+        for task_id, dev_rect in widgets.get('task_deviation_banners', {}).items():
+            if dev_rect.collidepoint(position):
+                service.select_task(task_id)
+                clicked_task = (
+                    next((t for t in plan.tasks if t.id == task_id), None)
+                    if plan is not None
+                    else None
+                )
+                if clicked_task is not None and clicked_task.deviations:
+                    target_dev = (
+                        clicked_task.unacknowledged_deviations[0]
+                        if clicked_task.unacknowledged_deviations
+                        else clicked_task.deviations[-1]
+                    )
+                    service.inspect_deviation(target_dev.id)
+                return HandledClick()
+
+        task_rows = widgets.get('task_rows', [])
+        hit_task = hovered_vertical_row_index(position, [r for _id, r, _s in task_rows])
+        if hit_task is not None:
+            task_id, _row_rect, status_rect = task_rows[hit_task]
+            service.set_plan_focus_area('tasks')
+            service.select_task(task_id)
             if status_rect.collidepoint(position):
-                service.set_plan_focus_area('tasks')
-                service.select_task(task_id)
                 service.cycle_task_status()
-                return HandledClick()
-            if row_rect.collidepoint(position):
-                service.set_plan_focus_area('tasks')
-                service.select_task(task_id)
-                return HandledClick()
+            return HandledClick()
 
         if (
             plan is not None

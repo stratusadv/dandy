@@ -1,5 +1,12 @@
 from dataclasses import dataclass
 
+PAGE_SCROLL_VIEWPORT_FRACTION = 0.60
+
+
+def page_step_for_capacity(visible_capacity: float, *, minimum: int = 3) -> int:
+    """Return the discrete row/line jump (~60% of visible viewport capacity) for PageUp/PageDown."""
+    return max(minimum, round(max(0.0, float(visible_capacity)) * PAGE_SCROLL_VIEWPORT_FRACTION))
+
 
 @dataclass(frozen=True)
 class QuitRequested:
@@ -163,6 +170,16 @@ class ScrollActiveView:
     edge: str | None = None
 
 
+@dataclass(frozen=True)
+class BeginExploreEdit:
+    pass
+
+
+@dataclass(frozen=True)
+class ClickMarkdownLine:
+    source_line: int
+
+
 RoutingOutcome = (
     QuitRequested
     | HandledClick
@@ -194,5 +211,7 @@ RoutingOutcome = (
     | ToggleMaximizeWindow
     | ToggleFullScreen
     | ScrollActiveView
+    | BeginExploreEdit
+    | ClickMarkdownLine
     | None
 )

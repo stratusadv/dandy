@@ -8,7 +8,6 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, S
 from dandy_ide.infrastructure.workspace_renderer.layout_console import widgets as console_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_discover import widgets as discover_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_explore import widgets as explore_widgets
-from dandy_ide.infrastructure.workspace_renderer.layout_keymap import widgets as keymap_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_overlays import (
     branch_dropdown_widgets,
     connection_dropdown_widgets,
@@ -73,10 +72,19 @@ def layout(
     if ide.project.git_branch:
         branch_left = project_button.right + metrics.scaled_pixels(6)
         max_branch_width = connection_button.left - branch_left - metrics.scaled_pixels(8)
-        ab_text = ide.explorer.explorer.git_changes.ahead_behind.badge_text
-        extra_chars = len(ab_text) + (1 if ab_text else 0)
+        git_changes = ide.explorer.explorer.git_changes
+        ab_text = git_changes.ahead_behind.badge_text
+        op_label = (
+            git_changes.repo_state.operation_label if git_changes.repo_state.is_in_operation else ''
+        )
+        extra_chars = (
+            len(ab_text)
+            + (1 if ab_text else 0)
+            + (len(op_label) + 2 if op_label else 0)
+            + (2 if git_changes.items else 0)
+        )
         desired_branch_width = metrics.scaled_pixels(
-            max(64, min(220, (len(ide.project.git_branch) + extra_chars) * 8 + 38))
+            max(68, min(260, (len(ide.project.git_branch) + extra_chars) * 8 + 40))
         )
         if max_branch_width >= metrics.scaled_pixels(54):
             branch_button = pygame.Rect(
@@ -196,7 +204,7 @@ def layout(
 
     settings_layout = settings_widgets(ide.settings, metrics, size) if ide.settings.open else None
 
-    keymap_layout = keymap_widgets(size, ide, metrics) if ide.keymap_open else None
+    keymap_layout = None
     palette_layout = palette_widgets(size, ide, metrics) if ide.palette.palette.open else None
     repo_search_layout = (
         repo_search_widgets(size, ide, metrics) if ide.explorer.explorer.repo_search.open else None

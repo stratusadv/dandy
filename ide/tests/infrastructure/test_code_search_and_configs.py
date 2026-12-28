@@ -83,6 +83,32 @@ def test_recent_projects_repository_deduplicates_and_orders(tmp_path: Path) -> N
     assert loaded == (str(proj_a.resolve()), str(proj_b.resolve()))
 
 
+def test_recent_projects_repository_removes_existing_and_stale_entries(tmp_path: Path) -> None:
+    store = JsonRecentProjectsRepository(tmp_path / "recent_projects.json")
+    proj_a = tmp_path / "alpha"
+    proj_b = tmp_path / "beta"
+    stale_dir = tmp_path / "deleted-project"
+    proj_a.mkdir()
+    proj_b.mkdir()
+    stale_dir.mkdir()
+
+    store.record(str(proj_a))
+    store.record(str(proj_b))
+    store.record(str(stale_dir))
+    stale_dir.rmdir()
+
+    remaining = store.remove(str(stale_dir))
+    assert remaining == (str(proj_b.resolve()), str(proj_a.resolve()))
+    assert store.load() == remaining
+
+    remaining_after_second = store.remove(str(proj_a))
+    assert remaining_after_second == (str(proj_b.resolve()),)
+    assert store.load() == remaining_after_second
+
+    unchanged = store.remove(str(tmp_path / "never-recorded"))
+    assert unchanged == remaining_after_second
+
+
 def test_env_llm_config_repository_preserves_other_keys_and_saves(
     tmp_path: Path, monkeypatch
 ) -> None:

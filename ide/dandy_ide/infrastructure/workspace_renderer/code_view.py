@@ -17,6 +17,20 @@ from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 
 CODE_LINE_GAP = 3
+_TOKEN_CACHE_LIMIT = 2048
+
+
+def _cached_tokenize(painter: Painter, line: str, language: str) -> list[Token]:
+    key = (language, line)
+    cached = painter._token_cache.get(key)
+    if cached is not None:
+        painter._token_cache.move_to_end(key)
+        return cached
+    resolved = tokenize(line, language)
+    if len(painter._token_cache) >= _TOKEN_CACHE_LIMIT:
+        painter._token_cache.popitem(last=False)
+    painter._token_cache[key] = resolved
+    return resolved
 
 
 def code_line_height(painter: Painter) -> int:
@@ -52,9 +66,11 @@ def draw_code_line(
 ) -> None:
     if '\t' in raw_line:
         display_line = expand_tabs_line(raw_line)
-        resolved_tokens = tokenize(display_line, language)
+        resolved_tokens = _cached_tokenize(painter, display_line, language)
     else:
-        resolved_tokens = tokens if tokens is not None else tokenize(raw_line, language)
+        resolved_tokens = (
+            tokens if tokens is not None else _cached_tokenize(painter, raw_line, language)
+        )
     painter.tokens(
         resolved_tokens,
         line_rect,
@@ -83,6 +99,7 @@ def draw_code_viewport(
     bottom_reserve: int = 0,
     gutter_changes: FileGutterChanges | None = None,
     include_git_indicator: bool = True,
+    blame_lines: dict[int, str] | None = None,
     line_tokens: Sequence[list[Token]] | None = None,
     selected_line_range: tuple[int, int] | None = None,
     text_selection: TextSelection | None = None,
@@ -90,6 +107,8 @@ def draw_code_viewport(
     cursor_pos: TextPosition | None = None,
     cursor_visible: bool = True,
     caret_visual: CaretVisual | None = None,
+    active_line: int | None = None,
+    active_line_focused: bool = False,
 ) -> None:
     theme = painter.theme
     line_height = code_line_height(painter)
@@ -135,11 +154,10 @@ def draw_code_viewport(
             if row_y > effective_clip.bottom:
                 break
 
-            if (
-                cursor_pos is not None
-                and cursor_pos.line == line_index
-                and (text_selection is None or text_selection.is_empty)
-            ):
+            is_active_row = (cursor_pos is not None and cursor_pos.line == line_index) or (
+                cursor_pos is None and active_line is not None and active_line == line_index
+            )
+            if is_active_row and (text_selection is None or text_selection.is_empty):
                 pygame.draw.rect(
                     painter.surface,
                     theme.surface,
@@ -232,9 +250,13 @@ def draw_code_viewport(
                                 border_radius=2,
                             )
 
-            number_surface = painter.glyphs(
-                painter.code_font, str(one_based_line), theme.color('code_line_number')
-            )
+            if cursor_pos is not None and cursor_pos.line == line_index:
+                number_color = theme.accent
+            elif cursor_pos is None and active_line is not None and active_line == line_index:
+                number_color = theme.accent if active_line_focused else theme.text
+            else:
+                number_color = theme.color('code_line_number')
+            number_surface = painter.glyphs(painter.code_font, str(one_based_line), number_color)
             number_x = number_right_edge - number_surface.get_width()
             painter.surface.blit(
                 number_surface, (number_x, row_y + (line_height - number_surface.get_height()) // 2)
@@ -275,6 +297,30 @@ def draw_code_viewport(
                 scroll_x_pixels=scroll_x_pixels,
                 tokens=precomputed_tokens,
             )
+            if blame_lines:
+                blame_label = blame_lines.get(one_based_line)
+                if blame_label:
+                    text_end_x = (
+                        code_origin_x
+                        + painter._measure_text(
+                            painter.code_font, expand_tabs_line(lines[line_index])
+                        )
+                        - scroll_x_pixels
+                        + painter.scaled_pixels(20)
+                    )
+                    blame_surf = painter.glyphs(painter.hint_font, blame_label, theme.muted)
+                    blame_x = min(
+                        code_area.right - blame_surf.get_width() - painter.scaled_pixels(12),
+                        max(
+                            text_end_x,
+                            code_area.right - blame_surf.get_width() - painter.scaled_pixels(12),
+                        ),
+                    )
+                    if blame_x >= text_end_x:
+                        painter.surface.blit(
+                            blame_surf,
+                            (blame_x, row_y + (line_height - blame_surf.get_height()) // 2),
+                        )
 
         if cursor_pos is not None:
             _draw_editor_caret(
@@ -422,7 +468,7 @@ def _draw_editor_caret(
     if box.width <= 0 or box.height <= 0:
         return
 
-    overlay = pygame.Surface((box.width, box.height), pygame.SRCALPHA)
+    overlay = painter.acquire_scratch_surface('caret_trail', box.width, box.height)
     hx = head_x - box.left
     hy = head_y - box.top
     tx = trail_x - box.left

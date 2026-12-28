@@ -119,7 +119,7 @@ def extract_rain_ledges(
                     'answer_field',
                     'input_rect',
                     'query_input',
-                    'keymap_button',
+                    'reset_keymap_button',
                     'submit_button',
                     'acknowledge',
                 ):

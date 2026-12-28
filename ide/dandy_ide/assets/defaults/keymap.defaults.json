@@ -15,7 +15,7 @@
   "demote_plan": "ctrl+down",
   "archive_item": "ctrl+shift+a",
   "toggle_archived": "alt+h",
-  "settings": "ctrl+,",
+  "settings": "alt+s",
   "keybindings": "ctrl+k",
   "escape": "escape",
   "quit": "ctrl+q",

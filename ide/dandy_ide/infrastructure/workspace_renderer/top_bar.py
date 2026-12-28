@@ -13,6 +13,7 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     ProjectDropdownWidgets,
     SceneLayout,
     SystemDropdownWidgets,
+    hovered_vertical_row_index,
 )
 from dandy_ide.infrastructure.workspace_renderer.icons import (
     draw_gear_icon,
@@ -73,6 +74,8 @@ def draw(
 
     branch_rect = rects.get('branch_button')
     if ide.project.git_branch and branch_rect is not None:
+        git_changes = ide.explorer.explorer.git_changes
+        repo_state = git_changes.repo_state
         branch_hovered = mouse_pos is not None and branch_rect.collidepoint(mouse_pos)
         if ide.workspace.branch_dropdown_open:
             painter.box(branch_rect, fill=theme.selected_row, radius=painter.scaled_pixels(4))
@@ -85,12 +88,16 @@ def draw(
             painter,
             (icon_x, branch_rect.centery),
             branch_icon_size,
-            theme.icon_active
-            if (ide.workspace.branch_dropdown_open or branch_hovered)
-            else theme.icon,
+            theme.warning
+            if repo_state.is_in_operation
+            else (
+                theme.icon_active
+                if (ide.workspace.branch_dropdown_open or branch_hovered)
+                else theme.icon
+            ),
         )
         branch_chevron_reserve = painter.scaled_pixels(16)
-        ab_text = ide.explorer.explorer.git_changes.ahead_behind.badge_text
+        ab_text = git_changes.ahead_behind.badge_text
         right_edge = branch_rect.right - branch_chevron_reserve
         if ab_text:
             ab_surf = painter.glyphs(painter.hint_font, ab_text, theme.muted)
@@ -100,13 +107,44 @@ def draw(
                     ab_surf, (ab_x, branch_rect.centery - ab_surf.get_height() // 2)
                 )
                 right_edge = ab_x - painter.scaled_pixels(4)
+        if repo_state.is_in_operation:
+            op_surf = painter.glyphs(painter.hint_font, repo_state.operation_label, theme.warning)
+            op_x = right_edge - op_surf.get_width() - painter.scaled_pixels(4)
+            if op_x > icon_x + branch_icon_size // 2 + painter.scaled_pixels(24):
+                painter.surface.blit(
+                    op_surf, (op_x, branch_rect.centery - op_surf.get_height() // 2)
+                )
+                right_edge = op_x - painter.scaled_pixels(4)
+        elif (
+            git_changes.items
+            and right_edge > icon_x + branch_icon_size // 2 + painter.scaled_pixels(30)
+        ):
+            dirty_r = max(2, painter.scaled_pixels(2))
+            dirty_x = right_edge - dirty_r - painter.scaled_pixels(3)
+            pygame.draw.circle(
+                painter.surface,
+                theme.color('git_modified'),
+                (dirty_x, branch_rect.centery),
+                dirty_r,
+            )
+            right_edge = dirty_x - dirty_r - painter.scaled_pixels(4)
+
         text_left = icon_x + branch_icon_size // 2 + painter.scaled_pixels(5)
+        branch_color = (
+            theme.warning
+            if (
+                repo_state.is_in_operation
+                or repo_state.is_detached
+                or ide.project.git_branch.startswith('@')
+            )
+            else theme.accent
+        )
         painter.clipped(
             ide.project.git_branch,
             pygame.Rect(
                 text_left, branch_rect.top, max(10, right_edge - text_left), branch_rect.height
             ),
-            theme.accent,
+            branch_color,
             small=True,
             pad=0,
         )
@@ -305,8 +343,16 @@ def draw_project_dropdown(
             pad=0,
             font=painter.hint_font,
         )
-        for project_path, row_rect in recent_rows:
-            is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        remove_buttons = dict(widgets['recent_remove_buttons'])
+        hovered_recent_idx = hovered_vertical_row_index(mouse_pos, [r for _p, r in recent_rows])
+        for row_idx, (project_path, row_rect) in enumerate(recent_rows):
+            remove_rect = remove_buttons.get(project_path)
+            is_hovered = row_idx == hovered_recent_idx
+            remove_hovered = (
+                remove_rect is not None
+                and mouse_pos is not None
+                and remove_rect.collidepoint(mouse_pos)
+            )
             if is_hovered:
                 pygame.draw.rect(
                     painter.surface,
@@ -314,26 +360,28 @@ def draw_project_dropdown(
                     row_rect,
                     border_radius=painter.scaled_pixels(4),
                 )
+            text_left = row_rect.left + painter.scaled_pixels(6)
+            text_right = (
+                remove_rect.left - painter.scaled_pixels(4)
+                if remove_rect is not None
+                else row_rect.right - painter.scaled_pixels(6)
+            )
+            text_width = max(20, text_right - text_left)
             folder_name = project_path.rstrip('/\\').split('/')[-1] or project_path
             half_h = row_rect.height // 2
             painter.clipped(
                 folder_name,
-                pygame.Rect(
-                    row_rect.left + painter.scaled_pixels(6),
-                    row_rect.top + painter.scaled_pixels(1),
-                    max(20, row_rect.width - painter.scaled_pixels(12)),
-                    half_h,
-                ),
-                theme.accent if is_hovered else theme.text,
+                pygame.Rect(text_left, row_rect.top + painter.scaled_pixels(1), text_width, half_h),
+                theme.accent if (is_hovered and not remove_hovered) else theme.text,
                 small=True,
                 pad=0,
             )
             painter.clipped(
                 project_path,
                 pygame.Rect(
-                    row_rect.left + painter.scaled_pixels(6),
+                    text_left,
                     row_rect.top + half_h,
-                    max(20, row_rect.width - painter.scaled_pixels(12)),
+                    text_width,
                     max(10, row_rect.height - half_h - painter.scaled_pixels(1)),
                 ),
                 theme.muted,
@@ -341,6 +389,20 @@ def draw_project_dropdown(
                 pad=0,
                 font=painter.hint_font,
             )
+            if remove_rect is not None:
+                if remove_hovered:
+                    painter.box(
+                        remove_rect,
+                        fill=theme.surface,
+                        border=theme.border,
+                        radius=painter.scaled_pixels(4),
+                    )
+                painter.centered(
+                    '×',
+                    remove_rect,
+                    theme.color('status_errored') if remove_hovered else theme.muted,
+                    small=True,
+                )
 
     open_input = widgets['open_path_input']
     open_btn = widgets['open_path_btn']
@@ -439,7 +501,7 @@ def draw_branch_dropdown(
             right_limit = br_copy_rect.left - painter.scaled_pixels(4)
 
     painter.clipped(
-        'Branches',
+        'Git & Branches',
         pygame.Rect(
             header_rect.left, header_rect.top, max(20, right_limit - header_rect.left), header_h
         ),
@@ -449,26 +511,74 @@ def draw_branch_dropdown(
         font=painter.small_bold_font,
     )
 
+    tab_branches = widgets.get('tab_branches')
+    tab_stashes = widgets.get('tab_stashes')
+    if tab_branches is not None and tab_stashes is not None:
+        seg_rect = tab_branches.union(tab_stashes)
+        radius = painter.scaled_pixels(4)
+        is_stashes = changes.branch_dropdown_tab == 'stashes'
+        painter.box(seg_rect, border=theme.border, fill=theme.surface, radius=radius)
+        active_tab = tab_stashes if is_stashes else tab_branches
+        pygame.draw.rect(
+            painter.surface,
+            theme.selected_row,
+            active_tab.inflate(-2, -2),
+            border_radius=max(1, radius - 1),
+        )
+        b_hot = mouse_pos is not None and tab_branches.collidepoint(mouse_pos)
+        s_hot = mouse_pos is not None and tab_stashes.collidepoint(mouse_pos)
+        stash_count = len(changes.stashes) or changes.repo_state.stash_count
+        stash_tab_label = f'Stashes ({stash_count})' if stash_count > 0 else 'Stashes'
+        painter.centered(
+            'Branches',
+            tab_branches,
+            theme.accent if not is_stashes else (theme.text if b_hot else theme.muted),
+            small=True,
+        )
+        painter.centered(
+            stash_tab_label,
+            tab_stashes,
+            theme.accent if is_stashes else (theme.text if s_hot else theme.muted),
+            small=True,
+        )
+
     pull_label = (
         f'Pull ↓{changes.ahead_behind.behind}' if changes.ahead_behind.behind > 0 else 'Pull'
     )
     push_label = f'Push ↑{changes.ahead_behind.ahead}' if changes.ahead_behind.ahead > 0 else 'Push'
-    painter.button(widgets['fetch'], 'Fetch', theme.muted, disabled=changes.git_busy)
+    painter.button(
+        widgets['fetch'],
+        'Fetch',
+        theme.muted,
+        disabled=changes.git_busy,
+        hovered=mouse_pos is not None and widgets['fetch'].collidepoint(mouse_pos),
+    )
     painter.button(
         widgets['pull'],
         pull_label,
         theme.accent if changes.ahead_behind.behind > 0 else theme.muted,
         disabled=changes.git_busy,
+        hovered=mouse_pos is not None and widgets['pull'].collidepoint(mouse_pos),
     )
+    pull_rebase = widgets.get('pull_rebase')
+    if pull_rebase is not None:
+        painter.button(
+            pull_rebase,
+            '-r',
+            theme.muted,
+            disabled=changes.git_busy,
+            hovered=mouse_pos is not None and pull_rebase.collidepoint(mouse_pos),
+        )
     painter.button(
         widgets['push'],
         push_label,
         theme.color('git_added') if changes.ahead_behind.ahead > 0 else theme.muted,
         primary=changes.ahead_behind.ahead > 0 and not changes.git_busy,
         disabled=changes.git_busy,
+        hovered=mouse_pos is not None and widgets['push'].collidepoint(mouse_pos),
     )
 
-    div_y = widgets['fetch'].bottom + painter.scaled_pixels(5)
+    div_y = widgets['fetch'].bottom + painter.scaled_pixels(4)
     pygame.draw.line(painter.surface, theme.border, (inner_x, div_y), (inner_x + inner_w, div_y), 1)
 
     if changes.pending_stash_switch_branch is not None:
@@ -501,6 +611,124 @@ def draw_branch_dropdown(
             painter.button(widgets['stash_confirm'], 'Stash & Switch', theme.warning, primary=True)
         return
 
+    if changes.branch_dropdown_tab == 'stashes':
+        stash_rows = widgets.get('stash_rows', ())
+        stashes_by_ref = {stash.ref: stash for stash in changes.stashes}
+        if not stash_rows:
+            list_area = widgets.get('branch_list_area')
+            empty_rect = (
+                list_area
+                if list_area is not None
+                else pygame.Rect(
+                    inner_x, div_y + painter.scaled_pixels(6), inner_w, painter.scaled_pixels(22)
+                )
+            )
+            painter.clipped('No stashes saved', empty_rect, theme.muted, small=True, pad=4)
+        else:
+            hovered_stash_idx = hovered_vertical_row_index(
+                mouse_pos, [row for _ref, row in stash_rows]
+            )
+            stash_actions = widgets.get('stash_row_actions', {})
+            for row_idx, (stash_ref, row_rect) in enumerate(stash_rows):
+                stash_item = stashes_by_ref.get(stash_ref)
+                if stash_item is None:
+                    continue
+                is_hovered = row_idx == hovered_stash_idx
+                is_pending_drop = changes.pending_drop_stash == stash_ref
+                if is_pending_drop:
+                    pygame.draw.rect(
+                        painter.surface, theme.box, row_rect, border_radius=painter.scaled_pixels(4)
+                    )
+                    pygame.draw.rect(
+                        painter.surface,
+                        theme.color('status_errored'),
+                        row_rect,
+                        width=1,
+                        border_radius=painter.scaled_pixels(4),
+                    )
+                elif is_hovered:
+                    pygame.draw.rect(
+                        painter.surface, theme.box, row_rect, border_radius=painter.scaled_pixels(4)
+                    )
+                actions = stash_actions.get(stash_ref) if (is_hovered or is_pending_drop) else None
+                text_right = (
+                    actions[0].left - painter.scaled_pixels(4)
+                    if actions is not None
+                    else row_rect.right - painter.scaled_pixels(6)
+                )
+                label_text = (
+                    f'{stash_item.message} · {stash_item.branch}'
+                    if stash_item.branch
+                    else stash_item.message
+                )
+                painter.clipped(
+                    label_text,
+                    pygame.Rect(
+                        row_rect.left + painter.scaled_pixels(6),
+                        row_rect.top,
+                        max(10, text_right - row_rect.left - painter.scaled_pixels(6)),
+                        row_rect.height,
+                    ),
+                    theme.text if is_hovered else theme.muted,
+                    small=True,
+                    pad=0,
+                )
+                if actions is not None:
+                    apply_rect, pop_rect, drop_rect = actions
+                    painter.button(
+                        apply_rect,
+                        'Apply',
+                        theme.accent,
+                        hovered=mouse_pos is not None and apply_rect.collidepoint(mouse_pos),
+                        disabled=changes.git_busy,
+                    )
+                    painter.button(
+                        pop_rect,
+                        'Pop',
+                        theme.color('git_added'),
+                        hovered=mouse_pos is not None and pop_rect.collidepoint(mouse_pos),
+                        disabled=changes.git_busy,
+                    )
+                    painter.button(
+                        drop_rect,
+                        '×',
+                        theme.color('status_errored'),
+                        primary=is_pending_drop,
+                        hovered=mouse_pos is not None and drop_rect.collidepoint(mouse_pos),
+                        disabled=changes.git_busy,
+                    )
+        stash_list_area = widgets.get('branch_list_area')
+        stash_total = widgets.get('branch_total', 0)
+        stash_capacity = widgets.get('branch_capacity', 7)
+        stash_scroll = widgets.get('branch_scroll', 0)
+        if stash_list_area is not None and stash_total > stash_capacity:
+            painter._draw_vertical_scrollbar(
+                stash_list_area,
+                stash_total,
+                stash_capacity,
+                stash_scroll,
+                thumb_color=(
+                    theme.accent
+                    if (mouse_pos is not None and stash_list_area.collidepoint(mouse_pos))
+                    else None
+                ),
+                scroll_target='branch_dropdown',
+            )
+        if widgets['stash'] is not None:
+            div2_y = widgets['stash'].top - painter.scaled_pixels(4)
+            pygame.draw.line(
+                painter.surface, theme.border, (inner_x, div2_y), (inner_x + inner_w, div2_y), 1
+            )
+            painter.button(
+                widgets['stash'],
+                'Stash Working Tree',
+                theme.accent,
+                primary=bool(changes.items),
+                disabled=changes.git_busy or not changes.items,
+                hovered=mouse_pos is not None and widgets['stash'].collidepoint(mouse_pos),
+            )
+        return
+
     filter_rect = widgets['filter_input']
     if filter_rect is not None:
         filter_active = active_field == 'git_branch_filter'
@@ -508,12 +736,14 @@ def draw_branch_dropdown(
             filter_rect,
             buffer if filter_active else changes.branch_filter,
             active=filter_active,
-            placeholder='Filter branches...',
+            placeholder='Filter branches (↑↓, Enter)...',
             cursor=cursor if filter_active else None,
         )
 
-    branches_by_name = {b.name: b for b in changes.branches}
+    branches_by_name = {branch.name: branch for branch in changes.branches}
     branch_rows = widgets['branch_rows']
+    branch_actions = widgets.get('branch_row_actions', {})
+    scroll_offset = widgets.get('branch_scroll', 0)
     if not branch_rows and filter_rect is not None:
         painter.clipped(
             'No matching branches',
@@ -528,11 +758,29 @@ def draw_branch_dropdown(
             pad=4,
         )
     else:
-        for branch_name, row_rect in branch_rows:
+        hovered_branch_idx = hovered_vertical_row_index(mouse_pos, [row for _b, row in branch_rows])
+        for row_idx, (branch_name, row_rect) in enumerate(branch_rows):
             branch = branches_by_name.get(branch_name)
             is_current = branch.is_current if branch is not None else False
-            is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
-            if is_current:
+            is_remote = branch.is_remote if branch is not None else False
+            is_hovered = row_idx == hovered_branch_idx
+            is_kb_selected = (
+                active_field == 'git_branch_filter'
+                and scroll_offset + row_idx == changes.branch_dropdown_selected_index
+            )
+            is_pending_del = changes.pending_delete_branch == branch_name
+            if is_pending_del:
+                pygame.draw.rect(
+                    painter.surface, theme.box, row_rect, border_radius=painter.scaled_pixels(4)
+                )
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.color('status_errored'),
+                    row_rect,
+                    width=1,
+                    border_radius=painter.scaled_pixels(4),
+                )
+            elif is_current or is_kb_selected:
                 pygame.draw.rect(
                     painter.surface,
                     theme.selected_row,
@@ -543,14 +791,84 @@ def draw_branch_dropdown(
                 pygame.draw.rect(
                     painter.surface, theme.box, row_rect, border_radius=painter.scaled_pixels(4)
                 )
-            prefix = '✓ ' if is_current else '  '
-            text_color = theme.accent if is_current else (theme.text if is_hovered else theme.muted)
-            painter.clipped(f'{prefix}{branch_name}', row_rect, text_color, small=True, pad=6)
+
+            actions = branch_actions.get(branch_name) if (is_hovered or is_pending_del) else None
+            row_right = (
+                actions[0].left - painter.scaled_pixels(4)
+                if actions is not None
+                else row_rect.right - painter.scaled_pixels(6)
+            )
+
+            badge_text = branch.badge_text if branch is not None else ''
+            if badge_text and actions is None:
+                badge_surf = painter.glyphs(painter.hint_font, badge_text, theme.muted)
+                badge_x = row_right - badge_surf.get_width()
+                if badge_x > row_rect.left + painter.scaled_pixels(80):
+                    painter.surface.blit(
+                        badge_surf, (badge_x, row_rect.centery - badge_surf.get_height() // 2)
+                    )
+                    row_right = badge_x - painter.scaled_pixels(6)
+            elif is_remote and actions is None:
+                rem_surf = painter.glyphs(painter.hint_font, 'remote', theme.muted)
+                rem_x = row_right - rem_surf.get_width()
+                if rem_x > row_rect.left + painter.scaled_pixels(80):
+                    painter.surface.blit(
+                        rem_surf, (rem_x, row_rect.centery - rem_surf.get_height() // 2)
+                    )
+                    row_right = rem_x - painter.scaled_pixels(6)
+
+            prefix = '✓ ' if is_current else ('· ' if is_remote else '  ')
+            text_color = (
+                theme.accent
+                if is_current
+                else (theme.text if (is_hovered or is_kb_selected) else theme.muted)
+            )
+            painter.clipped(
+                f'{prefix}{branch_name}',
+                pygame.Rect(
+                    row_rect.left, row_rect.top, max(10, row_right - row_rect.left), row_rect.height
+                ),
+                text_color,
+                small=True,
+                pad=6,
+            )
+            if actions is not None:
+                merge_rect, del_rect = actions
+                painter.button(
+                    merge_rect,
+                    'Merge',
+                    theme.accent,
+                    hovered=mouse_pos is not None and merge_rect.collidepoint(mouse_pos),
+                    disabled=changes.git_busy,
+                )
+                painter.button(
+                    del_rect,
+                    '×',
+                    theme.color('status_errored'),
+                    primary=is_pending_del,
+                    hovered=mouse_pos is not None and del_rect.collidepoint(mouse_pos),
+                    disabled=changes.git_busy,
+                )
+
+    list_area = widgets.get('branch_list_area')
+    branch_total = widgets.get('branch_total', 0)
+    branch_capacity = widgets.get('branch_capacity', 7)
+    if list_area is not None and branch_total > branch_capacity:
+        painter._draw_vertical_scrollbar(
+            list_area,
+            branch_total,
+            branch_capacity,
+            scroll_offset,
+            thumb_color=theme.accent
+            if (mouse_pos is not None and list_area.collidepoint(mouse_pos))
+            else None,
+            scroll_target='branch_dropdown',
+        )
 
     new_input = widgets['new_branch_input']
     create_btn = widgets['create_branch']
     if new_input is not None:
-        div2_y = new_input.top - painter.scaled_pixels(5)
+        div2_y = new_input.top - painter.scaled_pixels(4)
         pygame.draw.line(
             painter.surface, theme.border, (inner_x, div2_y), (inner_x + inner_w, div2_y), 1
         )
@@ -827,9 +1145,14 @@ def draw_connection_dropdown(
     radius = painter.scaled_pixels(4)
     last_bottom = section_y + section_h
 
-    for role, row_rect in widgets['role_rows']:
+    role_rows = widgets['role_rows']
+    hovered_role_idx = hovered_vertical_row_index(mouse_pos, [r for _rl, r in role_rows])
+    role_options = widgets['role_options']
+    hovered_opt_idx = hovered_vertical_row_index(mouse_pos, [r for _rl, _v, _d, r in role_options])
+
+    for role_idx, (role, row_rect) in enumerate(role_rows):
         cfg_name, is_overridden, model_name = ide.effective_role_assignment(role)
-        row_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        row_hovered = role_idx == hovered_role_idx
         is_expanded = open_role == role
         fill = theme.selected_row if (row_hovered or is_expanded) else theme.surface
         border = (
@@ -894,10 +1217,10 @@ def draw_connection_dropdown(
         last_bottom = row_rect.bottom
 
         if is_expanded:
-            for opt_role, opt_val, is_default_reset, opt_rect in widgets['role_options']:
+            for opt_idx, (opt_role, opt_val, is_default_reset, opt_rect) in enumerate(role_options):
                 if opt_role != role:
                     continue
-                opt_hovered = mouse_pos is not None and opt_rect.collidepoint(mouse_pos)
+                opt_hovered = opt_idx == hovered_opt_idx
                 if is_default_reset:
                     is_selected = role not in ide.workspace.agent_config_overrides
                     def_name = default_map.get(role)

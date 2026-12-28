@@ -100,23 +100,38 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
 
     explore_widgets = rects['widgets'].get('explore', {})
     for key in (
-        'mode_switch',
         'mode_files',
         'mode_changes',
         'mode_history',
         'commit_panel',
         'commit_input',
         'commit_ai_btn',
+        'commit_amend_btn',
         'commit_submit_btn',
         'commit_undo_btn',
         'discard_banner',
         'discard_confirm',
         'discard_cancel',
+        'repo_op_banner',
+        'repo_op_continue',
+        'repo_op_abort',
+        'git_init_btn',
         'stage_hunk',
         'discard_hunk',
+        'stage_lines_btn',
         'diff_view_toggle',
+        'diff_split_toggle',
         'prev_hunk',
         'next_hunk',
+        'commit_action_branch',
+        'commit_action_cherry',
+        'commit_action_revert',
+        'commit_files_bar',
+        'gutter_peek_bar',
+        'gutter_peek_prev',
+        'gutter_peek_next',
+        'gutter_peek_revert',
+        'gutter_peek_close',
         'image_zoom_in',
         'image_zoom_reset',
         'image_zoom_out',
@@ -129,6 +144,42 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         rect = explore_widgets.get(key)
         if rect is not None:
             _check_rect(f'explore.{key}', rect)
+
+    # Verify panel header filter inputs align flush with each FULL panel's list pane.
+    for panel_id, list_pane_key in (
+        ('explore', 'tree_pane'),
+        ('discover', 'sidebar_pane'),
+        ('spec', 'list_pane'),
+        ('plan', 'list_pane'),
+    ):
+        p_widgets = rects['widgets'].get(panel_id, {})
+        search_rect = p_widgets.get('search')
+        list_pane_rect = p_widgets.get(list_pane_key)
+        if search_rect is not None and list_pane_rect is not None:
+            hdr = rects['headers'][panel_id]
+            _check_rect(f'{panel_id}.search', search_rect)
+            if not hdr.contains(search_rect):
+                violations.append(f'{panel_id}.search outside header: {search_rect} vs {hdr}')
+            if search_rect.width != list_pane_rect.width:
+                violations.append(
+                    f'{panel_id}.search width {search_rect.width} != {list_pane_key} width {list_pane_rect.width}'
+                )
+
+    if 'mode_files' in explore_widgets and 'mode_changes' in explore_widgets:
+        explore_hdr = rects['headers']['explore']
+        mf = explore_widgets['mode_files']
+        mc = explore_widgets['mode_changes']
+        mh = explore_widgets.get('mode_history')
+        for label, mrect in (('mode_files', mf), ('mode_changes', mc)):
+            if not explore_hdr.contains(mrect):
+                violations.append(f'explore.{label} outside header: {mrect} vs {explore_hdr}')
+        if mf.colliderect(mc):
+            violations.append(f'explore.mode_files overlaps mode_changes: {mf} vs {mc}')
+        if mh is not None:
+            if not explore_hdr.contains(mh):
+                violations.append(f'explore.mode_history outside header: {mh} vs {explore_hdr}')
+            if mc.colliderect(mh):
+                violations.append(f'explore.mode_changes overlaps mode_history: {mc} vs {mh}')
 
     if 'compact_recent_area' in explore_widgets:
         explore_body = rects['panels']['explore']
@@ -202,16 +253,18 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         _check_rect('settings.close', settings_w['close'])
         _check_rect('settings.sidebar', settings_w['sidebar'])
         _check_rect('settings.content_pane', settings_w['content_pane'])
-        _check_rect('settings.keymap_button', settings_w['keymap_button'])
         _check_rect('settings.viewport', settings_w['viewport'])
         if settings_w['sidebar'].right > settings_w['content_pane'].left:
             violations.append(
                 f'settings.sidebar overlaps content_pane: {settings_w["sidebar"]} vs {settings_w["content_pane"]}'
             )
-        if not s_rect.contains(settings_w['keymap_button']):
-            violations.append(
-                f'settings.keymap_button outside settings card: {settings_w["keymap_button"]} vs {s_rect}'
-            )
+        if settings_w['reset_keymap_button'] is not None:
+            _check_rect('settings.reset_keymap_button', settings_w['reset_keymap_button'])
+            if not settings_w['content_pane'].contains(settings_w['reset_keymap_button']):
+                violations.append(
+                    f'settings.reset_keymap_button outside content_pane: '
+                    f'{settings_w["reset_keymap_button"]} vs {settings_w["content_pane"]}'
+                )
         for idx, (_key, cat_rect) in enumerate(settings_w['categories']):
             _check_rect(f'settings.category[{idx}]', cat_rect)
             if not settings_w['sidebar'].contains(cat_rect):
@@ -268,6 +321,15 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
     if rects['project_dropdown'] is not None:
         pd = rects['project_dropdown']
         _check_rect('project_dropdown.rect', pd['rect'])
+        for idx, (_path, row_rect) in enumerate(pd['recent_rows']):
+            _check_rect(f'project_dropdown.recent_rows[{idx}]', row_rect)
+        for idx, (_path, remove_rect) in enumerate(pd['recent_remove_buttons']):
+            _check_rect(f'project_dropdown.recent_remove_buttons[{idx}]', remove_rect)
+            if idx < len(pd['recent_rows']) and not pd['recent_rows'][idx][1].contains(remove_rect):
+                violations.append(
+                    f'project_dropdown.recent_remove_buttons[{idx}] outside row: '
+                    f'{remove_rect} vs {pd["recent_rows"][idx][1]}'
+                )
         if pd['reset'] is not None:
             _check_rect('project_dropdown.reset', pd['reset'])
         if pd['cancel_reset'] is not None:
@@ -291,7 +353,16 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             violations.append(
                 f'branch_dropdown sync buttons overlap: {bd["fetch"]}, {bd["pull"]}, {bd["push"]}'
             )
+        pull_rebase_rect = bd.get('pull_rebase')
+        if pull_rebase_rect is not None:
+            _check_rect('branch_dropdown.pull_rebase', pull_rebase_rect)
+            if bd['pull'].colliderect(pull_rebase_rect) or pull_rebase_rect.colliderect(bd['push']):
+                violations.append(
+                    f'branch_dropdown pull_rebase overlaps sync row: {pull_rebase_rect}'
+                )
         for opt_key in (
+            'tab_branches',
+            'tab_stashes',
             'filter_input',
             'new_branch_input',
             'create_branch',
@@ -346,6 +417,30 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
     if rects['system_dropdown'] is not None:
         _check_rect('system_dropdown.rect', rects['system_dropdown']['rect'])
         _check_rect('system_dropdown.refresh', rects['system_dropdown']['refresh'])
+
+    discover_widgets = rects['widgets'].get('discover', {})
+    discover_dividers = [
+        div_rect for _label, div_rect in discover_widgets.get('section_dividers', [])
+    ]
+    if discover_dividers:
+        discover_body = rects['panels']['discover']
+        chat_rects = [row_rect for _cid, row_rect in discover_widgets.get('chat_rows', [])]
+        for div_index, div_rect in enumerate(discover_dividers):
+            _check_rect(f'discover.section_divider[{div_index}]', div_rect)
+            if (
+                div_rect.left < discover_body.left
+                or div_rect.right > discover_body.right
+                or div_rect.top < discover_body.top
+                or div_rect.bottom > discover_body.bottom
+            ):
+                violations.append(
+                    f'discover.section_divider[{div_index}] outside panel body: {div_rect} vs {discover_body}'
+                )
+            for item_index, item_rect in enumerate(chat_rects):
+                if div_rect.colliderect(item_rect):
+                    violations.append(
+                        f'discover.section_divider[{div_index}] overlaps chat[{item_index}]: {div_rect} vs {item_rect}'
+                    )
 
     item_lists: dict[str, list[pygame.Rect]] = {}
     section_dividers_by_panel: dict[str, list[pygame.Rect]] = {}
@@ -527,7 +622,6 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             'detail_header',
             'detail_viewport',
             'rollback_banner',
-            'deviation_banner',
             'steer_notes_rect',
             'steer_input',
             'steer_send',
@@ -538,6 +632,28 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
     ]
     if plan_pinned_rects:
         _check_non_overlapping('plan.detail_pinned', plan_pinned_rects)
+    task_row_map = {
+        tid: (row_rect, status_rect)
+        for tid, row_rect, status_rect in plan_widgets.get('task_rows', ())
+    }
+    task_dev_acks = plan_widgets.get('task_deviation_acks', {})
+    for tid, dev_rect in plan_widgets.get('task_deviation_banners', {}).items():
+        _check_rect(f'plan.task_deviation[{tid}]', dev_rect, inside=False)
+        if tid in task_row_map:
+            row_rect, status_rect = task_row_map[tid]
+            if not row_rect.contains(dev_rect):
+                violations.append(
+                    f'plan.task_deviation[{tid}] outside task row: {dev_rect} vs {row_rect}'
+                )
+            if dev_rect.bottom > status_rect.top:
+                violations.append(
+                    f'plan.task_deviation[{tid}] overlaps status row: {dev_rect} vs {status_rect}'
+                )
+        ack_rect = task_dev_acks.get(tid)
+        if ack_rect is not None and not dev_rect.contains(ack_rect):
+            violations.append(
+                f'plan.task_deviation_ack[{tid}] outside deviation banner: {ack_rect} vs {dev_rect}'
+            )
     plan_scrolled_rects = [
         (key, plan_widgets[key])
         for key in ('edit_plan_state', 'tasks_list_area')

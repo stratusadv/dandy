@@ -197,6 +197,10 @@ def resolve_moth_focus_target(
 
         elif active_panel == 'spec':
             selected_spec = ide.planning.library.selected_spec
+            if active_field == 'spec_search':
+                center = _rect_center(panel_w.get('search'))
+                if center is not None:
+                    return center
             if active_field == 'spec_criterion':
                 center = _rect_center(panel_w.get('criterion_field')) or _rect_center(
                     panel_w.get('criterion_input')
@@ -223,6 +227,10 @@ def resolve_moth_focus_target(
 
         elif active_panel == 'plan':
             selected_plan = ide.planning.library.selected_plan
+            if active_field == 'plan_search':
+                center = _rect_center(panel_w.get('search'))
+                if center is not None:
+                    return center
             if active_field == 'plan_steer':
                 center = _rect_center(panel_w.get('steer_input'))
                 if center is not None:

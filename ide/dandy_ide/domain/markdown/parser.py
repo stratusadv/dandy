@@ -543,8 +543,41 @@ def _starts_block(lines: list[str], index: int) -> bool:
     return _match_list_item(line) is not None
 
 
+def _reflow_paragraph_lines(raw_lines: list[str]) -> list[str]:
+    """Join CommonMark soft line breaks with spaces while preserving explicit hard breaks."""
+    segments: list[str] = []
+    current_parts: list[str] = []
+    for raw_line in raw_lines:
+        stripped_left = raw_line.lstrip(' \t')
+        has_two_space_break = stripped_left.endswith('  ')
+        has_backslash_break = stripped_left.endswith('\\') and not stripped_left.endswith('\\\\')
+        if has_two_space_break:
+            part = stripped_left.rstrip(' ')
+            if part:
+                current_parts.append(part)
+            if current_parts:
+                segments.append(' '.join(current_parts))
+                current_parts = []
+        elif has_backslash_break:
+            part = stripped_left[:-1].rstrip(' ')
+            if part:
+                current_parts.append(part)
+            if current_parts:
+                segments.append(' '.join(current_parts))
+                current_parts = []
+        else:
+            part = stripped_left.strip()
+            if part:
+                current_parts.append(part)
+    if current_parts:
+        segments.append(' '.join(current_parts))
+    return segments
+
+
 @lru_cache(maxsize=256)
-def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
+def parse_markdown(
+    text: str, *, _depth: int = 0, _line_offset: int = 0, reflow_paragraphs: bool = False
+) -> tuple[MarkdownBlock, ...]:
     if not text:
         return ()
     lines = text.splitlines()
@@ -558,6 +591,7 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
             index += 1
             continue
 
+        block_start = index
         fence = _match_fence_open(line)
         if fence is not None:
             fence_char, fence_length, info_string = fence
@@ -573,7 +607,11 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
                 index += 1
             blocks.append(
                 CodeBlock(
-                    language=language, display_language=display_language, lines=tuple(code_lines)
+                    language=language,
+                    display_language=display_language,
+                    lines=tuple(code_lines),
+                    start_line=_line_offset + block_start,
+                    end_line=_line_offset + max(block_start, index - 1),
                 )
             )
             continue
@@ -582,12 +620,23 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
         if heading is not None:
             level = len(heading.group(1))
             content = _strip_heading_closing_hashes(heading.group(2) or '')
-            blocks.append(HeadingBlock(level=level, spans=parse_inline(content)))
+            blocks.append(
+                HeadingBlock(
+                    level=level,
+                    spans=parse_inline(content),
+                    start_line=_line_offset + block_start,
+                    end_line=_line_offset + block_start,
+                )
+            )
             index += 1
             continue
 
         if _RULE_PATTERN.match(line) is not None:
-            blocks.append(RuleBlock())
+            blocks.append(
+                RuleBlock(
+                    start_line=_line_offset + block_start, end_line=_line_offset + block_start
+                )
+            )
             index += 1
             continue
 
@@ -600,8 +649,14 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
                     break
                 quote_lines.append(quote_match.group(1))
                 index += 1
+            quote_end = max(block_start, index - 1)
             if _depth < MAX_BLOCK_DEPTH:
-                inner_blocks = parse_markdown('\n'.join(quote_lines), _depth=_depth + 1)
+                inner_blocks = parse_markdown(
+                    '\n'.join(quote_lines),
+                    _depth=_depth + 1,
+                    _line_offset=_line_offset + block_start,
+                    reflow_paragraphs=reflow_paragraphs,
+                )
             else:
                 inner_blocks = (
                     ParagraphBlock(
@@ -609,11 +664,19 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
                             parse_inline(quote_line)
                             for quote_line in quote_lines
                             if quote_line.strip()
-                        )
+                        ),
+                        start_line=_line_offset + block_start,
+                        end_line=_line_offset + quote_end,
                     ),
                 )
             if inner_blocks:
-                blocks.append(QuoteBlock(blocks=inner_blocks))
+                blocks.append(
+                    QuoteBlock(
+                        blocks=inner_blocks,
+                        start_line=_line_offset + block_start,
+                        end_line=_line_offset + quote_end,
+                    )
+                )
             continue
 
         if _is_table_start(lines, index):
@@ -645,6 +708,8 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
                     headers=tuple(parse_inline(cell) for cell in header_cells),
                     alignments=alignments,
                     rows=tuple(body_rows),
+                    start_line=_line_offset + block_start,
+                    end_line=_line_offset + max(block_start, index - 1),
                 )
             )
             continue
@@ -653,6 +718,7 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
         if list_match is not None:
             list_ordered = list_match[0]
             items: list[ListItem] = []
+            list_last_line = block_start
             while index < total_lines:
                 item_match = _match_list_item(lines[index])
                 if item_match is None:
@@ -660,6 +726,7 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
                 item_ordered, item_indent, marker, body_text, checked = item_match
                 if items and item_indent == 0 and item_ordered != list_ordered:
                     break
+                item_start = index
                 index += 1
                 continuation_parts = [body_text.strip()]
                 while index < total_lines:
@@ -670,12 +737,14 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
                         break
                     continuation_parts.append(next_line.strip())
                     index += 1
+                list_last_line = max(item_start, index - 1)
                 items.append(
                     ListItem(
                         marker=marker,
                         indent=item_indent,
                         spans=parse_inline(' '.join(part for part in continuation_parts if part)),
                         checked=checked,
+                        source_line=_line_offset + item_start,
                     )
                 )
                 if (
@@ -687,19 +756,38 @@ def parse_markdown(text: str, *, _depth: int = 0) -> tuple[MarkdownBlock, ...]:
                     next_item = _match_list_item(lines[index + 1])
                     if next_item is not None and (next_item[1] > 0 or next_item[0] == list_ordered):
                         index += 1
-            blocks.append(ListBlock(ordered=list_ordered, items=tuple(items)))
+            blocks.append(
+                ListBlock(
+                    ordered=list_ordered,
+                    items=tuple(items),
+                    start_line=_line_offset + block_start,
+                    end_line=_line_offset + list_last_line,
+                )
+            )
             continue
 
-        paragraph_lines: list[tuple[InlineSpan, ...]] = []
+        raw_paragraph_lines: list[str] = []
         while index < total_lines:
             candidate = lines[index]
             if not candidate.strip():
                 break
-            if paragraph_lines and _starts_block(lines, index):
+            if raw_paragraph_lines and _starts_block(lines, index):
                 break
-            paragraph_lines.append(parse_inline(candidate))
+            raw_paragraph_lines.append(candidate)
             index += 1
-        if paragraph_lines:
-            blocks.append(ParagraphBlock(lines=tuple(paragraph_lines)))
+        if raw_paragraph_lines:
+            logical_lines = (
+                _reflow_paragraph_lines(raw_paragraph_lines)
+                if reflow_paragraphs
+                else raw_paragraph_lines
+            )
+            paragraph_lines = [parse_inline(segment) for segment in logical_lines]
+            blocks.append(
+                ParagraphBlock(
+                    lines=tuple(paragraph_lines),
+                    start_line=_line_offset + block_start,
+                    end_line=_line_offset + max(block_start, index - 1),
+                )
+            )
 
     return tuple(blocks)

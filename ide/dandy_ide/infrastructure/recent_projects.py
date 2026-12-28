@@ -1,10 +1,18 @@
+import contextlib
 import json
 from pathlib import Path
 
 from dandy_ide.infrastructure.atomic_io import atomic_write_text
-import contextlib
 
 MAX_RECENT_PROJECTS = 12
+
+
+def _normalized_path_keys(path: str) -> set[str]:
+    expanded = Path(path).expanduser()
+    keys = {path, str(expanded)}
+    with contextlib.suppress(OSError):
+        keys.add(str(expanded.resolve()))
+    return keys
 
 
 class JsonRecentProjectsRepository:
@@ -40,4 +48,15 @@ class JsonRecentProjectsRepository:
         updated = tuple([cleaned, *existing][:MAX_RECENT_PROJECTS])
         with contextlib.suppress(OSError):
             atomic_write_text(self.path, json.dumps(list(updated), indent=2), backup=False)
+        return updated
+
+    def remove(self, path: str) -> tuple[str, ...]:
+        existing = self.load()
+        target_keys = _normalized_path_keys(path)
+        updated = tuple(
+            item for item in existing if _normalized_path_keys(item).isdisjoint(target_keys)
+        )
+        if updated != existing:
+            with contextlib.suppress(OSError):
+                atomic_write_text(self.path, json.dumps(list(updated), indent=2), backup=False)
         return updated

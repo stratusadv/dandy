@@ -3,13 +3,13 @@ import pygame
 from dandy_ide.domain.settings import WorkspaceSettings
 from dandy_ide.infrastructure.workspace_renderer.constants import (
     BORDER_RADIUS,
-    ICON_BUTTON_PX,
     ICON_HEADER_PX,
     ICON_MICRO_PX,
 )
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     SettingsDropdownWidgets,
     SettingsWidgets,
+    hovered_vertical_row_index,
 )
 from dandy_ide.infrastructure.workspace_renderer.icons import draw_gear_icon
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
@@ -21,6 +21,7 @@ def draw(
     settings: WorkspaceSettings,
     *,
     mouse_pos: tuple[int, int] | None = None,
+    capturing_command: str | None = None,
 ) -> None:
     theme = painter.theme
     painter.dim_backdrop(alpha=100)
@@ -91,15 +92,32 @@ def draw(
 
     active_top = widgets['active_top_category']
     row_radius = painter.scaled_pixels(5)
-    for key, cat_rect in widgets['categories']:
+    sidebar_focused = settings.focus_area == 'categories'
+    categories = widgets['categories']
+    hovered_cat_idx = (
+        None
+        if dropdown_blocks_hover
+        else hovered_vertical_row_index(mouse_pos, [r for _k, r in categories])
+    )
+    for cat_idx, (key, cat_rect) in enumerate(categories):
         is_selected = key == active_top
-        is_hovered = (
-            not dropdown_blocks_hover and mouse_pos is not None and cat_rect.collidepoint(mouse_pos)
-        )
+        is_hovered = cat_idx == hovered_cat_idx
         if is_selected:
             pygame.draw.rect(
                 painter.surface, theme.selected_row, cat_rect, border_radius=row_radius
             )
+            if sidebar_focused:
+                rail_w = max(2, painter.scaled_pixels(3))
+                rail_pad = painter.scaled_pixels(6)
+                rail_rect = pygame.Rect(
+                    cat_rect.left + painter.scaled_pixels(2),
+                    cat_rect.top + rail_pad,
+                    rail_w,
+                    max(6, cat_rect.height - 2 * rail_pad),
+                )
+                pygame.draw.rect(
+                    painter.surface, theme.accent, rail_rect, border_radius=max(1, rail_w // 2)
+                )
         elif is_hovered:
             pygame.draw.rect(painter.surface, theme.box, cat_rect, border_radius=row_radius)
         label_color = theme.text if (is_selected or is_hovered) else theme.muted
@@ -111,64 +129,39 @@ def draw(
         )
         painter.clipped(settings.label(key), label_rect, label_color, small=True, pad=0)
 
-    keymap_btn = widgets['keymap_button']
-    divider_y = keymap_btn.top - painter.scaled_pixels(8)
-    pygame.draw.line(
-        painter.surface,
-        theme.border,
-        (sidebar.left + painter.scaled_pixels(10), divider_y),
-        (sidebar.right - painter.scaled_pixels(10), divider_y),
-        1,
-    )
-    keymap_hovered = (
-        not dropdown_blocks_hover and mouse_pos is not None and keymap_btn.collidepoint(mouse_pos)
-    )
-    painter.box(
-        keymap_btn,
-        border=theme.accent if keymap_hovered else theme.border,
-        fill=theme.selected_row if keymap_hovered else theme.box,
-        radius=row_radius,
-    )
-    kb_icon_size = painter.scaled_pixels(ICON_BUTTON_PX)
-    kb_icon_x = keymap_btn.left + painter.scaled_pixels(10) + kb_icon_size // 2
-    painter.icon(
-        'ui/keyboard',
-        (kb_icon_x, keymap_btn.centery),
-        kb_icon_size,
-        theme.accent if keymap_hovered else theme.icon,
-    )
-    kb_label_rect = pygame.Rect(
-        kb_icon_x + kb_icon_size // 2 + painter.scaled_pixels(8),
-        keymap_btn.top,
-        max(10, keymap_btn.right - (kb_icon_x + kb_icon_size // 2 + painter.scaled_pixels(14))),
-        keymap_btn.height,
-    )
-    painter.clipped(
-        'Keybindings',
-        kb_label_rect,
-        theme.text if keymap_hovered else theme.muted,
-        small=True,
-        pad=0,
-    )
-
     active_category = widgets['active_category']
     category_title = settings.label(active_category) if active_category is not None else 'Settings'
     title_x = viewport.left
+    header_right_edge = content_pane.right - painter.scaled_pixels(16)
+    if widgets['reset_keymap_button'] is not None:
+        header_right_edge = min(
+            header_right_edge, widgets['reset_keymap_button'].left - painter.scaled_pixels(8)
+        )
+    if widgets['back_button'] is not None:
+        header_right_edge = min(
+            header_right_edge, widgets['back_button'].left - painter.scaled_pixels(8)
+        )
     title_top_rect = pygame.Rect(
         title_x,
         content_pane.top,
-        max(
-            20,
-            (
-                widgets['back_button'].left - painter.scaled_pixels(8)
-                if widgets['back_button'] is not None
-                else content_pane.right - painter.scaled_pixels(16)
-            )
-            - title_x,
-        ),
+        max(20, header_right_edge - title_x),
         viewport.top - content_pane.top,
     )
     painter.clipped(category_title, title_top_rect, theme.text, small=False, pad=0)
+
+    if widgets['reset_keymap_button'] is not None:
+        reset_btn = widgets['reset_keymap_button']
+        reset_hovered = (
+            not dropdown_blocks_hover
+            and mouse_pos is not None
+            and reset_btn.collidepoint(mouse_pos)
+        )
+        painter.button(
+            reset_btn,
+            'Reset defaults',
+            theme.accent if reset_hovered else theme.muted,
+            hovered=reset_hovered,
+        )
 
     if widgets['back_button'] is not None:
         painter.button(widgets['back_button'], '← Back', theme.muted)
@@ -181,12 +174,19 @@ def draw(
     sound_play_buttons = widgets['sound_play_buttons']
     notification_test_buttons = widgets['notification_test_buttons']
     segmented_options = widgets['segmented_options']
-    for key, row_rect in widgets['rows']:
-        row_hovered = (
-            not dropdown_blocks_hover
-            and mouse_pos is not None
-            and viewport.collidepoint(mouse_pos)
-            and row_rect.collidepoint(mouse_pos)
+    setting_rows = widgets['rows']
+    hovered_setting_idx = (
+        hovered_vertical_row_index(mouse_pos, [r for _k, r in setting_rows])
+        if (
+            not dropdown_blocks_hover and mouse_pos is not None and viewport.collidepoint(mouse_pos)
+        )
+        else None
+    )
+    for row_idx, (key, row_rect) in enumerate(setting_rows):
+        row_hovered = row_idx == hovered_setting_idx
+        row_focused = settings.focus_area == 'rows' and settings.focused_key == key
+        row_capturing = (
+            capturing_command is not None and settings.chord_command(key) == capturing_command
         )
         _draw_setting_row(
             painter,
@@ -197,6 +197,8 @@ def draw(
             play_rect=sound_play_buttons.get(key) or notification_test_buttons.get(key),
             segments=segmented_options.get(key, ()),
             hovered=row_hovered,
+            focused=row_focused,
+            capturing=row_capturing,
             dropdown_open=(dropdown is not None and dropdown['key'] == key),
             mouse_pos=None if dropdown_blocks_hover else mouse_pos,
         )
@@ -227,11 +229,16 @@ def draw(
             orientation='vertical',
         )
 
-    hint_text = (
-        'Click to toggle or choose · Scroll for more · Esc closes'
-        if widgets['max_scroll'] > 0
-        else 'Click a setting to toggle or choose · Esc closes'
-    )
+    if capturing_command is not None:
+        hint_text = 'Press new key chord · Esc cancels'
+    elif dropdown is not None:
+        hint_text = '↑↓ choose · Enter select · Esc cancel'
+    elif settings.focus_area == 'rows' and active_category == 'keybindings':
+        hint_text = '↑↓ move · Enter / Space rebind · Tab categories · Esc close'
+    elif settings.focus_area == 'rows':
+        hint_text = '↑↓ move · Space / ←→  change · Tab categories · Esc close'
+    else:
+        hint_text = '↑↓ category · →  / Tab settings · Esc close'
     hint_rect = pygame.Rect(
         viewport.left,
         viewport.bottom + painter.scaled_pixels(4),
@@ -254,6 +261,8 @@ def _draw_setting_row(
     play_rect: pygame.Rect | None = None,
     segments: list[tuple[str, pygame.Rect]] | tuple[tuple[str, pygame.Rect], ...],
     hovered: bool,
+    focused: bool = False,
+    capturing: bool = False,
     dropdown_open: bool,
     mouse_pos: tuple[int, int] | None,
 ) -> None:
@@ -263,10 +272,14 @@ def _draw_setting_row(
     kind = settings.kind(key)
     is_chord = not is_group and settings.chord_command(key) is not None
 
-    row_fill = theme.selected_row if ((hovered or dropdown_open) and not is_inactive) else theme.box
+    row_fill = (
+        theme.selected_row
+        if ((hovered or focused or capturing or dropdown_open) and not is_inactive)
+        else theme.box
+    )
     row_border = (
         theme.accent
-        if dropdown_open and not is_inactive
+        if ((dropdown_open or capturing) and not is_inactive) or focused
         else (theme.border_strong if (hovered and not is_inactive) else theme.border)
     )
     painter.box(
@@ -292,6 +305,7 @@ def _draw_setting_row(
         is_inactive=is_inactive,
         segments=segments,
         hovered=hovered,
+        capturing=capturing,
         dropdown_open=dropdown_open,
         mouse_pos=mouse_pos,
     )
@@ -336,6 +350,7 @@ def _draw_setting_control(
     is_inactive: bool,
     segments: list[tuple[str, pygame.Rect]] | tuple[tuple[str, pygame.Rect], ...],
     hovered: bool,
+    capturing: bool = False,
     dropdown_open: bool,
     mouse_pos: tuple[int, int] | None,
 ) -> None:
@@ -373,16 +388,22 @@ def _draw_setting_control(
         return
 
     if is_chord:
-        chord_text = settings.display(key)
+        raw_chord = settings.display(key)
+        chord_text = 'Press key... (Esc cancels)' if capturing else (raw_chord or 'Unbound')
+        chord_border = (
+            theme.accent
+            if capturing
+            else (theme.border_strong if not is_inactive else theme.border)
+        )
+        chord_color = (
+            theme.accent
+            if capturing
+            else (theme.muted if (is_inactive or not raw_chord) else theme.text)
+        )
         painter.box(
-            control_rect,
-            border=theme.border_strong if not is_inactive else theme.border,
-            fill=theme.surface,
-            radius=painter.scaled_pixels(4),
+            control_rect, border=chord_border, fill=theme.surface, radius=painter.scaled_pixels(4)
         )
-        painter.clipped(
-            chord_text, control_rect, theme.muted if is_inactive else theme.text, small=True, pad=8
-        )
+        painter.clipped(chord_text, control_rect, chord_color, small=True, pad=8)
         return
 
     value_text = settings.display(key)
@@ -515,10 +536,14 @@ def _draw_dropdown_menu(
     item_radius = painter.scaled_pixels(4)
     check_size = painter.scaled_pixels(ICON_MICRO_PX)
     check_pad = painter.scaled_pixels(8)
-    for option, item_rect in dropdown['items']:
+    highlighted_option = settings.highlighted_dropdown_option()
+    dd_items = dropdown['items']
+    hovered_dd_idx = hovered_vertical_row_index(mouse_pos, [r for _opt, r in dd_items])
+    for item_idx, (option, item_rect) in enumerate(dd_items):
         is_selected = option == current_value
-        is_hovered = mouse_pos is not None and item_rect.collidepoint(mouse_pos)
-        if is_selected or is_hovered:
+        is_hovered = item_idx == hovered_dd_idx
+        is_highlighted = highlighted_option == option
+        if is_selected or is_hovered or is_highlighted:
             selected_bg = (
                 round((theme.overlay[0] + theme.selected_row[0]) * 0.5),
                 round((theme.overlay[1] + theme.selected_row[1]) * 0.5),
@@ -526,7 +551,7 @@ def _draw_dropdown_menu(
             )
             pygame.draw.rect(
                 painter.surface,
-                theme.selected_row if is_hovered else selected_bg,
+                theme.selected_row if (is_hovered or is_highlighted) else selected_bg,
                 item_rect,
                 border_radius=item_radius,
             )
@@ -536,7 +561,11 @@ def _draw_dropdown_menu(
         text_rect = pygame.Rect(
             text_left, item_rect.top, max(12, text_right - text_left), item_rect.height
         )
-        label_color = theme.accent if is_selected else (theme.text if is_hovered else theme.muted)
+        label_color = (
+            theme.accent
+            if is_selected
+            else (theme.text if (is_hovered or is_highlighted) else theme.muted)
+        )
         painter.clipped(
             settings.display_choice(key, option), text_rect, label_color, small=True, pad=0
         )

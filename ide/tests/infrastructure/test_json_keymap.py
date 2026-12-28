@@ -2,7 +2,12 @@ import json
 from pathlib import Path
 
 from dandy_ide.domain.keymap import COMMANDS, Keymap, display_spelling, parse_chord
-from dandy_ide.domain.settings import APP_CONTROLS_GROUP, DEFAULT_SCHEMA, WorkspaceSettings
+from dandy_ide.domain.settings import (
+    APP_CONTROLS_GROUP,
+    DEFAULT_SCHEMA,
+    KEYBINDINGS_GROUP,
+    WorkspaceSettings,
+)
 from dandy_ide.infrastructure.json_keymap import JsonKeymapRepository, default_chords
 from dandy_ide.infrastructure.state_paths import (
     bundled_keymap_defaults_path,
@@ -74,24 +79,28 @@ def test_shipped_defaults_file_matches_the_registry():
     )
 
 
-def test_app_control_chords_exist_nowhere_but_the_keymap_artifacts():
-    declared = json.loads(bundled_settings_schema_path().read_text(encoding="utf-8"))[
+def test_keybindings_chords_exist_nowhere_but_the_keymap_artifacts():
+    schema_props = json.loads(bundled_settings_schema_path().read_text(encoding="utf-8"))[
         "properties"
-    ]["app_controls"]["properties"]
-    assert declared == APP_CONTROLS_GROUP["properties"]
+    ]
+    assert schema_props["app_controls"]["properties"] == APP_CONTROLS_GROUP["properties"]
     assert DEFAULT_SCHEMA["app_controls"] == APP_CONTROLS_GROUP
+    assert "maximize_window" not in APP_CONTROLS_GROUP["properties"]
+    assert "toggle_full_screen" not in APP_CONTROLS_GROUP["properties"]
+
+    declared = schema_props["keybindings"]["properties"]
+    assert declared == KEYBINDINGS_GROUP["properties"]
+    assert DEFAULT_SCHEMA["keybindings"] == KEYBINDINGS_GROUP
+    assert set(declared) == set(COMMANDS)
     shipped_keymap = json.loads(bundled_keymap_defaults_path().read_text(encoding="utf-8"))
     for row_name, spec in declared.items():
         command = spec.get("command")
-        if command is None:
-            assert "default" in spec, f"{row_name} declares its own default"
-            continue
         assert isinstance(command, str), f"{row_name} must link a keymap command"
         assert "default" not in spec, f"{row_name} must not restate its chord"
         registry = COMMANDS[command]
         shipped_chord = parse_chord(shipped_keymap[command])
         assert shipped_chord == parse_chord(registry.default_chord)
-        mirrored = parse_chord(WorkspaceSettings().get(row_name))
+        mirrored = parse_chord(WorkspaceSettings().get(f"keybindings.{row_name}"))
         assert mirrored == shipped_chord
 
 

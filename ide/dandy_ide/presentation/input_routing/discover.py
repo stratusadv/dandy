@@ -1,6 +1,9 @@
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.workspace import PanelViewState
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     CommitField,
@@ -14,13 +17,15 @@ def handle_click(
 ) -> RoutingOutcome:
     view_state: PanelViewState = widgets['view_state']
     if view_state != PanelViewState.FULL:
-        for chat_id, row_rect in widgets.get('chat_rows', []):
-            if row_rect.collidepoint(position):
-                with service.navigation_transaction():
-                    service.select_discover_chat(chat_id)
-                    service.select_panel('discover')
-                    service.discover.set_focus_area('chat')
-                return ActivateField('discover_input', '')
+        chat_rows = widgets.get('chat_rows', [])
+        hit_chat = hovered_vertical_row_index(position, [r for _id, r in chat_rows])
+        if hit_chat is not None:
+            chat_id, _row_rect = chat_rows[hit_chat]
+            with service.navigation_transaction():
+                service.select_discover_chat(chat_id)
+                service.select_panel('discover')
+                service.discover.set_focus_area('chat')
+            return ActivateField('discover_input', '')
         service.select_panel('discover')
         service.discover.set_focus_area('sidebar')
         return HandledClick()
@@ -33,15 +38,13 @@ def handle_click(
         service.create_discover_chat()
         return ActivateField('discover_input', '')
 
-    if 'search' in widgets and widgets['search'].collidepoint(position):
+    chat_rows = widgets.get('chat_rows', [])
+    hit_chat = hovered_vertical_row_index(position, [r for _id, r in chat_rows])
+    if hit_chat is not None:
+        chat_id, _row_rect = chat_rows[hit_chat]
         service.discover.set_focus_area('sidebar')
-        return ActivateField('discover_search', service.discover.library.search_query)
-
-    for chat_id, row_rect in widgets.get('chat_rows', []):
-        if row_rect.collidepoint(position):
-            service.discover.set_focus_area('sidebar')
-            service.select_discover_chat(chat_id)
-            return HandledClick()
+        service.select_discover_chat(chat_id)
+        return HandledClick()
 
     for diagram_key, toggle_rect in widgets.get('diagram_toggle_buttons', []):
         if toggle_rect.collidepoint(position):

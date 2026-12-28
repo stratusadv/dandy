@@ -2,7 +2,10 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_ROW_PX
-from dandy_ide.infrastructure.workspace_renderer.geometry import RepoSearchWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    RepoSearchWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 
@@ -95,12 +98,14 @@ def draw_repo_search(
         )
         painter.centered(empty_msg, list_area, theme.muted, small=True)
     else:
-        for match_idx, row_rect in widgets['rows']:
+        search_rows = widgets['rows']
+        hovered_row_idx = hovered_vertical_row_index(mouse_pos, [r for _idx, r in search_rows])
+        for local_idx, (match_idx, row_rect) in enumerate(search_rows):
             if match_idx >= len(state.matches):
                 continue
             match = state.matches[match_idx]
             is_selected = match_idx == state.selected_index
-            is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+            is_hovered = local_idx == hovered_row_idx
             if is_selected:
                 pygame.draw.rect(
                     painter.surface,

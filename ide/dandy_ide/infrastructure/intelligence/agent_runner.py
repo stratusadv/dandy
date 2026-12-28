@@ -1,28 +1,56 @@
+from __future__ import annotations
+
 import contextlib
+import importlib
 import queue
 import re
 import threading
 import time
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import dandy
-from dandy import AsyncFuture
-from dandy.application.agent.agent import Agent
-from dandy.application.agent.exceptions import AgentExternalError
-from dandy.application.agent.session_store import SessionStore
-from dandy.infrastructure.recorder.flight import save_flight_recording
 from dandy.shared.cancellation import CancellationToken, cancellation_scope
 from dandy.shared.context import project_context_scope
 from dandy_ide.domain.agent import ActivityBeat, AgentResult, extract_deviations
 from dandy_ide.domain.exceptions import DandyFlowError
 from dandy_ide.infrastructure.intelligence.activity import drain_beats
-from dandy_ide.infrastructure.intelligence.agents.coding_agent import IdeCodingAgent
 from dandy_ide.infrastructure.intelligence.bootstrap import ensure_dandy_environment
-from dandy_ide.infrastructure.intelligence.prompts.coding_prompts import (
-    EXECUTION_MODE_FULL,
-    EXECUTION_MODE_QUICK,
-)
+
+if TYPE_CHECKING:
+    from dandy import AsyncFuture
+
+EXECUTION_MODE_FULL = 'full'
+EXECUTION_MODE_QUICK = 'quick'
+
+_LAZY_IMPORTS: dict[str, tuple[str, str]] = {
+    'Agent': ('dandy.application.agent.agent', 'Agent'),
+    'AgentExternalError': ('dandy.application.agent.exceptions', 'AgentExternalError'),
+    'SessionStore': ('dandy.application.agent.session_store', 'SessionStore'),
+    'IdeCodingAgent': (
+        'dandy_ide.infrastructure.intelligence.agents.coding_agent',
+        'IdeCodingAgent',
+    ),
+    'save_flight_recording': ('dandy.infrastructure.recorder.flight', 'save_flight_recording'),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_IMPORTS.get(name)
+    if target is None:
+        raise AttributeError(name)
+    module_name, attr_name = target
+    value = getattr(importlib.import_module(module_name), attr_name)
+    globals()[name] = value
+    return value
+
+
+def _lazy(name: str) -> Any:
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
+
 
 SESSION_NAME_SANITIZE_PATTERN = re.compile(r'[^a-zA-Z0-9_-]+')
 _STOP_WAIT_POLL_SECONDS = 0.05
@@ -31,8 +59,6 @@ _STOP_WAIT_TIMEOUT_SECONDS = 15.0
 
 def sanitize_agent_history(agent: object) -> int:
     """Drop an unclosed trailing tool round from an agent's history before a resumed turn."""
-    if isinstance(agent, Agent):
-        return agent.sanitize_history()
     sanitize_method = getattr(agent, 'sanitize_history', None)
     if callable(sanitize_method):
         return int(sanitize_method())
@@ -226,7 +252,7 @@ class DandyAgentRunner:
             return self._active_agent
 
         self._close_active_agent()
-        agent = IdeCodingAgent(
+        agent = _lazy('IdeCodingAgent')(
             project_root,
             config_name=self.config_name,
             max_tool_rounds=self.max_tool_rounds,
@@ -242,11 +268,12 @@ class DandyAgentRunner:
 
     @staticmethod
     def _try_load_session(agent: object, project_root: Path, session_name: str) -> None:
+        agent_external_error = _lazy('AgentExternalError')
         try:
-            store = SessionStore.for_project(project_root)
+            store = _lazy('SessionStore').for_project(project_root)
             saved_session = store.load(session_name)
             agent.load_session(saved_session)  # type: ignore[attr-defined]
-        except (AgentExternalError, OSError):
+        except (agent_external_error, OSError):
             return
 
     @staticmethod
@@ -256,7 +283,7 @@ class DandyAgentRunner:
         if session_name is None:
             return
         try:
-            store = SessionStore.for_project(project_root)
+            store = _lazy('SessionStore').for_project(project_root)
             store.save(session_name, agent.save_session())  # type: ignore[attr-defined]
         except Exception:
             # Declared best-effort boundary (verified-live): session snapshot persistence must never
@@ -290,7 +317,9 @@ class DandyAgentRunner:
             # Declared diagnostic boundary (verified-live): capture flight recording on any turn failure before re-raising.
             failed_or_stopped = True
             turn_number = getattr(agent, 'turn_count', 0)
-            save_flight_recording(project_root, session_name or 'ide-task', f'turn-{turn_number}')
+            _lazy('save_flight_recording')(
+                project_root, session_name or 'ide-task', f'turn-{turn_number}'
+            )
             raise
         finally:
             if failed_or_stopped:

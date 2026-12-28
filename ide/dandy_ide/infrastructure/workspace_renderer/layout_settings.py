@@ -2,6 +2,7 @@ import pygame
 
 from dandy_ide.domain.settings import WorkspaceSettings
 from dandy_ide.domain.settings_schema import PATH_SEPARATOR
+from dandy_ide.infrastructure.workspace_renderer.constants import SETTINGS_MAX_HEIGHT_RATIO
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     SettingsDropdownWidgets,
     SettingsWidgets,
@@ -81,7 +82,7 @@ def _row_control_layout(
             metrics.scaled_pixels(24),
         )
         badge_w = min(
-            metrics.scaled_pixels(180), max(metrics.scaled_pixels(92), int(row_rect.width * 0.36))
+            metrics.scaled_pixels(220), max(metrics.scaled_pixels(120), int(row_rect.width * 0.44))
         )
         return (
             pygame.Rect(
@@ -157,6 +158,15 @@ def _dropdown_menu_layout(
 
     max_scroll = max(0, len(options) - visible_cap)
     scroll = max(0, min(settings.dropdown_scroll, max_scroll))
+    if (
+        settings.consume_scroll_dropdown_to_highlight()
+        and settings.dropdown_highlight_index is not None
+    ):
+        hl_index = max(0, min(len(options) - 1, settings.dropdown_highlight_index))
+        if hl_index < scroll:
+            scroll = hl_index
+        elif hl_index >= scroll + visible_cap:
+            scroll = max(0, min(max_scroll, hl_index - visible_cap + 1))
     if scroll != settings.dropdown_scroll:
         settings.dropdown_scroll = scroll
 
@@ -207,8 +217,12 @@ def widgets(
 ) -> SettingsWidgets:
     width, height = window_size
     margin = metrics.padding
+    vertical_margin = max(margin, metrics.top_bar_height + metrics.scaled_pixels(12))
     card_width = min(metrics.settings_width, max(metrics.scaled_pixels(360), width - 2 * margin))
-    card_height = min(metrics.settings_height, max(metrics.scaled_pixels(260), height - 2 * margin))
+    available_height = max(metrics.scaled_pixels(260), height - 2 * vertical_margin)
+    target_height = round(height * SETTINGS_MAX_HEIGHT_RATIO)
+    min_height = min(metrics.scaled_pixels(440), available_height)
+    card_height = max(min_height, min(target_height, available_height))
     rect = pygame.Rect(0, 0, card_width, card_height)
     rect.center = (width // 2, height // 2)
     rect = clamp_to_window(rect, window_size, margin)
@@ -233,17 +247,9 @@ def widgets(
     sidebar = pygame.Rect(rect.left, body_top, sidebar_width, body_height)
 
     sidebar_pad = metrics.scaled_pixels(10)
-    button_height = metrics.scaled_pixels(30)
-    keymap_button = pygame.Rect(
-        sidebar.left + sidebar_pad,
-        sidebar.bottom - sidebar_pad - button_height,
-        max(40, sidebar.width - 2 * sidebar_pad),
-        button_height,
-    )
-
     category_row_height = metrics.scaled_pixels(32)
     category_gap = metrics.scaled_pixels(4)
-    category_limit = keymap_button.top - metrics.scaled_pixels(14)
+    category_limit = sidebar.bottom - sidebar_pad
     categories: list[tuple[str, pygame.Rect]] = []
     category_y = sidebar.top + sidebar_pad
     for entry in settings.entries_at(()):
@@ -269,6 +275,9 @@ def widgets(
     content_header_height = metrics.scaled_pixels(42)
     footer_height = metrics.scaled_pixels(36)
 
+    active_category = settings.active_category()
+    active_top_category = settings.active_top_category()
+
     back_button: pygame.Rect | None = None
     if len(settings.menu) > 1:
         back_width = metrics.scaled_pixels(68)
@@ -280,6 +289,22 @@ def widgets(
             back_height,
         )
 
+    reset_keymap_button: pygame.Rect | None = None
+    if active_category == 'keybindings':
+        reset_width = metrics.scaled_pixels(116)
+        reset_height = metrics.scaled_pixels(24)
+        reset_right = (
+            back_button.left - metrics.scaled_pixels(8)
+            if back_button is not None
+            else content_pane.right - content_pad
+        )
+        reset_keymap_button = pygame.Rect(
+            reset_right - reset_width,
+            content_pane.top + (content_header_height - reset_height) // 2,
+            reset_width,
+            reset_height,
+        )
+
     viewport = pygame.Rect(
         content_pane.left + content_pad,
         content_pane.top + content_header_height,
@@ -287,8 +312,6 @@ def widgets(
         max(40, content_pane.height - content_header_height - footer_height),
     )
 
-    active_category = settings.active_category()
-    active_top_category = settings.active_top_category()
     prefix = tuple(active_category.split(PATH_SEPARATOR)) if active_category is not None else ()
     entries = settings.entries_at(prefix)
 
@@ -299,6 +322,18 @@ def widgets(
     )
     max_scroll = max(0, content_height - viewport.height)
     scroll = max(0, min(settings.scroll_offset, max_scroll))
+    if (
+        settings.consume_scroll_to_focused()
+        and settings.focus_area == 'rows'
+        and settings.focused_key in entries
+    ):
+        focused_idx = entries.index(settings.focused_key)
+        focused_top = focused_idx * (row_height + row_gap)
+        focused_bottom = focused_top + row_height
+        if focused_top < scroll:
+            scroll = focused_top
+        elif focused_bottom > scroll + viewport.height:
+            scroll = min(max_scroll, focused_bottom - viewport.height)
     if scroll != settings.scroll_offset:
         settings.scroll_offset = scroll
 
@@ -379,9 +414,9 @@ def widgets(
         'close': close,
         'sidebar': sidebar,
         'categories': categories,
-        'keymap_button': keymap_button,
         'content_pane': content_pane,
         'back_button': back_button,
+        'reset_keymap_button': reset_keymap_button,
         'viewport': viewport,
         'rows': rows,
         'control_rects': control_rects,

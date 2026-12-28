@@ -1833,7 +1833,8 @@ def test_spec_and_plan_buttons_and_options_use_unified_theme_colors(
         plan_layout = renderer.render(ide)
         plan_widgets = plan_layout['widgets']['plan']
         approve_btn = plan_widgets['approve_btn']
-        ack_btn = plan_widgets['deviation_ack']
+        assert 'deviation_banner' not in plan_widgets
+        ack_btn = plan_widgets['task_deviation_acks'][task.id]
         add_btn = plan_widgets['add_task']
         # Solid buttons share theme.accent fill (not panel_plan purple or warning yellow).
         assert surface.get_at((approve_btn.left + 4, approve_btn.centery))[:3] == ide.theme.accent
@@ -1863,5 +1864,149 @@ def test_spec_and_plan_buttons_and_options_use_unified_theme_colors(
         assert surface.get_at((cancel_btn.left + 4, cancel_btn.centery))[:3] == ide.theme.surface
         assert surface.get_at((cancel_btn.centerx, cancel_btn.top))[:3] == ide.theme.border_strong
         assert surface.get_at((cancel_btn.centerx, cancel_btn.top))[:3] != ide.theme.warning
+    finally:
+        pygame.quit()
+
+
+def test_spec_and_plan_detail_layout_caches_markdown_across_scroll_and_animation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dandy_ide.infrastructure.workspace_renderer import markdown_measure as mm
+
+    pygame.font.init()
+    try:
+        ide = _build_ide(tmp_path)
+        chat = ide.create_discover_chat('Perf Chat')
+        spec = ide.planning.create_spec(
+            '\n'.join(f'- End state requirement #{i}' for i in range(1, 18)),
+            ide.project.root,
+            name='Cached Spec',
+            mode='full',
+            context='\n'.join(f'Discovery note #{i} with `code_ref_{i}`.' for i in range(1, 18)),
+            source_chat_id=chat.id,
+        )
+        spec.complete_zero_state([f'Zero state fact #{i}' for i in range(1, 14)])
+        for index in range(8):
+            ide.add_criterion(f'Criterion #{index + 1} with **markdown**', spec.id)
+        plan = ide.create_plan(
+            'Cached Plan',
+            '\n'.join(f'- Planned state item #{i}' for i in range(1, 14)),
+            spec_id=spec.id,
+        )
+        for index in range(10):
+            ide.create_task(f'Task #{index + 1} touching `module_{index}.py`', plan_id=plan.id)
+
+        ide.select_spec(spec.id)
+        ide.select_plan(plan.id)
+
+        surface = pygame.Surface((1440, 900))
+        renderer = WorkspaceRenderer(surface)
+
+        measure_calls = 0
+        original_measure = mm.measure_markdown
+
+        def _counting_measure(*args, **kwargs):
+            nonlocal measure_calls
+            measure_calls += 1
+            return original_measure(*args, **kwargs)
+
+        monkeypatch.setattr(mm, 'measure_markdown', _counting_measure)
+
+        # Warm Spec on first frame of opening animation, then verify animation + scroll hit cache.
+        ide.select_panel('explore')
+        ide.tick(1.0)
+        ide.select_panel('spec')
+        ide.tick(0.016)
+        renderer.render(ide)
+        cold_spec_calls = measure_calls
+        assert cold_spec_calls > 0
+
+        measure_calls = 0
+        for step in range(8):
+            ide.tick(0.016)
+            ide.workspace.spec_detail_scroll = step * 40
+            renderer.render(ide)
+        assert measure_calls == 0
+
+        # Editing content invalidates the spec layout cache and re-measures only changed text.
+        ide.add_criterion('Brand new criterion #9', spec.id)
+        renderer.render(ide)
+        assert measure_calls == 1
+
+        # Same caching guarantee for Plan opening + scrolling.
+        measure_calls = 0
+        ide.select_panel('plan')
+        ide.tick(0.016)
+        renderer.render(ide)
+        assert measure_calls > 0
+
+        measure_calls = 0
+        for step in range(8):
+            ide.tick(0.016)
+            ide.workspace.plan_detail_scroll = step * 40
+            renderer.render(ide)
+        assert measure_calls == 0
+
+        renderer.painter.clear_caches()
+        assert len(renderer.painter._spec_layout_cache) == 0
+        assert len(renderer.painter._plan_layout_cache) == 0
+        assert len(renderer.painter._markdown_parse_cache) == 0
+        assert len(renderer.painter._markdown_measure_cache) == 0
+    finally:
+        pygame.quit()
+
+
+def test_code_view_caches_line_tokens_and_palette_build_avoids_relative_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dandy_ide.infrastructure.workspace_renderer import code_view
+
+    sample = tmp_path / 'sample.py'
+    sample.write_text(
+        '\n'.join(f'def fn_{i}(value: int) -> int:\n    return value + {i}' for i in range(40)),
+        encoding='utf-8',
+    )
+
+    pygame.font.init()
+    try:
+        ide = _build_ide(tmp_path)
+        ide.explorer_open_file(str(sample))
+        ide.select_panel('explore')
+        ide.tick(1.0)
+
+        surface = pygame.Surface((1440, 900))
+        renderer = WorkspaceRenderer(surface)
+
+        tokenize_calls = 0
+        original_tokenize = code_view.tokenize
+
+        def _counting_tokenize(line: str, language: str):
+            nonlocal tokenize_calls
+            tokenize_calls += 1
+            return original_tokenize(line, language)
+
+        monkeypatch.setattr(code_view, 'tokenize', _counting_tokenize)
+
+        renderer.render(ide)
+        first_pass_calls = tokenize_calls
+        assert first_pass_calls > 0
+
+        tokenize_calls = 0
+        renderer.render(ide)
+        assert tokenize_calls == 0
+
+        renderer.painter.clear_caches()
+        assert len(renderer.painter._token_cache) == 0
+
+        def _forbid_relative_to(*_args, **_kwargs):
+            raise AssertionError('Path.relative_to should not run for in-project palette files')
+
+        monkeypatch.setattr(Path, 'relative_to', _forbid_relative_to)
+        ide.open_command_palette()
+        file_items = [
+            item for item in ide.palette.palette.items if item.id == f'file:{sample}'
+        ]
+        assert len(file_items) == 1
+        assert file_items[0].subtitle == 'sample.py'
     finally:
         pygame.quit()

@@ -17,7 +17,12 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     clamp_to_window,
 )
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
-from dandy_ide.infrastructure.workspace_renderer.modal_window import modal_shell_geometry
+from dandy_ide.infrastructure.workspace_renderer.modal_window import (
+    MODAL_CLOSE_SIZE_PX,
+    MODAL_HEADER_HEIGHT_PX,
+    MODAL_PADDING_PX,
+    modal_shell_geometry,
+)
 
 _PALETTE_CHIP_LABELS: dict[PaletteCategory | None, str] = {
     None: 'All',
@@ -277,6 +282,7 @@ def project_dropdown_widgets(
             'rect': rect,
             'confirming': True,
             'recent_rows': [],
+            'recent_remove_buttons': [],
             'open_path_input': None,
             'open_path_btn': None,
             'reset': None,
@@ -286,15 +292,24 @@ def project_dropdown_widgets(
 
     cursor_y = rect.top + pad + title_height + path_height + divider_gap
     recent_rows: list[tuple[str, pygame.Rect]] = []
+    recent_remove_buttons: list[tuple[str, pygame.Rect]] = []
     if recent_list:
         section_h = metrics.scaled_pixels(16)
         row_h = metrics.scaled_pixels(30)
         row_gap = metrics.scaled_pixels(3)
+        remove_size = metrics.scaled_pixels(20)
+        remove_pad = metrics.scaled_pixels(4)
         cursor_y += section_h + metrics.scaled_pixels(4)
         for project_path in recent_list:
-            recent_rows.append(
-                (project_path, pygame.Rect(rect.left + pad, cursor_y, inner_width, row_h))
+            row_rect = pygame.Rect(rect.left + pad, cursor_y, inner_width, row_h)
+            remove_rect = pygame.Rect(
+                row_rect.right - remove_pad - remove_size,
+                row_rect.centery - remove_size // 2,
+                remove_size,
+                remove_size,
             )
+            recent_rows.append((project_path, row_rect))
+            recent_remove_buttons.append((project_path, remove_rect))
             cursor_y += row_h + row_gap
         cursor_y = cursor_y - row_gap + gap
 
@@ -314,6 +329,7 @@ def project_dropdown_widgets(
         'rect': rect,
         'confirming': False,
         'recent_rows': recent_rows,
+        'recent_remove_buttons': recent_remove_buttons,
         'open_path_input': open_path_input,
         'open_path_btn': open_path_btn,
         'reset': reset_button,
@@ -329,28 +345,50 @@ def branch_dropdown_widgets(
     changes = ide.explorer.explorer.git_changes
     pad = metrics.padding
     gap = metrics.gap
-    dropdown_width = min(metrics.branch_dropdown_width, width - 2 * pad)
+    dropdown_width = min(
+        max(metrics.branch_dropdown_width, metrics.scaled_pixels(310)), width - 2 * pad
+    )
     header_h = metrics.scaled_pixels(20)
-    sync_h = metrics.scaled_pixels(26)
-    divider_gap = metrics.scaled_pixels(10)
+    tabs_h = metrics.scaled_pixels(22)
+    sync_h = metrics.scaled_pixels(24)
+    divider_gap = metrics.scaled_pixels(8)
     confirming_stash = changes.pending_stash_switch_branch is not None
+    is_stashes_tab = changes.branch_dropdown_tab == 'stashes'
+    visible_capacity = 7
+    row_h = metrics.scaled_pixels(26)
+    row_gap = metrics.scaled_pixels(3)
+    input_h = metrics.scaled_pixels(26)
+    footer_h = metrics.scaled_pixels(24)
 
     if confirming_stash:
         body_h = metrics.scaled_pixels(72)
         dropdown_height = (
             pad * 2 + header_h + gap + sync_h + divider_gap + body_h + gap + metrics.button_height
         )
-    else:
-        branches = changes.filtered_branches()
-        visible_rows = max(1, min(7, len(branches)))
-        row_h = metrics.scaled_pixels(26)
-        row_gap = metrics.scaled_pixels(3)
+    elif is_stashes_tab:
+        visible_rows = max(1, min(visible_capacity, len(changes.stashes)))
         list_h = visible_rows * row_h + max(0, visible_rows - 1) * row_gap
-        input_h = metrics.scaled_pixels(28)
-        footer_h = metrics.scaled_pixels(26)
         dropdown_height = (
             pad * 2
             + header_h
+            + gap
+            + tabs_h
+            + gap
+            + sync_h
+            + divider_gap
+            + list_h
+            + divider_gap
+            + footer_h
+        )
+    else:
+        branches = changes.filtered_branches()
+        visible_rows = max(1, min(visible_capacity, len(branches)))
+        list_h = visible_rows * row_h + max(0, visible_rows - 1) * row_gap
+        dropdown_height = (
+            pad * 2
+            + header_h
+            + gap
+            + tabs_h
             + gap
             + sync_h
             + divider_gap
@@ -370,17 +408,30 @@ def branch_dropdown_widgets(
 
     inner_x = rect.left + pad
     inner_w = max(40, rect.width - 2 * pad)
-    sync_y = rect.top + pad + header_h + gap
-    sync_gap = metrics.scaled_pixels(6)
-    sync_w = max(24, (inner_w - 2 * sync_gap) // 3)
+    cursor_y = rect.top + pad + header_h + gap
+
+    tab_branches: pygame.Rect | None = None
+    tab_stashes: pygame.Rect | None = None
+    if not confirming_stash:
+        tab_half = max(40, inner_w // 2)
+        tab_branches = pygame.Rect(inner_x, cursor_y, tab_half, tabs_h)
+        tab_stashes = pygame.Rect(tab_branches.right, cursor_y, max(40, inner_w - tab_half), tabs_h)
+        cursor_y = tab_branches.bottom + gap
+
+    sync_y = cursor_y
+    sync_gap = metrics.scaled_pixels(4)
+    rebase_w = metrics.scaled_pixels(36) if inner_w >= metrics.scaled_pixels(230) else 0
+    sync_remaining = inner_w - (rebase_w + sync_gap if rebase_w else 0)
+    sync_w = max(24, (sync_remaining - 2 * sync_gap) // 3)
     fetch_rect = pygame.Rect(inner_x, sync_y, sync_w, sync_h)
     pull_rect = pygame.Rect(fetch_rect.right + sync_gap, sync_y, sync_w, sync_h)
-    push_rect = pygame.Rect(
-        pull_rect.right + sync_gap,
-        sync_y,
-        max(24, inner_x + inner_w - (pull_rect.right + sync_gap)),
-        sync_h,
-    )
+    pull_rebase: pygame.Rect | None = None
+    if rebase_w > 0:
+        pull_rebase = pygame.Rect(pull_rect.right + sync_gap, sync_y, rebase_w, sync_h)
+        push_left = pull_rebase.right + sync_gap
+    else:
+        push_left = pull_rect.right + sync_gap
+    push_rect = pygame.Rect(push_left, sync_y, max(24, inner_x + inner_w - push_left), sync_h)
 
     if confirming_stash:
         btn_y = rect.bottom - pad - metrics.button_height
@@ -390,11 +441,21 @@ def branch_dropdown_widgets(
         confirm_rect = pygame.Rect(cancel_rect.right + gap, btn_y, confirm_w, metrics.button_height)
         return {
             'rect': rect,
+            'tab_branches': None,
+            'tab_stashes': None,
             'fetch': fetch_rect,
             'pull': pull_rect,
+            'pull_rebase': pull_rebase,
             'push': push_rect,
             'filter_input': None,
+            'branch_list_area': None,
             'branch_rows': [],
+            'branch_row_actions': {},
+            'branch_total': 0,
+            'branch_capacity': visible_capacity,
+            'branch_scroll': 0,
+            'stash_rows': [],
+            'stash_row_actions': {},
             'new_branch_input': None,
             'create_branch': None,
             'stash': None,
@@ -404,21 +465,95 @@ def branch_dropdown_widgets(
         }
 
     cursor_y = sync_y + sync_h + divider_gap
-    input_h = metrics.scaled_pixels(28)
+
+    if is_stashes_tab:
+        stashes = changes.stashes
+        total_stashes = len(stashes)
+        scroll = max(
+            0, min(changes.branch_dropdown_scroll, max(0, total_stashes - visible_capacity))
+        )
+        needs_scroll = total_stashes > visible_capacity
+        row_w = max(40, inner_w - (metrics.scaled_pixels(8) if needs_scroll else 0))
+        list_top = cursor_y
+        stash_rows: list[tuple[str, pygame.Rect]] = []
+        stash_row_actions: dict[str, tuple[pygame.Rect, pygame.Rect, pygame.Rect]] = {}
+        act_w = metrics.scaled_pixels(36)
+        drop_w = metrics.scaled_pixels(20)
+        act_h = metrics.scaled_pixels(18)
+        act_gap = metrics.scaled_pixels(3)
+        for stash in stashes[scroll : scroll + visible_capacity]:
+            row_rect = pygame.Rect(inner_x, cursor_y, row_w, row_h)
+            stash_rows.append((stash.ref, row_rect))
+            btn_y = row_rect.centery - act_h // 2
+            drop_rect = pygame.Rect(
+                row_rect.right - metrics.scaled_pixels(4) - drop_w, btn_y, drop_w, act_h
+            )
+            pop_rect = pygame.Rect(drop_rect.left - act_gap - act_w, btn_y, act_w, act_h)
+            apply_rect = pygame.Rect(pop_rect.left - act_gap - act_w, btn_y, act_w, act_h)
+            stash_row_actions[stash.ref] = (apply_rect, pop_rect, drop_rect)
+            cursor_y += row_h + row_gap
+        if not stash_rows:
+            cursor_y += row_h + row_gap
+        list_area = pygame.Rect(
+            inner_x, list_top, inner_w, max(row_h, cursor_y - row_gap - list_top)
+        )
+        cursor_y = list_area.bottom + divider_gap
+        stash_rect = pygame.Rect(inner_x, cursor_y, inner_w, footer_h)
+        return {
+            'rect': rect,
+            'tab_branches': tab_branches,
+            'tab_stashes': tab_stashes,
+            'fetch': fetch_rect,
+            'pull': pull_rect,
+            'pull_rebase': pull_rebase,
+            'push': push_rect,
+            'filter_input': None,
+            'branch_list_area': list_area,
+            'branch_rows': [],
+            'branch_row_actions': {},
+            'branch_total': total_stashes,
+            'branch_capacity': visible_capacity,
+            'branch_scroll': scroll,
+            'stash_rows': stash_rows,
+            'stash_row_actions': stash_row_actions,
+            'new_branch_input': None,
+            'create_branch': None,
+            'stash': stash_rect,
+            'stash_pop': None,
+            'stash_confirm': None,
+            'stash_cancel': None,
+        }
+
     filter_input = pygame.Rect(inner_x, cursor_y, inner_w, input_h)
     cursor_y = filter_input.bottom + gap
 
-    row_h = metrics.scaled_pixels(26)
-    row_gap = metrics.scaled_pixels(3)
     branches = changes.filtered_branches()
-    scroll = max(0, min(changes.branch_dropdown_scroll, max(0, len(branches) - 7)))
+    total_branches = len(branches)
+    scroll = max(0, min(changes.branch_dropdown_scroll, max(0, total_branches - visible_capacity)))
+    needs_scroll = total_branches > visible_capacity
+    row_w = max(40, inner_w - (metrics.scaled_pixels(8) if needs_scroll else 0))
+    list_top = cursor_y
     branch_rows: list[tuple[str, pygame.Rect]] = []
-    for branch in branches[scroll : scroll + 7]:
-        branch_rows.append((branch.name, pygame.Rect(inner_x, cursor_y, inner_w, row_h)))
+    branch_row_actions: dict[str, tuple[pygame.Rect, pygame.Rect]] = {}
+    merge_w = metrics.scaled_pixels(48)
+    del_w = metrics.scaled_pixels(20)
+    act_h = metrics.scaled_pixels(18)
+    act_gap = metrics.scaled_pixels(3)
+    for branch in branches[scroll : scroll + visible_capacity]:
+        row_rect = pygame.Rect(inner_x, cursor_y, row_w, row_h)
+        branch_rows.append((branch.name, row_rect))
+        if not branch.is_current and not branch.is_remote:
+            btn_y = row_rect.centery - act_h // 2
+            del_rect = pygame.Rect(
+                row_rect.right - metrics.scaled_pixels(4) - del_w, btn_y, del_w, act_h
+            )
+            merge_rect = pygame.Rect(del_rect.left - act_gap - merge_w, btn_y, merge_w, act_h)
+            branch_row_actions[branch.name] = (merge_rect, del_rect)
         cursor_y += row_h + row_gap
     if not branch_rows:
         cursor_y += row_h + row_gap
-    cursor_y = cursor_y - row_gap + divider_gap
+    list_area = pygame.Rect(inner_x, list_top, inner_w, max(row_h, cursor_y - row_gap - list_top))
+    cursor_y = list_area.bottom + divider_gap
 
     create_w = metrics.scaled_pixels(30)
     new_branch_input = pygame.Rect(
@@ -427,7 +562,6 @@ def branch_dropdown_widgets(
     create_branch = pygame.Rect(
         new_branch_input.right + metrics.scaled_pixels(6), cursor_y, create_w, input_h
     )
-    footer_h = metrics.scaled_pixels(26)
     footer_y = new_branch_input.bottom + gap
     half_w = max(36, (inner_w - sync_gap) // 2)
     stash_rect = pygame.Rect(inner_x, footer_y, half_w, footer_h)
@@ -439,11 +573,21 @@ def branch_dropdown_widgets(
     )
     return {
         'rect': rect,
+        'tab_branches': tab_branches,
+        'tab_stashes': tab_stashes,
         'fetch': fetch_rect,
         'pull': pull_rect,
+        'pull_rebase': pull_rebase,
         'push': push_rect,
         'filter_input': filter_input,
+        'branch_list_area': list_area,
         'branch_rows': branch_rows,
+        'branch_row_actions': branch_row_actions,
+        'branch_total': total_branches,
+        'branch_capacity': visible_capacity,
+        'branch_scroll': scroll,
+        'stash_rows': [],
+        'stash_row_actions': {},
         'new_branch_input': new_branch_input,
         'create_branch': create_branch,
         'stash': stash_rect,
@@ -799,25 +943,28 @@ def question_inspector_widgets(
 
 def diagram_inspector_widgets(size: tuple[int, int], metrics: Metrics) -> DiagramInspectorWidgets:
     width, height = size
-    inv_scale = 1.0 / max(0.5, metrics.scale)
-    preferred_w = max(640, round((width - 2 * metrics.padding) * inv_scale))
-    preferred_h = max(
-        440, round((height - metrics.top_bar_height - 2 * metrics.padding) * inv_scale)
+    outer_margin = metrics.top_bar_height + metrics.padding
+    modal_w = max(420, width - 2 * outer_margin)
+    modal_h = max(300, height - 2 * outer_margin)
+    rect = pygame.Rect(0, 0, modal_w, modal_h)
+    rect.center = (width // 2, height // 2)
+    rect = clamp_to_window(rect, size, metrics.padding)
+
+    pad = metrics.scaled_pixels(MODAL_PADDING_PX)
+    header_h = metrics.scaled_pixels(MODAL_HEADER_HEIGHT_PX)
+    close_size = metrics.scaled_pixels(MODAL_CLOSE_SIZE_PX)
+    close_button = pygame.Rect(
+        rect.right - pad - close_size,
+        rect.top + (header_h - close_size) // 2,
+        close_size,
+        close_size,
     )
-    shell = modal_shell_geometry(
-        size,
-        metrics,
-        preferred_width=preferred_w,
-        preferred_height=preferred_h,
-        min_width=420,
-        min_height=300,
-    )
-    btn_h = max(20, shell.close_button.height)
-    btn_y = shell.close_button.top
+    btn_h = max(20, close_button.height)
+    btn_y = close_button.top
     gap = metrics.scaled_pixels(6)
 
-    copy_w = shell.close_button.width
-    copy_btn = pygame.Rect(shell.close_button.left - gap - copy_w, btn_y, copy_w, btn_h)
+    copy_w = close_button.width
+    copy_btn = pygame.Rect(close_button.left - gap - copy_w, btn_y, copy_w, btn_h)
 
     zoom_btn_w = metrics.scaled_pixels(26)
     zoom_reset_w = metrics.scaled_pixels(50)
@@ -833,18 +980,18 @@ def diagram_inspector_widgets(size: tuple[int, int], metrics: Metrics) -> Diagra
 
     body_pad = metrics.scaled_pixels(8)
     footer_h = metrics.scaled_pixels(24)
-    body_top = shell.rect.top + shell.header_height + metrics.scaled_pixels(6)
-    body_bottom = shell.rect.bottom - footer_h - metrics.scaled_pixels(4)
+    body_top = rect.top + header_h + metrics.scaled_pixels(6)
+    body_bottom = rect.bottom - footer_h - metrics.scaled_pixels(4)
     body_rect = pygame.Rect(
-        shell.rect.left + body_pad,
+        rect.left + body_pad,
         body_top,
-        max(120, shell.rect.width - 2 * body_pad),
+        max(120, rect.width - 2 * body_pad),
         max(120, body_bottom - body_top),
     )
     return {
-        'rect': shell.rect,
+        'rect': rect,
         'body': body_rect,
-        'close': shell.close_button,
+        'close': close_button,
         'zoom_out': zoom_out_btn,
         'zoom_reset': zoom_reset_btn,
         'zoom_in': zoom_in_btn,

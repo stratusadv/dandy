@@ -473,3 +473,165 @@ def test_git_changes_diff_scrolling_supports_explicit_commit_diff_and_commit_lis
     assert state.commit_list_scroll == 6
     state.ensure_commit_visible(2)
     assert state.commit_list_scroll == 2
+
+
+def test_parse_unified_diff_handles_multi_file_and_word_diff_spans():
+    from dandy_ide.domain.explorer.git_diff_parser import (
+        DIFF_KIND_FILE,
+        build_side_by_side_rows,
+        source_line_for_diff_index,
+        split_multi_file_diff,
+    )
+
+    multi_diff = "\n".join(
+        [
+            "diff --git a/alpha.py b/alpha.py",
+            "index 111..222 100644",
+            "--- a/alpha.py",
+            "+++ b/alpha.py",
+            "@@ -1,2 +1,2 @@",
+            "-value = compute_old(1)",
+            "+value = compute_new(1)",
+            " return value",
+            "diff --git a/beta.py b/beta.py",
+            "index 333..444 100644",
+            "--- a/beta.py",
+            "+++ b/beta.py",
+            "@@ -5,1 +5,2 @@",
+            " keep = True",
+            "+extra = False",
+        ]
+    )
+    parsed = parse_unified_diff(multi_diff)
+    assert parsed.additions == 2
+    assert parsed.deletions == 1
+    file_headers = [line.text for line in parsed.lines if line.kind == DIFF_KIND_FILE]
+    assert file_headers == ["alpha.py", "beta.py"]
+    assert all(not line.text.startswith(("++ b/", "-- a/")) for line in parsed.lines)
+
+    removed_line = next(line for line in parsed.lines if line.kind == DIFF_KIND_REMOVE)
+    added_line = next(
+        line for line in parsed.lines if line.kind == DIFF_KIND_ADD and "compute_new" in line.text
+    )
+    assert removed_line.word_spans
+    assert added_line.word_spans
+    assert removed_line.text[removed_line.word_spans[0][0] : removed_line.word_spans[0][1]] == "compute_old"
+    assert added_line.text[added_line.word_spans[0][0] : added_line.word_spans[0][1]] == "compute_new"
+
+    sections = split_multi_file_diff(multi_diff)
+    assert [path for path, _text in sections] == ["alpha.py", "beta.py"]
+
+    side_rows = build_side_by_side_rows(parsed)
+    paired_row = next(
+        row
+        for row in side_rows
+        if row.left is not None
+        and row.right is not None
+        and row.left.kind == DIFF_KIND_REMOVE
+        and row.right.kind == DIFF_KIND_ADD
+    )
+    assert paired_row.left.text == "value = compute_old(1)"
+    assert paired_row.right.text == "value = compute_new(1)"
+
+    assert source_line_for_diff_index(parsed, 0) == 1
+
+
+def test_build_hunk_patch_preserves_removed_lines_starting_with_double_dash():
+    from dandy_ide.domain.explorer.git_models import build_hunk_patch
+
+    raw_diff = (
+        "diff --git a/notes.sql b/notes.sql\n"
+        "--- a/notes.sql\n"
+        "+++ b/notes.sql\n"
+        "@@ -1,3 +1,2 @@\n"
+        " SELECT 1;\n"
+        "--- comment line\n"
+        " SELECT 2;\n"
+    )
+    patch = build_hunk_patch(raw_diff, 0)
+    assert patch is not None
+    assert "--- comment line\n" in patch
+    assert " SELECT 2;\n" in patch
+
+
+def test_build_selected_lines_patch_stages_and_unstages_subset_of_hunk():
+    from dandy_ide.domain.explorer.git_models import build_selected_lines_patch
+
+    raw_diff = (
+        "diff --git a/sample.py b/sample.py\n"
+        "--- a/sample.py\n"
+        "+++ b/sample.py\n"
+        "@@ -1,4 +1,6 @@\n"
+        " a = 1\n"
+        "+b = 2\n"
+        "+c = 3\n"
+        " d = 4\n"
+    )
+    parsed = parse_unified_diff(raw_diff)
+    add_b_idx = next(i for i, line in enumerate(parsed.lines) if line.text == "b = 2")
+    forward_patch = build_selected_lines_patch(raw_diff, {add_b_idx}, reverse=False)
+    assert forward_patch is not None
+    assert "+b = 2\n" in forward_patch
+    assert "+c = 3\n" not in forward_patch
+
+    reverse_patch = build_selected_lines_patch(raw_diff, {add_b_idx}, reverse=True)
+    assert reverse_patch is not None
+    assert "+b = 2\n" in reverse_patch
+    assert " c = 3\n" in reverse_patch
+
+
+def test_parse_remote_branches_commit_refs_stashes_and_gutter_hunks():
+    from dandy_ide.domain.explorer.git_models import (
+        parse_branch_list,
+        parse_commit_files_summary,
+        parse_commit_log,
+        parse_stash_list,
+    )
+
+    branch_output = (
+        "*\tmain\torigin/main\t[ahead 2]\trefs/heads/main\n"
+        " \tfeat/x\t\t\trefs/heads/feat/x\n"
+        " \torigin/HEAD\t\t\trefs/remotes/origin/HEAD\n"
+        " \torigin/release\t\t\trefs/remotes/origin/release\n"
+    )
+    branches = parse_branch_list(branch_output)
+    assert [(b.name, b.is_remote, b.ahead) for b in branches] == [
+        ("main", False, 2),
+        ("feat/x", False, 0),
+        ("origin/release", True, 0),
+    ]
+
+    log_output = (
+        "aaaa1111\x1faaaa111\x1fMerge branch 'feat'\x1fDev\x1f2m ago\x1fHEAD -> main, tag: v1.0\x1f1111 2222\n"
+    )
+    commits = parse_commit_log(log_output)
+    assert commits[0].is_merge is True
+    assert commits[0].refs == ("main", "v1.0")
+
+    stash_output = (
+        "stash@{0}\x1fWIP on main: abc123 work in progress\x1f3 minutes ago\n"
+        "stash@{1}\x1fOn feat/a: quick save\x1f1 hour ago\n"
+    )
+    stashes = parse_stash_list(stash_output)
+    assert len(stashes) == 2
+    assert stashes[0].branch == "main"
+    assert stashes[1].message == "quick save"
+
+    files = parse_commit_files_summary(
+        "M\tapp.py\nR100\told.py\tnew.py\n",
+        "4\t1\tapp.py\n0\t0\tnew.py\n",
+    )
+    assert [(f.path, f.status_code, f.additions, f.deletions, f.old_path) for f in files] == [
+        ("app.py", "M", 4, 1, None),
+        ("new.py", "R", 0, 0, "old.py"),
+    ]
+
+    gutter = parse_gutter_changes(
+        "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -2,1 +2,2 @@\n-old\n+new1\n+new2\n"
+    )
+    hunk = gutter.hunk_at_line(2)
+    assert hunk is not None
+    assert hunk.old_lines == ("old",)
+    assert hunk.new_lines == ("new1", "new2")
+    assert "--- a/a.py" in hunk.raw_patch
+    assert gutter.next_hunk_line(1, 1) == 2

@@ -289,19 +289,9 @@
     },
     "app_controls": {
       "type": "object",
-      "title": "Application Controls",
+      "title": "Controls",
       "additionalProperties": false,
       "properties": {
-        "maximize_window": {
-          "type": "string",
-          "title": "Maximize Window",
-          "command": "maximize_window"
-        },
-        "toggle_full_screen": {
-          "type": "string",
-          "title": "Toggle Full Screen",
-          "command": "toggle_full_screen"
-        },
         "key_repeat": {
           "type": "boolean",
           "default": true,
@@ -318,6 +308,153 @@
           "enum": ["slow", "normal", "fast"],
           "default": "normal",
           "title": "Scroll Speed"
+        }
+      }
+    },
+    "keybindings": {
+      "type": "object",
+      "title": "Keybindings",
+      "additionalProperties": false,
+      "properties": {
+        "panel_explore": {
+          "type": "string",
+          "title": "Focus Explore panel",
+          "command": "panel_explore"
+        },
+        "panel_discover": {
+          "type": "string",
+          "title": "Focus Discover panel",
+          "command": "panel_discover"
+        },
+        "panel_spec": {
+          "type": "string",
+          "title": "Focus Spec panel",
+          "command": "panel_spec"
+        },
+        "panel_plan": {
+          "type": "string",
+          "title": "Focus Plan panel",
+          "command": "panel_plan"
+        },
+        "navigate_back": {
+          "type": "string",
+          "title": "Go back to last panel / item",
+          "command": "navigate_back"
+        },
+        "explore_changes": {
+          "type": "string",
+          "title": "Toggle Explore Git Changes",
+          "command": "explore_changes"
+        },
+        "find_in_file": {
+          "type": "string",
+          "title": "Find in current file",
+          "command": "find_in_file"
+        },
+        "search_in_files": {
+          "type": "string",
+          "title": "Search text across project files",
+          "command": "search_in_files"
+        },
+        "goto_line": {
+          "type": "string",
+          "title": "Go to line in current file",
+          "command": "goto_line"
+        },
+        "agent_console": {
+          "type": "string",
+          "title": "Toggle Agent Console",
+          "command": "agent_console"
+        },
+        "command_palette": {
+          "type": "string",
+          "title": "Open Command Palette",
+          "command": "command_palette"
+        },
+        "command_palette_commands": {
+          "type": "string",
+          "title": "Open Command Palette (Commands)",
+          "command": "command_palette_commands"
+        },
+        "promote_plan": {
+          "type": "string",
+          "title": "Promote selected spec / plan / task",
+          "command": "promote_plan"
+        },
+        "demote_plan": {
+          "type": "string",
+          "title": "Demote selected spec / plan / task",
+          "command": "demote_plan"
+        },
+        "archive_item": {
+          "type": "string",
+          "title": "Archive or restore selected item",
+          "command": "archive_item"
+        },
+        "toggle_archived": {
+          "type": "string",
+          "title": "Toggle showing archived items",
+          "command": "toggle_archived"
+        },
+        "settings": {
+          "type": "string",
+          "title": "Toggle Settings menu",
+          "command": "settings"
+        },
+        "keybindings": {
+          "type": "string",
+          "title": "Toggle Keymap panel",
+          "command": "keybindings"
+        },
+        "escape": {
+          "type": "string",
+          "title": "Dismiss overlay",
+          "command": "escape"
+        },
+        "quit": {
+          "type": "string",
+          "title": "Quit Dandy IDE",
+          "command": "quit"
+        },
+        "maximize_window": {
+          "type": "string",
+          "title": "Maximize Window",
+          "command": "maximize_window"
+        },
+        "toggle_full_screen": {
+          "type": "string",
+          "title": "Toggle Full Screen",
+          "command": "toggle_full_screen"
+        },
+        "ui_zoom_in": {
+          "type": "string",
+          "title": "Zoom In UI",
+          "command": "ui_zoom_in"
+        },
+        "ui_zoom_out": {
+          "type": "string",
+          "title": "Zoom Out UI",
+          "command": "ui_zoom_out"
+        },
+        "ui_zoom_reset": {
+          "type": "string",
+          "title": "Reset UI Scale to Auto",
+          "command": "ui_zoom_reset"
+        },
+        "field_commit": {
+          "type": "string",
+          "title": "Submit text field",
+          "command": "field_commit"
+        },
+        "field_cancel": {
+          "type": "string",
+          "title": "Cancel text field",
+          "command": "field_cancel"
+        },
+        "field_backspace": {
+          "type": "string",
+          "title": "Delete character",
+          "command": "field_backspace"
         }
       }
     }

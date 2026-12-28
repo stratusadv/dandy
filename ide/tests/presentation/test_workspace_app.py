@@ -837,7 +837,9 @@ def test_deviation_inspector_click_scroll_step_acknowledge_and_escape(
     workspace_app.run_frame(0.016)
 
     rects = layout(workspace_app.screen.get_size(), service)
-    dev_banner = rects["widgets"]["plan"]["deviation_banner"]
+    plan_widgets = rects["widgets"]["plan"]
+    assert "deviation_banner" not in plan_widgets
+    dev_banner = plan_widgets["task_deviation_banners"][task.id]
     _post_click((dev_banner.left + 24, dev_banner.centery))
     workspace_app.run_frame(0.016)
     assert service.workspace.inspected_deviation_id == dev_one.id
@@ -1188,13 +1190,13 @@ def test_held_non_repeating_keys_cannot_quit_or_bounce_and_textinput_deduplicate
     assert workspace_app.run_frame(0.016) is True
     assert workspace_app.active_field is None
 
-    _post_key(pygame.K_COMMA, ",", mod=pygame.KMOD_CTRL)
+    _post_key(pygame.K_s, "s", mod=pygame.KMOD_ALT)
     pygame.event.post(
         pygame.event.Event(
             pygame.KEYDOWN,
-            key=pygame.K_COMMA,
-            mod=pygame.KMOD_CTRL,
-            unicode=",",
+            key=pygame.K_s,
+            mod=pygame.KMOD_ALT,
+            unicode="s",
             scancode=0,
             repeat=True,
         )
@@ -1356,7 +1358,8 @@ def test_archive_workflow_hotkeys_and_buttons_across_spec_plan_and_task(
     service.select_panel("plan")
     workspace_app.run_frame(0.016)
     plan_widgets = layout(workspace_app.screen.get_size(), service)["widgets"]["plan"]
-    _post_click(plan_widgets["deviation_ack"].center)
+    assert "deviation_banner" not in plan_widgets
+    _post_click(plan_widgets["task_deviation_acks"][task.id].center)
     workspace_app.run_frame(0.016)
     assert deviation.acknowledged is True
     assert task.archived is False
@@ -1411,6 +1414,44 @@ def test_archive_workflow_hotkeys_and_buttons_across_spec_plan_and_task(
     workspace_app.run_frame(0.016)
     assert spec.archived is False
     assert spec.status == WorkStatus.APPROVED
+
+
+def test_plan_shows_inline_deviations_on_each_task_card_above_status(
+    workspace_app: WorkspaceApp,
+) -> None:
+    service = workspace_app.service
+    spec = service.create_spec("Inline Task Deviations")
+    service.add_criterion("Every task shows its own deviation inline", spec.id)
+    service.tick(0.1)
+    plan = service.create_plan("Multi-Task Plan", "Render deviations per task", spec_id=spec.id)
+    task_a = service.create_task("First task with warning", plan_id=plan.id)
+    task_b = service.create_task("Second task with warning", plan_id=plan.id)
+    task_c = service.create_task("Clean task without deviation", plan_id=plan.id)
+    dev_a = service.record_deviation("Adjusted retry timeout on task A", task_id=task_a.id)
+    dev_b = service.record_deviation("Skipped optional cache migration on task B", task_id=task_b.id)
+    service.select_task(task_a.id)
+    service.select_panel("plan")
+    workspace_app.run_frame(0.016)
+
+    plan_widgets = layout(workspace_app.screen.get_size(), service)["widgets"]["plan"]
+    assert "deviation_banner" not in plan_widgets
+    banners = plan_widgets["task_deviation_banners"]
+    acks = plan_widgets["task_deviation_acks"]
+    assert task_a.id in banners
+    assert task_b.id in banners
+    assert task_c.id not in banners
+
+    row_map = {tid: (row_r, status_r) for tid, row_r, status_r in plan_widgets["task_rows"]}
+    for tid in (task_a.id, task_b.id):
+        row_rect, status_rect = row_map[tid]
+        assert row_rect.contains(banners[tid])
+        assert banners[tid].bottom <= status_rect.top
+
+    _post_click(acks[task_b.id].center)
+    workspace_app.run_frame(0.016)
+    assert dev_b.acknowledged is True
+    assert dev_a.acknowledged is False
+    assert plan.selected_task is task_b
 
 
 def test_compact_explore_shows_recent_changes_in_changes_mode_scrolls_and_opens_clicked_change(
@@ -1926,10 +1967,15 @@ def test_single_card_settings_modal_categories_scrolling_keymap_and_no_top_bar_k
     assert rects["settings"] is not None
     assert rects["settings"]["active_category"] == "app_controls"
 
-    _post_click(rects["settings"]["keymap_button"].center)
+    keybindings_rect = dict(settings_w["categories"])["keybindings"]
+    _post_click(keybindings_rect.center)
     workspace_app.run_frame(0.016)
+    rects = layout(workspace_app.screen.get_size(), service)
+    assert rects["settings"] is not None
+    assert rects["settings"]["active_category"] == "keybindings"
+    assert rects["settings"]["reset_keymap_button"] is not None
     assert service.keymap_open is True
-    assert service.settings.open is False
+    assert service.settings.open is True
     service.close_keymap_panel()
 
     from dandy_ide.domain.settings.defaults import DEFAULT_SCHEMA
@@ -1968,6 +2014,107 @@ def test_single_card_settings_modal_categories_scrolling_keymap_and_no_top_bar_k
     workspace_app.run_frame(0.016)
     assert service.settings.open is False
     assert service.settings.scroll_offset == 0
+
+
+def test_settings_alt_s_hotkey_height_and_keyboard_controls(
+    workspace_app: WorkspaceApp,
+) -> None:
+    service = workspace_app.service
+    assert service.settings.open is False
+
+    _post_key(pygame.K_s, "s", mod=pygame.KMOD_ALT)
+    workspace_app.run_frame(0.016)
+    assert service.settings.open is True
+    assert service.settings.focus_area == "categories"
+
+    rects = layout(workspace_app.screen.get_size(), service)
+    settings_w = rects["settings"]
+    assert settings_w is not None
+    assert settings_w["rect"].height >= int(workspace_app.screen.get_height() * 0.75)
+
+    categories = service.settings.top_categories()
+    controls_idx = categories.index("app_controls")
+    for _ in range(controls_idx):
+        _post_key(pygame.K_DOWN)
+        workspace_app.run_frame(0.016)
+    assert service.settings.active_category() == "app_controls"
+    assert service.settings.focus_area == "categories"
+
+    _post_key(pygame.K_RIGHT)
+    workspace_app.run_frame(0.016)
+    assert service.settings.focus_area == "rows"
+    assert service.settings.focused_key == "app_controls.key_repeat"
+    initial_repeat = service.settings.key_repeat
+    _post_key(pygame.K_SPACE, " ")
+    workspace_app.run_frame(0.016)
+    assert service.settings.key_repeat is (not initial_repeat)
+    _post_key(pygame.K_SPACE, " ")
+    workspace_app.run_frame(0.016)
+    assert service.settings.key_repeat is initial_repeat
+
+    for _ in range(2):
+        _post_key(pygame.K_DOWN)
+        workspace_app.run_frame(0.016)
+    assert service.settings.focused_key == "app_controls.scroll_speed"
+    assert service.settings.scroll_speed == "normal"
+
+    _post_key(pygame.K_RIGHT)
+    workspace_app.run_frame(0.016)
+    assert service.settings.scroll_speed == "fast"
+    _post_key(pygame.K_LEFT)
+    workspace_app.run_frame(0.016)
+    assert service.settings.scroll_speed == "normal"
+
+    _post_key(pygame.K_TAB)
+    workspace_app.run_frame(0.016)
+    assert service.settings.focus_area == "categories"
+
+    # Step down to Keybindings category and start in-place rebind via keyboard.
+    _post_key(pygame.K_DOWN)
+    workspace_app.run_frame(0.016)
+    assert service.settings.active_category() == "keybindings"
+    assert service.keymap_open is True
+
+    _post_key(pygame.K_RIGHT)
+    workspace_app.run_frame(0.016)
+    assert service.settings.focus_area == "rows"
+    assert service.settings.focused_key == "keybindings.panel_explore"
+    _post_key(pygame.K_RETURN)
+    workspace_app.run_frame(0.016)
+    assert service.keymap.capturing == "panel_explore"
+    _post_key(pygame.K_ESCAPE)
+    workspace_app.run_frame(0.016)
+    assert service.keymap.capturing is None
+    assert service.settings.open is True
+
+    _post_key(pygame.K_TAB)
+    workspace_app.run_frame(0.016)
+    assert service.settings.focus_area == "categories"
+
+    for _ in range(controls_idx + 1):
+        _post_key(pygame.K_UP)
+        workspace_app.run_frame(0.016)
+    assert service.settings.active_category() == "appearance"
+
+    _post_key(pygame.K_RETURN)
+    workspace_app.run_frame(0.016)
+    assert service.settings.focus_area == "rows"
+    assert service.settings.focused_key == "appearance.theme"
+
+    _post_key(pygame.K_RETURN)
+    workspace_app.run_frame(0.016)
+    assert service.settings.open_dropdown == "appearance.theme"
+    initial_theme = str(service.settings.get("appearance.theme"))
+    _post_key(pygame.K_DOWN)
+    workspace_app.run_frame(0.016)
+    _post_key(pygame.K_RETURN)
+    workspace_app.run_frame(0.016)
+    assert service.settings.open_dropdown is None
+    assert str(service.settings.get("appearance.theme")) != initial_theme
+
+    _post_key(pygame.K_s, "s", mod=pygame.KMOD_ALT)
+    workspace_app.run_frame(0.016)
+    assert service.settings.open is False
 
 
 def test_settings_dropdown_toggle_switch_and_segmented_controls(
@@ -2648,12 +2795,54 @@ def test_git_branch_dropdown_and_explore_changes_commit_and_history_ui(
         _post_click(history_btn.center)
         app.run_frame(0.016)
         assert service.explorer.explorer.is_history_mode is False
-        _post_key(pygame.K_l, "l")
+        assert service.explorer.explorer.is_changes_mode is True
+
+        # 'H' (Shift+H) toggles History and returns to whichever Explore mode & focus area we came from.
+        _post_key(pygame.K_h, "H", mod=pygame.KMOD_SHIFT)
         app.run_frame(0.016)
         assert service.explorer.explorer.is_history_mode is True
+        _post_key(pygame.K_h, "H", mod=pygame.KMOD_SHIFT)
+        app.run_frame(0.016)
+        assert service.explorer.explorer.is_history_mode is False
+        assert service.explorer.explorer.is_changes_mode is True
+
+        service.explorer_set_mode("files")
+        service.explorer.explorer.focus_area = "viewer"
+        app.run_frame(0.016)
+        _post_key(pygame.K_h, "H", mod=pygame.KMOD_SHIFT)
+        app.run_frame(0.016)
+        assert service.explorer.explorer.is_history_mode is True
+        assert service.explorer.explorer.focus_area == "tree"
+        _post_key(pygame.K_h, "H", mod=pygame.KMOD_SHIFT)
+        app.run_frame(0.016)
+        assert service.explorer.explorer.mode == "files"
+        assert service.explorer.explorer.focus_area == "viewer"
+
+        # 'f' jumps straight to the file tree from viewer, changes, or history.
+        _post_key(pygame.K_f, "f")
+        app.run_frame(0.016)
+        assert service.explorer.explorer.mode == "files"
+        assert service.explorer.explorer.focus_area == "tree"
+
+        service.explorer_set_mode("changes")
+        service.explorer.explorer.focus_area = "viewer"
+        app.run_frame(0.016)
+        _post_key(pygame.K_f, "f")
+        app.run_frame(0.016)
+        assert service.explorer.explorer.mode == "files"
+        assert service.explorer.explorer.focus_area == "tree"
+
+        service.explorer_toggle_history()
+        app.run_frame(0.016)
+        assert service.explorer.explorer.is_history_mode is True
+        _post_key(pygame.K_f, "f")
+        app.run_frame(0.016)
+        assert service.explorer.explorer.mode == "files"
+        assert service.explorer.explorer.focus_area == "tree"
 
         (tmp_path / "app.py").write_text("a = 3\n", encoding="utf-8")
         service.explorer_set_mode("changes")
+        service.explorer.explorer.focus_area = "tree"
         app.run_frame(0.016)
         _post_key(pygame.K_x, "x")
         app.run_frame(0.016)
@@ -3673,6 +3862,65 @@ def test_agent_console_follow_survives_close_reopen_and_downward_wheel(
     workspace_app.run_frame(0.016)
     assert console.follow_tail is False
     assert console.effective_scroll(visible_rows) == tail_before_pause
+
+
+def test_page_scroll_scales_to_sixty_percent_of_visible_viewport(
+    workspace_app: WorkspaceApp, tmp_path: Path
+) -> None:
+    from dandy_ide.infrastructure.workspace_renderer.code_view import code_line_height
+    from dandy_ide.presentation.input_routing import (
+        PAGE_SCROLL_VIEWPORT_FRACTION,
+        page_step_for_capacity,
+    )
+
+    service = workspace_app.service
+    service.settings.set("animations", False)
+
+    # 1. Explore viewer: PageDown jumps ~60% of visible lines and shrinks when Agent Console opens.
+    long_file = Path(service.project.root) / "long_page_test.py"
+    long_file.write_text("\n".join(f"line_{i} = {i}" for i in range(300)), encoding="utf-8")
+    service.explorer_open_file(str(long_file))
+    service.select_panel("explore")
+    service.explorer.jump_to(0, animated=False)
+    workspace_app.run_frame(0.016)
+    assert workspace_app._last_layout is not None
+
+    line_h = max(1, code_line_height(workspace_app.renderer.painter))
+    closed_body = workspace_app._last_layout["widgets"]["explore"]["viewer_body"]
+    expected_closed_step = page_step_for_capacity(closed_body.height // line_h, minimum=4)
+    _post_key(pygame.K_PAGEDOWN)
+    workspace_app.run_frame(0.016)
+    assert service.explorer.explorer.scroll_offset == pytest.approx(float(expected_closed_step), abs=0.5)
+
+    service.explorer.jump_to(0, animated=False)
+    service.toggle_agent_console(open_state=True)
+    workspace_app.run_frame(0.016)
+    open_body = workspace_app._last_layout["widgets"]["explore"]["viewer_body"]
+    expected_open_step = page_step_for_capacity(open_body.height // line_h, minimum=4)
+    assert expected_open_step < expected_closed_step
+    _post_key(pygame.K_PAGEDOWN)
+    workspace_app.run_frame(0.016)
+    assert service.explorer.explorer.scroll_offset == pytest.approx(float(expected_open_step), abs=0.5)
+    service.toggle_agent_console(open_state=False)
+
+    # 2. Spec detail: PageDown jumps 60% of detail viewport capacity.
+    spec = service.planning.create_spec(
+        "\n".join(f"Requirement line #{i}" for i in range(1, 50)),
+        service.project.root,
+        name="Long Spec",
+        mode="full",
+    )
+    spec.complete_zero_state([f"Fact #{i}" for i in range(1, 30)])
+    service.select_spec(spec.id)
+    service.select_panel("spec")
+    service.set_spec_focus_area("detail")
+    workspace_app.run_frame(0.016)
+    spec_capacity = int(workspace_app._last_layout["widgets"]["spec"]["detail_capacity"])
+    expected_spec_jump = round(spec_capacity * PAGE_SCROLL_VIEWPORT_FRACTION)
+    _post_key(pygame.K_PAGEDOWN)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.spec_detail_scroll == pytest.approx(expected_spec_jump, abs=2)
+
 
 
 

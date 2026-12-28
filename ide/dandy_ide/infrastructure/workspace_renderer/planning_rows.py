@@ -31,6 +31,26 @@ def draw_status_dot(
     pygame.draw.circle(painter.surface, color, center, radius)
 
 
+def draw_list_section_divider(painter: Painter, label: str, divider_rect: pygame.Rect) -> None:
+    theme = painter.theme
+    pad_left = painter.scaled_pixels(4)
+    label_rect = pygame.Rect(
+        divider_rect.left + pad_left,
+        divider_rect.bottom - painter.scaled_pixels(15),
+        max(16, divider_rect.width - pad_left),
+        painter.scaled_pixels(14),
+    )
+    painter.clipped(label, label_rect, theme.muted, small=True, pad=0, font=painter.hint_font)
+    label_width = painter.hint_font.size(label)[0]
+    line_left = label_rect.left + label_width + painter.scaled_pixels(6)
+    line_right = divider_rect.right - painter.scaled_pixels(2)
+    if line_right > line_left + painter.scaled_pixels(6):
+        line_y = label_rect.centery
+        pygame.draw.line(
+            painter.surface, theme.border, (line_left, line_y), (line_right, line_y), 1
+        )
+
+
 def draw_list_row_bg(
     painter: Painter,
     rect: pygame.Rect,

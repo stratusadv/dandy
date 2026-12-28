@@ -247,3 +247,213 @@ def test_quick_edit_laser_glide_and_solid_while_typing_in_app(editor_fixture) ->
             ],
         )
         assert service.explorer.explorer.editor_cursor_visible is True
+
+
+def test_browse_active_line_and_seamless_edit_entry(editor_fixture) -> None:
+    app, service, _clipboard, repo = editor_fixture
+    target = repo / "browse_target.py"
+    target.write_text(
+        "\n".join(
+            f"    value_{i} = compute({i})" if i % 2 == 1 else f"def fn_{i}():"
+            for i in range(180)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    service.settings.set("animations", False)
+    service.select_panel("explore")
+    service.explorer_open_file(str(target))
+    service.explorer.explorer.focus_area = "viewer"
+    app.run_frame(0.016)
+    assert service.explorer.explorer.browse_line == 0
+
+    # 1. Arrow down moves active browse line 1 line at a time; pressing `i` lands right there
+    #    at the first non-whitespace column with no jump to top.
+    for _ in range(5):
+        app.run_frame(
+            0.016,
+            pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0, unicode="")],
+        )
+    assert service.explorer.explorer.browse_line == 5
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_i, mod=0, unicode="i")],
+    )
+    assert service.explorer.explorer.is_editing is True
+    assert service.explorer.explorer.editor_cursor.line == 5
+    assert service.explorer.explorer.editor_cursor.column == 4
+
+    # 2. Moving cursor right and pressing Esc keeps browse_cursor at the exact (line, col).
+    app.run_frame(
+        0.016,
+        pending_events=[
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT, mod=0, unicode=""),
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT, mod=0, unicode=""),
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode=""),
+        ],
+    )
+    assert service.explorer.explorer.is_editing is False
+    assert service.explorer.explorer.browse_cursor.line == 5
+    assert service.explorer.explorer.browse_cursor.column == 6
+
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_i, mod=0, unicode="i")],
+    )
+    assert service.explorer.explorer.editor_cursor.line == 5
+    assert service.explorer.explorer.editor_cursor.column == 6
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="")],
+    )
+
+    # 3. Single click in the viewer places browse_cursor at clicked line so `i` starts there.
+    assert app._last_layout is not None
+    vp = app._last_layout["text_viewports"]["code"]
+    click_pos = (vp.origin_x + vp.char_width * 8, vp.origin_y + vp.line_height * 12 + vp.line_height // 2)
+    app.run_frame(
+        0.016,
+        pending_events=[
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=click_pos),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=click_pos),
+        ],
+    )
+    assert service.explorer.explorer.browse_cursor.line == 12
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_i, mod=0, unicode="i")],
+    )
+    assert service.explorer.explorer.editor_cursor.line == 12
+    assert service.explorer.explorer.editor_cursor.column == 8
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="")],
+    )
+
+    # 4. Scrolling far away (active line offscreen) and pressing `i` anchors near viewport center.
+    service.explorer.jump_to(100, animated=False)
+    app.run_frame(0.016)
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_i, mod=0, unicode="i")],
+    )
+    assert service.explorer.explorer.editor_cursor.line > 105
+
+
+def test_file_tree_add_rename_and_delete_workflow(editor_fixture) -> None:
+    app, service, _clipboard, repo = editor_fixture
+    service.settings.set("animations", False)
+    service.select_panel("explore")
+    service.explorer.explorer.focus_area = "tree"
+    app.run_frame(0.016)
+
+    # 1. Press `n` (with SDL2 TEXTINPUT follow-up) -> opens inline create bar without leaking 'n'.
+    app.run_frame(
+        0.016,
+        pending_events=[
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_n, mod=0, unicode="n"),
+            pygame.event.Event(pygame.TEXTINPUT, text="n"),
+        ],
+    )
+    assert app.active_field == "explore_new_file"
+    assert app.buffer == ""
+    assert service.explorer.explorer.file_action_mode == "create"
+
+    # Creating a nested file creates parent directories, selects it, and opens Quick Edit immediately.
+    for ch in "utils/helper.py":
+        app.run_frame(
+            0.016,
+            pending_events=[pygame.event.Event(pygame.KEYDOWN, key=ord(ch), mod=0, unicode=ch)],
+        )
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r")],
+    )
+    created_file = repo / "utils" / "helper.py"
+    assert created_file.is_file()
+    assert app.active_field is None
+    assert service.explorer.explorer.is_editing is True
+    assert Path(service.explorer.explorer.selected_file or "") == created_file
+
+    # Type into the new file right away and save.
+    app.run_frame(
+        0.016,
+        pending_events=[
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_x, mod=0, unicode="x"),
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_s, mod=pygame.KMOD_CTRL, unicode=""),
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode=""),
+        ],
+    )
+    assert created_file.read_text(encoding="utf-8") == "x\n"
+    assert service.explorer.explorer.is_editing is False
+
+    # 2. Switch back to tree and rename via F2.
+    service.explorer.explorer.focus_area = "tree"
+    service.explorer.explorer.select_path(str(created_file))
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_F2, mod=0, unicode="")],
+    )
+    assert app.active_field == "explore_rename"
+    assert app.buffer == "helper.py"
+    app.buffer = "math_helper.py"
+    app.cursor = len(app.buffer)
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="\r")],
+    )
+    renamed_file = repo / "utils" / "math_helper.py"
+    assert not created_file.exists()
+    assert renamed_file.is_file()
+    assert Path(service.explorer.explorer.selected_file or "") == renamed_file
+
+    # 3. Trailing slash creates an empty folder without entering edit mode.
+    service.explorer.explorer.focus_area = "tree"
+    assert service.explorer_start_create_entry(str(repo)) is True
+    assert service.explorer_commit_create_entry("assets_dir/") is True
+    assert (repo / "assets_dir").is_dir()
+    assert service.explorer.explorer.is_editing is False
+
+    # 4. Path traversal, .git writes, and overwrites are rejected safely.
+    assert service.explorer_start_create_entry(str(repo)) is True
+    assert service.explorer_commit_create_entry("../escape.py") is False
+    assert service.explorer_commit_create_entry(".git/hack.txt") is False
+    assert service.explorer_commit_create_entry("main.py") is False
+    service.explorer_cancel_file_action()
+
+    # 5. Two-step delete with `x` -> Esc cancels, `x` -> `x` deletes & clears open viewer.
+    service.explorer.explorer.focus_area = "tree"
+    service.explorer.explorer.select_path(str(renamed_file))
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_x, mod=0, unicode="x")],
+    )
+    assert service.explorer.explorer.pending_delete_path == str(renamed_file)
+    assert renamed_file.exists()
+
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="")],
+    )
+    assert service.explorer.explorer.pending_delete_path is None
+    assert renamed_file.exists()
+
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_x, mod=0, unicode="x")],
+    )
+    app.run_frame(
+        0.016,
+        pending_events=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_x, mod=0, unicode="x")],
+    )
+    assert not renamed_file.exists()
+    assert service.explorer.explorer.selected_file is None
+
+    # 6. Deleting a directory with children works and refuses protected .git / root paths.
+    assert service.explorer_arm_delete_entry(str(repo / ".git")) is False
+    assert service.explorer_arm_delete_entry(str(repo)) is False
+    assert service.explorer_arm_delete_entry(str(repo / "assets_dir")) is True
+    assert service.explorer_confirm_delete_entry() is True
+    assert not (repo / "assets_dir").exists()
+
+

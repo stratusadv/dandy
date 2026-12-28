@@ -88,6 +88,8 @@ def test_window_commands_queue_actions_and_settings_chord_click_opens_rebind(
     assert ide.drain_window_actions() == []
 
     ide.toggle_settings()
-    ide.select_setting("app_controls.maximize_window")
+    ide.select_setting("keybindings.maximize_window")
+    assert ide.settings.open is True
     assert ide.keymap_open is True
+    assert ide.settings.active_category() == "keybindings"
     assert ide.keymap.capturing == "maximize_window"

@@ -184,14 +184,16 @@ def test_detached_log_path_respects_xdg_cache_home(
     assert detached_log_path() == tmp_path / "dandy" / "dandy-ide.log"
 
 
-def test_launcher_import_does_not_import_pygame() -> None:
+def test_launcher_import_does_not_import_heavy_modules() -> None:
     completed = subprocess.run(
         [
             sys.executable,
             "-c",
             (
                 "import sys, dandy_ide.presentation.launcher; "
-                "assert 'pygame' not in sys.modules"
+                "forbidden = ('pygame', 'pydantic', 'requests', 'dandy_ide.domain.repositories'); "
+                "loaded = [name for name in forbidden if name in sys.modules]; "
+                "assert not loaded, f'unexpectedly imported: {loaded}'"
             ),
         ],
         check=False,

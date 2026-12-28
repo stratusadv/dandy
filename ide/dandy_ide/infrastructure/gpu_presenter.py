@@ -201,40 +201,6 @@ class OpenGlWindowPresenter:
                 vertex_shader=VERTEX_SHADER_SOURCE, fragment_shader=FRAGMENT_SHADER_SOURCE
             )
             vertex_array = context.vertex_array(program, [])
-            flame_program = context.program(
-                vertex_shader=FLAME_VERTEX_SHADER_SOURCE,
-                fragment_shader=FLAME_FRAGMENT_SHADER_SOURCE,
-            )
-            flame_vao = context.vertex_array(flame_program, [])
-            rain_program = context.program(
-                vertex_shader=RAIN_VERTEX_SHADER_SOURCE, fragment_shader=RAIN_FRAGMENT_SHADER_SOURCE
-            )
-            rain_vao = context.vertex_array(rain_program, [])
-            moths_program = context.program(
-                vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
-                fragment_shader=DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
-            )
-            moths_vao = context.vertex_array(moths_program, [])
-            caustics_program = context.program(
-                vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
-                fragment_shader=CAUSTICS_FRAGMENT_SHADER_SOURCE,
-            )
-            caustics_vao = context.vertex_array(caustics_program, [])
-            koi_program = context.program(
-                vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
-                fragment_shader=KOI_POND_FRAGMENT_SHADER_SOURCE,
-            )
-            koi_vao = context.vertex_array(koi_program, [])
-            retro_neon_program = context.program(
-                vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
-                fragment_shader=RETRO_NEON_FRAGMENT_SHADER_SOURCE,
-            )
-            retro_neon_vao = context.vertex_array(retro_neon_program, [])
-            synapse_program = context.program(
-                vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
-                fragment_shader=SYNAPSE_FRAGMENT_SHADER_SOURCE,
-            )
-            synapse_vao = context.vertex_array(synapse_program, [])
             initial_size = (max(1, int(window.size[0])), max(1, int(window.size[1])))
             surface = pygame.Surface(initial_size, depth=32)
             texture = self._create_texture(
@@ -251,20 +217,7 @@ class OpenGlWindowPresenter:
         self._context = context
         self._program = program
         self._vertex_array = vertex_array
-        self._flame_program = flame_program
-        self._flame_vao = flame_vao
-        self._rain_program = rain_program
-        self._rain_vao = rain_vao
-        self._moths_program = moths_program
-        self._moths_vao = moths_vao
-        self._caustics_program = caustics_program
-        self._caustics_vao = caustics_vao
-        self._koi_program = koi_program
-        self._koi_vao = koi_vao
-        self._retro_neon_program = retro_neon_program
-        self._retro_neon_vao = retro_neon_vao
-        self._synapse_program = synapse_program
-        self._synapse_vao = synapse_vao
+        self._effect_programs: dict[str, tuple[object, object]] = {}
         self._texture = texture
         self.surface = surface
         self._viewport_size: tuple[int, int] | None = None
@@ -272,6 +225,30 @@ class OpenGlWindowPresenter:
         self._cached_rain_packed: tuple[int, bytes] | None = None
         self._program['u_frame'].value = 0
         self._sync_viewport(initial_size)
+
+    _EFFECT_SHADERS: dict[str, tuple[str, str]] = {
+        'flame': (FLAME_VERTEX_SHADER_SOURCE, FLAME_FRAGMENT_SHADER_SOURCE),
+        'rain': (RAIN_VERTEX_SHADER_SOURCE, RAIN_FRAGMENT_SHADER_SOURCE),
+        'desk_moths': (AMBIENT_VERTEX_SHADER_SOURCE, DESK_MOTHS_FRAGMENT_SHADER_SOURCE),
+        'caustics': (AMBIENT_VERTEX_SHADER_SOURCE, CAUSTICS_FRAGMENT_SHADER_SOURCE),
+        'koi_pond': (AMBIENT_VERTEX_SHADER_SOURCE, KOI_POND_FRAGMENT_SHADER_SOURCE),
+        'retro_neon': (AMBIENT_VERTEX_SHADER_SOURCE, RETRO_NEON_FRAGMENT_SHADER_SOURCE),
+        'synapse': (AMBIENT_VERTEX_SHADER_SOURCE, SYNAPSE_FRAGMENT_SHADER_SOURCE),
+    }
+
+    def _get_effect_pipeline(self, key: str) -> tuple[object, object]:
+        cached = self._effect_programs.get(key)
+        if cached is not None:
+            return cached
+        vertex_shader, fragment_shader = self._EFFECT_SHADERS[key]
+        # Dynamic seam: moderngl Context/Program/VertexArray live behind optional runtime import.
+        program = self._context.program(  # type: ignore[attr-defined]
+            vertex_shader=vertex_shader, fragment_shader=fragment_shader
+        )
+        vao = self._context.vertex_array(program, [])  # type: ignore[attr-defined]
+        pair = (program, vao)
+        self._effect_programs[key] = pair
+        return pair
 
     @staticmethod
     def _configure_gl_attributes() -> None:
@@ -392,33 +369,36 @@ class OpenGlWindowPresenter:
                 preset = caustics_preset_for_level(effect.level)
                 if preset is None:
                     continue
+                caustics_program, caustics_vao = self._get_effect_pipeline('caustics')
                 self._context.scissor = None
-                self._caustics_program['u_resolution'].value = res
-                self._caustics_program['u_time'].value = float(effect.time)
-                self._caustics_program['u_scale'].value = float(effect.scale)
-                self._caustics_program['u_is_light'].value = 1 if effect.light_mode else 0
-                self._caustics_program['u_intensity'].value = float(preset.intensity)
-                self._caustics_program['u_speed'].value = float(preset.speed)
-                self._caustics_vao.render(self._moderngl.TRIANGLES, vertices=3)
+                caustics_program['u_resolution'].value = res  # type: ignore[index]
+                caustics_program['u_time'].value = float(effect.time)  # type: ignore[index]
+                caustics_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
+                caustics_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
+                caustics_program['u_intensity'].value = float(preset.intensity)  # type: ignore[index]
+                caustics_program['u_speed'].value = float(preset.speed)  # type: ignore[index]
+                caustics_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'koi_pond':
                 preset = koi_pond_preset_for_level(effect.level)
                 if preset is None:
                     continue
+                koi_program, koi_vao = self._get_effect_pipeline('koi_pond')
                 self._context.scissor = None
-                self._koi_program['u_resolution'].value = res
-                self._koi_program['u_time'].value = float(effect.time)
-                self._koi_program['u_scale'].value = float(effect.scale)
-                self._koi_program['u_is_light'].value = 1 if effect.light_mode else 0
-                self._koi_program['u_count'].value = int(preset.count)
-                self._koi_program['u_opacity'].value = float(preset.opacity)
-                self._koi_program['u_speed'].value = float(preset.speed)
-                self._koi_vao.render(self._moderngl.TRIANGLES, vertices=3)
+                koi_program['u_resolution'].value = res  # type: ignore[index]
+                koi_program['u_time'].value = float(effect.time)  # type: ignore[index]
+                koi_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
+                koi_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
+                koi_program['u_count'].value = int(preset.count)  # type: ignore[index]
+                koi_program['u_opacity'].value = float(preset.opacity)  # type: ignore[index]
+                koi_program['u_speed'].value = float(preset.speed)  # type: ignore[index]
+                koi_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'retro_neon':
                 preset = retro_neon_preset_for_level(effect.level)
                 if preset is None:
                     continue
+                retro_neon_program, retro_neon_vao = self._get_effect_pipeline('retro_neon')
                 self._context.scissor = None
                 fr = effect.focus_rect
                 focus_vec = (
@@ -426,20 +406,21 @@ class OpenGlWindowPresenter:
                     if fr is not None
                     else (0.0, 0.0, 0.0, 0.0)
                 )
-                self._retro_neon_program['u_resolution'].value = res
-                self._retro_neon_program['u_time'].value = float(effect.time)
-                self._retro_neon_program['u_scale'].value = float(effect.scale)
-                self._retro_neon_program['u_is_light'].value = 1 if effect.light_mode else 0
-                self._retro_neon_program['u_intensity'].value = float(preset.intensity)
-                self._retro_neon_program['u_speed'].value = float(preset.speed)
-                self._retro_neon_program['u_mode'].value = int(preset.mode)
-                self._retro_neon_program['u_focus_rect'].value = focus_vec
-                self._retro_neon_vao.render(self._moderngl.TRIANGLES, vertices=3)
+                retro_neon_program['u_resolution'].value = res  # type: ignore[index]
+                retro_neon_program['u_time'].value = float(effect.time)  # type: ignore[index]
+                retro_neon_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
+                retro_neon_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
+                retro_neon_program['u_intensity'].value = float(preset.intensity)  # type: ignore[index]
+                retro_neon_program['u_speed'].value = float(preset.speed)  # type: ignore[index]
+                retro_neon_program['u_mode'].value = int(preset.mode)  # type: ignore[index]
+                retro_neon_program['u_focus_rect'].value = focus_vec  # type: ignore[index]
+                retro_neon_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'rain':
                 preset = rain_preset_for_level(effect.level)
                 if preset is None:
                     continue
+                rain_program, rain_vao = self._get_effect_pipeline('rain')
                 self._context.scissor = None
                 if (
                     self._cached_rain_packed is not None
@@ -450,43 +431,44 @@ class OpenGlWindowPresenter:
                     ledge_count, packed_ledges = pack_rain_ledges(effect.ledges)
                     self._cached_rain_ledges_ref = effect.ledges
                     self._cached_rain_packed = (ledge_count, packed_ledges)
-                self._rain_program['u_resolution'].value = res
-                self._rain_program['u_time'].value = float(effect.time)
-                self._rain_program['u_scale'].value = float(effect.scale)
-                self._rain_program['u_is_light'].value = 1 if effect.light_mode else 0
-                self._rain_program['u_density'].value = float(preset.density)
-                self._rain_program['u_speed'].value = float(preset.speed)
-                self._rain_program['u_wind'].value = float(preset.wind)
-                self._rain_program['u_streak_len'].value = float(preset.streak_len)
-                self._rain_program['u_splash_scale'].value = float(preset.splash_scale)
-                self._rain_program['u_opacity'].value = float(preset.opacity)
-                self._rain_program['u_storm'].value = float(preset.storm)
-                self._rain_program['u_ledge_count'].value = int(ledge_count)
-                self._rain_program['u_ledges'].write(packed_ledges)
-                self._rain_vao.render(self._moderngl.TRIANGLES, vertices=3)
+                rain_program['u_resolution'].value = res  # type: ignore[index]
+                rain_program['u_time'].value = float(effect.time)  # type: ignore[index]
+                rain_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
+                rain_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
+                rain_program['u_density'].value = float(preset.density)  # type: ignore[index]
+                rain_program['u_speed'].value = float(preset.speed)  # type: ignore[index]
+                rain_program['u_wind'].value = float(preset.wind)  # type: ignore[index]
+                rain_program['u_streak_len'].value = float(preset.streak_len)  # type: ignore[index]
+                rain_program['u_splash_scale'].value = float(preset.splash_scale)  # type: ignore[index]
+                rain_program['u_opacity'].value = float(preset.opacity)  # type: ignore[index]
+                rain_program['u_storm'].value = float(preset.storm)  # type: ignore[index]
+                rain_program['u_ledge_count'].value = int(ledge_count)  # type: ignore[index]
+                rain_program['u_ledges'].write(packed_ledges)  # type: ignore[index]
+                rain_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'desk_moths':
                 preset = desk_moths_preset_for_level(effect.level)
                 if preset is None:
                     continue
+                moths_program, moths_vao = self._get_effect_pipeline('desk_moths')
                 self._context.scissor = None
-                self._moths_program['u_resolution'].value = res
-                self._moths_program['u_time'].value = float(effect.time)
-                self._moths_program['u_scale'].value = float(effect.scale)
-                self._moths_program['u_is_light'].value = 1 if effect.light_mode else 0
-                self._moths_program['u_count'].value = int(preset.count)
-                self._moths_program['u_glow'].value = float(preset.glow)
-                self._moths_program['u_size'].value = float(preset.size)
+                moths_program['u_resolution'].value = res  # type: ignore[index]
+                moths_program['u_time'].value = float(effect.time)  # type: ignore[index]
+                moths_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
+                moths_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
+                moths_program['u_count'].value = int(preset.count)  # type: ignore[index]
+                moths_program['u_glow'].value = float(preset.glow)  # type: ignore[index]
+                moths_program['u_size'].value = float(preset.size)  # type: ignore[index]
                 if effect.mouse is not None:
-                    self._moths_program['u_mouse'].value = (
+                    moths_program['u_mouse'].value = (  # type: ignore[index]
                         float(effect.mouse[0]),
                         float(effect.mouse[1]),
                     )
-                    self._moths_program['u_mouse_active'].value = 1
+                    moths_program['u_mouse_active'].value = 1  # type: ignore[index]
                 else:
-                    self._moths_program['u_mouse'].value = (0.0, 0.0)
-                    self._moths_program['u_mouse_active'].value = 0
-                self._moths_vao.render(self._moderngl.TRIANGLES, vertices=3)
+                    moths_program['u_mouse'].value = (0.0, 0.0)  # type: ignore[index]
+                    moths_program['u_mouse_active'].value = 0  # type: ignore[index]
+                moths_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'synapse':
                 preset = synapse_preset_for_level(effect.level)
@@ -497,36 +479,38 @@ class OpenGlWindowPresenter:
                 )
                 if not segments:
                     continue
+                synapse_program, synapse_vao = self._get_effect_pipeline('synapse')
                 seg_count, packed_segs, packed_meta = pack_synapse_segments(segments)
                 accent_rgb, core_rgb = synapse_theme_palette(
                     effect.accent_color, light_mode=effect.light_mode
                 )
                 self._context.scissor = None
-                self._synapse_program['u_resolution'].value = res
-                self._synapse_program['u_time'].value = float(effect.time)
-                self._synapse_program['u_scale'].value = float(effect.scale)
-                self._synapse_program['u_is_light'].value = 1 if effect.light_mode else 0
-                self._synapse_program['u_mode'].value = int(preset.mode)
-                self._synapse_program['u_intensity'].value = float(preset.intensity)
-                self._synapse_program['u_glow'].value = float(preset.glow)
-                self._synapse_program['u_accent'].value = accent_rgb
-                self._synapse_program['u_core'].value = core_rgb
+                synapse_program['u_resolution'].value = res  # type: ignore[index]
+                synapse_program['u_time'].value = float(effect.time)  # type: ignore[index]
+                synapse_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
+                synapse_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
+                synapse_program['u_mode'].value = int(preset.mode)  # type: ignore[index]
+                synapse_program['u_intensity'].value = float(preset.intensity)  # type: ignore[index]
+                synapse_program['u_glow'].value = float(preset.glow)  # type: ignore[index]
+                synapse_program['u_accent'].value = accent_rgb  # type: ignore[index]
+                synapse_program['u_core'].value = core_rgb  # type: ignore[index]
                 if effect.mouse is not None:
-                    self._synapse_program['u_focus'].value = (
+                    synapse_program['u_focus'].value = (  # type: ignore[index]
                         float(effect.mouse[0]),
                         float(effect.mouse[1]),
                     )
-                    self._synapse_program['u_focus_active'].value = 1
+                    synapse_program['u_focus_active'].value = 1  # type: ignore[index]
                 else:
-                    self._synapse_program['u_focus'].value = (0.0, 0.0)
-                    self._synapse_program['u_focus_active'].value = 0
-                self._synapse_program['u_segment_count'].value = int(seg_count)
-                self._synapse_program['u_segments'].write(packed_segs)
-                self._synapse_program['u_seg_meta'].write(packed_meta)
-                self._synapse_vao.render(self._moderngl.TRIANGLES, vertices=3)
+                    synapse_program['u_focus'].value = (0.0, 0.0)  # type: ignore[index]
+                    synapse_program['u_focus_active'].value = 0  # type: ignore[index]
+                synapse_program['u_segment_count'].value = int(seg_count)  # type: ignore[index]
+                synapse_program['u_segments'].write(packed_segs)  # type: ignore[index]
+                synapse_program['u_seg_meta'].write(packed_meta)  # type: ignore[index]
+                synapse_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind != 'flame':
                 continue
+            flame_program, flame_vao = self._get_effect_pipeline('flame')
             if effect.clip_rect is not None:
                 sx = max(0, round(effect.clip_rect.left * scale_x))
                 sw = max(0, round(effect.clip_rect.width * scale_x))
@@ -536,45 +520,36 @@ class OpenGlWindowPresenter:
             else:
                 self._context.scissor = None
             quad = flame_quad_rect(effect)
-            self._flame_program['u_resolution'].value = res
-            self._flame_program['u_button_rect'].value = (
+            flame_program['u_resolution'].value = res  # type: ignore[index]
+            flame_program['u_button_rect'].value = (  # type: ignore[index]
                 float(effect.rect.left),
                 float(effect.rect.top),
                 float(effect.rect.width),
                 float(effect.rect.height),
             )
-            self._flame_program['u_quad_rect'].value = (
+            flame_program['u_quad_rect'].value = (  # type: ignore[index]
                 float(quad.left),
                 float(quad.top),
                 float(quad.width),
                 float(quad.height),
             )
-            self._flame_program['u_radius'].value = float(effect.radius)
-            self._flame_program['u_time'].value = float(effect.time)
-            self._flame_program['u_intensity'].value = float(effect.intensity)
-            self._flame_program['u_scale'].value = float(effect.scale)
-            self._flame_program['u_is_light'].value = 1 if effect.light_mode else 0
-            self._flame_vao.render(self._moderngl.TRIANGLES, vertices=6)
+            flame_program['u_radius'].value = float(effect.radius)  # type: ignore[index]
+            flame_program['u_time'].value = float(effect.time)  # type: ignore[index]
+            flame_program['u_intensity'].value = float(effect.intensity)  # type: ignore[index]
+            flame_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
+            flame_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
+            flame_vao.render(self._moderngl.TRIANGLES, vertices=6)  # type: ignore[attr-defined]
         self._context.scissor = None
         self._context.disable(self._moderngl.BLEND)
 
     def release(self) -> None:
+        effect_resources: list[object] = []
+        for program, vao in self._effect_programs.values():
+            effect_resources.extend((vao, program))
+        self._effect_programs.clear()
         for resource in (
             self._texture,
-            self._synapse_vao,
-            self._synapse_program,
-            self._retro_neon_vao,
-            self._retro_neon_program,
-            self._koi_vao,
-            self._koi_program,
-            self._caustics_vao,
-            self._caustics_program,
-            self._moths_vao,
-            self._moths_program,
-            self._rain_vao,
-            self._rain_program,
-            self._flame_vao,
-            self._flame_program,
+            *effect_resources,
             self._vertex_array,
             self._program,
             self._context,

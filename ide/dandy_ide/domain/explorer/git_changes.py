@@ -9,6 +9,7 @@ from dandy_ide.domain.explorer.git_diff_parser import (
     CHANGE_SCOPES,
     DIFF_KIND_ADD,
     DIFF_KIND_CONTEXT,
+    DIFF_KIND_FILE,
     DIFF_KIND_HUNK,
     DIFF_KIND_META,
     DIFF_KIND_REMOVE,
@@ -22,13 +23,24 @@ from dandy_ide.domain.explorer.git_diff_parser import (
     GitChangeItem,
     GitStatusResult,
     ParsedDiff,
+    SideBySideRow,
     aggregate_directory_statuses,
     attach_modified_times,
+    build_side_by_side_rows,
     build_untracked_diff,
     parse_porcelain_status,
     parse_unified_diff,
+    source_line_for_diff_index,
+    split_multi_file_diff,
 )
-from dandy_ide.domain.explorer.git_models import GitAheadBehind, GitBranch, GitCommit
+from dandy_ide.domain.explorer.git_models import (
+    GitAheadBehind,
+    GitBranch,
+    GitCommit,
+    GitCommitFile,
+    GitRepoState,
+    GitStash,
+)
 from dandy_ide.domain.explorer.text_selection import (
     TextPosition,
     TextSelection,
@@ -38,13 +50,21 @@ from dandy_ide.domain.explorer.text_selection import (
 )
 from dandy_ide.domain.highlight.languages import DEFAULT_LANGUAGE
 
+BRANCH_TAB_BRANCHES = 'branches'
+BRANCH_TAB_STASHES = 'stashes'
+DEFAULT_HISTORY_LIMIT = 200
+
 __all__ = [
+    'BRANCH_TAB_BRANCHES',
+    'BRANCH_TAB_STASHES',
     'CHANGE_SCOPES',
     'CHANGE_SCOPE_STAGED',
     'CHANGE_SCOPE_UNSTAGED',
     'CHANGE_SCOPE_UNTRACKED',
+    'DEFAULT_HISTORY_LIMIT',
     'DIFF_KIND_ADD',
     'DIFF_KIND_CONTEXT',
+    'DIFF_KIND_FILE',
     'DIFF_KIND_HUNK',
     'DIFF_KIND_META',
     'DIFF_KIND_REMOVE',
@@ -59,11 +79,15 @@ __all__ = [
     'GitChangesState',
     'GitStatusResult',
     'ParsedDiff',
+    'SideBySideRow',
     'aggregate_directory_statuses',
     'attach_modified_times',
+    'build_side_by_side_rows',
     'build_untracked_diff',
     'parse_porcelain_status',
     'parse_unified_diff',
+    'source_line_for_diff_index',
+    'split_multi_file_diff',
 ]
 
 
@@ -75,6 +99,7 @@ class GitChangesState:
         self.search_query: str = ''
         self._list_scroll = SmoothScroll()
         self.show_diff: bool = True
+        self.diff_side_by_side: bool = False
         self.active_diff: ParsedDiff = ParsedDiff()
         self.active_diff_raw: str = ''
         self.diff_language: str = DEFAULT_LANGUAGE
@@ -88,24 +113,42 @@ class GitChangesState:
         self.ignored_paths: frozenset[str] = frozenset()
         self.ignored_dirs: frozenset[str] = frozenset()
         self.commit_message: str = ''
+        self.amend_mode: bool = False
         self.generating_commit_message: bool = False
         self.pending_discard_key: str | None = None
         self.pending_discard_hunk: int | None = None
+        self.pending_undo_commit: bool = False
         self.active_hunk_index: int = 0
         self.ahead_behind: GitAheadBehind = GitAheadBehind()
+        self.repo_state: GitRepoState = GitRepoState()
         self.branches: tuple[GitBranch, ...] = ()
         self.branch_filter: str = ''
+        self.branch_dropdown_tab: str = BRANCH_TAB_BRANCHES
+        self.branch_dropdown_selected_index: int = 0
         self._branch_dropdown_scroll = SmoothScroll()
         self.pending_stash_switch_branch: str | None = None
+        self.pending_delete_branch: str | None = None
+        self.stashes: tuple[GitStash, ...] = ()
+        self.pending_drop_stash: str | None = None
+        self.previewed_stash_ref: str | None = None
         self.commits: tuple[GitCommit, ...] = ()
         self.selected_commit_sha: str | None = None
         self.history_search_query: str = ''
+        self.history_limit: int = DEFAULT_HISTORY_LIMIT
+        self.history_has_more: bool = False
         self._commit_list_scroll = SmoothScroll()
         self.active_commit_header: str = ''
+        self.active_commit_body: str = ''
         self.active_commit_diff: ParsedDiff = ParsedDiff()
+        self.active_commit_files: tuple[GitCommitFile, ...] = ()
+        self.selected_commit_file: str | None = None
+        self.active_commit_file_diffs: dict[str, ParsedDiff] = {}
+        self.active_commit_file_language: str = DEFAULT_LANGUAGE
         self.diff_selection: TextSelection | None = None
         self.git_busy: bool = False
         self.git_busy_label: str = ''
+        self.show_blame: bool = False
+        self.blame_lines: dict[int, str] = {}
 
     @property
     def list_scroll(self) -> int:
@@ -146,6 +189,15 @@ class GitChangesState:
     @property
     def diff_horizontal_scroll(self) -> int:
         return int(self.diff_horizontal_scroll_offset)
+
+    @property
+    def has_conflicted_files(self) -> bool:
+        return any(item.status_code == 'U' for item in self.items)
+
+    def displayed_history_diff(self) -> ParsedDiff:
+        if self.selected_commit_file and self.selected_commit_file in self.active_commit_file_diffs:
+            return self.active_commit_file_diffs[self.selected_commit_file]
+        return self.active_commit_diff
 
     def set_ignored_paths(self, raw_paths: Iterable[str]) -> None:
         exact: set[str] = set()
@@ -198,7 +250,24 @@ class GitChangesState:
         query = self.branch_filter.strip().lower()
         if not query:
             return list(self.branches)
-        return [b for b in self.branches if query in b.name.lower()]
+        return [branch for branch in self.branches if query in branch.name.lower()]
+
+    def move_branch_dropdown_selection(self, delta: int, *, visible_rows: int = 7) -> int:
+        if self.branch_dropdown_tab == BRANCH_TAB_STASHES:
+            total = len(self.stashes)
+        else:
+            total = len(self.filtered_branches())
+        if total <= 0:
+            self.branch_dropdown_selected_index = 0
+            self.branch_dropdown_scroll = 0
+            return 0
+        next_index = max(0, min(total - 1, self.branch_dropdown_selected_index + delta))
+        self.branch_dropdown_selected_index = next_index
+        if next_index < self.branch_dropdown_scroll:
+            self.branch_dropdown_scroll = next_index
+        elif next_index >= self.branch_dropdown_scroll + visible_rows:
+            self.branch_dropdown_scroll = max(0, next_index - visible_rows + 1)
+        return next_index
 
     def filtered_commits(self) -> list[GitCommit]:
         query = self.history_search_query.strip().lower()
@@ -210,6 +279,7 @@ class GitChangesState:
             if query in commit.subject.lower()
             or query in commit.short_sha.lower()
             or query in commit.author.lower()
+            or any(query in ref.lower() for ref in commit.refs)
         ]
 
     def selected_commit(self) -> GitCommit | None:
@@ -228,9 +298,14 @@ class GitChangesState:
             self.selected_commit_sha = None
             self.commit_list_scroll = 0
             self.active_commit_header = ''
+            self.active_commit_body = ''
             self.active_commit_diff = ParsedDiff()
+            self.active_commit_files = ()
+            self.selected_commit_file = None
+            self.active_commit_file_diffs = {}
+            self.active_commit_file_language = DEFAULT_LANGUAGE
             return
-        if not any(c.sha == self.selected_commit_sha for c in filtered):
+        if not any(commit.sha == self.selected_commit_sha for commit in filtered):
             self.selected_commit_sha = filtered[0].sha
         self.commit_list_scroll = max(0, min(self.commit_list_scroll, max(0, len(filtered) - 1)))
 
@@ -240,6 +315,7 @@ class GitChangesState:
         self.selected_key = None
         self.search_query = ''
         self.list_scroll = 0
+        self.diff_side_by_side = False
         self.active_diff = ParsedDiff()
         self.active_diff_raw = ''
         self.diff_language = DEFAULT_LANGUAGE
@@ -247,32 +323,74 @@ class GitChangesState:
         self.status_by_path = {}
         self.directory_status_by_path = {}
         self.commit_message = ''
+        self.amend_mode = False
         self.generating_commit_message = False
         self.pending_discard_key = None
         self.pending_discard_hunk = None
+        self.pending_undo_commit = False
         self.active_hunk_index = 0
         self.ahead_behind = GitAheadBehind()
+        self.repo_state = GitRepoState()
         self.branches = ()
         self.branch_filter = ''
+        self.branch_dropdown_tab = BRANCH_TAB_BRANCHES
+        self.branch_dropdown_selected_index = 0
         self.branch_dropdown_scroll = 0
         self.pending_stash_switch_branch = None
+        self.pending_delete_branch = None
+        self.stashes = ()
+        self.pending_drop_stash = None
+        self.previewed_stash_ref = None
         self.commits = ()
         self.selected_commit_sha = None
         self.history_search_query = ''
+        self.history_limit = DEFAULT_HISTORY_LIMIT
+        self.history_has_more = False
         self.commit_list_scroll = 0
         self.active_commit_header = ''
+        self.active_commit_body = ''
         self.active_commit_diff = ParsedDiff()
+        self.active_commit_files = ()
+        self.selected_commit_file = None
+        self.active_commit_file_diffs = {}
+        self.active_commit_file_language = DEFAULT_LANGUAGE
         self.diff_selection = None
         self.git_busy = False
         self.git_busy_label = ''
+        self.show_blame = False
+        self.blame_lines = {}
         self._reset_diff_scroll()
 
     def clear_diff_selection(self) -> None:
         self.diff_selection = None
 
     def diff_text_lines(self, *, history_mode: bool = False) -> tuple[str, ...]:
-        diff = self.active_commit_diff if history_mode else self.active_diff
+        diff = self.displayed_history_diff() if history_mode else self.active_diff
         return tuple(line.text for line in diff.lines)
+
+    def selected_diff_line_indices(self, *, history_mode: bool = False) -> set[int]:
+        if self.diff_selection is None or self.diff_selection.is_empty:
+            return set()
+        diff = self.displayed_history_diff() if history_mode else self.active_diff
+        if not diff.lines:
+            return set()
+        low_line, high_line = self.diff_selection.line_range
+        clamped_low = max(0, min(low_line, len(diff.lines) - 1))
+        clamped_high = max(0, min(high_line, len(diff.lines) - 1))
+        return set(range(clamped_low, clamped_high + 1))
+
+    def has_stageable_line_selection(self) -> bool:
+        selected = self.selected_item()
+        if selected is None or selected.scope == CHANGE_SCOPE_UNTRACKED:
+            return False
+        indices = self.selected_diff_line_indices(history_mode=False)
+        if not indices:
+            return False
+        return any(
+            0 <= index < len(self.active_diff.lines)
+            and self.active_diff.lines[index].kind in (DIFF_KIND_ADD, DIFF_KIND_REMOVE)
+            for index in indices
+        )
 
     def set_diff_selection(
         self,
@@ -372,10 +490,11 @@ class GitChangesState:
         if not filtered:
             self.selected_key = None
             self.list_scroll = 0
-            self.active_diff = ParsedDiff()
-            self.diff_unavailable_file = None
-            if reset_diff_scroll:
-                self._reset_diff_scroll()
+            if self.previewed_stash_ref is None:
+                self.active_diff = ParsedDiff()
+                self.diff_unavailable_file = None
+                if reset_diff_scroll:
+                    self._reset_diff_scroll()
             return
 
         if not any(change_item.key == self.selected_key for change_item in filtered):
@@ -416,6 +535,7 @@ class GitChangesState:
         return filtered[0]
 
     def select_key(self, key: str) -> GitChangeItem | None:
+        self.previewed_stash_ref = None
         for change_item in self.filtered_items():
             if change_item.key == key:
                 self.selected_key = change_item.key
@@ -424,6 +544,7 @@ class GitChangesState:
         return None
 
     def move_selection(self, delta: int) -> GitChangeItem | None:
+        self.previewed_stash_ref = None
         filtered = self.filtered_items()
         if not filtered:
             self.selected_key = None
@@ -452,14 +573,26 @@ class GitChangesState:
     def clear_search(self) -> None:
         self.set_search('')
 
-    def scroll_list(self, delta: float, *, animated: bool = False) -> None:
+    def scroll_list(
+        self, delta: float, visible_count: int | None = None, *, animated: bool = False
+    ) -> None:
         row_count = len(self.visible_rows())
-        maximum = max(0, row_count - 1)
+        if visible_count is not None and visible_count > 0:
+            maximum = max(0, row_count - visible_count)
+        else:
+            maximum = max(0, row_count - 1)
         self._list_scroll.scroll_by(delta, max_scroll=float(maximum), animated=animated)
 
-    def scroll_commit_list(self, delta: float, *, animated: bool = False) -> None:
+    def scroll_commit_list(
+        self, delta: float, visible_count: int | None = None, *, animated: bool = False
+    ) -> None:
         commits = self.filtered_commits()
-        maximum = max(0, len(commits) - 1)
+        extra = 1 if self.history_has_more else 0
+        total = len(commits) + extra
+        if visible_count is not None and visible_count > 0:
+            maximum = max(0, total - visible_count)
+        else:
+            maximum = max(0, total - 1)
         self._commit_list_scroll.scroll_by(delta, max_scroll=float(maximum), animated=animated)
 
     def scroll_branch_dropdown(
@@ -512,15 +645,29 @@ class GitChangesState:
         self.show_diff = not self.show_diff
         return self.show_diff
 
+    def toggle_diff_side_by_side(self) -> bool:
+        self.diff_side_by_side = not self.diff_side_by_side
+        self._reset_diff_scroll()
+        return self.diff_side_by_side
+
     def ensure_commit_visible(self, index: int) -> None:
         if index < self.commit_list_scroll:
             self.commit_list_scroll = max(0, index)
         elif index > self.commit_list_scroll + 14:
             self.commit_list_scroll = max(0, index - 14)
 
+    def _hunk_scroll_indices(self, target_diff: ParsedDiff) -> tuple[int, ...]:
+        if self.diff_side_by_side:
+            return tuple(
+                row_index
+                for row_index, row in enumerate(build_side_by_side_rows(target_diff))
+                if row.is_hunk
+            )
+        return target_diff.hunk_indices
+
     def current_hunk_position(self, *, diff: ParsedDiff | None = None) -> tuple[int, int]:
         target_diff = diff if diff is not None else self.active_diff
-        hunks = target_diff.hunk_indices
+        hunks = self._hunk_scroll_indices(target_diff)
         if not hunks:
             return (0, 0)
         current_line = int(self.target_diff_scroll_offset)
@@ -536,7 +683,7 @@ class GitChangesState:
         self, direction: int, animated: bool = False, *, diff: ParsedDiff | None = None
     ) -> int | None:
         target_diff = diff if diff is not None else self.active_diff
-        hunks = target_diff.hunk_indices
+        hunks = self._hunk_scroll_indices(target_diff)
         if not hunks:
             return None
         current_line = round(self.target_diff_scroll_offset)
@@ -560,6 +707,9 @@ class GitChangesState:
 
     def _max_diff_scroll(self, diff: ParsedDiff | None = None) -> float:
         target_diff = diff if diff is not None else self.active_diff
+        if self.diff_side_by_side:
+            row_count = len(build_side_by_side_rows(target_diff))
+            return float(max(0, row_count - 1))
         return float(max(0, len(target_diff.lines) - 1))
 
     def _max_diff_horizontal_scroll(
@@ -618,8 +768,7 @@ class GitChangesState:
             self.diff_horizontal_scroll_offset = self.target_diff_horizontal_scroll_offset
 
     def jump_diff_end(self, animated: bool = False, *, diff: ParsedDiff | None = None) -> None:
-        target_diff = diff if diff is not None else self.active_diff
-        self.jump_diff_to(max(0, len(target_diff.lines) - 1), animated=animated, diff=target_diff)
+        self.jump_diff_to(self._max_diff_scroll(diff=diff), animated=animated, diff=diff)
 
     def tick(self, dt: float, animated: bool = True) -> None:
         self._list_scroll.tick(dt, animated=animated)

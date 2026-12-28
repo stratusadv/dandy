@@ -33,6 +33,7 @@ def _s02_explore_viewer_focus(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.select_panel('explore')
     ide.explorer.explorer.focus_area = 'viewer'
+    ide.explorer.explorer.move_browse_line(0, visible_lines=36, animated=False)
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -1540,11 +1541,15 @@ def _s87_settings_scrollable_overflow(root: Path) -> RenderContext:
                     'title': 'Tab size',
                 },
                 'minimap': {'type': 'boolean', 'default': False, 'title': 'Code minimap'},
+                'breadcrumbs': {'type': 'boolean', 'default': True, 'title': 'Breadcrumbs'},
+                'sticky_scroll': {'type': 'boolean', 'default': False, 'title': 'Sticky scroll'},
+                'bracket_pairs': {'type': 'boolean', 'default': True, 'title': 'Bracket pairs'},
+                'trim_whitespace': {'type': 'boolean', 'default': True, 'title': 'Trim whitespace'},
             },
         },
         'app_controls': {
             'type': 'object',
-            'title': 'Application Controls',
+            'title': 'Controls',
             'properties': {
                 'key_repeat': {'type': 'boolean', 'default': True, 'title': 'Key Repeat'},
                 'key_repeat_speed': {
@@ -4369,6 +4374,756 @@ def _s225_discover_dense_labeled_flowchart_light(root: Path) -> RenderContext:
     return RenderContext(ide=ide)
 
 
+def _build_project_switcher_remove_hover(root: Path, *, theme_mode: str) -> RenderContext:
+    from dandy_ide.infrastructure.workspace_renderer.layout import layout as compute_layout
+
+    ide = _make_ide(root, theme_mode=theme_mode)
+    _seed_rich_workspace(ide, root)
+    ide._recent_projects = (
+        str(root),
+        str(root.parent / 'dandy'),
+        str(root.parent / 'pygame-experiments-with-a-very-long-workspace-folder-name'),
+        str(root.parent / 'mcp-toolbox'),
+    )
+    ide.toggle_project_dropdown()
+    ide.tick(1.0)
+    rects = compute_layout((1440, 900), ide)
+    dropdown = rects['project_dropdown']
+    mouse_pos = (
+        dropdown['recent_remove_buttons'][1][1].center
+        if dropdown is not None and len(dropdown['recent_remove_buttons']) > 1
+        else None
+    )
+    return RenderContext(ide=ide, mouse_pos=mouse_pos)
+
+
+def _s226_project_switcher_remove_hover_dark(root: Path) -> RenderContext:
+    return _build_project_switcher_remove_hover(root, theme_mode='dark')
+
+
+def _s227_project_switcher_remove_hover_light(root: Path) -> RenderContext:
+    return _build_project_switcher_remove_hover(root, theme_mode='light')
+
+
+def _s228_settings_keyboard_focus_row_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.toggle_settings()
+    ide.select_setting('app_controls')
+    ide.settings.focus_rows('app_controls.scroll_speed')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s229_settings_keyboard_focus_dropdown_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.toggle_settings()
+    ide.settings.focus_rows('appearance.theme')
+    ide.toggle_setting_dropdown('appearance.theme')
+    ide.settings_step_dropdown(1)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s230_explore_tree_new_file_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'tree'
+    ide.explorer_start_create_entry()
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide, active_field='explore_new_file', buffer='utils/helpers.py', cursor=16
+    )
+
+
+def _s231_explore_tree_delete_confirm_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.focus_area = 'tree'
+    target = root / 'dandy_ide' / 'infrastructure' / 'assets.py'
+    if target.exists():
+        ide.explorer.explorer.select_path(str(target))
+        ide.explorer_arm_delete_entry(str(target))
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    hover_pos = None
+    for path, _is_dir, row_rect in rects['widgets']['explore']['tree_rows']:
+        if path == str(target):
+            hover_pos = row_rect.center
+            break
+    return RenderContext(ide=ide, mouse_pos=hover_pos)
+
+
+_SAMPLE_EXPLORE_MARKDOWN = """# Dandy Markdown Craft
+
+A **hands-first** reading and editing experience built directly into
+Explore. Soft-wrapped paragraphs automatically reflow to the column
+width, and you can jump to [sound.py](dandy_ide/infrastructure/sound.py)
+or press `i` to edit the full document.
+
+## Authoring Checklist
+
+- [x] Centered book-width typography & outline rail
+- [x] Interactive checkboxes right in Read mode
+- [ ] Double-click or press `i` to jump into styled Source edit
+
+## Architecture Flow
+
+```mermaid
+flowchart LR
+  Read["Read Mode"] -->|"i / 2×click"| Source["Styled Source Edit"]
+  Source -->|"Ctrl+S"| Disk["Saved File"]
+  Source -->|"Esc / m"| Read
+```
+
+## Shortcuts
+
+| Action | Key | Scope |
+| --- | --- | --- |
+| Edit full file | `i` / `2×click` | Read mode |
+| Back to Read | `Esc` / `m` | Source edit |
+| Smart format | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` | Source edit |
+| Toggle Outline | `o` | Read mode |
+"""
+
+
+def _s232_explore_markdown_reader_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    guide_path = root / 'GUIDE.md'
+    guide_path.write_text(_SAMPLE_EXPLORE_MARKDOWN, encoding='utf-8')
+    ide.select_panel('explore')
+    ide.explorer_refresh(notify=False)
+    ide.explorer_open_file(str(guide_path))
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s233_explore_markdown_source_edit_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    guide_path = root / 'GUIDE.md'
+    guide_path.write_text(_SAMPLE_EXPLORE_MARKDOWN, encoding='utf-8')
+    ide.select_panel('explore')
+    ide.explorer_refresh(notify=False)
+    ide.explorer_open_file(str(guide_path))
+    ide.explorer.explorer.focus_area = 'viewer'
+    ide.explorer_begin_edit(cursor_line=6)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s234_settings_keybindings_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.open_keymap_panel()
+    ide.settings.focus_rows('keybindings.maximize_window')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _build_plan_inline_task_deviations(root: Path, *, theme_mode: str) -> RenderContext:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    plan = ide.create_plan(
+        'Inline Deviation Cards',
+        'Each task card surfaces its own deviation directly above the status line so reviewers can inspect or acknowledge without clicking through tasks.',
+        spec_id=spec.id,
+    )
+    t1 = ide.create_task('Implement retry jitter in `http/streaming.py`', plan_id=plan.id)
+    t2 = ide.create_task('Migrate legacy cache index and run smoke checks', plan_id=plan.id)
+    t3 = ide.create_task('Update unit tests for inline task status rows', plan_id=plan.id)
+    ide.set_task_status(WorkStatus.COMPLETE, t1.id)
+    ide.set_task_status(WorkStatus.IN_PROGRESS, t2.id)
+    ide.set_task_status(WorkStatus.PLANNING, t3.id)
+    dev_ack = ide.record_deviation(
+        'Kept max backoff capped at 4s instead of 8s to satisfy CI timeout budget.', task_id=t1.id
+    )
+    ide.acknowledge_deviation(dev_ack.id)
+    ide.record_deviation(
+        'Skipped SQLite vacuum on read-only fixtures; added fallback WAL checkpoint.', task_id=t2.id
+    )
+    ide.select_plan(plan.id)
+    ide.select_task(t3.id)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s235_plan_inline_task_deviations_dark(root: Path) -> RenderContext:
+    return _build_plan_inline_task_deviations(root, theme_mode='dark')
+
+
+def _s236_plan_inline_task_deviations_light(root: Path) -> RenderContext:
+    return _build_plan_inline_task_deviations(root, theme_mode='light')
+
+
+def _s237_discover_archived_divider_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    chat_active = ide.create_discover_chat('Architecture Notes')
+    chat_active.add_user_message('How are list section dividers structured?')
+    chat_active.add_assistant_message(
+        'Discover, Spec, and Plan share `draw_list_section_divider` so Active, Completed, and Archived sections align cleanly.'
+    )
+    chat_old_1 = ide.create_discover_chat('Legacy CLI Migration')
+    chat_old_2 = ide.create_discover_chat('Early Prototype Brainstorm')
+    ide.discover.library.set_chat_archived(chat_old_1.id, True)
+    ide.discover.library.set_chat_archived(chat_old_2.id, True)
+    ide.set_show_archived('discover', True)
+    ide.select_discover_chat(chat_active.id)
+    ide.select_panel('discover')
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s238_spec_complete_and_archived_dividers_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    done_spec = ide.create_spec(
+        'Deliver smooth sliding panel transitions with keyboard navigation.',
+        name='Smooth Panel Deck',
+    )
+    ide.add_criterion('Panels transition cleanly at 60fps', done_spec.id)
+    done_spec.complete_zero_state(['Workspace deck uses cubic easing.'])
+    ide.set_spec_status(WorkStatus.COMPLETE, done_spec.id)
+
+    archived_spec = ide.create_spec(
+        'Legacy JSONL telemetry stream exporter for alpha experiments.',
+        name='Legacy Telemetry Export',
+    )
+    ide.add_criterion('Metrics flush cleanly on exit', archived_spec.id)
+    archived_spec.complete_zero_state(['Legacy logs stored under .dandy/ide/.'])
+    ide.set_spec_archived(True, archived_spec.id)
+
+    ide.set_show_archived('spec', True)
+    ide.select_panel('spec')
+    ide.planning._zero_state_jobs.clear()
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s239_plan_complete_and_archived_dividers_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    spec_id, _p2_id, _t3_id, _t4_id = _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.find_spec(spec_id)
+    assert spec is not None
+    archived_plan = ide.create_plan('Deprecated Prototype', 'Old approach retired', spec_id=spec_id)
+    ide.set_plan_archived(True, archived_plan.id)
+    ide.set_show_archived('plan', True)
+    ide.select_panel('plan')
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s240_header_filter_spec_active_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    other = ide.create_spec('Refactor audio synthesizer pipeline.', name='Audio Synth')
+    ide.add_criterion('Latency stays below 5ms', other.id)
+    other.complete_zero_state(['Audio lives in infrastructure/sound.py.'])
+    ide.set_spec_search('Audio')
+    ide.select_panel('spec')
+    ide.planning._zero_state_jobs.clear()
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='spec_search', buffer='Audio', cursor=5)
+
+
+def _s241_header_filter_plan_active_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.set_plan_search('Tactile')
+    ide.select_panel('plan')
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='plan_search', buffer='Tactile', cursor=7)
+
+
+def _s242_explore_tree_scrollbar_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer.explorer.tree_scroll = 8
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s243_discover_sidebar_scrollbar_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('discover')
+    for idx in range(1, 51):
+        chat = ide.discover.create_chat(f'Design Review {idx:02d}')
+        if idx == 42:
+            chat.add_user_message('How do panel scrollbars work across Explore and Discover?')
+            chat.add_assistant_message(
+                'Every scrollable list registers a draggable vertical scrollbar handle with `Painter.register_scrollbar`.',
+                mark_unread=False,
+            )
+            ide.select_discover_chat(chat.id)
+    ide.workspace.show_archived_chats = True
+    ide.discover.library.sidebar_scroll = 6
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+_SAMPLE_WORD_DIFF = """diff --git a/dandy_ide/application/git_workflow_service.py b/dandy_ide/application/git_workflow_service.py
+index 1111111..2222222 100644
+--- a/dandy_ide/application/git_workflow_service.py
++++ b/dandy_ide/application/git_workflow_service.py
+@@ -12,6 +12,7 @@ class GitWorkflowService:
+     def commit(self, message: str) -> GitFeedback:
+-        auto_stage = stage_all_if_empty and not changes.has_staged_changes
++        auto_stage = stage_all_if_empty and not use_amend and not changes.has_staged_changes
+         if not text:
+-            return GitFeedback(ok=False, notice='Enter a commit message (or press g for AI draft)')
++            return GitFeedback(ok=False, notice='Enter a commit message (or press Shift+G for AI draft)')
++        label = 'Amending' if use_amend else 'Committing'
+         return self._run_action('commit', label, _work)
+@@ -40,3 +41,3 @@ class GitWorkflowService:
+     def undo_last_commit(self) -> GitFeedback:
+-        return self._run_action('undo_commit', 'Undoing', _work)
++        return self._run_action('undo_commit', 'Undoing commit', _work)
+"""
+
+
+def _build_git_side_by_side(root: Path, *, theme_mode: str, amend: bool = False) -> RenderContext:
+    from dandy_ide.domain.explorer import GitRepoState, parse_unified_diff
+
+    ide = _make_ide(root, theme_mode=theme_mode)
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    changes = ide.explorer.explorer.git_changes
+    changes.repo_state = GitRepoState(head_exists=True, stash_count=2)
+    changes.active_diff_raw = _SAMPLE_WORD_DIFF
+    changes.set_diff(parse_unified_diff(_SAMPLE_WORD_DIFF), 'python')
+    changes.diff_side_by_side = True
+    changes.amend_mode = amend
+    if amend:
+        changes.commit_message = (
+            'feat(git): inline hunk actions & split diff\n\nIncludes word-level highlights.'
+        )
+    ide.tick(1.0)
+    rects = layout((1280, 800), ide)
+    change_rows = rects['widgets']['explore'].get('change_rows', ())
+    hover_pos: tuple[int, int] | None = None
+    for row_kind, _identifier, row_rect in change_rows:
+        if row_kind == 'item':
+            hover_pos = (row_rect.left + 32, row_rect.centery)
+            break
+    return RenderContext(ide=ide, mouse_pos=hover_pos)
+
+
+def _s244_git_side_by_side_diff_dark(root: Path) -> RenderContext:
+    return _build_git_side_by_side(root, theme_mode='dark', amend=False)
+
+
+def _s245_git_side_by_side_diff_light(root: Path) -> RenderContext:
+    return _build_git_side_by_side(root, theme_mode='light', amend=True)
+
+
+def _s246_git_merge_operation_banner_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        CHANGE_SCOPE_UNSTAGED,
+        GitChangeItem,
+        GitRepoState,
+        parse_unified_diff,
+    )
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    changes = ide.explorer.explorer.git_changes
+    changes.repo_state = GitRepoState(operation='merge', head_exists=True)
+    conflict_item = GitChangeItem(
+        path='dandy_ide/application/git_workflow_service.py',
+        status_code='U',
+        scope=CHANGE_SCOPE_UNSTAGED,
+    )
+    changes.set_changes((conflict_item, *changes.items), is_git_repo=True)
+    changes.select_key(conflict_item.key)
+    changes.set_diff(parse_unified_diff(_SAMPLE_WORD_DIFF), 'python')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s247_git_history_file_chips_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        EXPLORE_MODE_HISTORY,
+        GitCommit,
+        GitCommitFile,
+        parse_unified_diff,
+    )
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    changes = ide.explorer.explorer.git_changes
+    commits = (
+        GitCommit(
+            'a1b2c3d4e5f6',
+            'a1b2c3d',
+            'feat: overhaul IDE git workflow',
+            'Nathan',
+            '4m ago',
+            unpushed=True,
+            refs=('main',),
+        ),
+        GitCommit(
+            'b2c3d4e5f6a1',
+            'b2c3d4e',
+            "Merge branch 'feat/word-diff'",
+            'Nathan',
+            '22m ago',
+            is_merge=True,
+        ),
+        GitCommit(
+            'c3d4e5f6a1b2', 'c3d4e5f', 'fix: resolve conflict strategy mismatch', 'Nathan', '2h ago'
+        ),
+    )
+    changes.set_commits(commits)
+    parsed = parse_unified_diff(_SAMPLE_WORD_DIFF)
+    changes.active_commit_body = (
+        'Adds inline hunk actions, split diff, word highlights, and per-file history.'
+    )
+    changes.active_commit_files = (
+        GitCommitFile(
+            'dandy_ide/application/git_workflow_service.py', 'M', additions=4, deletions=2
+        ),
+        GitCommitFile(
+            'dandy_ide/infrastructure/workspace_renderer/explore_diff.py',
+            'M',
+            additions=85,
+            deletions=12,
+        ),
+        GitCommitFile(
+            'ide/tests/presentation/test_git_ide_workflow.py', 'A', additions=140, deletions=0
+        ),
+    )
+    changes.active_commit_file_diffs = {'dandy_ide/application/git_workflow_service.py': parsed}
+    changes.selected_commit_file = 'dandy_ide/application/git_workflow_service.py'
+    changes.active_commit_file_language = 'python'
+    changes.active_commit_diff = parsed
+    ide.explorer.explorer.mode = EXPLORE_MODE_HISTORY
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s248_git_stashes_dropdown_light(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import BRANCH_TAB_STASHES, GitRepoState, GitStash
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.toggle_branch_dropdown()
+    changes = ide.explorer.explorer.git_changes
+    changes.repo_state = GitRepoState(head_exists=True, stash_count=2)
+    changes.stashes = (
+        GitStash(0, 'stash@{0}', 'main', 'wip: split diff prototype', '5m ago'),
+        GitStash(1, 'stash@{1}', 'feat/explore-git', 'temp debug logs', '2h ago'),
+    )
+    ide.git_set_branch_dropdown_tab(BRANCH_TAB_STASHES)
+    ide.tick(1.0)
+    rects = layout((1280, 800), ide)
+    bd = rects['branch_dropdown']
+    hover_pos = (
+        (bd['stash_rows'][0][1].left + 24, bd['stash_rows'][0][1].centery)
+        if bd and bd['stash_rows']
+        else None
+    )
+    return RenderContext(ide=ide, mouse_pos=hover_pos)
+
+
+def _s249_git_gutter_peek_and_blame_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import parse_gutter_changes
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('files')
+    gutter = parse_gutter_changes(
+        'diff --git a/demo.py b/demo.py\n'
+        '--- a/demo.py\n'
+        '+++ b/demo.py\n'
+        '@@ -28,2 +28,2 @@\n'
+        '-old_timeout = 15\n'
+        '-retry_limit = 2\n'
+        '+request_timeout = 30\n'
+        '+retry_limit = 3\n'
+    )
+    ide.explorer.explorer.set_gutter_changes(gutter)
+    ide.explorer.explorer.peeked_gutter_hunk_line = 28
+    changes = ide.explorer.explorer.git_changes
+    changes.show_blame = True
+    changes.blame_lines = {
+        27: 'Nathan · 3d ago',
+        28: 'You · Uncommitted',
+        29: 'You · Uncommitted',
+        30: 'Nathan · 1w ago',
+        31: 'Nathan · 1w ago',
+        34: 'Nathan · 2w ago',
+    }
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s250_git_non_repo_init_cta_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.explorer.explorer.git_changes.set_changes((), is_git_repo=False)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s251_git_branch_dropdown_remotes_overflow_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import GitBranch, GitRepoState
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.toggle_branch_dropdown()
+    changes = ide.explorer.explorer.git_changes
+    changes.repo_state = GitRepoState(head_exists=True, stash_count=1)
+    changes.branches = (
+        GitBranch('main', is_current=True, upstream='origin/main', ahead=2, behind=1),
+        GitBranch('feat/git-ux', upstream='origin/feat/git-ux', ahead=3),
+        GitBranch('feat/split-diff', upstream='origin/feat/split-diff', behind=2),
+        GitBranch('fix/hunk-patch'),
+        GitBranch('refactor/async-reads'),
+        GitBranch('origin/main', is_remote=True),
+        GitBranch('origin/release-3.0', is_remote=True),
+        GitBranch('origin/feat/mcp-tools', is_remote=True),
+        GitBranch('origin/feat/word-diff', is_remote=True),
+        GitBranch('origin/hotfix/scroll', is_remote=True),
+    )
+    changes.pending_delete_branch = 'fix/hunk-patch'
+    ide.tick(1.0)
+    rects = layout((1440, 900), ide)
+    bd = rects['branch_dropdown']
+    hover_pos = (
+        (bd['branch_rows'][1][1].left + 24, bd['branch_rows'][1][1].centery)
+        if bd and len(bd['branch_rows']) > 1
+        else None
+    )
+    return RenderContext(ide=ide, mouse_pos=hover_pos)
+
+
+def _s252_git_line_staging_and_undo_confirm_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        CHANGE_SCOPE_UNSTAGED,
+        GitChangeItem,
+        GitRepoState,
+        TextPosition,
+        parse_unified_diff,
+    )
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    changes = ide.explorer.explorer.git_changes
+    changes.repo_state = GitRepoState(head_exists=True)
+    target = GitChangeItem(
+        path='dandy_ide/application/git_workflow_service.py',
+        status_code='M',
+        scope=CHANGE_SCOPE_UNSTAGED,
+    )
+    changes.set_changes((target, *changes.items), is_git_repo=True)
+    changes.select_key(target.key)
+    changes.active_diff_raw = _SAMPLE_WORD_DIFF
+    changes.set_diff(parse_unified_diff(_SAMPLE_WORD_DIFF), 'python')
+    changes.set_diff_selection(TextPosition(2, 0), TextPosition(3, 24), line_mode=True)
+    changes.pending_undo_commit = True
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+_SAMPLE_MULTIFILE_STASH_DIFF = """diff --git a/dandy_ide/application/git_workflow_service.py b/dandy_ide/application/git_workflow_service.py
+index 1111111..2222222 100644
+--- a/dandy_ide/application/git_workflow_service.py
++++ b/dandy_ide/application/git_workflow_service.py
+@@ -10,3 +10,4 @@ class GitWorkflowService:
+     def stash_apply(self, ref: str = '') -> GitFeedback:
+-        return self._run_action('stash_apply', 'Applying', _work)
++        return self._run_action('stash_apply', f'Applying {ref}', _work)
++        # keeps stash entry intact
+diff --git a/dandy_ide/domain/explorer/git_models.py b/dandy_ide/domain/explorer/git_models.py
+index 3333333..4444444 100644
+--- a/dandy_ide/domain/explorer/git_models.py
++++ b/dandy_ide/domain/explorer/git_models.py
+@@ -42,2 +42,3 @@ class GitRepoState:
+     operation: str = ''
+     detached_sha: str | None = None
++    stash_count: int = 0
+"""
+
+
+def _s253_git_stash_preview_multifile_diff_dark(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import GitRepoState
+    from dandy_ide.domain.project import Project
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    ide.project = Project.from_path(ide.project.root, git_branch='@a1b2c3d')
+    changes = ide.explorer.explorer.git_changes
+    changes.repo_state = GitRepoState(detached_sha='a1b2c3d', head_exists=True, stash_count=2)
+    ide.explorer.preview_stash_diff('stash@{0}', _SAMPLE_MULTIFILE_STASH_DIFF)
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s254_git_gutter_peek_and_blame_light(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import parse_gutter_changes
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('files')
+    gutter = parse_gutter_changes(
+        'diff --git a/demo.py b/demo.py\n'
+        '--- a/demo.py\n'
+        '+++ b/demo.py\n'
+        '@@ -28,2 +28,2 @@\n'
+        '-old_timeout = 15\n'
+        '-retry_limit = 2\n'
+        '+request_timeout = 30\n'
+        '+retry_limit = 3\n'
+    )
+    ide.explorer.explorer.set_gutter_changes(gutter)
+    ide.explorer.explorer.peeked_gutter_hunk_line = 28
+    changes = ide.explorer.explorer.git_changes
+    changes.show_blame = True
+    changes.blame_lines = {
+        27: 'Nathan · 3d ago',
+        28: 'You · Uncommitted',
+        29: 'You · Uncommitted',
+        30: 'Nathan · 1w ago',
+        31: 'Nathan · 1w ago',
+        34: 'Nathan · 2w ago',
+    }
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s255_git_history_file_chips_load_more_light_compact(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        EXPLORE_MODE_HISTORY,
+        GitCommit,
+        GitCommitFile,
+        parse_unified_diff,
+    )
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    changes = ide.explorer.explorer.git_changes
+    commits = (
+        GitCommit(
+            'a1b2c3d4e5f6',
+            'a1b2c3d',
+            'feat: overhaul IDE git workflow',
+            'Nathan',
+            '4m ago',
+            unpushed=True,
+            refs=('main',),
+        ),
+        GitCommit(
+            'b2c3d4e5f6a1',
+            'b2c3d4e',
+            "Merge branch 'feat/word-diff'",
+            'Nathan',
+            '22m ago',
+            is_merge=True,
+        ),
+        GitCommit(
+            'c3d4e5f6a1b2', 'c3d4e5f', 'fix: resolve conflict strategy mismatch', 'Nathan', '2h ago'
+        ),
+    )
+    changes.set_commits(commits)
+    changes.history_has_more = True
+    parsed = parse_unified_diff(_SAMPLE_WORD_DIFF)
+    changes.active_commit_body = (
+        'Adds inline hunk actions, split diff, word highlights, and per-file history.'
+    )
+    changes.active_commit_files = (
+        GitCommitFile(
+            'dandy_ide/application/git_workflow_service.py', 'M', additions=4, deletions=2
+        ),
+        GitCommitFile(
+            'dandy_ide/infrastructure/workspace_renderer/explore_diff.py',
+            'M',
+            additions=85,
+            deletions=12,
+        ),
+        GitCommitFile(
+            'ide/tests/presentation/test_git_ide_workflow.py', 'A', additions=140, deletions=0
+        ),
+    )
+    changes.active_commit_file_diffs = {'dandy_ide/application/git_workflow_service.py': parsed}
+    changes.selected_commit_file = 'dandy_ide/application/git_workflow_service.py'
+    changes.active_commit_file_language = 'python'
+    changes.active_commit_diff = parsed
+    ide.explorer.explorer.mode = EXPLORE_MODE_HISTORY
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s256_git_rebase_operation_banner_light_compact(root: Path) -> RenderContext:
+    from dandy_ide.domain.explorer import (
+        CHANGE_SCOPE_UNSTAGED,
+        GitChangeItem,
+        GitRepoState,
+        parse_unified_diff,
+    )
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _seed_full_git_state(ide)
+    ide.select_panel('explore')
+    ide.explorer_set_mode('changes')
+    changes = ide.explorer.explorer.git_changes
+    changes.repo_state = GitRepoState(operation='rebase', head_exists=True)
+    conflict_item = GitChangeItem(
+        path='dandy_ide/application/git_workflow_service.py',
+        status_code='U',
+        scope=CHANGE_SCOPE_UNSTAGED,
+    )
+    changes.set_changes((conflict_item, *changes.items), is_git_repo=True)
+    changes.select_key(conflict_item.key)
+    changes.set_diff(parse_unified_diff(_SAMPLE_WORD_DIFF), 'python')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
 SCENARIOS: tuple[VisualScenario, ...] = (
     VisualScenario(
         '01_explore_tree_focus', 'Explore with Tree focused and row hover', _s01_explore_tree_focus
@@ -4513,12 +5268,12 @@ SCENARIOS: tuple[VisualScenario, ...] = (
     ),
     VisualScenario(
         '37_settings_app_controls',
-        'Settings overlay with the Application Controls flyout declaring window chords and key repeat',
+        'Settings overlay with the Controls flyout declaring window chords and key repeat',
         _s37_settings_app_controls,
     ),
     VisualScenario(
         '38_settings_app_controls_repeat_off',
-        'Application Controls flyout with key repeat off and a faster repeat speed',
+        'Controls flyout with key repeat off and a faster repeat speed',
         _s38_settings_app_controls_repeat_off,
     ),
     VisualScenario(
@@ -4779,7 +5534,7 @@ SCENARIOS: tuple[VisualScenario, ...] = (
     ),
     VisualScenario(
         '88_settings_compact_viewport',
-        'Compact 1024x640 Dark theme single-card Settings modal showing Application Controls category',
+        'Compact 1024x640 Dark theme single-card Settings modal showing Controls category',
         _s88_settings_compact_viewport,
         size=(1024, 640),
     ),
@@ -5356,7 +6111,7 @@ SCENARIOS: tuple[VisualScenario, ...] = (
     ),
     VisualScenario(
         '199_settings_app_controls_scroll_speed_light',
-        'Light theme Settings Application Controls showing Scroll Speed segmented control set to Fast',
+        'Light theme Settings Controls showing Scroll Speed segmented control set to Fast',
         _s199_settings_app_controls_scroll_speed_light,
     ),
     VisualScenario(
@@ -5489,5 +6244,162 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '225_discover_dense_labeled_flowchart_light',
         'Light theme expanded Diagram Inspector modal rendering a dense multi-service flowchart with verbose multi-line edge labels and back-edges cleanly separated from all nodes',
         _s225_discover_dense_labeled_flowchart_light,
+    ),
+    VisualScenario(
+        '226_project_switcher_remove_hover_dark',
+        'Dark theme Project Switcher dropdown showing recent projects with right-aligned × remove buttons, clipped long paths, and hover highlight on one × control',
+        _s226_project_switcher_remove_hover_dark,
+    ),
+    VisualScenario(
+        '227_project_switcher_remove_hover_light',
+        'Light theme Project Switcher dropdown showing recent projects with right-aligned × remove buttons and hover highlight on one × control',
+        _s227_project_switcher_remove_hover_light,
+    ),
+    VisualScenario(
+        '228_settings_keyboard_focus_row_dark',
+        'Dark theme taller Settings modal (80% height) with keyboard focus on Controls Scroll Speed row and keyboard footer hints',
+        _s228_settings_keyboard_focus_row_dark,
+    ),
+    VisualScenario(
+        '229_settings_keyboard_focus_dropdown_light',
+        'Light theme taller Settings modal (80% height) with keyboard-opened Theme dropdown highlighting the next option',
+        _s229_settings_keyboard_focus_dropdown_light,
+    ),
+    VisualScenario(
+        '230_explore_tree_new_file_dark',
+        'Dark theme Explore FULL showing header + button and inline New File input bar scoped to the selected folder',
+        _s230_explore_tree_new_file_dark,
+    ),
+    VisualScenario(
+        '231_explore_tree_delete_confirm_light',
+        'Light theme Explore FULL showing hover rename/delete row icons and 2-step Delete confirmation banner at the bottom of the file tree',
+        _s231_explore_tree_delete_confirm_light,
+    ),
+    VisualScenario(
+        '232_explore_markdown_reader_dark',
+        'Dark theme Explore FULL Markdown Reader with Read/Source segmented toggle, Outline rail, interactive checkboxes, and native Mermaid diagram',
+        _s232_explore_markdown_reader_dark,
+    ),
+    VisualScenario(
+        '233_explore_markdown_source_edit_light',
+        'Light theme Explore FULL Markdown Source Quick Edit with dimmed syntax markers, highlighted headings/checkboxes/links, and Read/Source header toggle',
+        _s233_explore_markdown_source_edit_light,
+    ),
+    VisualScenario(
+        '234_settings_keybindings_light',
+        'Light theme Settings Keybindings category showing Maximize Window and Toggle Full Screen with Reset defaults header button',
+        _s234_settings_keybindings_light,
+    ),
+    VisualScenario(
+        '235_plan_inline_task_deviations_dark',
+        'Dark theme Plan FULL showing inline acknowledged and unacknowledged deviations inside each task card above its status line',
+        _s235_plan_inline_task_deviations_dark,
+    ),
+    VisualScenario(
+        '236_plan_inline_task_deviations_light',
+        'Light theme Plan FULL showing inline acknowledged and unacknowledged deviations inside each task card above its status line',
+        _s236_plan_inline_task_deviations_light,
+    ),
+    VisualScenario(
+        '237_discover_archived_divider_dark',
+        'Dark theme Discover FULL with Show Archived enabled showing ARCHIVED divider below active chats',
+        _s237_discover_archived_divider_dark,
+    ),
+    VisualScenario(
+        '238_spec_complete_and_archived_dividers_dark',
+        'Dark theme Spec FULL with Show Archived enabled showing Active > COMPLETED > ARCHIVED order and dividers',
+        _s238_spec_complete_and_archived_dividers_dark,
+    ),
+    VisualScenario(
+        '239_plan_complete_and_archived_dividers_light',
+        'Light theme Plan FULL with Show Archived enabled showing Active > COMPLETED > ARCHIVED order and dividers',
+        _s239_plan_complete_and_archived_dividers_light,
+    ),
+    VisualScenario(
+        '240_header_filter_spec_active_dark',
+        'Dark theme Spec FULL with active flush header filter input matching list pane width',
+        _s240_header_filter_spec_active_dark,
+    ),
+    VisualScenario(
+        '241_header_filter_plan_active_light',
+        'Light theme Plan FULL with active flush header filter input matching list pane width',
+        _s241_header_filter_plan_active_light,
+    ),
+    VisualScenario(
+        '242_explore_tree_scrollbar_dark',
+        'Dark theme Explore FULL with overflowing file tree displaying a right-aligned draggable vertical scrollbar',
+        _s242_explore_tree_scrollbar_dark,
+    ),
+    VisualScenario(
+        '243_discover_sidebar_scrollbar_light',
+        'Light theme Discover FULL with 50 chats displaying a right-aligned draggable vertical scrollbar on the Chats sidebar',
+        _s243_discover_sidebar_scrollbar_light,
+    ),
+    VisualScenario(
+        '244_git_side_by_side_diff_dark',
+        'Dark theme Explore Changes side-by-side diff with intra-line word highlights, inline @@ hunk actions, and per-file hover icons',
+        _s244_git_side_by_side_diff_dark,
+    ),
+    VisualScenario(
+        '245_git_side_by_side_diff_light',
+        'Light theme Explore Changes side-by-side diff with word highlights, Amend enabled, and multiline commit box with subject counter',
+        _s245_git_side_by_side_diff_light,
+    ),
+    VisualScenario(
+        '246_git_merge_operation_banner_dark',
+        'Dark theme Explore Changes mid-merge showing top bar MERGING badge, Abort/Continue banner, and Ours/Theirs/Resolved conflict controls',
+        _s246_git_merge_operation_banner_dark,
+    ),
+    VisualScenario(
+        '247_git_history_file_chips_dark',
+        'Dark theme Explore History with ref pills, merge icon, commit body, clickable changed-file chips, and Branch/Pick/Revert actions',
+        _s247_git_history_file_chips_dark,
+    ),
+    VisualScenario(
+        '248_git_stashes_dropdown_light',
+        'Light theme Top Bar Git dropdown on Stashes tab showing stash entries with Apply/Pop/Drop actions and Stash Working Tree button',
+        _s248_git_stashes_dropdown_light,
+    ),
+    VisualScenario(
+        '249_git_gutter_peek_and_blame_dark',
+        'Dark theme Explore Files showing inline Gutter Hunk Peek Bar with Revert/Prev/Next controls and inline right-aligned Git Blame',
+        _s249_git_gutter_peek_and_blame_dark,
+    ),
+    VisualScenario(
+        '250_git_non_repo_init_cta_light',
+        'Light theme Explore Changes in a non-git folder displaying the Initialize Git Repository button',
+        _s250_git_non_repo_init_cta_light,
+    ),
+    VisualScenario(
+        '251_git_branch_dropdown_remotes_overflow_dark',
+        'Dark theme Branch dropdown with local+remote branches, ahead/behind badges, hover Merge/Delete actions, pending delete highlight, and scrollbar',
+        _s251_git_branch_dropdown_remotes_overflow_dark,
+    ),
+    VisualScenario(
+        '252_git_line_staging_and_undo_confirm_dark',
+        'Dark theme Explore Changes with selected diff lines showing +Lines button and 2-step Undo last commit confirmation banner',
+        _s252_git_line_staging_and_undo_confirm_dark,
+    ),
+    VisualScenario(
+        '253_git_stash_preview_multifile_diff_dark',
+        'Dark theme Explore Changes previewing a multi-file stash with file divider headers and detached HEAD (@sha) in the top bar',
+        _s253_git_stash_preview_multifile_diff_dark,
+    ),
+    VisualScenario(
+        '254_git_gutter_peek_and_blame_light',
+        'Light theme Explore Files showing inline Gutter Hunk Peek Bar and right-aligned Git Blame annotations',
+        _s254_git_gutter_peek_and_blame_light,
+    ),
+    VisualScenario(
+        '255_git_history_file_chips_load_more_light_compact',
+        'Light theme compact 1024x640 Explore History with ref pills, Load more commits button, commit body, file chips, and action buttons',
+        _s255_git_history_file_chips_load_more_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '256_git_rebase_operation_banner_light_compact',
+        'Light theme compact 1024x640 Explore Changes mid-rebase showing top bar REBASING badge, Abort/Continue banner, and conflict buttons',
+        _s256_git_rebase_operation_banner_light_compact,
+        size=(1024, 640),
     ),
 )

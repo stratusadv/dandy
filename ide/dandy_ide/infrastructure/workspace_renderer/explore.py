@@ -17,14 +17,18 @@ from dandy_ide.infrastructure.workspace_renderer.explore_diff import (
     draw_commit_panel,
     draw_diff_viewer,
     draw_history_list,
-    draw_mode_switch,
     git_status_color_role,
 )
 from dandy_ide.infrastructure.workspace_renderer.explore_image import (
     draw_image_header_controls,
     draw_image_viewer,
 )
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, TextViewportMetrics
+from dandy_ide.infrastructure.workspace_renderer.explore_markdown import draw_markdown_reader
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    TextViewportMetrics,
+    hovered_vertical_row_index,
+)
 from dandy_ide.infrastructure.workspace_renderer.planning_rows import draw_detail_header
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
@@ -65,26 +69,6 @@ def draw(
         2 if splitter_hot else 1,
     )
 
-    draw_mode_switch(painter, widgets, explorer, accent, mouse_pos=mouse_pos)
-
-    search_rect: pygame.Rect = widgets['search']
-    search_active = active_field == 'explore_search'
-    search_value = buffer if search_active else explorer.active_search_query
-    placeholder = (
-        'Type to filter commits...'
-        if explorer.is_history_mode
-        else (
-            'Type to filter changes...' if explorer.is_changes_mode else 'Type to filter files...'
-        )
-    )
-    painter.field(
-        search_rect,
-        search_value,
-        active=search_active,
-        placeholder=placeholder,
-        cursor=cursor if search_active else None,
-    )
-
     if explorer.is_history_mode:
         draw_history_list(painter, widgets, explorer, accent, mouse_pos=mouse_pos)
     elif explorer.is_changes_mode:
@@ -100,7 +84,17 @@ def draw(
             mouse_pos=mouse_pos,
         )
     else:
+        _draw_file_action_bar(
+            painter,
+            widgets,
+            explorer,
+            accent,
+            active_field=active_field,
+            buffer=buffer,
+            cursor=cursor,
+        )
         _draw_file_tree(painter, widgets, explorer, accent, mouse_pos=mouse_pos)
+        _draw_delete_banner(painter, widgets, explorer, mouse_pos=mouse_pos)
 
     if explorer.is_showing_diff:
         draw_diff_viewer(painter, widgets, explorer, accent, mouse_pos=mouse_pos)
@@ -142,6 +136,103 @@ def _relative_posix_path(file_path: str, root_prefix: str | None) -> str | None:
     return None
 
 
+def _draw_file_action_bar(
+    painter: Painter,
+    widgets: PanelWidgets,
+    explorer: Explorer,
+    accent: tuple[int, int, int],
+    *,
+    active_field: str | None = None,
+    buffer: str = '',
+    cursor: int | None = None,
+) -> None:
+    bar: pygame.Rect | None = widgets.get('file_action_bar')
+    input_rect: pygame.Rect | None = widgets.get('file_action_input')
+    if bar is None or input_rect is None:
+        return
+    theme = painter.theme
+    painter.box(bar, border=accent, fill=theme.overlay)
+    pad = painter.scaled_pixels(6)
+    root_prefix = _root_prefix(explorer.root.path if explorer.root is not None else None)
+    if explorer.file_action_mode == 'rename':
+        src_name = (
+            Path(explorer.file_action_source_path).name if explorer.file_action_source_path else ''
+        )
+        heading = f'Rename {src_name}' if src_name else 'Rename'
+        placeholder = 'New name...'
+        is_active = active_field == 'explore_rename'
+    else:
+        target_dir = explorer.file_action_target_dir or ''
+        rel_dir = _relative_posix_path(target_dir, root_prefix) if target_dir else None
+        heading = f'New in {rel_dir}/' if rel_dir else 'New in project root'
+        placeholder = 'file.py or folder/'
+        is_active = active_field == 'explore_new_file'
+    label_rect = pygame.Rect(
+        bar.left + pad,
+        bar.top + painter.scaled_pixels(4),
+        max(20, bar.width - 2 * pad),
+        painter.scaled_pixels(16),
+    )
+    painter.clipped(heading, label_rect, accent, small=True, pad=0, font=painter.hint_font)
+    painter.field(
+        input_rect,
+        buffer if is_active else '',
+        active=is_active,
+        placeholder=placeholder,
+        cursor=cursor if is_active else None,
+    )
+
+
+def _draw_delete_banner(
+    painter: Painter,
+    widgets: PanelWidgets,
+    explorer: Explorer,
+    *,
+    mouse_pos: tuple[int, int] | None = None,
+) -> None:
+    banner: pygame.Rect | None = widgets.get('delete_banner')
+    target_path = explorer.pending_delete_path
+    if banner is None or not target_path:
+        return
+    theme = painter.theme
+    danger = theme.color('status_errored')
+    painter.box(banner, border=danger, fill=theme.overlay)
+    name = Path(target_path).name or target_path
+    if explorer.pending_delete_is_dir:
+        count = explorer.pending_delete_child_count
+        if count >= 500:
+            label = f'Delete {name}/ (500+ items)?'
+        elif count > 0:
+            suffix = 'item' if count == 1 else 'items'
+            label = f'Delete {name}/ ({count} {suffix})?'
+        else:
+            label = f'Delete {name}/?'
+    else:
+        label = f'Delete {name}?'
+    painter.clipped(
+        label,
+        pygame.Rect(
+            banner.left + painter.scaled_pixels(6),
+            banner.top + painter.scaled_pixels(4),
+            max(20, banner.width - painter.scaled_pixels(12)),
+            painter.scaled_pixels(18),
+        ),
+        danger,
+        small=True,
+        pad=0,
+    )
+    cancel_rect: pygame.Rect | None = widgets.get('delete_cancel')
+    confirm_rect: pygame.Rect | None = widgets.get('delete_confirm')
+    if cancel_rect is not None:
+        cancel_hot = mouse_pos is not None and cancel_rect.collidepoint(mouse_pos)
+        painter.button(
+            cancel_rect, 'Cancel', theme.text if cancel_hot else theme.muted, hovered=cancel_hot
+        )
+    if confirm_rect is not None:
+        confirm_hot = mouse_pos is not None and confirm_rect.collidepoint(mouse_pos)
+        painter.button(confirm_rect, 'Delete', danger, primary=True, hovered=confirm_hot)
+
+
 def _draw_file_tree(
     painter: Painter,
     widgets: PanelWidgets,
@@ -154,7 +245,7 @@ def _draw_file_tree(
     status_by_path = explorer.git_changes.status_by_path
     directory_status_by_path = explorer.git_changes.directory_status_by_path
     visible = explorer.visible_rows()
-    scroll_offset = explorer.tree_scroll
+    scroll_offset = int(widgets.get('list_scroll', explorer.tree_scroll))
     indent_step = painter.scaled_pixels(14)
     row_gap = painter.scaled_pixels(1)
     arrow_width = painter.scaled_pixels(ICON_MICRO_PX)
@@ -165,11 +256,28 @@ def _draw_file_tree(
         painter.icons.default_role('ui/chevron_right', fallback='icon_muted')
     )
 
+    row_actions = widgets.get('tree_row_actions', {})
+    action_icon_px = painter.scaled_pixels(11)
     drawn_rows = list(zip(visible[scroll_offset:], widgets['tree_rows'], strict=False))
+    hovered_tree_idx = hovered_vertical_row_index(
+        mouse_pos, [r for _p, _d, r in widgets['tree_rows']]
+    )
     for local_index, ((node, depth), (_path, _is_dir, row_rect)) in enumerate(drawn_rows):
         is_selected = node.path in (explorer.selected_path, explorer.selected_file)
-        is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
-        if is_selected:
+        is_pending_delete = node.path == explorer.pending_delete_path
+        is_hovered = local_index == hovered_tree_idx
+        if is_pending_delete:
+            pygame.draw.rect(
+                painter.surface, theme.box, row_rect, border_radius=painter.scaled_pixels(4)
+            )
+            pygame.draw.rect(
+                painter.surface,
+                theme.color('status_errored'),
+                row_rect,
+                width=1,
+                border_radius=painter.scaled_pixels(4),
+            )
+        elif is_selected:
             pygame.draw.rect(
                 painter.surface,
                 theme.selected_row,
@@ -244,19 +352,69 @@ def _draw_file_tree(
         else:
             name_left = base_x + indent + arrow_width + painter.scaled_pixels(2)
 
-        name_rect = pygame.Rect(
-            name_left,
-            row_rect.top,
-            max(0, row_rect.right - name_left - painter.scaled_pixels(4)),
-            row_rect.height,
+        actions = row_actions.get(node.path) if is_hovered else None
+        name_right = (
+            actions[0].left - painter.scaled_pixels(4)
+            if actions is not None
+            else row_rect.right - painter.scaled_pixels(4)
         )
-        if git_color is not None:
+        name_rect = pygame.Rect(
+            name_left, row_rect.top, max(0, name_right - name_left), row_rect.height
+        )
+        if is_pending_delete:
+            name_color = theme.color('status_errored')
+        elif git_color is not None:
             name_color = git_color
         elif is_ignored:
             name_color = theme.muted if (is_selected or is_hovered) else ignored_color
         else:
             name_color = theme.text
         painter.clipped(node.name, name_rect, name_color, small=True, pad=0)
+        if actions is not None:
+            rename_rect, delete_rect = actions
+            rn_hot = mouse_pos is not None and rename_rect.collidepoint(mouse_pos)
+            dl_hot = mouse_pos is not None and delete_rect.collidepoint(mouse_pos)
+            if rn_hot:
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.selected_row,
+                    rename_rect,
+                    border_radius=painter.scaled_pixels(3),
+                )
+            painter.icon(
+                'ui/edit',
+                rename_rect.center,
+                action_icon_px,
+                theme.accent if rn_hot else theme.icon_muted,
+            )
+            if dl_hot:
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.selected_row,
+                    delete_rect,
+                    border_radius=painter.scaled_pixels(3),
+                )
+            painter.icon(
+                'ui/close',
+                delete_rect.center,
+                action_icon_px,
+                theme.color('status_errored') if dl_hot else theme.icon_muted,
+            )
+
+    list_area: pygame.Rect | None = widgets.get('tree_list')
+    list_total = int(widgets.get('list_total', 0))
+    list_capacity = int(widgets.get('list_capacity', 0))
+    if list_area is not None and list_capacity > 0 and list_total > list_capacity:
+        tree_pane: pygame.Rect | None = widgets.get('tree_pane')
+        hot = mouse_pos is not None and tree_pane is not None and tree_pane.collidepoint(mouse_pos)
+        painter._draw_vertical_scrollbar(
+            list_area,
+            list_total,
+            list_capacity,
+            scroll_offset,
+            thumb_color=theme.accent if hot else None,
+            scroll_target='explore_tree',
+        )
 
 
 def _draw_source_viewer(
@@ -304,26 +462,85 @@ def _draw_source_viewer(
             hovered=save_hot and (explorer.is_dirty or explorer.external_conflict),
         )
         header_right_bound = min(header_right_bound, edit_save.left - painter.scaled_pixels(6))
-    elif edit_toggle is not None:
-        edit_hot = mouse_pos is not None and edit_toggle.collidepoint(mouse_pos)
-        if edit_hot:
-            pygame.draw.rect(
-                painter.surface, theme.box, edit_toggle, border_radius=painter.scaled_pixels(4)
+    else:
+        if edit_toggle is not None:
+            edit_hot = mouse_pos is not None and edit_toggle.collidepoint(mouse_pos)
+            if edit_hot:
+                pygame.draw.rect(
+                    painter.surface, theme.box, edit_toggle, border_radius=painter.scaled_pixels(4)
+                )
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.border,
+                    edit_toggle,
+                    width=1,
+                    border_radius=painter.scaled_pixels(4),
+                )
+            painter.icon(
+                'ui/edit',
+                edit_toggle.center,
+                painter.scaled_pixels(12),
+                accent if edit_hot else theme.icon_muted,
             )
-            pygame.draw.rect(
-                painter.surface,
-                theme.border,
-                edit_toggle,
-                width=1,
-                border_radius=painter.scaled_pixels(4),
+            header_right_bound = min(
+                header_right_bound, edit_toggle.left - painter.scaled_pixels(6)
             )
-        painter.icon(
-            'ui/edit',
-            edit_toggle.center,
-            painter.scaled_pixels(12),
-            accent if edit_hot else theme.icon_muted,
+        if edit_save is not None and explorer.is_dirty:
+            save_hot = mouse_pos is not None and edit_save.collidepoint(mouse_pos)
+            painter.button(edit_save, 'Save', theme.accent, primary=True, hovered=save_hot)
+            header_right_bound = min(header_right_bound, edit_save.left - painter.scaled_pixels(6))
+
+    md_outline_toggle: pygame.Rect | None = widgets.get('md_outline_toggle')
+    if md_outline_toggle is not None and explorer.is_reading_markdown:
+        outline_on = explorer.markdown_reader.outline_open
+        outline_hot = mouse_pos is not None and md_outline_toggle.collidepoint(mouse_pos)
+        painter.box(
+            md_outline_toggle,
+            border=accent if (outline_on or outline_hot) else theme.border,
+            fill=theme.selected_row
+            if outline_on
+            else (theme.box if outline_hot else theme.surface),
+            radius=painter.scaled_pixels(4),
         )
-        header_right_bound = min(header_right_bound, edit_toggle.left - painter.scaled_pixels(6))
+        painter.centered(
+            'Outline',
+            md_outline_toggle,
+            accent if (outline_on or outline_hot) else theme.muted,
+            small=True,
+        )
+        header_right_bound = min(
+            header_right_bound, md_outline_toggle.left - painter.scaled_pixels(6)
+        )
+
+    md_mode_read: pygame.Rect | None = widgets.get('md_mode_read')
+    md_mode_source: pygame.Rect | None = widgets.get('md_mode_source')
+    if md_mode_read is not None and md_mode_source is not None and explorer.is_markdown_file:
+        seg_rect = md_mode_read.union(md_mode_source)
+        radius = painter.scaled_pixels(4)
+        is_read = explorer.is_reading_markdown
+        read_hot = mouse_pos is not None and md_mode_read.collidepoint(mouse_pos)
+        source_hot = mouse_pos is not None and md_mode_source.collidepoint(mouse_pos)
+        painter.box(seg_rect, border=theme.border, fill=theme.surface, radius=radius)
+        active_rect = md_mode_read if is_read else md_mode_source
+        pygame.draw.rect(
+            painter.surface,
+            theme.selected_row,
+            active_rect.inflate(-2, -2),
+            border_radius=max(1, radius - 1),
+        )
+        painter.centered(
+            'Read',
+            md_mode_read,
+            accent if is_read else (theme.text if read_hot else theme.muted),
+            small=True,
+        )
+        painter.centered(
+            'Source',
+            md_mode_source,
+            accent if not is_read else (theme.text if source_hot else theme.muted),
+            small=True,
+        )
+        header_right_bound = min(header_right_bound, seg_rect.left - painter.scaled_pixels(6))
 
     line_h = code_line_height(painter)
     viewer_body: pygame.Rect = widgets['viewer_body']
@@ -385,6 +602,10 @@ def _draw_source_viewer(
             dirty_seg = ' · Unsaved' if explorer.is_dirty else ''
             agent_seg = ' · Agent active' if agent_running else ''
             meta = f'Editing · Ln {cur.line + 1}, Col {cur.column + 1}{dirty_seg}{agent_seg}'
+        elif explorer.is_reading_markdown:
+            dirty_seg = ' · Unsaved' if explorer.is_dirty else ''
+            reloaded_segment = ' · Reloaded' if explorer.reloaded_notice_remaining > 0.0 else ''
+            meta = f'markdown · {total_lines} lines{dirty_seg}{reloaded_segment}'
         elif total_lines > 0:
             pct = round(min(1.0, (scroll + 1.0) / max(1.0, float(total_lines))) * 100)
             column_segment = (
@@ -393,8 +614,10 @@ def _draw_source_viewer(
                 else ''
             )
             reloaded_segment = ' · Reloaded' if explorer.reloaded_notice_remaining > 0.0 else ''
+            browse_in_view = first_line <= explorer.browse_line < first_line + visible_lines
+            display_line = explorer.browse_line if browse_in_view else first_line
             meta = (
-                f'{explorer.language} · Ln {first_line + 1}/{total_lines}'
+                f'{explorer.language} · Ln {display_line + 1}/{total_lines}'
                 f'{column_segment} · {pct}%{reloaded_segment}'
             )
         else:
@@ -469,6 +692,95 @@ def _draw_source_viewer(
             )
     else:
         painter.clipped('Select a file to read', vh, theme.muted, small=True, pad=10)
+
+    gutter_peek_bar: pygame.Rect | None = widgets.get('gutter_peek_bar')
+    if gutter_peek_bar is not None and explorer.peeked_gutter_hunk_line is not None:
+        peek_hunk = explorer.gutter_changes.hunk_at_line(explorer.peeked_gutter_hunk_line)
+        if peek_hunk is not None:
+            pygame.draw.rect(painter.surface, theme.surface, gutter_peek_bar)
+            pygame.draw.line(
+                painter.surface,
+                theme.accent,
+                (gutter_peek_bar.left, gutter_peek_bar.bottom),
+                (gutter_peek_bar.right, gutter_peek_bar.bottom),
+                1,
+            )
+            peek_header_h = painter.scaled_pixels(26)
+            p_rev: pygame.Rect = widgets['gutter_peek_revert']
+            p_prev: pygame.Rect = widgets['gutter_peek_prev']
+            p_next: pygame.Rect = widgets['gutter_peek_next']
+            p_close: pygame.Rect = widgets['gutter_peek_close']
+            hunk_title = (
+                f'Git {peek_hunk.kind} · Ln {peek_hunk.new_start}'
+                if peek_hunk.new_start == peek_hunk.new_end
+                else f'Git {peek_hunk.kind} · Ln {peek_hunk.new_start}-{peek_hunk.new_end}'
+            )
+            painter.clipped(
+                hunk_title,
+                pygame.Rect(
+                    gutter_peek_bar.left + painter.scaled_pixels(10),
+                    gutter_peek_bar.top,
+                    max(20, p_rev.left - gutter_peek_bar.left - painter.scaled_pixels(16)),
+                    peek_header_h,
+                ),
+                accent,
+                small=True,
+                pad=0,
+            )
+            painter.button(
+                p_rev,
+                'Revert',
+                theme.color('status_errored'),
+                hovered=mouse_pos is not None and p_rev.collidepoint(mouse_pos),
+                disabled=not peek_hunk.raw_patch,
+            )
+            painter.button(
+                p_prev,
+                '↑',
+                theme.text,
+                hovered=mouse_pos is not None and p_prev.collidepoint(mouse_pos),
+            )
+            painter.button(
+                p_next,
+                '↓',
+                theme.text,
+                hovered=mouse_pos is not None and p_next.collidepoint(mouse_pos),
+            )
+            painter.button(
+                p_close,
+                '×',
+                theme.muted,
+                hovered=mouse_pos is not None and p_close.collidepoint(mouse_pos),
+            )
+            preview_y = gutter_peek_bar.top + peek_header_h + painter.scaled_pixels(2)
+            preview_row_h = painter.scaled_pixels(16)
+            preview_lines = (
+                peek_hunk.old_lines[:4] if peek_hunk.old_lines else ('(newly added lines)',)
+            )
+            for preview_text in preview_lines:
+                row_r = pygame.Rect(
+                    gutter_peek_bar.left + painter.scaled_pixels(10),
+                    preview_y,
+                    max(20, gutter_peek_bar.width - painter.scaled_pixels(20)),
+                    preview_row_h,
+                )
+                if peek_hunk.old_lines:
+                    pygame.draw.rect(
+                        painter.surface, theme.color('diff_remove_bg'), row_r, border_radius=2
+                    )
+                    painter.clipped(
+                        f'- {preview_text}',
+                        row_r,
+                        theme.color('git_deleted'),
+                        small=True,
+                        pad=4,
+                        font=painter.code_font,
+                    )
+                else:
+                    painter.clipped(
+                        preview_text, row_r, theme.muted, small=True, pad=4, font=painter.hint_font
+                    )
+                preview_y += preview_row_h
 
     conflict_bar: pygame.Rect | None = widgets.get('conflict_bar')
     if conflict_bar is not None:
@@ -642,6 +954,10 @@ def _draw_source_viewer(
             hovered=mouse_pos is not None and goto_close.collidepoint(mouse_pos),
         )
 
+    if explorer.is_reading_markdown:
+        draw_markdown_reader(painter, widgets, explorer, accent, mouse_pos=mouse_pos)
+        return
+
     pygame.draw.rect(painter.surface, theme.surface, gutter)
     pygame.draw.line(
         painter.surface, theme.border, (gutter.right, gutter.top), (gutter.right, gutter.bottom), 1
@@ -678,12 +994,15 @@ def _draw_source_viewer(
         bottom_reserve=bottom_reserve,
         gutter_changes=explorer.gutter_changes,
         include_git_indicator=True,
+        blame_lines=explorer.git_changes.blame_lines if explorer.git_changes.show_blame else None,
         selected_line_range=explorer.selected_line_range,
         text_selection=explorer.text_selection,
         search_matches_by_line=explorer.in_file_search.matches_by_line(),
         cursor_pos=explorer.editor_cursor if explorer.is_editing else None,
         cursor_visible=explorer.editor_cursor_visible if explorer.is_editing else False,
         caret_visual=explorer.editor_caret_visual if explorer.is_editing else None,
+        active_line=None if explorer.is_editing else explorer.browse_line,
+        active_line_focused=explorer.focus_area == 'viewer',
     )
     if total_lines > 0:
         painter.register_text_viewport(
@@ -842,7 +1161,10 @@ def _draw_compact(
         else:
             name_counts = Counter(item.name for item in change_items)
             visible_items = change_items[effective_scroll : effective_scroll + capacity]
-            for change_item, (_key, row_rect) in zip(visible_items, recent_rows, strict=False):
+            hovered_recent_idx = hovered_vertical_row_index(mouse_pos, [r for _k, r in recent_rows])
+            for row_idx, (change_item, (_key, row_rect)) in enumerate(
+                zip(visible_items, recent_rows, strict=False)
+            ):
                 parent_name = Path(change_item.path).parent.name
                 label = (
                     f'{parent_name}/{change_item.name}'
@@ -850,7 +1172,7 @@ def _draw_compact(
                     else change_item.name
                 )
                 is_active = change_item.key == explorer.git_changes.selected_key
-                is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+                is_hovered = row_idx == hovered_recent_idx
                 if is_active:
                     pygame.draw.rect(
                         painter.surface,
@@ -913,7 +1235,8 @@ def _draw_compact(
             root_prefix = _root_prefix(explorer.root.path if explorer.root is not None else None)
             status_by_path = explorer.git_changes.status_by_path
             name_counts = Counter(Path(candidate).name or candidate for candidate in recent_files)
-            for file_path, row_rect in recent_rows:
+            hovered_file_idx = hovered_vertical_row_index(mouse_pos, [r for _p, r in recent_rows])
+            for row_idx, (file_path, row_rect) in enumerate(recent_rows):
                 file_name = Path(file_path).name or file_path
                 parent_name = Path(file_path).parent.name
                 label = (
@@ -922,7 +1245,7 @@ def _draw_compact(
                     else file_name
                 )
                 is_active = file_path == explorer.selected_file
-                is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+                is_hovered = row_idx == hovered_file_idx
                 if is_active:
                     pygame.draw.rect(
                         painter.surface,

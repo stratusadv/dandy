@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypedDict
 
@@ -18,19 +19,35 @@ class ExploreWidgets(TypedDict, total=False):
     tree_pane: pygame.Rect
     splitter: pygame.Rect
     viewer_pane: pygame.Rect
-    mode_switch: pygame.Rect
     mode_files: pygame.Rect
     mode_changes: pygame.Rect
-    mode_history: pygame.Rect
+    mode_history: pygame.Rect | None
+    new_file: pygame.Rect | None
     search: pygame.Rect
+    file_action_bar: pygame.Rect | None
+    file_action_input: pygame.Rect | None
     tree_list: pygame.Rect
-    tree_rows: list[tuple[str, pygame.Rect]]
-    change_rows: list[tuple[str, pygame.Rect]]
+    list_total: int
+    list_capacity: int
+    list_scroll: int
+    tree_rows: list[tuple[str, bool, pygame.Rect]]
+    tree_row_actions: dict[str, tuple[pygame.Rect, pygame.Rect]]
+    delete_banner: pygame.Rect | None
+    delete_confirm: pygame.Rect | None
+    delete_cancel: pygame.Rect | None
+    change_rows: list[tuple[str, str, pygame.Rect]]
+    change_row_actions: dict[str, tuple[pygame.Rect, pygame.Rect | None, pygame.Rect]]
     section_actions: list[tuple[str, pygame.Rect]]
+    repo_op_banner: pygame.Rect | None
+    repo_op_continue: pygame.Rect | None
+    repo_op_abort: pygame.Rect | None
+    git_init_btn: pygame.Rect | None
     commit_rows: list[tuple[str, pygame.Rect]]
+    history_load_more: pygame.Rect | None
     commit_panel: pygame.Rect | None
     commit_input: pygame.Rect | None
     commit_ai_btn: pygame.Rect | None
+    commit_amend_btn: pygame.Rect | None
     commit_submit_btn: pygame.Rect | None
     commit_undo_btn: pygame.Rect | None
     discard_banner: pygame.Rect | None
@@ -38,21 +55,44 @@ class ExploreWidgets(TypedDict, total=False):
     discard_cancel: pygame.Rect | None
     viewer_header: pygame.Rect
     diff_view_toggle: pygame.Rect | None
+    diff_split_toggle: pygame.Rect | None
+    stage_lines_btn: pygame.Rect | None
     prev_hunk: pygame.Rect | None
     next_hunk: pygame.Rect | None
     stage_hunk: pygame.Rect | None
     discard_hunk: pygame.Rect | None
+    inline_hunk_buttons: list[tuple[int, pygame.Rect, pygame.Rect | None]]
     conflict_ours: pygame.Rect | None
     conflict_theirs: pygame.Rect | None
     conflict_resolved: pygame.Rect | None
+    commit_action_branch: pygame.Rect | None
+    commit_action_cherry: pygame.Rect | None
+    commit_action_revert: pygame.Rect | None
+    commit_files_bar: pygame.Rect | None
+    commit_file_chips: list[tuple[str | None, pygame.Rect]]
+    gutter_peek_bar: pygame.Rect | None
+    gutter_peek_prev: pygame.Rect | None
+    gutter_peek_next: pygame.Rect | None
+    gutter_peek_revert: pygame.Rect | None
+    gutter_peek_close: pygame.Rect | None
     image_zoom_in: pygame.Rect | None
     image_zoom_reset: pygame.Rect | None
     image_zoom_out: pygame.Rect | None
     image_backdrop: pygame.Rect | None
     image_source_toggle: pygame.Rect | None
+    md_mode_read: pygame.Rect | None
+    md_mode_source: pygame.Rect | None
+    md_outline_toggle: pygame.Rect | None
     edit_toggle: pygame.Rect | None
     edit_save: pygame.Rect | None
     edit_done: pygame.Rect | None
+    link_buttons: list[tuple[object, pygame.Rect]]
+    diagram_toggle_buttons: list[tuple[str, pygame.Rect]]
+    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]]
+    markdown_checkboxes: list[tuple[int, pygame.Rect]]
+    markdown_blocks: list[tuple[int, pygame.Rect]]
+    markdown_outline_rows: list[tuple[int, pygame.Rect]]
+    markdown_doc_area: pygame.Rect | None
     conflict_bar: pygame.Rect | None
     conflict_reload: pygame.Rect | None
     conflict_keep: pygame.Rect | None
@@ -86,7 +126,10 @@ class DiscoverWidgets(TypedDict, total=False):
     chat_pane: pygame.Rect
     search: pygame.Rect
     list_area: pygame.Rect
+    list_total: int
+    list_capacity: int
     chat_rows: list[tuple[str, pygame.Rect]]
+    section_dividers: list[tuple[str, pygame.Rect]]
     chat_header: pygame.Rect
     messages_area: pygame.Rect
     target_messages_width: int
@@ -104,6 +147,7 @@ class SpecWidgets(TypedDict, total=False):
     compact_rows: list[tuple[str, pygame.Rect]]
     new_spec: pygame.Rect
     toggle_archived: pygame.Rect
+    search: pygame.Rect
     list_pane: pygame.Rect
     detail_pane: pygame.Rect
     detail_viewport: pygame.Rect
@@ -115,6 +159,7 @@ class SpecWidgets(TypedDict, total=False):
     target_inner_width: int
     target_card_width: int
     spec_rows: list[tuple[str, pygame.Rect]]
+    section_dividers: list[tuple[str, pygame.Rect]]
     spec_list_area: pygame.Rect
     spec_list_total: int
     spec_list_capacity: int
@@ -184,6 +229,7 @@ class PlanWidgets(TypedDict, total=False):
     open_spec: pygame.Rect
     new_plan: pygame.Rect
     toggle_archived: pygame.Rect
+    search: pygame.Rect
     list_pane: pygame.Rect
     detail_pane: pygame.Rect
     detail_viewport: pygame.Rect
@@ -194,6 +240,7 @@ class PlanWidgets(TypedDict, total=False):
     target_inner_width: int
     target_card_width: int
     plan_rows: list[tuple[str, pygame.Rect]]
+    section_dividers: list[tuple[str, pygame.Rect]]
     plan_list_area: pygame.Rect
     plan_list_total: int
     plan_list_capacity: int
@@ -226,8 +273,8 @@ class PlanWidgets(TypedDict, total=False):
     rollback_banner: pygame.Rect
     rollback_cancel: pygame.Rect
     rollback_confirm: pygame.Rect
-    deviation_banner: pygame.Rect
-    deviation_ack: pygame.Rect
+    task_deviation_banners: dict[str, pygame.Rect]
+    task_deviation_acks: dict[str, pygame.Rect]
     tasks_header: pygame.Rect
     toggle_archived_tasks: pygame.Rect
     toggle_steer: pygame.Rect
@@ -301,9 +348,9 @@ class SettingsWidgets(TypedDict):
     close: pygame.Rect
     sidebar: pygame.Rect
     categories: list[tuple[str, pygame.Rect]]
-    keymap_button: pygame.Rect
     content_pane: pygame.Rect
     back_button: pygame.Rect | None
+    reset_keymap_button: pygame.Rect | None
     viewport: pygame.Rect
     rows: list[tuple[str, pygame.Rect]]
     control_rects: dict[str, pygame.Rect]
@@ -387,6 +434,7 @@ class ProjectDropdownWidgets(TypedDict):
     rect: pygame.Rect
     confirming: bool
     recent_rows: list[tuple[str, pygame.Rect]]
+    recent_remove_buttons: list[tuple[str, pygame.Rect]]
     open_path_input: pygame.Rect | None
     open_path_btn: pygame.Rect | None
     reset: pygame.Rect | None
@@ -396,11 +444,21 @@ class ProjectDropdownWidgets(TypedDict):
 
 class BranchDropdownWidgets(TypedDict):
     rect: pygame.Rect
+    tab_branches: pygame.Rect | None
+    tab_stashes: pygame.Rect | None
     fetch: pygame.Rect
     pull: pygame.Rect
+    pull_rebase: pygame.Rect | None
     push: pygame.Rect
     filter_input: pygame.Rect | None
+    branch_list_area: pygame.Rect | None
     branch_rows: list[tuple[str, pygame.Rect]]
+    branch_row_actions: dict[str, tuple[pygame.Rect, pygame.Rect]]
+    branch_total: int
+    branch_capacity: int
+    branch_scroll: int
+    stash_rows: list[tuple[str, pygame.Rect]]
+    stash_row_actions: dict[str, tuple[pygame.Rect, pygame.Rect, pygame.Rect]]
     new_branch_input: pygame.Rect | None
     create_branch: pygame.Rect | None
     stash: pygame.Rect | None
@@ -474,6 +532,50 @@ class SceneLayout(TypedDict):
     scrollbars: list[ScrollbarHandle]
     copy_targets: list[CopyTarget]
     text_viewports: dict[str, TextViewportMetrics]
+
+
+DEFAULT_ROW_GAP_BRIDGE_PX: int = 14
+
+
+def vertical_row_hit_rect(
+    rows: Sequence[pygame.Rect], index: int, *, max_gap: int = DEFAULT_ROW_GAP_BRIDGE_PX
+) -> pygame.Rect:
+    """Return the hit-test rect for ``rows[index]``, bridging small vertical gaps.
+
+    Splits any inter-row vertical gap (``0 < gap <= max_gap``) between horizontally
+    overlapping consecutive rows down the middle so moving or clicking between items
+    never hits a dead 1px-6px gutter while preserving visual spacing and keeping
+    larger section dividers untouched.
+    """
+    rect = rows[index]
+    top = rect.top
+    bottom = rect.bottom
+    if index > 0:
+        prev = rows[index - 1]
+        gap_above = rect.top - prev.bottom
+        if 0 < gap_above <= max_gap and prev.left < rect.right and rect.left < prev.right:
+            top = prev.bottom + gap_above // 2
+    if index + 1 < len(rows):
+        nxt = rows[index + 1]
+        gap_below = nxt.top - rect.bottom
+        if 0 < gap_below <= max_gap and nxt.left < rect.right and rect.left < nxt.right:
+            bottom = rect.bottom + gap_below // 2
+    return pygame.Rect(rect.left, top, rect.width, max(0, bottom - top))
+
+
+def hovered_vertical_row_index(
+    position: tuple[int, int] | None,
+    rows: Sequence[pygame.Rect],
+    *,
+    max_gap: int = DEFAULT_ROW_GAP_BRIDGE_PX,
+) -> int | None:
+    """Return the index of the row hit at ``position``, bridging small vertical gaps."""
+    if position is None or not rows:
+        return None
+    for index in range(len(rows)):
+        if vertical_row_hit_rect(rows, index, max_gap=max_gap).collidepoint(position):
+            return index
+    return None
 
 
 def list_rows(area: pygame.Rect, count: int, row_height: int, gap: int) -> list[pygame.Rect]:

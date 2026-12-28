@@ -7,7 +7,10 @@ from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.planning import Specification, SpecificationLibrary, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_BUTTON_PX, ICON_INLINE_PX
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.infrastructure.workspace_renderer.icons import draw_spinner_icon
 from dandy_ide.infrastructure.workspace_renderer.layout_spec import wrap_criterion_text
 from dandy_ide.infrastructure.workspace_renderer.markdown import (
@@ -21,6 +24,7 @@ from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     draw_detail_header,
     draw_ghost_button,
     draw_list_row_bg,
+    draw_list_section_divider,
     draw_section_divider,
     draw_segmented_option,
     draw_status_dot,
@@ -229,26 +233,6 @@ def _draw_spec_row(
     )
 
 
-def _draw_list_section_divider(painter: Painter, label: str, divider_rect: pygame.Rect) -> None:
-    theme = painter.theme
-    pad_left = painter.scaled_pixels(4)
-    label_rect = pygame.Rect(
-        divider_rect.left + pad_left,
-        divider_rect.bottom - painter.scaled_pixels(15),
-        max(16, divider_rect.width - pad_left),
-        painter.scaled_pixels(14),
-    )
-    painter.clipped(label, label_rect, theme.muted, small=True, pad=0, font=painter.hint_font)
-    label_width = painter.hint_font.size(label)[0]
-    line_left = label_rect.left + label_width + painter.scaled_pixels(6)
-    line_right = divider_rect.right - painter.scaled_pixels(2)
-    if line_right > line_left + painter.scaled_pixels(6):
-        line_y = label_rect.centery
-        pygame.draw.line(
-            painter.surface, theme.border, (line_left, line_y), (line_right, line_y), 1
-        )
-
-
 def _draw_compact(
     painter: Painter,
     panel_rect: pygame.Rect,
@@ -280,12 +264,13 @@ def _draw_compact(
 
     selected_id = library.selected_spec.id if library.selected_spec else None
     specs_by_id = {spec.id: spec for spec in active_specs}
-    for spec_id, row_rect in compact_rows:
+    hovered_compact_idx = hovered_vertical_row_index(mouse_pos, [r for _id, r in compact_rows])
+    for row_idx, (spec_id, row_rect) in enumerate(compact_rows):
         spec = specs_by_id.get(spec_id)
         if spec is None:
             continue
         is_selected = spec.id == selected_id
-        is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        is_hovered = row_idx == hovered_compact_idx
         draw_list_row_bg(
             painter,
             row_rect,
@@ -328,15 +313,19 @@ def _draw_spec_list(
     visible_specs = library.visible_specs(include_archived=show_archived)
     if not visible_specs:
         empty_label = (
-            'All specs archived'
-            if library.archived_spec_count > 0 and not show_archived
-            else 'No specs yet'
+            'No matching specs'
+            if library.search_query.strip()
+            else (
+                'All specs archived'
+                if library.archived_spec_count > 0 and not show_archived
+                else 'No specs yet'
+            )
         )
         painter.centered(empty_label, container, theme.muted, small=True)
         return
 
     for label, divider_rect in widgets.get('section_dividers', []):
-        _draw_list_section_divider(painter, label, divider_rect)
+        draw_list_section_divider(painter, label, divider_rect)
 
     specs_by_id = {spec.id: spec for spec in visible_specs}
     selected_id = library.selected_spec.id if library.selected_spec else None
@@ -350,12 +339,15 @@ def _draw_spec_list(
                 pos += 1
                 open_positions[spec.id] = pos
         open_count = pos
-        for spec_id, row_rect, promote_rect, demote_rect in spec_rows:
+        hovered_spec_idx = hovered_vertical_row_index(
+            mouse_pos, [r for _id, r, _p, _d in spec_rows]
+        )
+        for row_idx, (spec_id, row_rect, promote_rect, demote_rect) in enumerate(spec_rows):
             specification = specs_by_id.get(spec_id)
             if specification is None:
                 continue
             is_selected = specification.id == selected_id
-            is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+            is_hovered = row_idx == hovered_spec_idx
             position_index = open_positions.get(specification.id)
             show_reorder = (
                 position_index is not None and open_count > 1 and (is_selected or is_hovered)
@@ -394,12 +386,14 @@ def _draw_spec_list(
                     disabled=demote_disabled,
                 )
     else:
-        for spec_id, row_rect in widgets.get('cards', []):
+        cards = widgets.get('cards', [])
+        hovered_card_idx = hovered_vertical_row_index(mouse_pos, [r for _id, r in cards])
+        for row_idx, (spec_id, row_rect) in enumerate(cards):
             specification = specs_by_id.get(spec_id)
             if specification is None:
                 continue
             is_selected = specification.id == selected_id
-            is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+            is_hovered = row_idx == hovered_card_idx
             _draw_spec_row(
                 painter,
                 row_rect,
@@ -518,31 +512,34 @@ def _draw_discovery_context_section(
             cursor=cursor,
         )
     elif selected.context.strip():
-        if ctx_hovered and not selected.archived:
-            pygame.draw.rect(
-                painter.surface,
-                theme.surface,
-                ctx_box.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
-                border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
+        if ctx_box.bottom >= clip_rect.top and ctx_box.top <= clip_rect.bottom:
+            if ctx_hovered and not selected.archived:
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.surface,
+                    ctx_box.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
+                    border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
+                )
+            ctx_width = int(widgets.get('target_inner_width', ctx_box.width))
+            measured_ctx = widgets.get('context_markdown')
+            if not isinstance(measured_ctx, MeasuredMarkdown):
+                measured_ctx = measure_markdown(
+                    painter, parse_markdown(selected.context), ctx_width
+                )
+            draw_markdown(
+                painter,
+                measured_ctx,
+                ctx_box.left,
+                ctx_box.top,
+                ctx_width,
+                clip_rect,
+                base_color=theme.muted if selected.archived else theme.text,
+                link_buttons=link_buttons,
+                diagram_toggle_buttons=diagram_toggle_buttons,
+                diagram_expand_buttons=diagram_expand_buttons,
+                mouse_pos=mouse_pos,
+                copy_scope='spec',
             )
-        ctx_width = int(widgets.get('target_inner_width', ctx_box.width))
-        measured_ctx = widgets.get('context_markdown')
-        if not isinstance(measured_ctx, MeasuredMarkdown):
-            measured_ctx = measure_markdown(painter, parse_markdown(selected.context), ctx_width)
-        draw_markdown(
-            painter,
-            measured_ctx,
-            ctx_box.left,
-            ctx_box.top,
-            ctx_width,
-            clip_rect,
-            base_color=theme.muted if selected.archived else theme.text,
-            link_buttons=link_buttons,
-            diagram_toggle_buttons=diagram_toggle_buttons,
-            diagram_expand_buttons=diagram_expand_buttons,
-            mouse_pos=mouse_pos,
-            copy_scope='spec',
-        )
     else:
         painter.centered(
             'Click to add discovery notes or implementation context',
@@ -975,7 +972,9 @@ def draw(
                     border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
                 )
             target_inner_width = int(widgets.get('target_inner_width', end_box.width))
-            if selected.end_state.strip():
+            if selected.end_state.strip() and (
+                end_box.bottom >= effective_clip.top and end_box.top <= effective_clip.bottom
+            ):
                 measured_end = widgets.get('end_state_markdown')
                 if not isinstance(measured_end, MeasuredMarkdown):
                     measured_end = measure_markdown(
@@ -1183,27 +1182,28 @@ def draw(
                     f'Agent gathering project zero state{dots}', zero_box, theme.muted, small=True
                 )
             elif selected.zero_state:
-                target_inner_width = int(widgets.get('target_inner_width', zero_box.width))
-                measured_zero = widgets.get('zero_state_markdown')
-                if not isinstance(measured_zero, MeasuredMarkdown):
-                    facts_md = '\n'.join(f'- {fact}' for fact in selected.zero_state)
-                    measured_zero = measure_markdown(
-                        painter, parse_markdown(facts_md), target_inner_width
+                if zero_box.bottom >= effective_clip.top and zero_box.top <= effective_clip.bottom:
+                    target_inner_width = int(widgets.get('target_inner_width', zero_box.width))
+                    measured_zero = widgets.get('zero_state_markdown')
+                    if not isinstance(measured_zero, MeasuredMarkdown):
+                        facts_md = '\n'.join(f'- {fact}' for fact in selected.zero_state)
+                        measured_zero = measure_markdown(
+                            painter, parse_markdown(facts_md), target_inner_width
+                        )
+                    draw_markdown(
+                        painter,
+                        measured_zero,
+                        zero_box.left,
+                        zero_box.top,
+                        target_inner_width,
+                        effective_clip,
+                        base_color=theme.text,
+                        link_buttons=link_buttons,
+                        diagram_toggle_buttons=diagram_toggle_buttons,
+                        diagram_expand_buttons=diagram_expand_buttons,
+                        mouse_pos=mouse_pos,
+                        copy_scope='spec',
                     )
-                draw_markdown(
-                    painter,
-                    measured_zero,
-                    zero_box.left,
-                    zero_box.top,
-                    target_inner_width,
-                    effective_clip,
-                    base_color=theme.text,
-                    link_buttons=link_buttons,
-                    diagram_toggle_buttons=diagram_toggle_buttons,
-                    diagram_expand_buttons=diagram_expand_buttons,
-                    mouse_pos=mouse_pos,
-                    copy_scope='spec',
-                )
             else:
                 painter.centered('Zero state pending', zero_box, theme.muted, small=True)
 

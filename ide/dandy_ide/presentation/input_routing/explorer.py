@@ -1,11 +1,22 @@
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.domain.explorer import CHANGE_SCOPE_STAGED, EXPLORE_MODE_CHANGES, EXPLORE_MODE_FILES
+from dandy_ide.domain.explorer import (
+    CHANGE_SCOPE_STAGED,
+    EXPLORE_MODE_CHANGES,
+    EXPLORE_MODE_FILES,
+    MARKDOWN_VIEW_READ,
+    MARKDOWN_VIEW_SOURCE,
+)
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.explore_image import compute_image_fit_scale
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
+    BeginExploreEdit,
     ClearField,
+    ClickMarkdownLine,
     CommitField,
     HandledClick,
     RoutingOutcome,
@@ -20,13 +31,15 @@ def handle_click(
     position: tuple[int, int], widgets: PanelWidgets, service: IdeService
 ) -> RoutingOutcome:
     if widgets['view_state'] != PanelViewState.FULL:
-        for identifier, row_rect in widgets.get('compact_recent_rows', ()):
-            if row_rect.collidepoint(position):
-                if service.explorer.explorer.is_changes_mode:
-                    service.explorer_open_recent_change(identifier)
-                else:
-                    service.explorer_open_recent_file(identifier)
-                return HandledClick()
+        compact_rows = widgets.get('compact_recent_rows', ())
+        hit_compact = hovered_vertical_row_index(position, [r for _id, r in compact_rows])
+        if hit_compact is not None:
+            identifier, _row_rect = compact_rows[hit_compact]
+            if service.explorer.explorer.is_changes_mode:
+                service.explorer_open_recent_change(identifier)
+            else:
+                service.explorer_open_recent_file(identifier)
+            return HandledClick()
         changes_footer = widgets.get('compact_changes_footer')
         if changes_footer is not None and changes_footer.collidepoint(position):
             next_mode = (
@@ -44,27 +57,31 @@ def handle_click(
 
     explorer_state = service.explorer.explorer
 
-    if 'mode_files' in widgets and widgets['mode_files'].collidepoint(position):
-        service.explorer_set_mode(EXPLORE_MODE_FILES)
-        explorer_state.focus_area = 'tree'
-        return HandledClick()
-
-    if 'mode_changes' in widgets and widgets['mode_changes'].collidepoint(position):
-        service.explorer_set_mode(EXPLORE_MODE_CHANGES)
-        explorer_state.focus_area = 'tree'
-        return HandledClick()
-
-    if widgets['search'].collidepoint(position):
-        explorer_state.focus_area = 'tree'
-        return ActivateField('explore_search', explorer_state.active_search_query)
-
     if explorer_state.is_history_mode:
-        for sha, row_rect in widgets.get('commit_rows', ()):
-            if row_rect.collidepoint(position):
-                explorer_state.focus_area = 'tree'
-                service.explorer_select_commit(sha)
-                return HandledClick()
+        load_more = widgets.get('history_load_more')
+        if load_more is not None and load_more.collidepoint(position):
+            service.explorer_load_more_history()
+            return HandledClick()
+        commit_rows = widgets.get('commit_rows', ())
+        hit_commit = hovered_vertical_row_index(position, [r for _sha, r in commit_rows])
+        if hit_commit is not None:
+            sha, _row_rect = commit_rows[hit_commit]
+            explorer_state.focus_area = 'tree'
+            service.explorer_select_commit(sha)
+            return HandledClick()
     elif explorer_state.is_changes_mode:
+        repo_op_continue = widgets.get('repo_op_continue')
+        if repo_op_continue is not None and repo_op_continue.collidepoint(position):
+            service.git_continue_operation()
+            return HandledClick()
+        repo_op_abort = widgets.get('repo_op_abort')
+        if repo_op_abort is not None and repo_op_abort.collidepoint(position):
+            service.git_abort_operation()
+            return HandledClick()
+        git_init_btn = widgets.get('git_init_btn')
+        if git_init_btn is not None and git_init_btn.collidepoint(position):
+            service.git_init_repo()
+            return HandledClick()
         discard_confirm = widgets.get('discard_confirm')
         if discard_confirm is not None and discard_confirm.collidepoint(position):
             service.git_confirm_discard()
@@ -81,40 +98,116 @@ def handle_click(
         if commit_ai_btn is not None and commit_ai_btn.collidepoint(position):
             service.git_draft_commit_message()
             return HandledClick()
+        commit_amend_btn = widgets.get('commit_amend_btn')
+        if commit_amend_btn is not None and commit_amend_btn.collidepoint(position):
+            service.git_toggle_amend()
+            return HandledClick()
         commit_submit_btn = widgets.get('commit_submit_btn')
         if commit_submit_btn is not None and commit_submit_btn.collidepoint(position):
             service.git_commit()
             return ClearField()
         commit_undo_btn = widgets.get('commit_undo_btn')
         if commit_undo_btn is not None and commit_undo_btn.collidepoint(position):
-            service.git_undo_last_commit()
+            service.git_arm_undo_last_commit()
             return HandledClick()
-        for scope, action_rect in widgets.get('section_actions', ()):
+        for action_kind, action_rect in widgets.get('section_actions', ()):
             if action_rect.collidepoint(position):
-                if scope == CHANGE_SCOPE_STAGED:
+                if action_kind in ('unstage_all', CHANGE_SCOPE_STAGED):
                     service.git_unstage_all()
                 else:
                     service.git_stage_all()
                 return HandledClick()
-        for row_kind, identifier, row_rect in widgets.get('change_rows', ()):
-            if row_kind == 'item' and row_rect.collidepoint(position):
+        change_row_actions = widgets.get('change_row_actions', {})
+        change_rows = widgets.get('change_rows', ())
+        hit_change = hovered_vertical_row_index(position, [r for _k, _id, r in change_rows])
+        if hit_change is not None:
+            row_kind, identifier, _row_rect = change_rows[hit_change]
+            if row_kind == 'item':
                 explorer_state.focus_area = 'tree'
+                actions = change_row_actions.get(identifier)
+                if actions is not None:
+                    stage_rect, discard_rect, open_rect = actions
+                    item = next(
+                        (
+                            entry
+                            for entry in explorer_state.git_changes.items
+                            if entry.key == identifier
+                        ),
+                        None,
+                    )
+                    if item is not None:
+                        if stage_rect.collidepoint(position):
+                            if item.scope == CHANGE_SCOPE_STAGED:
+                                service.git_unstage_path(item.path)
+                            else:
+                                service.git_stage_path(item.path)
+                            return HandledClick()
+                        if discard_rect is not None and discard_rect.collidepoint(position):
+                            service.git_arm_discard_key(item.key)
+                            return HandledClick()
+                        if open_rect.collidepoint(position):
+                            service.explorer_open_change_path_in_files(item.path)
+                            return HandledClick()
                 service.explorer_select_change(identifier)
                 return HandledClick()
     else:
-        for path, is_dir, row_rect in widgets['tree_rows']:
-            if row_rect.collidepoint(position):
-                explorer_state.focus_area = 'tree'
-                if is_dir:
-                    service.explorer.toggle_dir(path)
-                else:
-                    service.explorer_open_file(path)
-                return HandledClick()
+        file_action_input = widgets.get('file_action_input')
+        if file_action_input is not None and file_action_input.collidepoint(position):
+            field_name = (
+                'explore_rename'
+                if explorer_state.file_action_mode == 'rename'
+                else 'explore_new_file'
+            )
+            return ActivateField(field_name, '')
+        delete_confirm = widgets.get('delete_confirm')
+        if delete_confirm is not None and delete_confirm.collidepoint(position):
+            service.explorer_confirm_delete_entry()
+            return HandledClick()
+        delete_cancel = widgets.get('delete_cancel')
+        if delete_cancel is not None and delete_cancel.collidepoint(position):
+            service.explorer_cancel_delete_entry()
+            return HandledClick()
+        row_actions = widgets.get('tree_row_actions', {})
+        tree_rows = widgets['tree_rows']
+        hit_tree = hovered_vertical_row_index(position, [r for _p, _d, r in tree_rows])
+        if hit_tree is not None:
+            path, is_dir, _row_rect = tree_rows[hit_tree]
+            explorer_state.focus_area = 'tree'
+            actions = row_actions.get(path)
+            if actions is not None:
+                rename_rect, delete_rect = actions
+                if rename_rect.collidepoint(position):
+                    service.explorer.explorer.select_path(path)
+                    ok, initial_name = service.explorer_start_rename_entry(path)
+                    if ok:
+                        return ActivateField('explore_rename', initial_name)
+                    return HandledClick()
+                if delete_rect.collidepoint(position):
+                    service.explorer.explorer.select_path(path)
+                    service.explorer_arm_delete_entry(path)
+                    return HandledClick()
+            if is_dir:
+                service.explorer.toggle_dir(path)
+            else:
+                service.explorer_open_file(path)
+            return HandledClick()
 
     toggle_rect = widgets.get('diff_view_toggle')
     if toggle_rect is not None and toggle_rect.collidepoint(position):
         explorer_state.focus_area = 'viewer'
         service.explorer_toggle_change_view()
+        return HandledClick()
+
+    split_rect = widgets.get('diff_split_toggle')
+    if split_rect is not None and split_rect.collidepoint(position):
+        explorer_state.focus_area = 'viewer'
+        service.explorer_toggle_diff_side_by_side()
+        return HandledClick()
+
+    stage_lines_btn = widgets.get('stage_lines_btn')
+    if stage_lines_btn is not None and stage_lines_btn.collidepoint(position):
+        explorer_state.focus_area = 'viewer'
+        service.git_toggle_stage_selected_lines()
         return HandledClick()
 
     prev_hunk = widgets.get('prev_hunk')
@@ -129,6 +222,16 @@ def handle_click(
         service.explorer_jump_hunk(1)
         return HandledClick()
 
+    for hunk_ordinal, hunk_stage_rect, hunk_discard_rect in widgets.get('inline_hunk_buttons', ()):
+        if hunk_stage_rect.collidepoint(position):
+            explorer_state.focus_area = 'viewer'
+            service.git_toggle_stage_hunk(hunk_ordinal)
+            return HandledClick()
+        if hunk_discard_rect is not None and hunk_discard_rect.collidepoint(position):
+            explorer_state.focus_area = 'viewer'
+            service.git_arm_discard_hunk(hunk_ordinal)
+            return HandledClick()
+
     stage_hunk = widgets.get('stage_hunk')
     if stage_hunk is not None and stage_hunk.collidepoint(position):
         explorer_state.focus_area = 'viewer'
@@ -139,6 +242,45 @@ def handle_click(
     if discard_hunk is not None and discard_hunk.collidepoint(position):
         explorer_state.focus_area = 'viewer'
         service.git_arm_discard_current_hunk()
+        return HandledClick()
+
+    selected_commit = (
+        explorer_state.git_changes.selected_commit() if explorer_state.is_history_mode else None
+    )
+    if selected_commit is not None:
+        branch_btn = widgets.get('commit_action_branch')
+        if branch_btn is not None and branch_btn.collidepoint(position):
+            service.git_create_branch_at_commit(selected_commit.sha)
+            return HandledClick()
+        cherry_btn = widgets.get('commit_action_cherry')
+        if cherry_btn is not None and cherry_btn.collidepoint(position):
+            service.git_cherry_pick(selected_commit.sha)
+            return HandledClick()
+        revert_btn = widgets.get('commit_action_revert')
+        if revert_btn is not None and revert_btn.collidepoint(position):
+            service.git_revert_commit(selected_commit.sha)
+            return HandledClick()
+        for chip_path, chip_rect in widgets.get('commit_file_chips', ()):
+            if chip_rect.collidepoint(position):
+                explorer_state.focus_area = 'viewer'
+                service.explorer_select_commit_file(chip_path)
+                return HandledClick()
+
+    gutter_peek_bar = widgets.get('gutter_peek_bar')
+    if gutter_peek_bar is not None and gutter_peek_bar.collidepoint(position):
+        explorer_state.focus_area = 'viewer'
+        if widgets['gutter_peek_close'].collidepoint(position):
+            service.explorer_close_gutter_peek()
+            return HandledClick()
+        if widgets['gutter_peek_prev'].collidepoint(position):
+            service.explorer_jump_gutter_hunk(-1)
+            return HandledClick()
+        if widgets['gutter_peek_next'].collidepoint(position):
+            service.explorer_jump_gutter_hunk(1)
+            return HandledClick()
+        if widgets['gutter_peek_revert'].collidepoint(position):
+            service.explorer_revert_peeked_gutter_hunk()
+            return HandledClick()
         return HandledClick()
 
     selected_change = explorer_state.git_changes.selected_item()
@@ -166,7 +308,7 @@ def handle_click(
         and selected_change is not None
         and conflict_resolved.collidepoint(position)
     ):
-        service.git_resolve_conflict(selected_change.path, 'mark_resolved')
+        service.git_resolve_conflict(selected_change.path, 'resolved')
         return HandledClick()
 
     image_preview = explorer_state.image_preview
@@ -231,10 +373,27 @@ def handle_click(
         explorer_state.focus_area = 'viewer'
         return StartHorizontalScrollDrag()
 
+    md_mode_read = widgets.get('md_mode_read')
+    if md_mode_read is not None and md_mode_read.collidepoint(position):
+        explorer_state.focus_area = 'viewer'
+        service.explorer_set_markdown_view_mode(MARKDOWN_VIEW_READ)
+        return HandledClick()
+
+    md_mode_source = widgets.get('md_mode_source')
+    if md_mode_source is not None and md_mode_source.collidepoint(position):
+        explorer_state.focus_area = 'viewer'
+        service.explorer_set_markdown_view_mode(MARKDOWN_VIEW_SOURCE)
+        return HandledClick()
+
+    md_outline_toggle = widgets.get('md_outline_toggle')
+    if md_outline_toggle is not None and md_outline_toggle.collidepoint(position):
+        explorer_state.focus_area = 'viewer'
+        service.explorer_toggle_markdown_outline()
+        return HandledClick()
+
     edit_toggle = widgets.get('edit_toggle')
     if edit_toggle is not None and edit_toggle.collidepoint(position):
-        service.explorer_begin_edit()
-        return HandledClick()
+        return BeginExploreEdit()
 
     edit_save = widgets.get('edit_save')
     if edit_save is not None and edit_save.collidepoint(position):
@@ -300,6 +459,37 @@ def handle_click(
         explorer_state.focus_area = 'viewer'
         viewer_body = widgets.get('viewer_body')
         gutter = widgets.get('gutter')
+        if (
+            explorer_state.is_reading_markdown
+            and viewer_body is not None
+            and viewer_body.collidepoint(position)
+        ):
+            outline_rows = widgets.get('markdown_outline_rows', ())
+            hit_outline = hovered_vertical_row_index(position, [r for _ln, r in outline_rows])
+            if hit_outline is not None:
+                source_line, _outline_rect = outline_rows[hit_outline]
+                service.explorer_jump_markdown_line(source_line)
+                return HandledClick()
+            for diagram_key, toggle_rect in widgets.get('diagram_toggle_buttons', ()):
+                if toggle_rect.collidepoint(position):
+                    service.explorer_toggle_markdown_diagram_source(diagram_key)
+                    return HandledClick()
+            for link, link_rect in widgets.get('link_buttons', ()):
+                if link_rect.collidepoint(position):
+                    service.open_ide_link(link)
+                    return HandledClick()
+            for source_text, title_text, expand_rect in widgets.get('diagram_expand_buttons', ()):
+                if expand_rect.collidepoint(position):
+                    service.open_diagram_inspector(source_text, title_text)
+                    return HandledClick()
+            for source_line, box_rect in widgets.get('markdown_checkboxes', ()):
+                if box_rect.collidepoint(position):
+                    service.explorer_toggle_markdown_checkbox(source_line)
+                    return HandledClick()
+            for source_line, block_rect in widgets.get('markdown_blocks', ()):
+                if block_rect.collidepoint(position):
+                    return ClickMarkdownLine(source_line)
+            return HandledClick()
         if (
             not explorer_state.is_previewing_image
             and viewer_body is not None

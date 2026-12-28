@@ -10,6 +10,12 @@ from dandy_ide.domain.explorer.git_changes import (
 )
 from dandy_ide.domain.explorer.gutter_changes import FileGutterChanges
 from dandy_ide.domain.explorer.image_preview import ImageMetadata, ImagePreview
+from dandy_ide.domain.explorer.markdown_reader import (
+    MARKDOWN_VIEW_READ,
+    MarkdownReaderState,
+    is_markdown_path,
+    toggle_checkbox_at_line,
+)
 from dandy_ide.domain.explorer.editor import CaretVisual
 from dandy_ide.domain.explorer.search import GoToLineState, InFileSearchState, RepoSearchState
 from dandy_ide.domain.explorer.text_selection import TextPosition, TextSelection
@@ -24,17 +30,42 @@ class Explorer:
     def __init__(self, tree_width: int = 260) -> None:
         self._tree = FileTree(tree_width=tree_width)
         self._viewer = DocumentViewer()
+        self.markdown_reader = MarkdownReaderState()
         self.git_changes = GitChangesState()
         self.in_file_search = InFileSearchState()
         self.repo_search = RepoSearchState()
         self.goto_line = GoToLineState()
         self.mode: str = EXPLORE_MODE_FILES
         self.focus_area: str = 'tree'
+        self.history_return_mode: str = EXPLORE_MODE_FILES
+        self.history_return_focus_area: str = 'tree'
         self._recent_files: list[str] = []
         self._recent_files_scroll = SmoothScroll()
         self._recent_changes_scroll = SmoothScroll()
         self.reloaded_notice_remaining: float = 0.0
         self.pending_unsaved_action: tuple[str, str] | None = None
+        self.file_action_mode: str | None = None
+        self.file_action_target_dir: str | None = None
+        self.file_action_source_path: str | None = None
+        self.pending_delete_path: str | None = None
+        self.pending_delete_is_dir: bool = False
+        self.pending_delete_child_count: int = 0
+        self.peeked_gutter_hunk_line: int | None = None
+
+    def clear_file_action(self) -> None:
+        self.file_action_mode = None
+        self.file_action_target_dir = None
+        self.file_action_source_path = None
+
+    def clear_pending_delete(self) -> None:
+        self.pending_delete_path = None
+        self.pending_delete_is_dir = False
+        self.pending_delete_child_count = 0
+
+    def reset_viewer(self) -> None:
+        self._viewer.reset()
+        self.markdown_reader.reset_for_file(preserve_mode=True)
+        self.peeked_gutter_hunk_line = None
 
     @property
     def recent_files_scroll(self) -> int:
@@ -60,6 +91,7 @@ class Explorer:
     def is_animating(self) -> bool:
         if (
             self._viewer.is_animating
+            or self.markdown_reader.is_animating
             or self._tree.is_animating
             or self.repo_search.is_animating
             or self._recent_files_scroll.is_animating
@@ -97,6 +129,23 @@ class Explorer:
     @property
     def is_previewing_image(self) -> bool:
         return not self.is_showing_diff and self._viewer.is_previewing_image
+
+    @property
+    def is_markdown_file(self) -> bool:
+        return (
+            not self.is_showing_diff
+            and not self.is_previewing_image
+            and self.unavailable_file is None
+            and is_markdown_path(self._viewer.selected_file)
+        )
+
+    @property
+    def is_reading_markdown(self) -> bool:
+        return (
+            self.is_markdown_file
+            and self.markdown_reader.view_mode == MARKDOWN_VIEW_READ
+            and not self.is_editing
+        )
 
     @property
     def active_search_query(self) -> str:
@@ -156,6 +205,10 @@ class Explorer:
     @property
     def tree_scroll(self) -> int:
         return self._tree.tree_scroll
+
+    @tree_scroll.setter
+    def tree_scroll(self, value: float) -> None:
+        self._tree.tree_scroll = value
 
     @property
     def selected_path(self) -> str | None:
@@ -235,6 +288,27 @@ class Explorer:
         return self._viewer.external_conflict
 
     @property
+    def browse_cursor(self) -> TextPosition:
+        return self._viewer.browse_cursor
+
+    @property
+    def browse_line(self) -> int:
+        return self._viewer.browse_line
+
+    def move_browse_line(self, delta: int, visible_lines: int, *, animated: bool = True) -> int:
+        return self._viewer.move_browse_line(delta, visible_lines, animated=animated)
+
+    def page_browse_line(self, delta: int, visible_lines: int, *, animated: bool = True) -> int:
+        return self._viewer.page_browse_line(delta, visible_lines, animated=animated)
+
+    def jump_browse_line(
+        self, line_index: int, visible_lines: int | None = None, *, animated: bool = True
+    ) -> int:
+        return self._viewer.jump_browse_line(
+            line_index, visible_lines=visible_lines, animated=animated
+        )
+
+    @property
     def editor_cursor(self) -> TextPosition:
         return self._viewer.editor_cursor
 
@@ -252,8 +326,10 @@ class Explorer:
     def can_edit_viewer(self) -> bool:
         return self._viewer.can_edit()
 
-    def enter_edit_mode(self, cursor: TextPosition | None = None) -> bool:
-        return self._viewer.enter_edit_mode(cursor=cursor)
+    def enter_edit_mode(
+        self, cursor: TextPosition | None = None, *, visible_lines: int | None = None
+    ) -> bool:
+        return self._viewer.enter_edit_mode(cursor=cursor, visible_lines=visible_lines)
 
     def exit_edit_mode(self) -> None:
         self._viewer.exit_edit_mode()
@@ -276,6 +352,25 @@ class Explorer:
 
     def edit_indent(self, *, dedent: bool = False, now: float = 0.0) -> bool:
         return self._viewer.edit_indent(dedent=dedent, now=now)
+
+    def edit_wrap_markdown(
+        self,
+        prefix: str,
+        suffix: str | None = None,
+        *,
+        select_suffix_inner: str | None = None,
+        now: float = 0.0,
+    ) -> bool:
+        return self._viewer.edit_wrap_markdown(
+            prefix, suffix, select_suffix_inner=select_suffix_inner, now=now
+        )
+
+    def toggle_markdown_checkbox(self, source_line: int) -> bool:
+        updated = toggle_checkbox_at_line(self._viewer.lines, source_line)
+        if updated is None:
+            return False
+        self._viewer.apply_direct_lines(updated)
+        return True
 
     def edit_cut(self, *, now: float = 0.0) -> str:
         return self._viewer.edit_cut(now=now)
@@ -398,6 +493,8 @@ class Explorer:
         previous_root = self._tree.root
         self._tree.set_root(root)
         self._viewer.reset()
+        self.clear_file_action()
+        self.clear_pending_delete()
         if root is None:
             self.git_changes.reset()
             self._recent_files.clear()
@@ -544,8 +641,10 @@ class Explorer:
     def parent_of(self, path: str) -> FileNode | None:
         return self._tree.parent_of(path)
 
-    def scroll_tree(self, delta: float, *, animated: bool = False) -> None:
-        self._tree.scroll_tree(delta, animated=animated)
+    def scroll_tree(
+        self, delta: float, visible_count: int | None = None, *, animated: bool = False
+    ) -> None:
+        self._tree.scroll_tree(delta, visible_count=visible_count, animated=animated)
 
     def open_file(self, path: str) -> None:
         self._tree.selected_path = path
@@ -599,6 +698,7 @@ class Explorer:
 
     def tick(self, dt: float, animated: bool = True) -> None:
         self._viewer.tick(dt, animated=animated)
+        self.markdown_reader.tick(dt, animated=animated)
         self._tree.tick(dt, animated=animated)
         self.repo_search.tick(dt, animated=animated)
         self._recent_files_scroll.tick(dt, animated=animated)

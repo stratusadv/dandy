@@ -17,6 +17,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     HandledClick,
     QuitRequested,
     RoutingOutcome,
+    ScrollActiveView,
     ToggleFullScreen,
     ToggleMaximizeWindow,
 )
@@ -214,6 +215,9 @@ def handle_global_key(
     if service.workspace.inspected_diagram is not None:
         return _handle_diagram_inspector_keys(event, service, is_repeat=is_repeat)
 
+    if service.settings.open:
+        return _handle_settings_keys(event, service, is_repeat=is_repeat)
+
     if _any_overlay_open(service):
         return None
 
@@ -282,11 +286,9 @@ def _handle_deviation_inspector_keys(
         service.scroll_deviation_inspector(2)
         return HandledClick()
     if event.key == pygame.K_PAGEUP:
-        service.scroll_deviation_inspector(-10)
-        return HandledClick()
+        return ScrollActiveView('deviation_inspector', page_delta=-1.0)
     if event.key == pygame.K_PAGEDOWN:
-        service.scroll_deviation_inspector(10)
-        return HandledClick()
+        return ScrollActiveView('deviation_inspector', page_delta=1.0)
     if event.key == pygame.K_HOME:
         if not is_repeat:
             service.workspace.deviation_inspector_scroll = 0
@@ -337,11 +339,9 @@ def _handle_diagram_inspector_keys(
         service.pan_diagram_inspector(step, 0.0)
         return HandledClick()
     if event.key == pygame.K_PAGEUP:
-        service.pan_diagram_inspector(0.0, -240.0)
-        return HandledClick()
+        return ScrollActiveView('diagram_inspector', page_delta=-1.0)
     if event.key == pygame.K_PAGEDOWN:
-        service.pan_diagram_inspector(0.0, 240.0)
-        return HandledClick()
+        return ScrollActiveView('diagram_inspector', page_delta=1.0)
     if event.key == pygame.K_HOME:
         if not is_repeat and service.workspace.inspected_diagram is not None:
             service.workspace.inspected_diagram.scroll_x = 0.0
@@ -380,11 +380,9 @@ def _handle_question_inspector_keys(
         service.scroll_question_inspector(2)
         return HandledClick()
     if event.key == pygame.K_PAGEUP:
-        service.scroll_question_inspector(-8)
-        return HandledClick()
+        return ScrollActiveView('question_inspector', page_delta=-1.0)
     if event.key == pygame.K_PAGEDOWN:
-        service.scroll_question_inspector(8)
-        return HandledClick()
+        return ScrollActiveView('question_inspector', page_delta=1.0)
     if event.key == pygame.K_HOME:
         if not is_repeat:
             service.workspace.question_inspector_scroll = 0
@@ -405,6 +403,97 @@ def _handle_question_inspector_keys(
     return HandledClick()
 
 
+def _handle_settings_keys(
+    event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
+) -> RoutingOutcome:
+    ctrl = bool(event.mod & pygame.KMOD_CTRL)
+    alt = bool(event.mod & pygame.KMOD_ALT)
+    meta = bool(event.mod & pygame.KMOD_META)
+    if ctrl or alt or meta:
+        return HandledClick()
+
+    if service.settings.open_dropdown is not None:
+        return _handle_settings_dropdown_keys(event, service, is_repeat=is_repeat)
+
+    if event.key == pygame.K_TAB and not is_repeat:
+        service.settings_toggle_focus_area()
+        return HandledClick()
+
+    if service.settings.focus_area == 'categories':
+        if event.key in (pygame.K_UP, pygame.K_k):
+            service.settings_step_category(-1)
+            return HandledClick()
+        if event.key in (pygame.K_DOWN, pygame.K_j):
+            service.settings_step_category(1)
+            return HandledClick()
+        if event.key in (pygame.K_RIGHT, pygame.K_l) and not is_repeat:
+            service.settings_focus_rows()
+            return HandledClick()
+        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) and not is_repeat:
+            service.settings_activate_focused()
+            return HandledClick()
+        return HandledClick()
+
+    if event.key in (pygame.K_UP, pygame.K_k):
+        service.settings_step_row(-1)
+        return HandledClick()
+    if event.key in (pygame.K_DOWN, pygame.K_j):
+        service.settings_step_row(1)
+        return HandledClick()
+    if event.key == pygame.K_PAGEUP:
+        return ScrollActiveView('settings_rows', page_delta=-1.0)
+    if event.key == pygame.K_PAGEDOWN:
+        return ScrollActiveView('settings_rows', page_delta=1.0)
+    if event.key == pygame.K_HOME:
+        service.settings_jump_row(to_end=False)
+        return HandledClick()
+    if event.key == pygame.K_END:
+        service.settings_jump_row(to_end=True)
+        return HandledClick()
+    if event.key == pygame.K_BACKSPACE and not is_repeat:
+        service.settings_focus_categories()
+        return HandledClick()
+    if event.key in (pygame.K_LEFT, pygame.K_h):
+        if not service.settings_adjust_focused(-1) and not is_repeat:
+            service.settings_focus_categories()
+        return HandledClick()
+    if event.key in (pygame.K_RIGHT, pygame.K_l):
+        service.settings_adjust_focused(1)
+        return HandledClick()
+    if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) and not is_repeat:
+        service.settings_activate_focused()
+        return HandledClick()
+    if event.key == pygame.K_p and not is_repeat:
+        service.settings_preview_focused()
+        return HandledClick()
+    return HandledClick()
+
+
+def _handle_settings_dropdown_keys(
+    event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
+) -> RoutingOutcome:
+    if event.key in (pygame.K_UP, pygame.K_k):
+        service.settings_step_dropdown(-1)
+        return HandledClick()
+    if event.key in (pygame.K_DOWN, pygame.K_j):
+        service.settings_step_dropdown(1)
+        return HandledClick()
+    if event.key == pygame.K_PAGEUP:
+        return ScrollActiveView('settings_dropdown', page_delta=-1.0)
+    if event.key == pygame.K_PAGEDOWN:
+        return ScrollActiveView('settings_dropdown', page_delta=1.0)
+    if event.key == pygame.K_HOME:
+        service.settings_jump_dropdown(to_end=False)
+        return HandledClick()
+    if event.key == pygame.K_END:
+        service.settings_jump_dropdown(to_end=True)
+        return HandledClick()
+    if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) and not is_repeat:
+        service.settings_activate_focused()
+        return HandledClick()
+    return HandledClick()
+
+
 def _dismiss(service: IdeService) -> RoutingOutcome:
     if service.palette.palette.open:
         service.close_command_palette()
@@ -421,8 +510,8 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
     if service.workspace.inspected_diagram is not None:
         service.close_diagram_inspector()
         return HandledClick()
-    if service.keymap_open:
-        service.close_keymap_panel()
+    if service.keymap.capturing is not None:
+        service.cancel_rebind()
         return HandledClick()
     if service.workspace.project_dropdown_open:
         if service.workspace.project_reset_confirming:
@@ -431,8 +520,15 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
             service.close_project_dropdown()
         return HandledClick()
     if service.workspace.branch_dropdown_open:
-        if service.explorer.explorer.git_changes.pending_stash_switch_branch is not None:
+        git_changes = service.explorer.explorer.git_changes
+        if git_changes.pending_stash_switch_branch is not None:
             service.git_cancel_stash_switch()
+        elif git_changes.pending_delete_branch is not None:
+            git_changes.pending_delete_branch = None
+            service.emit(FeedbackEvent.NAVIGATE)
+        elif git_changes.pending_drop_stash is not None:
+            git_changes.pending_drop_stash = None
+            service.emit(FeedbackEvent.NAVIGATE)
         else:
             service.close_branch_dropdown()
         return HandledClick()
@@ -469,14 +565,27 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
     if service.explorer.explorer.goto_line.open:
         service.explorer_close_goto_line()
         return ClearField()
+    if service.explorer.explorer.file_action_mode is not None:
+        service.explorer_cancel_file_action()
+        return ClearField()
+    if service.explorer.explorer.pending_delete_path is not None:
+        service.explorer_cancel_delete_entry()
+        return HandledClick()
     if service.explorer.explorer.has_diff_selection:
         service.explorer.explorer.clear_diff_selection()
         return HandledClick()
     if service.explorer.explorer.selected_line_range is not None:
         service.explorer.explorer.clear_viewer_selection()
         return HandledClick()
+    if service.explorer.explorer.peeked_gutter_hunk_line is not None:
+        service.explorer_close_gutter_peek()
+        return HandledClick()
     git_changes = service.explorer.explorer.git_changes
-    if git_changes.pending_discard_key is not None or git_changes.pending_discard_hunk is not None:
+    if (
+        git_changes.pending_discard_key is not None
+        or git_changes.pending_discard_hunk is not None
+        or git_changes.pending_undo_commit
+    ):
         service.git_cancel_discard()
         return HandledClick()
     if service.explorer.explorer.active_search_query:

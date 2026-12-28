@@ -4,6 +4,7 @@ from dandy_ide.domain.palette import (
     PaletteCategory,
     PaletteItem,
     match_positions,
+    match_score,
 )
 
 
@@ -162,3 +163,41 @@ def test_palette_cycles_categories_and_opens_with_initial_category() -> None:
 
     assert palette.cycle_category(-1) == PALETTE_FILTER_ORDER[-1]
     assert palette.cycle_category(1) is None
+
+
+def test_palette_precomputed_search_index_matches_match_score_and_refreshes_on_set_items() -> None:
+    items = [
+        PaletteItem("1", PaletteCategory.FILE, "layout_spec.py", "ide/renderer/layout_spec.py", "1"),
+        PaletteItem("2", PaletteCategory.SPEC, "Spec Performance", "Planning · 1 plan", "2"),
+        PaletteItem("3", PaletteCategory.COMMAND, "Toggle Agent Console", "Command", "3"),
+        PaletteItem("4", PaletteCategory.SETTING, "Setting: Code Font", "Current: JetBrains Mono", "4"),
+    ]
+    palette = CommandPalette()
+    palette.show(items)
+
+    # Empty query fast-path preserves order and respects category filter.
+    assert palette.filtered() == items
+    palette.set_category_filter(PaletteCategory.SPEC)
+    assert palette.filtered() == [items[1]]
+    palette.set_category_filter(None)
+
+    for query in ("spec", "layout", "spec plan", "tac", "jetbrains"):
+        palette.set_query(query)
+        expected_scored = sorted(
+            [
+                (score, -idx, item)
+                for idx, item in enumerate(items)
+                if (score := match_score(query, item)) is not None
+            ],
+            key=lambda pair: (pair[0], pair[1]),
+            reverse=True,
+        )
+        assert palette.filtered() == [item for _, _, item in expected_scored]
+
+    # Updating items invalidates the precomputed search index.
+    new_items = [
+        PaletteItem("5", PaletteCategory.FILE, "brand_new_target.py", "src/brand_new_target.py", "5"),
+    ]
+    palette.set_items(new_items)
+    palette.set_query("brand_new")
+    assert palette.filtered() == new_items

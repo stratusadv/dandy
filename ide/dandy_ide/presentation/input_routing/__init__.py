@@ -13,7 +13,9 @@ from dandy_ide.presentation.input_routing import (
 from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     AppendTypedText,
+    BeginExploreEdit,
     ClearField,
+    ClickMarkdownLine,
     CommitField,
     CopyField,
     CopySurface,
@@ -25,6 +27,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     DeleteWordForward,
     HandledClick,
     MoveCursor,
+    PAGE_SCROLL_VIEWPORT_FRACTION,
     PasteField,
     QuitRequested,
     RemakeSpec,
@@ -42,12 +45,16 @@ from dandy_ide.presentation.input_routing.outcome import (
     StartTextSelectionDrag,
     ToggleFullScreen,
     ToggleMaximizeWindow,
+    page_step_for_capacity,
 )
 
 __all__ = [
+    'PAGE_SCROLL_VIEWPORT_FRACTION',
     'ActivateField',
     'AppendTypedText',
+    'BeginExploreEdit',
     'ClearField',
+    'ClickMarkdownLine',
     'CommitField',
     'CopyField',
     'CopySurface',
@@ -82,6 +89,7 @@ __all__ = [
     'discover',
     'explorer',
     'overlays',
+    'page_step_for_capacity',
     'plan',
     'spec',
     'text_entry',

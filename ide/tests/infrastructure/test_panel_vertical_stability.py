@@ -535,27 +535,29 @@ def test_all_panel_left_lists_share_explore_compact_outer_padding(
     service.select_panel("explore")
     service.tick(1.0)
     explore_scene = layout((1440, 900), service)
+    explore_header = explore_scene["headers"]["explore"]
     tree_pane = explore_scene["widgets"]["explore"]["tree_pane"]
-    mode_switch = explore_scene["widgets"]["explore"]["mode_switch"]
+    explore_search = explore_scene["widgets"]["explore"]["search"]
     tree_list = explore_scene["widgets"]["explore"]["tree_list"]
-    assert mode_switch.left - tree_pane.left == expected_pad
-    assert tree_pane.right - mode_switch.right == expected_pad
-    assert mode_switch.top - tree_pane.top == expected_pad
+    assert explore_header.contains(explore_search)
+    assert explore_search.width == tree_pane.width
     assert tree_list.left - tree_pane.left == expected_pad
     assert tree_pane.right - tree_list.right == expected_pad
+    assert tree_list.top - tree_pane.top == expected_pad
     assert tree_pane.bottom - tree_list.bottom == expected_pad
 
     service.select_panel("discover")
     service.tick(1.0)
     discover_scene = layout((1440, 900), service)
+    discover_header = discover_scene["headers"]["discover"]
     sidebar_pane = discover_scene["widgets"]["discover"]["sidebar_pane"]
     discover_search = discover_scene["widgets"]["discover"]["search"]
     discover_list = discover_scene["widgets"]["discover"]["list_area"]
-    assert discover_search.left - sidebar_pane.left == expected_pad
-    assert sidebar_pane.right - discover_search.right == expected_pad
-    assert discover_search.top - sidebar_pane.top == expected_pad
+    assert discover_header.contains(discover_search)
+    assert discover_search.width == sidebar_pane.width
     assert discover_list.left - sidebar_pane.left == expected_pad
     assert sidebar_pane.right - discover_list.right == expected_pad
+    assert discover_list.top - sidebar_pane.top == expected_pad
     assert sidebar_pane.bottom - discover_list.bottom == expected_pad
 
     service.select_panel("spec")

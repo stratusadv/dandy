@@ -113,7 +113,9 @@ def _nest(levels: LevelIndex, prefix: MenuPath, values_by_path: Mapping[str, obj
     for name in levels.get(prefix, []):
         path = (*prefix, name)
         if path in levels:
-            nested[name] = _nest(levels, path, values_by_path)
+            child = _nest(levels, path, values_by_path)
+            if child:
+                nested[name] = child
         elif path_of(path) in values_by_path:
             nested[name] = values_by_path[path_of(path)]
     return nested

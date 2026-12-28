@@ -1,5 +1,8 @@
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.infrastructure.workspace_renderer.geometry import SceneLayout
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    SceneLayout,
+    hovered_vertical_row_index,
+)
 from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     ClearField,
@@ -18,10 +21,16 @@ def handle_click(
 ) -> RoutingOutcome:
     project_dropdown = rects['project_dropdown']
     if project_dropdown is not None:
-        for project_path, row_rect in project_dropdown['recent_rows']:
-            if row_rect.collidepoint(position):
-                service.switch_project(project_path)
-                return ClearField()
+        for project_path, remove_rect in project_dropdown['recent_remove_buttons']:
+            if remove_rect.collidepoint(position):
+                service.remove_recent_project(project_path)
+                return HandledClick()
+        recent_rows = project_dropdown['recent_rows']
+        hit_recent = hovered_vertical_row_index(position, [r for _p, r in recent_rows])
+        if hit_recent is not None:
+            project_path, _row_rect = recent_rows[hit_recent]
+            service.switch_project(project_path)
+            return ClearField()
         open_input = project_dropdown['open_path_input']
         if open_input is not None and open_input.collidepoint(position):
             return ActivateField('project_open_path', '')
@@ -49,11 +58,23 @@ def handle_click(
 
     branch_dropdown = rects['branch_dropdown']
     if branch_dropdown is not None:
+        tab_branches = branch_dropdown.get('tab_branches')
+        if tab_branches is not None and tab_branches.collidepoint(position):
+            service.git_set_branch_dropdown_tab('branches')
+            return ClearField()
+        tab_stashes = branch_dropdown.get('tab_stashes')
+        if tab_stashes is not None and tab_stashes.collidepoint(position):
+            service.git_set_branch_dropdown_tab('stashes')
+            return ClearField()
         if branch_dropdown['fetch'].collidepoint(position):
             service.git_fetch()
             return HandledClick()
         if branch_dropdown['pull'].collidepoint(position):
             service.git_pull()
+            return HandledClick()
+        pull_rebase = branch_dropdown.get('pull_rebase')
+        if pull_rebase is not None and pull_rebase.collidepoint(position):
+            service.git_pull(rebase=True)
             return HandledClick()
         if branch_dropdown['push'].collidepoint(position):
             service.git_push()
@@ -68,15 +89,47 @@ def handle_click(
         if stash_cancel is not None and stash_cancel.collidepoint(position):
             service.git_cancel_stash_switch()
             return HandledClick()
+        stash_rows = branch_dropdown.get('stash_rows', ())
+        if stash_rows:
+            stash_actions = branch_dropdown.get('stash_row_actions', {})
+            hit_stash = hovered_vertical_row_index(position, [r for _ref, r in stash_rows])
+            if hit_stash is not None:
+                stash_ref, _row_rect = stash_rows[hit_stash]
+                actions = stash_actions.get(stash_ref)
+                if actions is not None:
+                    apply_rect, pop_rect, drop_rect = actions
+                    if apply_rect.collidepoint(position):
+                        service.git_stash_apply(stash_ref)
+                        return HandledClick()
+                    if pop_rect.collidepoint(position):
+                        service.git_stash_pop(stash_ref)
+                        return HandledClick()
+                    if drop_rect.collidepoint(position):
+                        service.git_arm_drop_stash(stash_ref)
+                        return HandledClick()
+                service.git_preview_stash(stash_ref)
+                return ClearField()
         filter_rect = branch_dropdown['filter_input']
         if filter_rect is not None and filter_rect.collidepoint(position):
             return ActivateField(
                 'git_branch_filter', service.explorer.explorer.git_changes.branch_filter
             )
-        for branch_name, row_rect in branch_dropdown['branch_rows']:
-            if row_rect.collidepoint(position):
-                service.git_checkout_branch(branch_name)
-                return ClearField()
+        branch_rows = branch_dropdown['branch_rows']
+        branch_actions = branch_dropdown.get('branch_row_actions', {})
+        hit_branch = hovered_vertical_row_index(position, [r for _b, r in branch_rows])
+        if hit_branch is not None:
+            branch_name, _row_rect = branch_rows[hit_branch]
+            actions = branch_actions.get(branch_name)
+            if actions is not None:
+                merge_rect, del_rect = actions
+                if merge_rect.collidepoint(position):
+                    service.git_merge_branch(branch_name)
+                    return ClearField()
+                if del_rect.collidepoint(position):
+                    service.git_arm_delete_branch(branch_name)
+                    return HandledClick()
+            service.git_checkout_branch(branch_name)
+            return ClearField()
         new_input = branch_dropdown['new_branch_input']
         if new_input is not None and new_input.collidepoint(position):
             return ActivateField('git_new_branch', '')
@@ -123,17 +176,21 @@ def handle_click(
                 service.save_llm_config()
                 return ClearField()
         else:
-            for opt_role, opt_val, is_default_reset, opt_rect in dropdown['role_options']:
-                if opt_rect.collidepoint(position):
-                    if is_default_reset:
-                        service.clear_workspace_role_config(opt_role)
-                    else:
-                        service.set_workspace_role_config(opt_role, opt_val)
-                    return HandledClick()
-            for role, role_rect in dropdown['role_rows']:
-                if role_rect.collidepoint(position):
-                    service.toggle_connection_role_picker(role)
-                    return HandledClick()
+            role_options = dropdown['role_options']
+            hit_opt = hovered_vertical_row_index(position, [r for _rl, _v, _d, r in role_options])
+            if hit_opt is not None:
+                opt_role, opt_val, is_default_reset, _opt_rect = role_options[hit_opt]
+                if is_default_reset:
+                    service.clear_workspace_role_config(opt_role)
+                else:
+                    service.set_workspace_role_config(opt_role, opt_val)
+                return HandledClick()
+            role_rows = dropdown['role_rows']
+            hit_role = hovered_vertical_row_index(position, [r for _rl, r in role_rows])
+            if hit_role is not None:
+                role, _role_rect = role_rows[hit_role]
+                service.toggle_connection_role_picker(role)
+                return HandledClick()
             reset_roles = dropdown['reset_roles']
             if reset_roles is not None and reset_roles.collidepoint(position):
                 service.reset_workspace_role_configs()

@@ -71,6 +71,7 @@ from dandy_ide.domain.settings.defaults import (
 )
 from dandy_ide.domain.settings.menu import Menu
 from dandy_ide.domain.settings_schema import (
+    PATH_SEPARATOR,
     LeafIndex,
     MenuPath,
     SchemaNode,
@@ -118,6 +119,11 @@ class WorkspaceSettings:
         self._scroll = SmoothScroll()
         self.open_dropdown: str | None = None
         self._dropdown_scroll = SmoothScroll()
+        self.focus_area: str = 'categories'
+        self.focused_key: str | None = None
+        self.dropdown_highlight_index: int | None = None
+        self._pending_scroll_to_focused: bool = False
+        self._pending_scroll_dropdown_to_highlight: bool = False
 
     @property
     def schema(self) -> SchemaNode:
@@ -142,22 +148,27 @@ class WorkspaceSettings:
     def open_group(self, path: str) -> None:
         self._menu.open_group(path)
         self.scroll_offset = 0
+        self.focused_key = None
         self.close_dropdown()
 
     def select_group(self, path: str) -> None:
         if path_of(self._menu.path) != path:
             self.scroll_offset = 0
+            self.focused_key = None
             self.close_dropdown()
         self._menu.select_group(path)
 
     def leave(self) -> None:
         self._menu.leave()
         self.scroll_offset = 0
+        self.focused_key = None
         self.close_dropdown()
 
     def go_root(self) -> None:
         self._menu.go_root()
         self.scroll_offset = 0
+        self.focus_area = 'categories'
+        self.focused_key = None
         self.close_dropdown()
 
     def is_open(self, path: str) -> bool:
@@ -176,6 +187,89 @@ class WorkspaceSettings:
         if self._menu.path:
             return self._menu.path[0]
         return self.active_category()
+
+    def current_entries(self) -> list[str]:
+        active = self.active_category()
+        prefix = tuple(active.split(PATH_SEPARATOR)) if active is not None else ()
+        return self.entries_at(prefix)
+
+    def top_categories(self) -> list[str]:
+        return [entry for entry in self.entries_at(()) if self.is_group(entry)]
+
+    def focus_categories(self) -> None:
+        self.focus_area = 'categories'
+        self.focused_key = None
+        self.close_dropdown()
+
+    def focus_rows(self, key: str | None = None) -> bool:
+        entries = self.current_entries()
+        if not entries:
+            self.focus_area = 'categories'
+            self.focused_key = None
+            return False
+        self.focus_area = 'rows'
+        if key is not None:
+            resolved = self.holds(key)
+            if resolved in entries:
+                self.focused_key = resolved
+                self._pending_scroll_to_focused = True
+                return True
+        if self.focused_key not in entries:
+            self.focused_key = entries[0]
+        self._pending_scroll_to_focused = True
+        return True
+
+    def step_category(self, delta: int) -> bool:
+        categories = self.top_categories()
+        if not categories:
+            return False
+        active_top = self.active_top_category()
+        current_index = categories.index(active_top) if active_top in categories else 0
+        next_index = max(0, min(len(categories) - 1, current_index + delta))
+        if next_index == current_index and self.focus_area == 'categories':
+            return False
+        self.select_group(categories[next_index])
+        self.focus_area = 'categories'
+        self.focused_key = None
+        return True
+
+    def step_row(self, delta: int) -> bool:
+        entries = self.current_entries()
+        if not entries:
+            return False
+        if self.focus_area != 'rows' or self.focused_key not in entries:
+            self.focus_area = 'rows'
+            self.focused_key = entries[0] if delta >= 0 else entries[-1]
+            self._pending_scroll_to_focused = True
+            return True
+        current_index = entries.index(self.focused_key)
+        next_index = max(0, min(len(entries) - 1, current_index + delta))
+        if next_index == current_index:
+            return False
+        self.focused_key = entries[next_index]
+        self._pending_scroll_to_focused = True
+        return True
+
+    def jump_row(self, *, to_end: bool) -> bool:
+        entries = self.current_entries()
+        if not entries:
+            return False
+        target = entries[-1] if to_end else entries[0]
+        changed = self.focus_area != 'rows' or self.focused_key != target
+        self.focus_area = 'rows'
+        self.focused_key = target
+        self._pending_scroll_to_focused = True
+        return changed
+
+    def consume_scroll_to_focused(self) -> bool:
+        pending = self._pending_scroll_to_focused
+        self._pending_scroll_to_focused = False
+        return pending
+
+    def consume_scroll_dropdown_to_highlight(self) -> bool:
+        pending = self._pending_scroll_dropdown_to_highlight
+        self._pending_scroll_dropdown_to_highlight = False
+        return pending
 
     @property
     def scroll_offset(self) -> int:
@@ -237,13 +331,61 @@ class WorkspaceSettings:
             return False
         self.open_dropdown = resolved
         self.dropdown_scroll = 0
+        options = self.choices(resolved)
+        current_value = str(self.get(resolved))
+        self.dropdown_highlight_index = (
+            options.index(current_value) if current_value in options else (0 if options else None)
+        )
+        self._pending_scroll_dropdown_to_highlight = True
         return True
 
     def close_dropdown(self) -> bool:
         was_open = self.open_dropdown is not None
         self.open_dropdown = None
         self.dropdown_scroll = 0
+        self.dropdown_highlight_index = None
+        self._pending_scroll_dropdown_to_highlight = False
         return was_open
+
+    def step_dropdown_highlight(self, delta: int) -> bool:
+        if self.open_dropdown is None:
+            return False
+        options = self.choices(self.open_dropdown)
+        if not options:
+            return False
+        if self.dropdown_highlight_index is None:
+            current_value = str(self.get(self.open_dropdown))
+            current_index = options.index(current_value) if current_value in options else 0
+        else:
+            current_index = max(0, min(len(options) - 1, self.dropdown_highlight_index))
+        next_index = max(0, min(len(options) - 1, current_index + delta))
+        if next_index == self.dropdown_highlight_index:
+            return False
+        self.dropdown_highlight_index = next_index
+        self._pending_scroll_dropdown_to_highlight = True
+        return True
+
+    def jump_dropdown_highlight(self, *, to_end: bool) -> bool:
+        if self.open_dropdown is None:
+            return False
+        options = self.choices(self.open_dropdown)
+        if not options:
+            return False
+        target = len(options) - 1 if to_end else 0
+        if target == self.dropdown_highlight_index:
+            return False
+        self.dropdown_highlight_index = target
+        self._pending_scroll_dropdown_to_highlight = True
+        return True
+
+    def highlighted_dropdown_option(self) -> str | None:
+        if self.open_dropdown is None:
+            return None
+        options = self.choices(self.open_dropdown)
+        if not options or self.dropdown_highlight_index is None:
+            return None
+        idx = max(0, min(len(options) - 1, self.dropdown_highlight_index))
+        return options[idx]
 
     def scroll_dropdown_by(
         self, delta_items: float, *, max_scroll: int, animated: bool = False
@@ -346,6 +488,18 @@ class WorkspaceSettings:
             current_choice = self.get(key)
             index = choices.index(current_choice) if current_choice in choices else -1
             self.set(key, choices[(index + 1) % len(choices)])
+
+    def step_choice(self, key: str, delta: int) -> bool:
+        choices = self.choices(key)
+        if not choices or delta == 0:
+            return False
+        current_choice = str(self.get(key))
+        index = choices.index(current_choice) if current_choice in choices else 0
+        next_index = max(0, min(len(choices) - 1, index + delta))
+        if next_index == index:
+            return False
+        self.set(key, choices[next_index])
+        return True
 
     def values(self) -> SchemaNode:
         return nest_values(self._levels, self._mirrorable_values())

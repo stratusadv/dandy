@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from dandy_ide.domain.discover import DiscoverLibrary
@@ -120,21 +121,30 @@ class PaletteService:
             )
 
         if explorer.git_changes.is_git_repo:
-            git_commands: tuple[tuple[str, str, str], ...] = (
+            git_commands: list[tuple[str, str, str]] = [
                 ('git_stage_all', 'Git: Stage All Changes', 'Shift+S'),
                 ('git_unstage_all', 'Git: Unstage All Changes', 'Shift+U'),
                 ('git_ai_commit_message', 'Git: Draft AI Commit Message', 'Shift+G'),
                 ('git_commit', 'Git: Commit Changes', 'c'),
+                ('git_toggle_amend', 'Git: Toggle Amend Last Commit', ''),
                 ('git_undo_commit', 'Git: Undo Last Commit (Soft)', ''),
                 ('git_branches', 'Git: Switch / Create Branch', ''),
                 ('git_fetch', 'Git: Fetch from Remote', ''),
                 ('git_pull', 'Git: Pull from Remote', ''),
+                ('git_pull_rebase', 'Git: Pull (Rebase)', ''),
                 ('git_push', 'Git: Push to Remote', ''),
+                ('git_push_force_with_lease', 'Git: Push (Force with Lease)', ''),
                 ('git_stash', 'Git: Stash Working Tree', 'z'),
                 ('git_stash_pop', 'Git: Pop Latest Stash', ''),
-                ('git_history', 'Git: Commit History', 'l'),
+                ('git_history', 'Git: Commit History', 'Shift+H'),
+                ('git_toggle_side_by_side', 'Git: Toggle Side-by-Side Diff', 's'),
+                ('git_toggle_blame', 'Git: Toggle Inline Blame', 'Shift+B'),
                 ('git_spec_branch', 'Git: Create Branch for Selected Spec', ''),
-            )
+            ]
+            if explorer.git_changes.repo_state.is_in_operation:
+                op_label = explorer.git_changes.repo_state.operation.title()
+                git_commands.insert(0, ('git_continue_operation', f'Git: Continue {op_label}', ''))
+                git_commands.insert(1, ('git_abort_operation', f'Git: Abort {op_label}', ''))
             for cmd_id, title, shortcut in git_commands:
                 items.append(
                     PaletteItem(
@@ -146,6 +156,17 @@ class PaletteService:
                         shortcut=shortcut,
                     )
                 )
+        else:
+            items.append(
+                PaletteItem(
+                    id='command:git_init',
+                    category=PaletteCategory.COMMAND,
+                    title='Git: Initialize Repository',
+                    subtitle='Git',
+                    target_id='git_init',
+                    shortcut='',
+                )
+            )
 
         items.extend(
             PaletteItem(
@@ -158,21 +179,32 @@ class PaletteService:
             for setting_key in settings.keys()  # noqa: SIM118
         )
 
-        root_path = Path(project_root) if project_root else None
+        root_trimmed = project_root.rstrip('/\\') if project_root else ''
+        root_prefix = (root_trimmed + os.sep) if root_trimmed else ''
+        alt_root_prefix = (root_trimmed + '/') if root_trimmed and os.sep != '/' else ''
+        root_path: Path | None = None
         for file_node in explorer.searchable_files():
-            rel = file_node.path
-            if root_path is not None:
+            path_str = file_node.path
+            if root_prefix and path_str.startswith(root_prefix):
+                rel = path_str[len(root_prefix) :]
+            elif alt_root_prefix and path_str.startswith(alt_root_prefix):
+                rel = path_str[len(alt_root_prefix) :]
+            elif project_root:
+                if root_path is None:
+                    root_path = Path(project_root)
                 try:
-                    rel = str(Path(file_node.path).relative_to(root_path))
+                    rel = str(Path(path_str).relative_to(root_path))
                 except ValueError:
-                    rel = file_node.path
+                    rel = path_str
+            else:
+                rel = path_str
             items.append(
                 PaletteItem(
-                    id=f'file:{file_node.path}',
+                    id=f'file:{path_str}',
                     category=PaletteCategory.FILE,
                     title=file_node.name,
                     subtitle=rel,
-                    target_id=file_node.path,
+                    target_id=path_str,
                 )
             )
 

@@ -7,7 +7,10 @@ from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.planning import Plan, SpecificationLibrary, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_INLINE_PX, ICON_MICRO_PX
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.infrastructure.workspace_renderer.icons import draw_spinner_icon
 from dandy_ide.infrastructure.workspace_renderer.layout_plan import task_crew_tag, wrap_task_text
 from dandy_ide.infrastructure.workspace_renderer.markdown import (
@@ -21,6 +24,7 @@ from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     draw_detail_header,
     draw_ghost_button,
     draw_list_row_bg,
+    draw_list_section_divider,
     draw_progress_rail,
     draw_section_divider,
     draw_status_dot,
@@ -267,7 +271,7 @@ def _draw_compact(
     theme = painter.theme
     pygame.draw.rect(painter.surface, theme.surface, panel_rect)
     spec = library.selected_spec
-    active_plans = spec.active_plans if spec is not None else []
+    active_plans = spec.visible_plans(include_archived=False) if spec is not None else []
 
     compact_rows: list[tuple[str, pygame.Rect]] = widgets.get('compact_rows', [])
     if not compact_rows:
@@ -281,14 +285,26 @@ def _draw_compact(
     if spec is not None and spec.generating_plans:
         _draw_top_shimmer_bar(painter, panel_rect, accent, pulse_clock)
 
+    compact_divider_y = widgets.get('compact_divider_y')
+    if isinstance(compact_divider_y, int):
+        compact_area: pygame.Rect = widgets['compact_area']
+        pygame.draw.line(
+            painter.surface,
+            theme.border,
+            (compact_area.left + painter.scaled_pixels(4), compact_divider_y),
+            (compact_area.right - painter.scaled_pixels(4), compact_divider_y),
+            1,
+        )
+
     selected_id = spec.selected_plan.id if spec is not None and spec.selected_plan else None
     plans_by_id = {plan.id: plan for plan in active_plans}
-    for plan_id, row_rect in compact_rows:
+    hovered_compact_idx = hovered_vertical_row_index(mouse_pos, [r for _id, r in compact_rows])
+    for row_idx, (plan_id, row_rect) in enumerate(compact_rows):
         plan = plans_by_id.get(plan_id)
         if plan is None:
             continue
         is_selected = plan.id == selected_id
-        is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        is_hovered = row_idx == hovered_compact_idx
         draw_list_row_bg(
             painter,
             row_rect,
@@ -364,15 +380,20 @@ def _draw_info(
     if specification.generating_plans:
         _draw_top_shimmer_bar(painter, panel_rect, accent, pulse_clock)
 
+    for label, divider_rect in widgets.get('section_dividers', []):
+        draw_list_section_divider(painter, label, divider_rect)
+
     selected_id = specification.selected_plan.id if specification.selected_plan else None
     plans_by_id = {plan.id: plan for plan in visible_plans}
     target_card_width = widgets.get('target_card_width')
-    for plan_id, row_rect in widgets.get('cards', []):
+    cards = widgets.get('cards', [])
+    hovered_card_idx = hovered_vertical_row_index(mouse_pos, [r for _id, r in cards])
+    for row_idx, (plan_id, row_rect) in enumerate(cards):
         plan = plans_by_id.get(plan_id)
         if plan is None:
             continue
         is_selected = plan.id == selected_id
-        is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        is_hovered = row_idx == hovered_card_idx
         _draw_plan_row(
             painter,
             row_rect,
@@ -480,7 +501,6 @@ def draw(
     pygame.draw.rect(painter.surface, theme.background, detail_pane)
 
     visible_plans = specification.visible_plans(include_archived=show_archived)
-    active_count = len(specification.active_plans)
     selected_plan = specification.selected_plan
     selected_id = selected_plan.id if selected_plan else None
     plans_focused = focus_area != 'tasks' and active_field is None
@@ -497,30 +517,43 @@ def draw(
             )
         else:
             empty_list_label = (
-                'All plans archived'
-                if specification.archived_plan_count > 0 and not show_archived
-                else 'No plans yet'
+                'No matching plans'
+                if specification.plan_search_query.strip()
+                else (
+                    'All plans archived'
+                    if specification.archived_plan_count > 0 and not show_archived
+                    else 'No plans yet'
+                )
             )
             painter.centered(empty_list_label, list_pane, theme.muted, small=True)
     else:
         if specification.generating_plans:
             _draw_top_shimmer_bar(painter, list_pane, accent, pulse_clock)
-        active_positions: dict[str, int] = {}
+        for label, divider_rect in widgets.get('section_dividers', []):
+            draw_list_section_divider(painter, label, divider_rect)
+        open_positions: dict[str, int] = {}
         pos = 0
         for plan in visible_plans:
-            if not plan.archived:
+            if not plan.archived and plan.status != WorkStatus.COMPLETE:
                 pos += 1
-                active_positions[plan.id] = pos
+                open_positions[plan.id] = pos
+        open_count = pos
         plans_by_id = {plan.id: plan for plan in visible_plans}
         target_card_width = widgets.get('target_card_width')
-        for plan_id, row_rect, promote_rect, demote_rect in widgets.get('plan_rows', []):
+        plan_rows = widgets.get('plan_rows', [])
+        hovered_plan_idx = hovered_vertical_row_index(
+            mouse_pos, [r for _id, r, _p, _d in plan_rows]
+        )
+        for row_idx, (plan_id, row_rect, promote_rect, demote_rect) in enumerate(plan_rows):
             plan = plans_by_id.get(plan_id)
             if plan is None:
                 continue
             is_selected = plan.id == selected_id
-            is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
-            position_index = active_positions.get(plan.id)
-            show_reorder = not plan.archived and active_count > 1 and (is_selected or is_hovered)
+            is_hovered = row_idx == hovered_plan_idx
+            position_index = open_positions.get(plan.id)
+            show_reorder = (
+                position_index is not None and open_count > 1 and (is_selected or is_hovered)
+            )
             right_limit = promote_rect.left - painter.scaled_pixels(4) if show_reorder else None
             _draw_plan_row(
                 painter,
@@ -535,7 +568,7 @@ def draw(
             )
             if show_reorder:
                 promote_disabled = position_index == 1
-                demote_disabled = position_index == active_count
+                demote_disabled = position_index == open_count
                 p_hot = mouse_pos is not None and promote_rect.collidepoint(mouse_pos)
                 d_hot = mouse_pos is not None and demote_rect.collidepoint(mouse_pos)
                 draw_ghost_button(
@@ -870,7 +903,10 @@ def draw(
                     state_field.inflate(painter.scaled_pixels(8), painter.scaled_pixels(2)),
                     border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
                 )
-            if selected_plan.planned_state.strip():
+            if selected_plan.planned_state.strip() and (
+                state_field.bottom >= effective_clip.top
+                and state_field.top <= effective_clip.bottom
+            ):
                 target_inner_width = int(widgets.get('target_inner_width', state_field.width))
                 measured_state = widgets.get('plan_state_markdown')
                 if not isinstance(measured_state, MeasuredMarkdown):
@@ -982,6 +1018,8 @@ def draw(
         tasks_by_id = {task.id: task for task in visible_tasks}
         task_rows: list[tuple[str, pygame.Rect, pygame.Rect]] = widgets.get('task_rows', [])
         task_row_lines: dict[str, tuple[list[str], int, int]] = widgets.get('task_row_lines', {})
+        task_dev_banners: dict[str, pygame.Rect] = widgets.get('task_deviation_banners', {})
+        task_dev_acks: dict[str, pygame.Rect] = widgets.get('task_deviation_acks', {})
         if not visible_tasks:
             empty_tasks = (
                 'All tasks archived'
@@ -993,14 +1031,17 @@ def draw(
             micro_icon_size = painter.scaled_pixels(ICON_MICRO_PX)
             pad_left = painter.scaled_pixels(8)
             pad_right = painter.scaled_pixels(8)
-            for task_id, row_rect, status_rect in task_rows:
+            hovered_task_idx = (
+                hovered_vertical_row_index(mouse_pos, [r for _id, r, _s in task_rows])
+                if in_viewport
+                else None
+            )
+            for row_idx, (task_id, row_rect, status_rect) in enumerate(task_rows):
                 task = tasks_by_id.get(task_id)
                 if task is None:
                     continue
                 is_selected = task.id == selected_task_id
-                is_hovered = (
-                    in_viewport and mouse_pos is not None and row_rect.collidepoint(mouse_pos)
-                )
+                is_hovered = row_idx == hovered_task_idx
                 status_hovered = (
                     in_viewport and mouse_pos is not None and status_rect.collidepoint(mouse_pos)
                 )
@@ -1031,12 +1072,19 @@ def draw(
                         painter=painter,
                     )
 
+                task_dev_rect = task_dev_banners.get(task.id)
+                task_ack_rect = task_dev_acks.get(task.id)
                 if is_editing_task:
+                    editor_bottom_limit = (
+                        task_dev_rect.top - painter.scaled_pixels(4)
+                        if task_dev_rect is not None
+                        else status_rect.top - painter.scaled_pixels(2)
+                    )
                     instruction_rect = pygame.Rect(
                         text_left,
                         row_rect.top + painter.scaled_pixels(3),
                         text_width,
-                        max(18, status_rect.top - row_rect.top - painter.scaled_pixels(5)),
+                        max(18, editor_bottom_limit - (row_rect.top + painter.scaled_pixels(3))),
                     )
                     painter.wrapped_field(
                         instruction_rect,
@@ -1102,6 +1150,51 @@ def draw(
                             clip_rect=effective_clip,
                             icon_px=11,
                         )
+
+                if task_dev_rect is not None and task_ack_rect is not None and task.deviations:
+                    unack = task.unacknowledged_deviations
+                    latest_dev = unack[0] if unack else task.deviations[-1]
+                    dev_color = theme.warning if unack else theme.color('status_complete')
+                    dev_hovered = (
+                        in_viewport
+                        and mouse_pos is not None
+                        and task_dev_rect.collidepoint(mouse_pos)
+                    )
+                    ack_hovered = (
+                        in_viewport
+                        and mouse_pos is not None
+                        and task_ack_rect.collidepoint(mouse_pos)
+                    )
+                    painter.box(
+                        task_dev_rect,
+                        border=dev_color,
+                        fill=theme.selected_row
+                        if (dev_hovered and not ack_hovered)
+                        else theme.surface,
+                        radius=painter.scaled_pixels(5),
+                    )
+                    dev_icon_x = task_dev_rect.left + painter.scaled_pixels(11)
+                    painter.icon(
+                        'ui/warning' if unack else 'ui/check',
+                        (dev_icon_x, task_dev_rect.centery),
+                        painter.scaled_pixels(ICON_INLINE_PX),
+                        dev_color,
+                    )
+                    dev_text_left = task_dev_rect.left + painter.scaled_pixels(23)
+                    dev_text_rect = pygame.Rect(
+                        dev_text_left,
+                        task_dev_rect.top,
+                        max(20, task_ack_rect.left - dev_text_left - painter.scaled_pixels(6)),
+                        task_dev_rect.height,
+                    )
+                    painter.clipped(latest_dev.summary, dev_text_rect, dev_color, small=True, pad=0)
+                    draw_theme_button(
+                        painter,
+                        task_ack_rect,
+                        'Ack' if unack else 'View',
+                        solid=bool(unack),
+                        hovered=ack_hovered,
+                    )
 
                 meta_y = status_rect.top
                 meta_h = status_rect.height
@@ -1226,36 +1319,6 @@ def draw(
             'Confirm Rollback',
             solid=True,
             hovered=mouse_pos is not None and rb_confirm.collidepoint(mouse_pos),
-        )
-
-    if 'deviation_banner' in widgets and selected_task is not None:
-        dev_rect: pygame.Rect = widgets['deviation_banner']
-        ack_rect: pygame.Rect = widgets['deviation_ack']
-        unack = selected_task.unacknowledged_deviations
-        latest_dev = unack[0] if unack else selected_task.deviations[-1]
-        dev_color = theme.warning if unack else theme.color('status_complete')
-        painter.box(dev_rect, border=dev_color, fill=theme.surface)
-        icon_x = dev_rect.left + painter.scaled_pixels(12)
-        painter.icon(
-            'ui/warning' if unack else 'ui/check',
-            (icon_x, dev_rect.centery),
-            painter.scaled_pixels(ICON_INLINE_PX),
-            dev_color,
-        )
-        dev_text_left = dev_rect.left + painter.scaled_pixels(24)
-        dev_text_rect = pygame.Rect(
-            dev_text_left,
-            dev_rect.top,
-            max(20, ack_rect.left - dev_text_left - painter.scaled_pixels(8)),
-            dev_rect.height,
-        )
-        painter.clipped(latest_dev.summary, dev_text_rect, dev_color, small=True, pad=0)
-        draw_theme_button(
-            painter,
-            ack_rect,
-            'Ack' if unack else 'View',
-            solid=bool(unack),
-            hovered=mouse_pos is not None and ack_rect.collidepoint(mouse_pos),
         )
 
     if 'steer_notes_rect' in widgets and selected_plan.steering_notes:

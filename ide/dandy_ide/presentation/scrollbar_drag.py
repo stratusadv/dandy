@@ -36,9 +36,10 @@ def allowed_scrollbar_targets(rects: SceneLayout) -> set[str] | None:
         return set()
     if rects['settings'] is not None:
         return {'settings'}
+    if rects['branch_dropdown'] is not None:
+        return {'branch_dropdown'}
     if (
         rects['project_dropdown'] is not None
-        or rects['branch_dropdown'] is not None
         or rects['connection_dropdown'] is not None
         or rects['system_dropdown'] is not None
     ):
@@ -113,10 +114,14 @@ def scroll_value_for_pointer(drag: ActiveScrollbarDrag, position: tuple[int, int
 
 
 def focus_scrollbar_target(target: str, service: IdeService) -> None:
-    if target in ('explore_viewer_v', 'explore_viewer_h'):
+    if target in ('explore_viewer_v', 'explore_viewer_h', 'explore_markdown_v'):
         service.explorer.explorer.focus_area = 'viewer'
+    elif target in ('explore_tree', 'explore_changes_list', 'explore_history_list'):
+        service.explorer.explorer.focus_area = 'tree'
     elif target == 'discover_messages':
         service.discover.set_focus_area('chat')
+    elif target == 'discover_list':
+        service.discover.set_focus_area('sidebar')
     elif target == 'spec_detail':
         service.set_spec_focus_area('detail')
     elif target == 'spec_list':
@@ -134,6 +139,9 @@ def apply_scrollbar_drag(
     int_value = max(0, min(round(drag.max_scroll), round(value)))
     target = drag.target
 
+    if target == 'explore_markdown_v':
+        service.explorer.explorer.markdown_reader.jump_to(value, animated=False)
+        return
     if target == 'explore_viewer_v':
         service.explorer.jump_to(value, animated=False)
         return
@@ -146,6 +154,21 @@ def apply_scrollbar_drag(
             explorer.recent_changes_scroll = int_value
         else:
             explorer.recent_files_scroll = int_value
+        return
+    if target == 'explore_tree':
+        service.explorer.explorer.tree_scroll = int_value
+        return
+    if target == 'explore_changes_list':
+        service.explorer.explorer.git_changes.list_scroll = int_value
+        return
+    if target == 'explore_history_list':
+        service.explorer.explorer.git_changes.commit_list_scroll = int_value
+        return
+    if target == 'branch_dropdown':
+        service.explorer.explorer.git_changes.branch_dropdown_scroll = int_value
+        return
+    if target == 'discover_list':
+        service.discover.library.sidebar_scroll = int_value
         return
     if target == 'discover_messages':
         selected_chat = service.discover.library.selected_chat

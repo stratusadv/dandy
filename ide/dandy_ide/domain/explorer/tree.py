@@ -20,6 +20,8 @@ FILE_ICON_BY_SUFFIX: dict[str, str] = {
     '.json': 'json',
     '.md': 'markdown',
     '.markdown': 'markdown',
+    '.mdx': 'markdown',
+    '.pmd': 'markdown',
     '.toml': 'config',
     '.yaml': 'config',
     '.yml': 'config',
@@ -94,6 +96,7 @@ class FileTree:
         self.search_query: str = ''
         self.tree_width: int = self._clamp_width(tree_width)
         self._indexed_files: tuple[str, ...] = ()
+        self._indexed_files_lower: tuple[str, ...] = ()
         self._indexed_version: int = 0
         self._visible_cache_key: tuple[int, str, frozenset[str], int] | None = None
         self._visible_cache_rows: list[tuple[FileNode, int]] = []
@@ -117,6 +120,7 @@ class FileTree:
         self.search_query = ''
         if root is None or (previous_path is not None and previous_path != root.path):
             self._indexed_files = ()
+            self._indexed_files_lower = ()
             self._indexed_version += 1
         if root is not None:
             self.expanded.add(root.path)
@@ -142,6 +146,7 @@ class FileTree:
         if new_tuple == self._indexed_files:
             return
         self._indexed_files = new_tuple
+        self._indexed_files_lower = tuple(path.lower() for path in new_tuple)
         self._indexed_version += 1
         if self.search_query.strip():
             self._invalidate_visible_cache()
@@ -336,8 +341,10 @@ class FileTree:
 
     def _collect_filtered_from_index(self, query: str) -> list[tuple[FileNode, int]]:
         assert self.root is not None
-        root_path = Path(self.root.path)
-        root_prefix = self.root.path.rstrip('/\\') + os.sep
+        root_path: Path | None = None
+        root_trimmed = self.root.path.rstrip('/\\')
+        root_prefix = root_trimmed + os.sep
+        alt_root_prefix = (root_trimmed + '/') if os.sep != '/' else ''
         tree_dirs: dict[str, dict] = {}
 
         def _insert_path(rel_posix: str, *, is_dir: bool) -> None:
@@ -365,18 +372,28 @@ class FileTree:
             elif leaf not in branch:
                 branch[leaf] = {'__dir__': False}
 
-        for rel in self._indexed_files:
-            if query in rel.lower():
+        for rel, rel_lower in zip(self._indexed_files, self._indexed_files_lower, strict=True):
+            if query in rel_lower:
                 _insert_path(rel, is_dir=False)
 
         loaded_rows: list[tuple[FileNode, int]] = []
         for child in self.root.children:
             self._collect_filtered(child, 0, query, loaded_rows)
         for node, _depth in loaded_rows:
-            try:
-                rel_node = Path(node.path).relative_to(root_path).as_posix()
-            except ValueError:
-                continue
+            node_path = node.path
+            if node_path.startswith(root_prefix):
+                rel_node = node_path[len(root_prefix) :]
+                if os.sep != '/':
+                    rel_node = rel_node.replace(os.sep, '/')
+            elif alt_root_prefix and node_path.startswith(alt_root_prefix):
+                rel_node = node_path[len(alt_root_prefix) :]
+            else:
+                if root_path is None:
+                    root_path = Path(self.root.path)
+                try:
+                    rel_node = Path(node_path).relative_to(root_path).as_posix()
+                except ValueError:
+                    continue
             _insert_path(rel_node, is_dir=node.is_dir)
 
         rows: list[tuple[FileNode, int]] = []
@@ -506,7 +523,12 @@ class FileTree:
     def tick(self, dt: float, animated: bool = True) -> None:
         self._tree_scroll.tick(dt, animated=animated)
 
-    def scroll_tree(self, delta: float, *, animated: bool = False) -> None:
+    def scroll_tree(
+        self, delta: float, visible_count: int | None = None, *, animated: bool = False
+    ) -> None:
         row_count = len(self.visible_rows())
-        maximum = max(0, row_count - 1)
+        if visible_count is not None and visible_count > 0:
+            maximum = max(0, row_count - visible_count)
+        else:
+            maximum = max(0, row_count - 1)
         self._tree_scroll.scroll_by(delta, max_scroll=float(maximum), animated=animated)

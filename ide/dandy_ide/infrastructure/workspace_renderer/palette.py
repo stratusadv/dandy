@@ -12,7 +12,10 @@ from dandy_ide.infrastructure.workspace_renderer.constants import (
     ICON_INLINE_PX,
     ICON_ROW_PX,
 )
-from dandy_ide.infrastructure.workspace_renderer.geometry import PaletteWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PaletteWidgets,
+    hovered_vertical_row_index,
+)
 from dandy_ide.infrastructure.workspace_renderer.widgets import HAIRLINE_WIDTH, Painter
 
 _CATEGORY_ICON: dict[PaletteCategory, str] = {
@@ -68,7 +71,7 @@ def _draw_highlighted_title(
             run_start = run_end
         return
     line_h = font.get_height()
-    composed = pygame.Surface((rect.width, line_h), pygame.SRCALPHA)
+    composed = painter.acquire_scratch_surface('palette_title', rect.width, line_h)
     x = 0
     run_start = 0
     while run_start < len(prefix) and x < rect.width:
@@ -248,12 +251,13 @@ def draw(
                 )
 
         icon_size = painter.scaled_pixels(ICON_ROW_PX)
+        hovered_row_idx = hovered_vertical_row_index(mouse_pos, [r for _id, r in rows])
         for local_idx, (item, (_item_id, row_rect)) in enumerate(
             zip(visible_items, rows, strict=False)
         ):
             abs_idx = scroll_offset + local_idx
             is_selected = abs_idx == palette.selected_index
-            is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+            is_hovered = local_idx == hovered_row_idx
             if is_hovered and not is_selected:
                 pygame.draw.rect(painter.surface, theme.box, row_rect, border_radius=row_radius)
 
@@ -358,7 +362,7 @@ def draw_impact_pulse(painter: Painter, palette: CommandPalette) -> None:
     halo_w = core_w + expand * 2
     halo_h = core_h + int(expand * 0.55)
 
-    canvas = pygame.Surface((halo_w + 4, halo_h + 4), pygame.SRCALPHA)
+    canvas = painter.acquire_scratch_surface('palette_impact', halo_w + 4, halo_h + 4)
     canvas_rect = canvas.get_rect()
 
     halo_alpha = int(140 * intensity)

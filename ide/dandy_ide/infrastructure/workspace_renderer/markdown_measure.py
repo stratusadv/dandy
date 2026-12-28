@@ -17,6 +17,7 @@ from dandy_ide.domain.markdown import (
     QuoteBlock,
     RuleBlock,
     TableBlock,
+    parse_markdown,
 )
 from dandy_ide.infrastructure.workspace_renderer.code_view import measure_code_block_height
 from dandy_ide.infrastructure.workspace_renderer.diagram_renderer import (
@@ -55,12 +56,16 @@ class MeasuredHeading:
     level: int
     lines: tuple[MeasuredLine, ...]
     height: int
+    start_line: int = 0
+    end_line: int = 0
 
 
 @dataclass(frozen=True)
 class MeasuredParagraph:
     lines: tuple[MeasuredLine, ...]
     height: int
+    start_line: int = 0
+    end_line: int = 0
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,8 @@ class MeasuredCode:
     lines: tuple[str, ...]
     tokens: tuple[list[Token], ...]
     height: int
+    start_line: int = 0
+    end_line: int = 0
 
 
 @dataclass(frozen=True)
@@ -82,6 +89,8 @@ class MeasuredDiagram:
     diagram_key: str
     show_source: bool
     height: int
+    start_line: int = 0
+    end_line: int = 0
 
 
 @dataclass(frozen=True)
@@ -92,23 +101,30 @@ class MeasuredListItem:
     marker_width: int
     lines: tuple[MeasuredLine, ...]
     height: int
+    source_line: int = 0
 
 
 @dataclass(frozen=True)
 class MeasuredList:
     items: tuple[MeasuredListItem, ...]
     height: int
+    start_line: int = 0
+    end_line: int = 0
 
 
 @dataclass(frozen=True)
 class MeasuredQuote:
     inner: 'MeasuredMarkdown'
     height: int
+    start_line: int = 0
+    end_line: int = 0
 
 
 @dataclass(frozen=True)
 class MeasuredRule:
     height: int
+    start_line: int = 0
+    end_line: int = 0
 
 
 @dataclass(frozen=True)
@@ -129,6 +145,8 @@ class MeasuredTable:
     header: MeasuredTableRow
     rows: tuple[MeasuredTableRow, ...]
     height: int
+    start_line: int = 0
+    end_line: int = 0
 
 
 MeasuredBlock = (
@@ -752,6 +770,8 @@ def _measure_table(painter: Painter, block: TableBlock, max_width: int) -> Measu
         header=measured_header,
         rows=measured_rows,
         height=total_height,
+        start_line=block.start_line,
+        end_line=block.end_line,
     )
 
 
@@ -787,7 +807,15 @@ def measure_markdown(
             height = sum(line.height for line in lines)
             if block.level == 1:
                 height += painter.scaled_pixels(5)
-            measured_blocks.append(MeasuredHeading(level=block.level, lines=lines, height=height))
+            measured_blocks.append(
+                MeasuredHeading(
+                    level=block.level,
+                    lines=lines,
+                    height=height,
+                    start_line=block.start_line,
+                    end_line=block.end_line,
+                )
+            )
             total_height += height
 
         elif isinstance(block, ParagraphBlock):
@@ -798,7 +826,14 @@ def measure_markdown(
                 )
             lines_tuple = tuple(all_lines)
             height = sum(line.height for line in lines_tuple)
-            measured_blocks.append(MeasuredParagraph(lines=lines_tuple, height=height))
+            measured_blocks.append(
+                MeasuredParagraph(
+                    lines=lines_tuple,
+                    height=height,
+                    start_line=block.start_line,
+                    end_line=block.end_line,
+                )
+            )
             total_height += height
 
         elif isinstance(block, CodeBlock):
@@ -827,6 +862,8 @@ def measure_markdown(
                             diagram_key=d_key,
                             show_source=show_source,
                             height=height,
+                            start_line=block.start_line,
+                            end_line=block.end_line,
                         )
                     )
                     total_height += height
@@ -842,6 +879,8 @@ def measure_markdown(
                     lines=code_lines,
                     tokens=precomputed_tokens,
                     height=height,
+                    start_line=block.start_line,
+                    end_line=block.end_line,
                 )
             )
             total_height += height
@@ -876,10 +915,18 @@ def measure_markdown(
                         marker_width=marker_width,
                         lines=wrapped,
                         height=item_height,
+                        source_line=item.source_line,
                     )
                 )
                 list_height += item_height
-            measured_blocks.append(MeasuredList(items=tuple(measured_items), height=list_height))
+            measured_blocks.append(
+                MeasuredList(
+                    items=tuple(measured_items),
+                    height=list_height,
+                    start_line=block.start_line,
+                    end_line=block.end_line,
+                )
+            )
             total_height += list_height
 
         elif isinstance(block, QuoteBlock):
@@ -892,12 +939,21 @@ def measure_markdown(
                 diagram_source_keys=diagram_source_keys,
             )
             height = inner_measured.height + 2 * quote_pad_y
-            measured_blocks.append(MeasuredQuote(inner=inner_measured, height=height))
+            measured_blocks.append(
+                MeasuredQuote(
+                    inner=inner_measured,
+                    height=height,
+                    start_line=block.start_line,
+                    end_line=block.end_line,
+                )
+            )
             total_height += height
 
         elif isinstance(block, RuleBlock):
             height = painter.scaled_pixels(10)
-            measured_blocks.append(MeasuredRule(height=height))
+            measured_blocks.append(
+                MeasuredRule(height=height, start_line=block.start_line, end_line=block.end_line)
+            )
             total_height += height
 
         elif isinstance(block, TableBlock):
@@ -906,3 +962,51 @@ def measure_markdown(
             total_height += measured_table.height
 
     return MeasuredMarkdown(blocks=tuple(measured_blocks), height=total_height)
+
+
+_MARKDOWN_PARSE_CACHE_LIMIT = 128
+_MARKDOWN_MEASURE_CACHE_LIMIT = 192
+
+
+def measure_markdown_text(
+    painter: Painter,
+    text: str,
+    width: int,
+    *,
+    wrap_cache: WrapCache | None = None,
+    diagram_source_keys: AbstractSet[str] | None = None,
+    reflow_paragraphs: bool = False,
+) -> MeasuredMarkdown:
+    """Parse and measure raw Markdown with LRU caching on ``painter``."""
+    safe_width = max(40, int(width))
+    diagram_key = (
+        frozenset(diagram_source_keys) if diagram_source_keys and 'mermaid' in text.lower() else ()
+    )
+    measure_key = (text, safe_width, painter.scale, diagram_key, reflow_paragraphs)
+    cached_measure = painter._markdown_measure_cache.get(measure_key)
+    if isinstance(cached_measure, MeasuredMarkdown):
+        painter._markdown_measure_cache.move_to_end(measure_key)
+        return cached_measure
+
+    parse_key = (text, reflow_paragraphs) if reflow_paragraphs else text
+    cached_blocks = painter._markdown_parse_cache.get(parse_key)
+    if cached_blocks is not None:
+        painter._markdown_parse_cache.move_to_end(parse_key)
+        blocks = cached_blocks  # type: ignore[assignment]
+    else:
+        blocks = parse_markdown(text, reflow_paragraphs=reflow_paragraphs)
+        if len(painter._markdown_parse_cache) >= _MARKDOWN_PARSE_CACHE_LIMIT:
+            painter._markdown_parse_cache.popitem(last=False)
+        painter._markdown_parse_cache[parse_key] = blocks
+
+    measured = measure_markdown(
+        painter,
+        blocks,  # type: ignore[arg-type]
+        safe_width,
+        wrap_cache=wrap_cache,
+        diagram_source_keys=diagram_source_keys,
+    )
+    if len(painter._markdown_measure_cache) >= _MARKDOWN_MEASURE_CACHE_LIMIT:
+        painter._markdown_measure_cache.popitem(last=False)
+    painter._markdown_measure_cache[measure_key] = measured
+    return measured

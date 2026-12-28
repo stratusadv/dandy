@@ -4,16 +4,24 @@ from dandy_ide.domain.explorer import (
     CHANGE_SCOPE_STAGED,
     CHANGE_SCOPE_UNTRACKED,
     DIFF_KIND_ADD,
+    DIFF_KIND_FILE,
     DIFF_KIND_HUNK,
     DIFF_KIND_META,
     DIFF_KIND_REMOVE,
+    DiffLine,
     Explorer,
     GitChangeItem,
+    ParsedDiff,
+    build_side_by_side_rows,
     is_image_path,
 )
 from dandy_ide.infrastructure.workspace_renderer.code_view import code_line_height, draw_code_line
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_BUTTON_PX
-from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, TextViewportMetrics
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    PanelWidgets,
+    TextViewportMetrics,
+    hovered_vertical_row_index,
+)
 from dandy_ide.infrastructure.workspace_renderer.planning_rows import draw_detail_header
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
@@ -34,17 +42,55 @@ def _scope_color_role(scope: str) -> str:
     return 'git_modified'
 
 
-def _draw_segment_label(
-    painter: Painter, text: str, rect: pygame.Rect, color: tuple[int, int, int]
+def _draw_repo_operation_banner(
+    painter: Painter,
+    widgets: PanelWidgets,
+    explorer: Explorer,
+    mouse_pos: tuple[int, int] | None = None,
 ) -> None:
-    text_width = painter.small_font.size(text)[0]
-    if text_width <= rect.width - painter.scaled_pixels(8):
-        painter.centered(text, rect, color, small=True)
-    else:
-        painter.clipped(text, rect, color, small=True, pad=4)
+    banner: pygame.Rect | None = widgets.get('repo_op_banner')
+    if banner is None:
+        return
+    theme = painter.theme
+    repo_state = explorer.git_changes.repo_state
+    painter.box(banner, border=theme.warning, fill=theme.overlay)
+    label = f'{repo_state.operation_label} in progress'
+    painter.clipped(
+        label,
+        pygame.Rect(
+            banner.left + painter.scaled_pixels(6),
+            banner.top + painter.scaled_pixels(4),
+            max(20, banner.width - painter.scaled_pixels(12)),
+            painter.scaled_pixels(16),
+        ),
+        theme.warning,
+        small=True,
+        pad=0,
+        font=painter.hint_font,
+    )
+    abort_rect: pygame.Rect | None = widgets.get('repo_op_abort')
+    continue_rect: pygame.Rect | None = widgets.get('repo_op_continue')
+    busy = explorer.git_changes.git_busy
+    if abort_rect is not None:
+        painter.button(
+            abort_rect,
+            'Abort',
+            theme.color('status_errored'),
+            hovered=mouse_pos is not None and abort_rect.collidepoint(mouse_pos),
+            disabled=busy,
+        )
+    if continue_rect is not None:
+        painter.button(
+            continue_rect,
+            'Continue',
+            theme.color('git_added'),
+            primary=not explorer.git_changes.has_conflicted_files,
+            hovered=mouse_pos is not None and continue_rect.collidepoint(mouse_pos),
+            disabled=busy,
+        )
 
 
-def draw_mode_switch(
+def draw_changes_list(
     painter: Painter,
     widgets: PanelWidgets,
     explorer: Explorer,
@@ -52,57 +98,10 @@ def draw_mode_switch(
     mouse_pos: tuple[int, int] | None = None,
 ) -> None:
     theme = painter.theme
-    mode_switch: pygame.Rect = widgets['mode_switch']
-    mode_files: pygame.Rect = widgets['mode_files']
-    mode_changes: pygame.Rect = widgets['mode_changes']
-    radius = painter.scaled_pixels(6)
-
-    painter.box(mode_switch, border=theme.border, fill=theme.field, radius=radius)
-
-    inset = painter.scaled_pixels(2)
-    files_inner = mode_files.inflate(-inset * 2, -inset * 2)
-    changes_inner = mode_changes.inflate(-inset * 2, -inset * 2)
-    inner_radius = max(2, radius - 2)
-
-    files_active = not explorer.is_changes_mode and not explorer.is_history_mode
-    changes_active = explorer.is_changes_mode
-    files_hot = mouse_pos is not None and mode_files.collidepoint(mouse_pos)
-    changes_hot = mouse_pos is not None and mode_changes.collidepoint(mouse_pos)
-
-    if files_active:
-        painter.box(files_inner, border=accent, fill=theme.selected_row, radius=inner_radius)
-    elif files_hot:
-        pygame.draw.rect(painter.surface, theme.box, files_inner, border_radius=inner_radius)
-
-    if changes_active:
-        painter.box(changes_inner, border=accent, fill=theme.selected_row, radius=inner_radius)
-    elif changes_hot:
-        pygame.draw.rect(painter.surface, theme.box, changes_inner, border_radius=inner_radius)
-
-    _draw_segment_label(
-        painter, 'Files', files_inner, theme.text if files_active or files_hot else theme.muted
-    )
-
-    change_count = len(explorer.git_changes.items)
-    changes_label = f'Changes ({change_count})' if change_count > 0 else 'Changes'
-    changes_color = (
-        theme.text
-        if changes_active or changes_hot
-        else (theme.color('git_modified') if change_count > 0 else theme.muted)
-    )
-    _draw_segment_label(painter, changes_label, changes_inner, changes_color)
-
-
-def draw_changes_list(
-    painter: Painter,
-    widgets: PanelWidgets,
-    explorer: Explorer,
-    accent: tuple[int, int, int],  # noqa: ARG001
-    mouse_pos: tuple[int, int] | None = None,
-) -> None:
-    theme = painter.theme
     changes = explorer.git_changes
     list_rect: pygame.Rect = widgets['tree_list']
+
+    _draw_repo_operation_banner(painter, widgets, explorer, mouse_pos=mouse_pos)
 
     if not changes.is_git_repo:
         painter.wrapped_text(list_rect, 'Not a git repository.', theme.muted, small=True, pad=6)
@@ -120,13 +119,21 @@ def draw_changes_list(
     selected_key = selected.key if selected is not None else None
 
     section_actions: list[tuple[str, pygame.Rect]] = widgets.get('section_actions', [])
+    row_actions = widgets.get('change_row_actions', {})
     section_idx = 0
-    for (row_kind, payload), (_layout_kind, _identifier, row_rect) in zip(
-        visible[changes.list_scroll :], widgets['change_rows'], strict=False
+    change_rows = widgets['change_rows']
+    list_scroll = int(widgets.get('list_scroll', changes.list_scroll))
+    hovered_change_idx = hovered_vertical_row_index(
+        mouse_pos, [row for _k, _id, row in change_rows]
+    )
+    action_icon_px = painter.scaled_pixels(11)
+
+    for row_idx, ((row_kind, payload), (_layout_kind, _identifier, row_rect)) in enumerate(
+        zip(visible[list_scroll:], change_rows, strict=False)
     ):
         if row_kind == 'section':
             action_rect: pygame.Rect | None = None
-            action_kind: str = ''
+            action_kind = ''
             if section_idx < len(section_actions):
                 action_kind, action_rect = section_actions[section_idx]
                 section_idx += 1
@@ -173,7 +180,7 @@ def draw_changes_list(
             continue
 
         is_selected = payload.key == selected_key
-        is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        is_hovered = row_idx == hovered_change_idx
         if is_selected:
             pygame.draw.rect(
                 painter.surface,
@@ -186,9 +193,14 @@ def draw_changes_list(
                 painter.surface, theme.box, row_rect, border_radius=painter.scaled_pixels(4)
             )
 
+        actions = row_actions.get(payload.key) if is_hovered else None
         status_color = theme.color(git_status_color_role(payload.status_code))
         text_left = row_rect.left + painter.scaled_pixels(6)
-        text_right = row_rect.right - painter.scaled_pixels(4)
+        text_right = (
+            actions[2].left - painter.scaled_pixels(4)
+            if actions is not None
+            else row_rect.right - painter.scaled_pixels(4)
+        )
         text_width = max(0, text_right - text_left)
         name_color = status_color
         if payload.directory and text_width >= painter.scaled_pixels(120):
@@ -205,6 +217,69 @@ def draw_changes_list(
             name_rect = pygame.Rect(text_left, row_rect.top, text_width, row_rect.height)
             painter.clipped(payload.name, name_rect, name_color, small=True, pad=0)
 
+        if actions is not None:
+            stage_rect, discard_rect, open_rect = actions
+            open_hot = mouse_pos is not None and open_rect.collidepoint(mouse_pos)
+            if open_hot:
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.selected_row,
+                    open_rect,
+                    border_radius=painter.scaled_pixels(3),
+                )
+            painter.icon(
+                'files/file',
+                open_rect.center,
+                action_icon_px,
+                accent if open_hot else theme.icon_muted,
+            )
+            if discard_rect is not None:
+                discard_hot = mouse_pos is not None and discard_rect.collidepoint(mouse_pos)
+                if discard_hot:
+                    pygame.draw.rect(
+                        painter.surface,
+                        theme.selected_row,
+                        discard_rect,
+                        border_radius=painter.scaled_pixels(3),
+                    )
+                painter.centered(
+                    '×',
+                    discard_rect,
+                    theme.color('status_errored') if discard_hot else theme.icon_muted,
+                    small=True,
+                )
+            stage_hot = mouse_pos is not None and stage_rect.collidepoint(mouse_pos)
+            if stage_hot:
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.selected_row,
+                    stage_rect,
+                    border_radius=painter.scaled_pixels(3),
+                )
+            is_staged = payload.scope == CHANGE_SCOPE_STAGED
+            stage_glyph = '−' if is_staged else '+'
+            stage_color = (
+                (theme.warning if is_staged else theme.color('git_added'))
+                if stage_hot
+                else theme.icon_muted
+            )
+            painter.centered(stage_glyph, stage_rect, stage_color, small=True)
+
+    list_area: pygame.Rect | None = widgets.get('tree_list')
+    list_total = int(widgets.get('list_total', 0))
+    list_capacity = int(widgets.get('list_capacity', 0))
+    if list_area is not None and list_capacity > 0 and list_total > list_capacity:
+        tree_pane: pygame.Rect | None = widgets.get('tree_pane')
+        hot = mouse_pos is not None and tree_pane is not None and tree_pane.collidepoint(mouse_pos)
+        painter._draw_vertical_scrollbar(
+            list_area,
+            list_total,
+            list_capacity,
+            list_scroll,
+            thumb_color=theme.accent if hot else None,
+            scroll_target='explore_changes_list',
+        )
+
 
 def draw_change_header_controls(
     painter: Painter,
@@ -216,15 +291,64 @@ def draw_change_header_controls(
     viewer_header: pygame.Rect = widgets['viewer_header']
     right_bound = viewer_header.right - painter.scaled_pixels(10)
     theme = painter.theme
+    changes = explorer.git_changes
+
+    if explorer.is_history_mode:
+        split_rect: pygame.Rect | None = widgets.get('diff_split_toggle')
+        if split_rect is not None:
+            split_hot = mouse_pos is not None and split_rect.collidepoint(mouse_pos)
+            split_label = 'Unified' if changes.diff_side_by_side else 'Split'
+            painter.button(
+                split_rect,
+                split_label,
+                accent if (changes.diff_side_by_side or split_hot) else theme.muted,
+                primary=changes.diff_side_by_side,
+                hovered=split_hot,
+            )
+            right_bound = min(right_bound, split_rect.left - painter.scaled_pixels(6))
+        for key, label, color in (
+            ('commit_action_revert', 'Revert', theme.color('git_deleted')),
+            ('commit_action_cherry', 'Pick', accent),
+            ('commit_action_branch', 'Branch', theme.text),
+        ):
+            btn: pygame.Rect | None = widgets.get(key)
+            if btn is not None:
+                hot = mouse_pos is not None and btn.collidepoint(mouse_pos)
+                painter.button(
+                    btn,
+                    label,
+                    color if hot else theme.muted,
+                    hovered=hot,
+                    disabled=changes.git_busy,
+                )
+                right_bound = min(right_bound, btn.left - painter.scaled_pixels(6))
+        return right_bound
 
     toggle_rect: pygame.Rect | None = widgets.get('diff_view_toggle')
     if toggle_rect is not None:
         toggle_label = 'File' if explorer.is_showing_diff else 'Diff'
         toggle_hot = mouse_pos is not None and toggle_rect.collidepoint(mouse_pos)
         painter.button(
-            toggle_rect, toggle_label, accent if toggle_hot else theme.text, primary=False
+            toggle_rect,
+            toggle_label,
+            accent if toggle_hot else theme.text,
+            primary=False,
+            hovered=toggle_hot,
         )
-        right_bound = min(right_bound, toggle_rect.left - painter.scaled_pixels(8))
+        right_bound = min(right_bound, toggle_rect.left - painter.scaled_pixels(6))
+
+    split_rect = widgets.get('diff_split_toggle')
+    if split_rect is not None:
+        split_hot = mouse_pos is not None and split_rect.collidepoint(mouse_pos)
+        split_label = 'Unified' if changes.diff_side_by_side else 'Split'
+        painter.button(
+            split_rect,
+            split_label,
+            accent if (changes.diff_side_by_side or split_hot) else theme.muted,
+            primary=changes.diff_side_by_side,
+            hovered=split_hot,
+        )
+        right_bound = min(right_bound, split_rect.left - painter.scaled_pixels(6))
 
     next_hunk: pygame.Rect | None = widgets.get('next_hunk')
     prev_hunk: pygame.Rect | None = widgets.get('prev_hunk')
@@ -245,43 +369,36 @@ def draw_change_header_controls(
             radius=painter.scaled_pixels(4),
         )
         painter.centered('↓', next_hunk, accent if next_hot else theme.text, small=True)
-        right_bound = min(right_bound, prev_hunk.left - painter.scaled_pixels(8))
+        right_bound = min(right_bound, prev_hunk.left - painter.scaled_pixels(6))
 
-    discard_hunk: pygame.Rect | None = widgets.get('discard_hunk')
-    if discard_hunk is not None:
-        dh_hot = mouse_pos is not None and discard_hunk.collidepoint(mouse_pos)
-        painter.box(
-            discard_hunk,
-            border=theme.color('git_deleted') if dh_hot else theme.border,
-            fill=theme.box if dh_hot else theme.surface,
-            radius=painter.scaled_pixels(4),
-        )
-        painter.centered(
-            '×', discard_hunk, theme.color('git_deleted') if dh_hot else theme.muted, small=True
-        )
-        right_bound = min(right_bound, discard_hunk.left - painter.scaled_pixels(6))
-
-    stage_hunk: pygame.Rect | None = widgets.get('stage_hunk')
-    if stage_hunk is not None:
-        selected = explorer.git_changes.selected_item()
+    stage_lines_btn: pygame.Rect | None = widgets.get('stage_lines_btn')
+    if stage_lines_btn is not None:
+        selected = changes.selected_item()
         is_staged = selected is not None and selected.scope == CHANGE_SCOPE_STAGED
-        sh_hot = mouse_pos is not None and stage_hunk.collidepoint(mouse_pos)
+        sl_hot = mouse_pos is not None and stage_lines_btn.collidepoint(mouse_pos)
         painter.button(
-            stage_hunk,
-            '-Hunk' if is_staged else '+Hunk',
-            accent if sh_hot else theme.text,
-            primary=False,
+            stage_lines_btn,
+            '-Lines' if is_staged else '+Lines',
+            theme.warning if is_staged else theme.color('git_added'),
+            primary=True,
+            hovered=sl_hot,
         )
-        right_bound = min(right_bound, stage_hunk.left - painter.scaled_pixels(8))
+        right_bound = min(right_bound, stage_lines_btn.left - painter.scaled_pixels(6))
 
     for key, label, color in (
         ('conflict_resolved', 'Resolved', theme.color('git_added')),
         ('conflict_theirs', 'Theirs', accent),
         ('conflict_ours', 'Ours', theme.warning),
     ):
-        btn: pygame.Rect | None = widgets.get(key)
+        btn = widgets.get(key)
         if btn is not None:
-            painter.button(btn, label, color, primary=(key == 'conflict_resolved'))
+            painter.button(
+                btn,
+                label,
+                color,
+                primary=(key == 'conflict_resolved'),
+                hovered=mouse_pos is not None and btn.collidepoint(mouse_pos),
+            )
             right_bound = min(right_bound, btn.left - painter.scaled_pixels(6))
 
     return right_bound
@@ -304,11 +421,15 @@ def draw_commit_panel(
     banner: pygame.Rect | None = widgets.get('discard_banner')
     if banner is not None:
         painter.box(banner, border=theme.warning, fill=theme.overlay)
-        label = (
-            'Discard current hunk?'
-            if changes.pending_discard_hunk is not None
-            else 'Discard selected file?'
-        )
+        if changes.pending_undo_commit:
+            label = 'Undo last commit (keep staged)?'
+            confirm_label = 'Undo'
+        elif changes.pending_discard_hunk is not None:
+            label = f'Discard hunk {changes.pending_discard_hunk + 1}?'
+            confirm_label = 'Discard'
+        else:
+            label = 'Discard selected file?'
+            confirm_label = 'Discard'
         painter.clipped(
             label,
             pygame.Rect(
@@ -321,11 +442,22 @@ def draw_commit_panel(
             small=True,
             pad=0,
         )
-        if widgets.get('discard_cancel') is not None:
-            painter.button(widgets['discard_cancel'], 'Cancel', theme.muted)
-        if widgets.get('discard_confirm') is not None:
+        discard_cancel: pygame.Rect | None = widgets.get('discard_cancel')
+        if discard_cancel is not None:
             painter.button(
-                widgets['discard_confirm'], 'Discard', theme.color('status_errored'), primary=True
+                discard_cancel,
+                'Cancel',
+                theme.muted,
+                hovered=mouse_pos is not None and discard_cancel.collidepoint(mouse_pos),
+            )
+        discard_confirm: pygame.Rect | None = widgets.get('discard_confirm')
+        if discard_confirm is not None:
+            painter.button(
+                discard_confirm,
+                confirm_label,
+                theme.color('status_errored'),
+                primary=True,
+                hovered=mouse_pos is not None and discard_confirm.collidepoint(mouse_pos),
             )
 
     commit_panel: pygame.Rect | None = widgets.get('commit_panel')
@@ -341,17 +473,32 @@ def draw_commit_panel(
     commit_input: pygame.Rect | None = widgets.get('commit_input')
     if commit_input is not None:
         input_active = active_field == 'git_commit_message'
-        painter.field(
+        display_value = buffer if input_active else changes.commit_message
+        painter.wrapped_field(
             commit_input,
-            buffer if input_active else changes.commit_message,
+            display_value,
             active=input_active,
             placeholder=(
-                'Drafting message…'
-                if changes.generating_commit_message
-                else 'Commit message (c)...'
+                'Drafting message…' if changes.generating_commit_message else 'Commit message (c)…'
             ),
             cursor=cursor if input_active else None,
         )
+        subject_line = display_value.splitlines()[0] if display_value else ''
+        if subject_line:
+            subject_len = len(subject_line)
+            counter_color = (
+                theme.color('status_errored')
+                if subject_len > 72
+                else (theme.warning if subject_len > 50 else theme.muted)
+            )
+            counter_surf = painter.glyphs(painter.hint_font, f'{subject_len}/72', counter_color)
+            painter.surface.blit(
+                counter_surf,
+                (
+                    commit_input.right - counter_surf.get_width() - painter.scaled_pixels(5),
+                    commit_input.bottom - counter_surf.get_height() - painter.scaled_pixels(3),
+                ),
+            )
     ai_btn: pygame.Rect | None = widgets.get('commit_ai_btn')
     if ai_btn is not None:
         ai_hot = mouse_pos is not None and ai_btn.collidepoint(mouse_pos)
@@ -368,35 +515,57 @@ def draw_commit_panel(
             accent if (ai_hot or changes.generating_commit_message) else theme.icon,
         ):
             painter.centered('✦', ai_btn, accent, small=True)
+    amend_btn: pygame.Rect | None = widgets.get('commit_amend_btn')
+    if amend_btn is not None:
+        amend_hot = mouse_pos is not None and amend_btn.collidepoint(mouse_pos)
+        painter.button(
+            amend_btn,
+            'Amend',
+            theme.warning if changes.amend_mode else (theme.text if amend_hot else theme.muted),
+            primary=changes.amend_mode,
+            hovered=amend_hot,
+            disabled=changes.git_busy,
+        )
     submit_btn: pygame.Rect | None = widgets.get('commit_submit_btn')
     if submit_btn is not None:
         staged = changes.staged_count
         if changes.git_busy:
             label = changes.git_busy_label or 'Working…'
+        elif changes.amend_mode:
+            label = f'Amend ({staged})' if staged > 0 else 'Amend'
         elif staged > 0:
             label = f'Commit ({staged})'
         elif changes.items:
             label = 'Stage & Commit'
         else:
             label = 'Commit'
-        can_commit = bool(changes.items) and not changes.git_busy
+        can_commit = (bool(changes.items) or changes.amend_mode) and not changes.git_busy
         painter.button(
             submit_btn,
             label,
-            theme.color('git_added') if staged > 0 else accent,
+            theme.warning
+            if changes.amend_mode
+            else (theme.color('git_added') if staged > 0 else accent),
             primary=can_commit,
             disabled=not can_commit,
+            hovered=mouse_pos is not None and submit_btn.collidepoint(mouse_pos) and can_commit,
         )
     undo_btn: pygame.Rect | None = widgets.get('commit_undo_btn')
     if undo_btn is not None:
-        painter.button(undo_btn, 'Undo', theme.muted, disabled=changes.git_busy)
+        painter.button(
+            undo_btn,
+            'Undo',
+            theme.warning if changes.pending_undo_commit else theme.muted,
+            hovered=mouse_pos is not None and undo_btn.collidepoint(mouse_pos),
+            disabled=changes.git_busy,
+        )
 
 
 def draw_history_list(
     painter: Painter,
     widgets: PanelWidgets,
     explorer: Explorer,
-    accent: tuple[int, int, int],  # noqa: ARG001
+    accent: tuple[int, int, int],
     mouse_pos: tuple[int, int] | None = None,
 ) -> None:
     theme = painter.theme
@@ -409,13 +578,15 @@ def draw_history_list(
         return
     selected = changes.selected_commit()
     selected_sha = selected.sha if selected is not None else None
-    commits_by_sha = {c.sha: c for c in commits}
-    for sha, row_rect in widgets.get('commit_rows', ()):
+    commits_by_sha = {commit.sha: commit for commit in commits}
+    commit_rows = widgets.get('commit_rows', ())
+    hovered_commit_idx = hovered_vertical_row_index(mouse_pos, [row for _sha, row in commit_rows])
+    for row_idx, (sha, row_rect) in enumerate(commit_rows):
         commit = commits_by_sha.get(sha)
         if commit is None:
             continue
         is_selected = commit.sha == selected_sha
-        is_hovered = mouse_pos is not None and row_rect.collidepoint(mouse_pos)
+        is_hovered = row_idx == hovered_commit_idx
         if is_selected:
             pygame.draw.rect(
                 painter.surface,
@@ -437,19 +608,40 @@ def draw_history_list(
                 dot_r,
             )
             text_left += dot_r * 2 + painter.scaled_pixels(5)
+        elif commit.is_merge:
+            merge_surf = painter.glyphs(painter.hint_font, '⎇', theme.muted)
+            painter.surface.blit(
+                merge_surf, (text_left, row_rect.centery - merge_surf.get_height() // 2)
+            )
+            text_left += merge_surf.get_width() + painter.scaled_pixels(4)
+
         time_surf = painter.glyphs(painter.hint_font, commit.relative_time, theme.muted)
-        time_x = row_rect.right - time_surf.get_width() - painter.scaled_pixels(4)
-        show_time = time_x > text_left + painter.scaled_pixels(48)
-        subject_right = (
-            time_x - painter.scaled_pixels(4)
+        time_x = row_rect.right - time_surf.get_width() - painter.scaled_pixels(5)
+        show_time = time_x > text_left + painter.scaled_pixels(64)
+        right_edge = (
+            time_x - painter.scaled_pixels(8)
             if show_time
-            else row_rect.right - painter.scaled_pixels(4)
+            else row_rect.right - painter.scaled_pixels(5)
         )
+
+        if commit.refs and right_edge - text_left >= painter.scaled_pixels(100):
+            primary_ref = commit.refs[0]
+            ref_label = primary_ref if len(primary_ref) <= 14 else f'{primary_ref[:13]}…'
+            ref_w = min(
+                painter.scaled_pixels(84),
+                painter.hint_font.size(ref_label)[0] + painter.scaled_pixels(8),
+            )
+            ref_h = painter.scaled_pixels(14)
+            ref_rect = pygame.Rect(text_left, row_rect.centery - ref_h // 2, ref_w, ref_h)
+            painter.box(
+                ref_rect, border=accent, fill=theme.surface, radius=painter.scaled_pixels(3)
+            )
+            painter.clipped(ref_label, ref_rect, accent, small=True, pad=3, font=painter.hint_font)
+            text_left = ref_rect.right + painter.scaled_pixels(5)
+
         painter.clipped(
             commit.subject,
-            pygame.Rect(
-                text_left, row_rect.top, max(10, subject_right - text_left), row_rect.height
-            ),
+            pygame.Rect(text_left, row_rect.top, max(10, right_edge - text_left), row_rect.height),
             theme.text if (is_selected or is_hovered) else theme.muted,
             small=True,
             pad=0,
@@ -457,6 +649,433 @@ def draw_history_list(
         if show_time:
             painter.surface.blit(
                 time_surf, (time_x, row_rect.centery - time_surf.get_height() // 2)
+            )
+
+    load_more_rect: pygame.Rect | None = widgets.get('history_load_more')
+    if load_more_rect is not None:
+        lm_hot = mouse_pos is not None and load_more_rect.collidepoint(mouse_pos)
+        painter.button(
+            load_more_rect, 'Load more commits…', accent if lm_hot else theme.muted, hovered=lm_hot
+        )
+
+    list_area: pygame.Rect | None = widgets.get('tree_list')
+    list_total = int(widgets.get('list_total', 0))
+    list_capacity = int(widgets.get('list_capacity', 0))
+    if list_area is not None and list_capacity > 0 and list_total > list_capacity:
+        tree_pane: pygame.Rect | None = widgets.get('tree_pane')
+        hot = mouse_pos is not None and tree_pane is not None and tree_pane.collidepoint(mouse_pos)
+        painter._draw_vertical_scrollbar(
+            list_area,
+            list_total,
+            list_capacity,
+            int(widgets.get('list_scroll', changes.commit_list_scroll)),
+            thumb_color=theme.accent if hot else None,
+            scroll_target='explore_history_list',
+        )
+
+
+def _draw_commit_files_bar(
+    painter: Painter,
+    widgets: PanelWidgets,
+    explorer: Explorer,
+    accent: tuple[int, int, int],
+    mouse_pos: tuple[int, int] | None = None,
+) -> None:
+    bar: pygame.Rect | None = widgets.get('commit_files_bar')
+    if bar is None:
+        return
+    theme = painter.theme
+    changes = explorer.git_changes
+    pygame.draw.rect(painter.surface, theme.surface, bar)
+    pygame.draw.line(
+        painter.surface, theme.border, (bar.left, bar.bottom), (bar.right, bar.bottom), 1
+    )
+
+    if changes.active_commit_body:
+        first_body_line = ' '.join(changes.active_commit_body.splitlines()).strip()
+        body_rect = pygame.Rect(
+            bar.left + painter.scaled_pixels(10),
+            bar.top + painter.scaled_pixels(2),
+            max(20, bar.width - painter.scaled_pixels(20)),
+            painter.scaled_pixels(18),
+        )
+        painter.clipped(
+            first_body_line, body_rect, theme.muted, small=True, pad=0, font=painter.hint_font
+        )
+
+    files_by_path = {entry.path: entry for entry in changes.active_commit_files}
+    for file_path, chip_rect in widgets.get('commit_file_chips', ()):
+        is_active = file_path == changes.selected_commit_file
+        is_hot = mouse_pos is not None and chip_rect.collidepoint(mouse_pos)
+        painter.box(
+            chip_rect,
+            border=accent if (is_active or is_hot) else theme.border,
+            fill=theme.selected_row if is_active else (theme.box if is_hot else theme.background),
+            radius=painter.scaled_pixels(4),
+        )
+        if file_path is None:
+            label = f'All ({len(changes.active_commit_files)})'
+            label_color = accent if is_active else (theme.text if is_hot else theme.muted)
+        else:
+            commit_file = files_by_path.get(file_path)
+            short_name = file_path.rsplit('/', 1)[-1]
+            label = short_name
+            label_color = (
+                theme.color(git_status_color_role(commit_file.status_code))
+                if commit_file is not None
+                else theme.text
+            )
+        painter.clipped(label, chip_rect, label_color, small=True, pad=5, font=painter.hint_font)
+
+
+def _draw_word_spans(
+    painter: Painter,
+    diff_line: DiffLine,
+    code_origin_x: int,
+    row_y: int,
+    line_height: int,
+    clip_left: int,
+    clip_right: int,
+    scroll_x_pixels: int,
+) -> None:
+    if not diff_line.word_spans:
+        return
+    theme = painter.theme
+    if diff_line.kind == DIFF_KIND_ADD:
+        span_bg = theme.color('diff_add_word_bg')
+    elif diff_line.kind == DIFF_KIND_REMOVE:
+        span_bg = theme.color('diff_remove_word_bg')
+    else:
+        return
+    for start_col, end_col in diff_line.word_spans:
+        sx0 = (
+            code_origin_x
+            + painter._measure_text(painter.code_font, diff_line.text[:start_col])
+            - scroll_x_pixels
+        )
+        sx1 = (
+            code_origin_x
+            + painter._measure_text(painter.code_font, diff_line.text[:end_col])
+            - scroll_x_pixels
+        )
+        vis_left = max(clip_left, sx0)
+        vis_right = min(clip_right, sx1)
+        if vis_right > vis_left:
+            pygame.draw.rect(
+                painter.surface,
+                span_bg,
+                pygame.Rect(
+                    vis_left, row_y + 1, max(2, vis_right - vis_left), max(2, line_height - 2)
+                ),
+                border_radius=2,
+            )
+
+
+def _draw_inline_hunk_actions(
+    painter: Painter,
+    widgets: PanelWidgets,
+    hunk_ordinal: int,
+    row_rect: pygame.Rect,
+    *,
+    is_staged: bool,
+    can_stage: bool,
+    accent: tuple[int, int, int],
+    mouse_pos: tuple[int, int] | None = None,
+) -> int:
+    if not can_stage:
+        return row_rect.right - painter.scaled_pixels(8)
+    theme = painter.theme
+    btn_h = max(14, row_rect.height - painter.scaled_pixels(2))
+    btn_y = row_rect.centery - btn_h // 2
+    btn_gap = painter.scaled_pixels(4)
+    right_edge = row_rect.right - painter.scaled_pixels(12)
+
+    discard_rect: pygame.Rect | None = None
+    if not is_staged:
+        discard_w = painter.scaled_pixels(20)
+        discard_rect = pygame.Rect(right_edge - discard_w, btn_y, discard_w, btn_h)
+        d_hot = mouse_pos is not None and discard_rect.collidepoint(mouse_pos)
+        painter.box(
+            discard_rect,
+            border=theme.color('git_deleted') if d_hot else theme.border,
+            fill=theme.box if d_hot else theme.surface,
+            radius=painter.scaled_pixels(3),
+        )
+        painter.centered(
+            '×', discard_rect, theme.color('git_deleted') if d_hot else theme.muted, small=True
+        )
+        right_edge = discard_rect.left - btn_gap
+
+    stage_w = painter.scaled_pixels(54)
+    stage_rect = pygame.Rect(right_edge - stage_w, btn_y, stage_w, btn_h)
+    s_hot = mouse_pos is not None and stage_rect.collidepoint(mouse_pos)
+    painter.box(
+        stage_rect,
+        border=accent if s_hot else theme.border,
+        fill=theme.box if s_hot else theme.surface,
+        radius=painter.scaled_pixels(3),
+    )
+    painter.centered(
+        'Unstage' if is_staged else 'Stage',
+        stage_rect,
+        (theme.warning if is_staged else theme.color('git_added')) if s_hot else theme.text,
+        small=True,
+    )
+    widgets['inline_hunk_buttons'].append((hunk_ordinal, stage_rect, discard_rect))
+    return stage_rect.left - painter.scaled_pixels(8)
+
+
+def _draw_side_by_side_diff(
+    painter: Painter,
+    widgets: PanelWidgets,
+    explorer: Explorer,
+    parsed_diff: ParsedDiff,
+    language: str,
+    accent: tuple[int, int, int],
+    *,
+    is_history: bool,
+    can_stage_hunks: bool,
+    is_staged_scope: bool,
+    mouse_pos: tuple[int, int] | None = None,
+) -> None:
+    theme = painter.theme
+    changes = explorer.git_changes
+    viewer_body: pygame.Rect = widgets['viewer_body']
+    rows = build_side_by_side_rows(parsed_diff)
+    total_rows = len(rows)
+    if total_rows == 0:
+        painter.centered('No textual diff lines to display', viewer_body, theme.muted, small=True)
+        return
+
+    line_height = code_line_height(painter)
+    scroll = changes.diff_scroll_offset
+    first_row = int(scroll)
+    visible_rows = viewer_body.height // max(line_height, 1) + 2
+    frac_offset = int((scroll - first_row) * line_height)
+    diff_top_pad = painter.scaled_pixels(6)
+
+    half_width = max(40, (viewer_body.width - 1) // 2)
+    left_pane = pygame.Rect(viewer_body.left, viewer_body.top, half_width, viewer_body.height)
+    right_pane = pygame.Rect(
+        left_pane.right + 1,
+        viewer_body.top,
+        max(40, viewer_body.right - left_pane.right - 1),
+        viewer_body.height,
+    )
+    gutter_w = painter.scaled_pixels(46)
+    left_gutter = pygame.Rect(left_pane.left, left_pane.top, gutter_w, left_pane.height)
+    left_code = pygame.Rect(
+        left_gutter.right + 1,
+        left_pane.top,
+        max(10, left_pane.right - left_gutter.right - 1),
+        left_pane.height,
+    )
+    right_gutter = pygame.Rect(right_pane.left, right_pane.top, gutter_w, right_pane.height)
+    right_code = pygame.Rect(
+        right_gutter.right + 1,
+        right_pane.top,
+        max(10, right_pane.right - right_gutter.right - 1),
+        right_pane.height,
+    )
+
+    pygame.draw.rect(painter.surface, theme.surface, left_gutter)
+    pygame.draw.rect(painter.surface, theme.surface, right_gutter)
+    pygame.draw.line(
+        painter.surface,
+        theme.border,
+        (left_gutter.right, viewer_body.top),
+        (left_gutter.right, viewer_body.bottom),
+        1,
+    )
+    pygame.draw.line(
+        painter.surface,
+        theme.border_strong,
+        (left_pane.right, viewer_body.top),
+        (left_pane.right, viewer_body.bottom),
+        1,
+    )
+    pygame.draw.line(
+        painter.surface,
+        theme.border,
+        (right_gutter.right, viewer_body.top),
+        (right_gutter.right, viewer_body.bottom),
+        1,
+    )
+
+    space_width = painter.space_width(painter.code_font)
+    code_pad = painter.scaled_pixels(6)
+    scroll_x_pixels = round(max(0.0, changes.diff_horizontal_scroll_offset) * space_width)
+
+    previous_clip = painter.surface.get_clip()
+    painter.surface.set_clip(viewer_body)
+    try:
+        for row_offset in range(visible_rows):
+            row_index = first_row + row_offset
+            if row_index >= total_rows:
+                break
+            side_row = rows[row_index]
+            row_y = viewer_body.top + diff_top_pad + row_offset * line_height - frac_offset
+            full_row = pygame.Rect(viewer_body.left, row_y, viewer_body.width, line_height)
+            text_y_center = row_y + line_height // 2
+
+            if side_row.is_hunk and side_row.left is not None:
+                pygame.draw.rect(painter.surface, theme.color('diff_hunk_bg'), full_row)
+                pygame.draw.line(
+                    painter.surface,
+                    theme.border,
+                    (viewer_body.left, row_y),
+                    (viewer_body.right, row_y),
+                    1,
+                )
+                text_right = _draw_inline_hunk_actions(
+                    painter,
+                    widgets,
+                    side_row.hunk_ordinal or 0,
+                    full_row,
+                    is_staged=is_staged_scope,
+                    can_stage=can_stage_hunks and not is_history,
+                    accent=accent,
+                    mouse_pos=mouse_pos,
+                )
+                painter.clipped(
+                    side_row.left.text,
+                    pygame.Rect(
+                        viewer_body.left + painter.scaled_pixels(8),
+                        row_y,
+                        max(10, text_right - viewer_body.left - painter.scaled_pixels(8)),
+                        line_height,
+                    ),
+                    accent,
+                    small=True,
+                    pad=0,
+                )
+                continue
+
+            if side_row.is_meta and side_row.left is not None:
+                if side_row.left.kind == DIFF_KIND_FILE:
+                    pygame.draw.rect(painter.surface, theme.surface, full_row)
+                    pygame.draw.line(
+                        painter.surface,
+                        theme.border,
+                        (viewer_body.left, row_y),
+                        (viewer_body.right, row_y),
+                        1,
+                    )
+                    painter.clipped(
+                        side_row.left.text,
+                        pygame.Rect(
+                            viewer_body.left + painter.scaled_pixels(10),
+                            row_y,
+                            max(10, viewer_body.width - painter.scaled_pixels(20)),
+                            line_height,
+                        ),
+                        theme.text,
+                        small=True,
+                        pad=0,
+                        font=painter.small_bold_font,
+                    )
+                else:
+                    painter.clipped(
+                        side_row.left.text,
+                        pygame.Rect(
+                            viewer_body.left + painter.scaled_pixels(10),
+                            row_y,
+                            max(10, viewer_body.width - painter.scaled_pixels(20)),
+                            line_height,
+                        ),
+                        theme.muted,
+                        small=True,
+                        pad=0,
+                    )
+                continue
+
+            for side_line, s_gutter, s_code, is_left_side in (
+                (side_row.left, left_gutter, left_code, True),
+                (side_row.right, right_gutter, right_code, False),
+            ):
+                g_row = pygame.Rect(s_gutter.left, row_y, s_gutter.width, line_height)
+                c_row = pygame.Rect(s_code.left, row_y, s_code.width, line_height)
+                if side_line is None:
+                    pygame.draw.rect(painter.surface, theme.surface, c_row)
+                    continue
+                if side_line.kind == DIFF_KIND_REMOVE:
+                    pygame.draw.rect(painter.surface, theme.color('diff_remove_gutter'), g_row)
+                    pygame.draw.rect(painter.surface, theme.color('diff_remove_bg'), c_row)
+                elif side_line.kind == DIFF_KIND_ADD:
+                    pygame.draw.rect(painter.surface, theme.color('diff_add_gutter'), g_row)
+                    pygame.draw.rect(painter.surface, theme.color('diff_add_bg'), c_row)
+
+                line_no = side_line.old_line if is_left_side else side_line.new_line
+                if line_no is not None:
+                    num_color = (
+                        theme.color('git_deleted')
+                        if side_line.kind == DIFF_KIND_REMOVE
+                        else (
+                            theme.color('git_added')
+                            if side_line.kind == DIFF_KIND_ADD
+                            else theme.color('code_line_number')
+                        )
+                    )
+                    num_surf = painter.glyphs(painter.code_font, str(line_no), num_color)
+                    painter.surface.blit(
+                        num_surf,
+                        (
+                            s_gutter.right - painter.scaled_pixels(6) - num_surf.get_width(),
+                            text_y_center - num_surf.get_height() // 2,
+                        ),
+                    )
+
+                origin_x = s_code.left + code_pad
+                view_w = max(1, s_code.width - 2 * code_pad)
+                _draw_word_spans(
+                    painter,
+                    side_line,
+                    origin_x,
+                    row_y,
+                    line_height,
+                    s_code.left,
+                    s_code.right,
+                    scroll_x_pixels,
+                )
+                draw_code_line(
+                    painter,
+                    side_line.text,
+                    language,
+                    pygame.Rect(origin_x, row_y, view_w, line_height),
+                    space_width=space_width,
+                    scroll_x_pixels=scroll_x_pixels,
+                )
+    finally:
+        painter.surface.set_clip(previous_clip)
+
+    if total_rows > 0 and viewer_body.height > 20:
+        visible_ratio = min(1.0, (viewer_body.height / max(line_height, 1)) / max(total_rows, 1))
+        if visible_ratio < 1.0:
+            bar_height = max(painter.scaled_pixels(22), int(viewer_body.height * visible_ratio))
+            max_scroll = max(1.0, total_rows - 1)
+            bar_y = viewer_body.top + int(
+                (viewer_body.height - bar_height) * min(1.0, scroll / max_scroll)
+            )
+            bar_width = painter.scaled_pixels(4)
+            v_track = pygame.Rect(
+                viewer_body.right - bar_width - 3, viewer_body.top, bar_width, viewer_body.height
+            )
+            v_thumb = pygame.Rect(v_track.left, bar_y, bar_width, bar_height)
+            v_hot = painter.active_scrollbar == 'explore_viewer_v' or (
+                mouse_pos is not None
+                and v_track.inflate(painter.scaled_pixels(10), 0).collidepoint(mouse_pos)
+            )
+            bar_color = (
+                theme.accent if (v_hot or explorer.focus_area == 'viewer') else theme.border_strong
+            )
+            pygame.draw.rect(painter.surface, bar_color, v_thumb, border_radius=2)
+            painter.register_scrollbar(
+                'explore_viewer_v',
+                v_track,
+                v_thumb,
+                max_scroll=max_scroll,
+                current_scroll=scroll,
+                orientation='vertical',
             )
 
 
@@ -472,6 +1091,7 @@ def draw_diff_viewer(
     is_history = explorer.is_history_mode
     selected = changes.selected_item() if not is_history else None
     selected_commit = changes.selected_commit() if is_history else None
+    widgets['inline_hunk_buttons'] = []
 
     viewer_header: pygame.Rect = widgets['viewer_header']
     viewer_body: pygame.Rect = widgets['viewer_body']
@@ -480,13 +1100,11 @@ def draw_diff_viewer(
 
     draw_detail_header(painter, viewer_header, focused=(explorer.focus_area == 'viewer'))
 
-    right_bound = (
-        viewer_header.right - painter.scaled_pixels(10)
-        if is_history
-        else draw_change_header_controls(painter, widgets, explorer, accent, mouse_pos=mouse_pos)
+    right_bound = draw_change_header_controls(
+        painter, widgets, explorer, accent, mouse_pos=mouse_pos
     )
 
-    parsed_diff = changes.active_commit_diff if is_history else changes.active_diff
+    parsed_diff = changes.displayed_history_diff() if is_history else changes.active_diff
     total_lines = len(parsed_diff.lines)
     scroll = changes.diff_scroll_offset
     first_line = int(scroll)
@@ -499,9 +1117,14 @@ def draw_diff_viewer(
     code_origin_x = code_area.left + code_left_pad
     code_viewport_width = max(1, code_area.width - code_left_pad - code_right_pad)
     visible_columns = max(1, code_viewport_width // space_width)
-    has_selection = selected_commit is not None if is_history else selected is not None
+    has_selection = (
+        selected_commit is not None
+        if is_history
+        else (selected is not None or changes.previewed_stash_ref is not None)
+    )
     needs_horizontal_bar = (
-        has_selection
+        not changes.diff_side_by_side
+        and has_selection
         and (is_history or changes.diff_unavailable_file is None)
         and parsed_diff.max_line_length > visible_columns
     )
@@ -517,7 +1140,7 @@ def draw_diff_viewer(
 
     if total_lines > 0 and (
         (is_history and selected_commit is not None)
-        or (not is_history and selected is not None and not parsed_diff.is_binary)
+        or (not is_history and has_selection and not parsed_diff.is_binary)
     ):
         copy_size = max(14, min(viewer_header.height - 4, painter.scaled_pixels(20)))
         copy_rect = pygame.Rect(
@@ -618,9 +1241,22 @@ def draw_diff_viewer(
                     viewer_header.centery - meta_surf.get_height() // 2,
                 ),
             )
+    elif changes.previewed_stash_ref is not None:
+        painter.clipped(
+            f'Stash preview · {changes.previewed_stash_ref}',
+            pygame.Rect(
+                viewer_header.left + painter.scaled_pixels(10),
+                viewer_header.top,
+                max(20, right_bound - viewer_header.left - painter.scaled_pixels(16)),
+                viewer_header.height,
+            ),
+            theme.warning,
+            small=True,
+            pad=0,
+        )
     elif selected is not None:
         hunk_index, hunk_total = changes.current_hunk_position()
-        meta_parts: list[str] = []
+        meta_parts = []
         if hunk_total > 0:
             meta_parts.append(f'Hunk {hunk_index}/{hunk_total}')
         if total_lines > 0:
@@ -647,7 +1283,7 @@ def draw_diff_viewer(
             painter.pill(scope_rect, scope_label, scope_color, filled=False)
             cursor_x = scope_rect.right + painter.scaled_pixels(8)
 
-        stat_parts: list[tuple[str, tuple[int, int, int]]] = []
+        stat_parts = []
         if parsed_diff.additions > 0:
             stat_parts.append((f'+{parsed_diff.additions}', theme.color('git_added')))
         if parsed_diff.deletions > 0:
@@ -721,13 +1357,28 @@ def draw_diff_viewer(
             header_message = 'Working tree clean' if changes.is_git_repo else 'Not a git repository'
         painter.clipped(header_message, viewer_header, theme.muted, small=True, pad=10)
 
+    if is_history:
+        _draw_commit_files_bar(painter, widgets, explorer, accent, mouse_pos=mouse_pos)
+
     if not changes.is_git_repo:
-        painter.centered(
-            'Initialize git in this project to inspect changes',
-            viewer_body,
-            theme.muted,
-            small=True,
+        init_btn: pygame.Rect | None = widgets.get('git_init_btn')
+        msg_rect = pygame.Rect(
+            viewer_body.left,
+            viewer_body.centery - painter.scaled_pixels(16),
+            viewer_body.width,
+            painter.scaled_pixels(24),
         )
+        painter.centered(
+            'Initialize git in this project to inspect changes', msg_rect, theme.muted, small=True
+        )
+        if init_btn is not None:
+            painter.button(
+                init_btn,
+                'Initialize Git Repository',
+                accent,
+                primary=True,
+                hovered=mouse_pos is not None and init_btn.collidepoint(mouse_pos),
+            )
         return
 
     if is_history:
@@ -739,7 +1390,7 @@ def draw_diff_viewer(
             )
             painter.centered(empty_body, viewer_body, theme.muted, small=True)
             return
-    elif selected is None:
+    elif not has_selection:
         empty_body = (
             'No changes match the active filter'
             if changes.search_query.strip()
@@ -775,7 +1426,7 @@ def draw_diff_viewer(
                 f'Image file changed: {selected.name}', heading_rect, theme.text, small=False
             )
             painter.centered(
-                'Press d or click File to preview image', hint_rect, theme.muted, small=True
+                'Press v or click File to preview image', hint_rect, theme.muted, small=True
             )
             return
         painter.centered(
@@ -785,6 +1436,34 @@ def draw_diff_viewer(
 
     if total_lines == 0:
         painter.centered('No textual diff lines to display', viewer_body, theme.muted, small=True)
+        return
+
+    active_language = (
+        changes.active_commit_file_language
+        if (is_history and changes.selected_commit_file is not None)
+        else ('text' if is_history else changes.diff_language)
+    )
+    can_stage_hunks = (
+        not is_history
+        and changes.previewed_stash_ref is None
+        and selected is not None
+        and selected.scope != CHANGE_SCOPE_UNTRACKED
+    )
+    is_staged_scope = selected is not None and selected.scope == CHANGE_SCOPE_STAGED
+
+    if changes.diff_side_by_side:
+        _draw_side_by_side_diff(
+            painter,
+            widgets,
+            explorer,
+            parsed_diff,
+            active_language,
+            accent,
+            is_history=is_history,
+            can_stage_hunks=can_stage_hunks,
+            is_staged_scope=is_staged_scope,
+            mouse_pos=mouse_pos,
+        )
         return
 
     pygame.draw.rect(painter.surface, theme.surface, gutter)
@@ -804,6 +1483,9 @@ def draw_diff_viewer(
     old_col_right = gutter.left + int(gutter.width * 0.42)
     new_col_right = gutter.left + int(gutter.width * 0.80)
     sign_center_x = gutter.left + int(gutter.width * 0.90)
+    hunk_ordinal_by_line = {
+        hunk_line: ordinal for ordinal, hunk_line in enumerate(parsed_diff.hunk_indices)
+    }
 
     diff_top_pad = painter.scaled_pixels(6)
     diff_selection = changes.diff_selection
@@ -849,11 +1531,21 @@ def draw_diff_viewer(
                     (viewer_body.right, row_y),
                     1,
                 )
+            elif diff_line.kind == DIFF_KIND_FILE:
+                pygame.draw.rect(painter.surface, theme.surface, gutter_row)
+                pygame.draw.rect(painter.surface, theme.surface, code_row)
+                pygame.draw.line(
+                    painter.surface,
+                    theme.border_strong,
+                    (viewer_body.left, row_y),
+                    (viewer_body.right, row_y),
+                    1,
+                )
 
             if diff_selection is not None and not diff_selection.is_empty:
                 if diff_selection.line_mode:
-                    lo, hi = diff_selection.line_range
-                    if lo <= line_index <= hi:
+                    low_line, high_line = diff_selection.line_range
+                    if low_line <= line_index <= high_line:
                         pygame.draw.rect(painter.surface, theme.selected_row, code_row)
                 else:
                     col_span = diff_selection.line_column_span(line_index, len(diff_line.text))
@@ -893,8 +1585,33 @@ def draw_diff_viewer(
                         text_y_center - marker.get_height() // 2,
                     ),
                 )
-                hunk_rect = pygame.Rect(code_origin_x, row_y, code_viewport_width, line_height)
+                hunk_ordinal = hunk_ordinal_by_line.get(line_index, 0)
+                text_right = _draw_inline_hunk_actions(
+                    painter,
+                    widgets,
+                    hunk_ordinal,
+                    code_row,
+                    is_staged=is_staged_scope,
+                    can_stage=can_stage_hunks,
+                    accent=accent,
+                    mouse_pos=mouse_pos,
+                )
+                hunk_rect = pygame.Rect(
+                    code_origin_x, row_y, max(10, text_right - code_origin_x), line_height
+                )
                 painter.clipped(diff_line.text, hunk_rect, accent, small=True, pad=0)
+                continue
+
+            if diff_line.kind == DIFF_KIND_FILE:
+                file_rect = pygame.Rect(code_origin_x, row_y, code_viewport_width, line_height)
+                painter.clipped(
+                    diff_line.text,
+                    file_rect,
+                    theme.text,
+                    small=True,
+                    pad=0,
+                    font=painter.small_bold_font,
+                )
                 continue
 
             if diff_line.kind == DIFF_KIND_META:
@@ -951,11 +1668,22 @@ def draw_diff_viewer(
                     ),
                 )
 
+            _draw_word_spans(
+                painter,
+                diff_line,
+                code_origin_x,
+                row_y,
+                line_height,
+                code_area.left,
+                code_area.right,
+                scroll_x_pixels,
+            )
+
             line_rect = pygame.Rect(code_origin_x, row_y, code_viewport_width, line_height)
             draw_code_line(
                 painter,
                 diff_line.text,
-                'text' if is_history else changes.diff_language,
+                active_language,
                 line_rect,
                 space_width=space_width,
                 scroll_x_pixels=scroll_x_pixels,
