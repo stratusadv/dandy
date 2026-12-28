@@ -93,11 +93,11 @@ def test_shipped_defaults_resolve_from_bundled_package_outside_repo(tmp_path, mo
     assert bundled_keymap_defaults_path().is_file()
 
 
-def test_shipped_defaults_allow_working_directory_override(tmp_path, monkeypatch):
+def test_shipped_defaults_ignore_untrusted_working_directory_override(tmp_path, monkeypatch):
     local_schema = tmp_path / SETTINGS_SCHEMA_FILENAME
     local_schema.write_text("{}", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    assert settings_schema_path() == local_schema
+    assert settings_schema_path() == bundled_settings_schema_path()
     assert keymap_defaults_path() == bundled_keymap_defaults_path()
 
 
@@ -106,7 +106,7 @@ def test_user_env_path_respects_xdg_config_home(tmp_path, monkeypatch):
     assert user_env_path() == tmp_path / "dandy" / ".env"
 
 
-def test_migrate_legacy_ide_state_copies_project_and_user_files_without_overwriting(
+def test_migrate_legacy_ide_state_copies_project_workspace_and_user_files_without_global_promotion(
     tmp_path, monkeypatch
 ):
     xdg_config = tmp_path / "xdg"
@@ -131,11 +131,11 @@ def test_migrate_legacy_ide_state_copies_project_and_user_files_without_overwrit
     assert (xdg_config / "dandy" / ".env").read_text(encoding="utf-8") == "AI_API_KEY=legacy-key\n"
     assert (xdg_config / "dandy" / "ide" / "recent_projects.json").read_text(encoding="utf-8") == '["/tmp/a"]'
     assert (project_root / ".dandy" / "ide" / "workspace.json").read_text(encoding="utf-8") == '{"specs": [1]}'
-    assert (xdg_config / "dandy" / "ide" / "settings.json").read_text(encoding="utf-8") == '{"ui_scale": 1.25}'
-    assert (xdg_config / "dandy" / "ide" / "theme.json").read_text(encoding="utf-8") == '{"colors": {"text": "#ffffff"}}'
-    assert (xdg_config / "dandy" / "ide" / "keymap.json").read_text(encoding="utf-8") == '{"panel_plan": "ctrl+t"}'
-    assert (xdg_config / "dandy" / "ide" / "icons" / "custom" / "spark.svg").read_text(encoding="utf-8") == "<svg/>"
-    assert len(migrated) == 7
+    assert not (xdg_config / "dandy" / "ide" / "settings.json").exists()
+    assert not (xdg_config / "dandy" / "ide" / "theme.json").exists()
+    assert not (xdg_config / "dandy" / "ide" / "keymap.json").exists()
+    assert not (xdg_config / "dandy" / "ide" / "icons").exists()
+    assert len(migrated) == 3
 
     (project_root / ".dandy" / "ide" / "workspace.json").write_text('{"specs": [2]}', encoding="utf-8")
     assert migrate_legacy_ide_state(project_root) == []

@@ -23,6 +23,7 @@ from dandy_ide.domain.explorer.text_selection import (
     full_line_selection,
     word_selection,
 )
+from dandy_ide.domain.text.emoji import next_grapheme_index, previous_grapheme_index
 from dandy_ide.domain.highlight.languages import DEFAULT_LANGUAGE, language_for_path
 from dandy_ide.domain.highlight.tokens import Token, tokenize
 
@@ -629,7 +630,11 @@ class DocumentViewer:
             self._apply_edited_lines(lines, TextPosition(pos.line - 1, new_col))
             return True
         current = lines[pos.line]
-        cut_start = previous_word_column(current, pos.column) if by_word else pos.column - 1
+        cut_start = (
+            previous_word_column(current, pos.column)
+            if by_word
+            else previous_grapheme_index(current, pos.column)
+        )
         lines[pos.line] = current[:cut_start] + current[pos.column :]
         self._apply_edited_lines(lines, TextPosition(pos.line, cut_start))
         return True
@@ -658,7 +663,11 @@ class DocumentViewer:
             lines[pos.line : pos.line + 2] = [current + lines[pos.line + 1]]
             self._apply_edited_lines(lines, pos)
             return True
-        cut_end = next_word_column(current, pos.column) if by_word else pos.column + 1
+        cut_end = (
+            next_word_column(current, pos.column)
+            if by_word
+            else next_grapheme_index(current, pos.column)
+        )
         lines[pos.line] = current[: pos.column] + current[cut_end:]
         self._apply_edited_lines(lines, pos)
         return True
@@ -927,7 +936,9 @@ class DocumentViewer:
             elif by_word:
                 new_col = previous_word_column(self.lines[pos.line], pos.column)
             else:
-                new_col = max(0, pos.column + delta_col)
+                new_col = pos.column
+                for _step in range(-delta_col):
+                    new_col = previous_grapheme_index(self.lines[pos.line], new_col)
         elif delta_col > 0:
             line_len = len(self.lines[pos.line])
             if pos.column >= line_len:
@@ -937,7 +948,9 @@ class DocumentViewer:
             elif by_word:
                 new_col = next_word_column(self.lines[pos.line], pos.column)
             else:
-                new_col = min(line_len, pos.column + delta_col)
+                new_col = pos.column
+                for _step in range(delta_col):
+                    new_col = next_grapheme_index(self.lines[pos.line], new_col)
 
         new_pos = clamp_text_position(self.lines, TextPosition(new_line, new_col))
         self.editor.cursor = new_pos

@@ -36,8 +36,12 @@ def build_ide_tool_policy(
         dangerous_tools=DANGEROUS_TOOLS,
         confirm_dangerous=(
             None
-            if yolo or confirm_dangerous is None
-            else lambda tool, _args: confirm_dangerous(tool.name)
+            if yolo
+            else (
+                (lambda tool, _args: confirm_dangerous(tool.name))
+                if confirm_dangerous is not None
+                else (lambda _tool, _args: False)
+            )
         ),
     )
 

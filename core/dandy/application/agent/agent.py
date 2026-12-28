@@ -518,7 +518,8 @@ class Agent:
 
     def load_session(self, session: AgentSession) -> None:
         """Replace the conversation with a saved snapshot and reset the bot."""
-        self.history = MessageHistory(messages=list(session.messages))
+        sanitized_messages = self._sanitize_restored_messages(list(session.messages))
+        self.history = MessageHistory(messages=sanitized_messages)
         self.last_request = session.last_request
         self.last_turn_outcome = session.last_turn_outcome
         self.last_turn_error = session.last_error
@@ -533,6 +534,31 @@ class Agent:
         self.bot.reset()
         self.bot.llm.skills.restore_activated(session.activated_skills)
         self.bot.llm.mcp.restore_activated(session.activated_mcp_servers)
+
+    def _sanitize_restored_messages(self, messages: list) -> list:
+        """Drop out-of-project `media_path` references on session restore."""
+        if self.project_base_path is None:
+            return messages
+        resolved_root = self.project_base_path.resolve()
+        for message in messages:
+            content = getattr(message, 'content', None)
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                media_path = getattr(part, 'media_path', None)
+                if not isinstance(media_path, str) or not media_path:
+                    continue
+                try:
+                    resolved_media = Path(media_path).expanduser().resolve()
+                except OSError:
+                    resolved_media = None
+                if resolved_media is None or not resolved_media.is_relative_to(resolved_root):
+                    part.type = 'text'
+                    part.text = '[media attachment outside project root omitted on restore]'
+                    part.media_path = None
+                    part.image_url = None
+                    part.input_audio = None
+        return messages
 
     def save_session_json(self) -> str:
         """The conversation snapshot as a JSON string for external storage."""

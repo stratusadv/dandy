@@ -6,6 +6,7 @@ from dandy_ide.domain.settings.defaults import (
     DEFAULT_FONT_FAMILY,
     DEFAULT_INTERFACE_FONT_SIZE,
 )
+from dandy_ide.domain.text.ui_selection import UiTextSelection
 from dandy_ide.domain.workspace import PANEL_IDS, PanelViewState
 from dandy_ide.infrastructure.fonts import load_font
 from dandy_ide.infrastructure.workspace_renderer.console import draw as draw_console
@@ -60,10 +61,10 @@ EXPLORE_MD_READ_HINT = (
 )
 EXPLORE_MD_EDIT_HINT = 'Ctrl+S save · Ctrl+B/I/`/K format · Tab indent · Ctrl+F find · Esc read'
 EXPLORE_IMAGE_HINT = (
-    'drag/arrows pan · +/- zoom · 0 fit · 1 100% · b backdrop · Tab tree/viewer · e/d/s/p panels'
+    'drag/arrows pan · +/- zoom · 0 fit · 1 100% · B backdrop · b back · Tab tree/viewer'
 )
 EXPLORE_SVG_IMAGE_HINT = (
-    'drag/arrows pan · +/- zoom · 0 fit · 1 100% · b backdrop · v source · Tab tree/viewer'
+    'drag/arrows pan · +/- zoom · 0 fit · 1 100% · B backdrop · v source · b back · Tab tree/viewer'
 )
 
 PANEL_HINTS: dict[str, str] = {
@@ -220,6 +221,7 @@ class WorkspaceRenderer:
         plan_draft_name: str = '',
         plan_draft_state: str = '',
         selection: tuple[int, int] | None = None,
+        ui_selection: UiTextSelection | None = None,
         active_scrollbar: str | None = None,
     ) -> SceneLayout:
         self._apply_typography(
@@ -231,9 +233,11 @@ class WorkspaceRenderer:
         )
         self.painter.theme = ide.theme
         self.painter.active_selection = selection
+        self.painter.ui_selection = ui_selection
         self.painter.scrollbars = []
         self.painter.copy_targets = []
         self.painter.text_viewports = {}
+        self.painter.selectable_documents = {}
         self.painter.active_scrollbar = active_scrollbar
         rects = layout(
             self.surface.get_size(),
@@ -242,6 +246,7 @@ class WorkspaceRenderer:
             creating_plan=creating_plan,
             active_field=active_field,
             painter=self.painter,
+            buffer=buffer,
         )
         theme = ide.theme
         self.surface.fill(theme.background)
@@ -454,6 +459,7 @@ class WorkspaceRenderer:
         rects['scrollbars'] = list(self.painter.scrollbars)
         rects['copy_targets'] = list(self.painter.copy_targets)
         rects['text_viewports'] = dict(self.painter.text_viewports)
+        rects['selectable_documents'] = dict(self.painter.selectable_documents)
         return rects
 
     def _draw_header_icon_cell(
@@ -843,6 +849,7 @@ class WorkspaceRenderer:
                 pulse_clock=ide.workspace.pulse_clock,
                 mouse_pos=mouse_pos,
                 show_archived=ide.workspace.shows_archived('discover'),
+                project_root=ide.project.root,
             )
         elif panel_id == 'spec':
             draw_spec(
@@ -862,6 +869,8 @@ class WorkspaceRenderer:
                 spec_draft_name=spec_draft_name,
                 spec_draft_end_state=spec_draft_end_state,
                 spec_create_mode=ide.workspace.spec_create_mode,
+                pending_spec_images=tuple(ide.workspace.pending_spec_images),
+                pending_spec_files=tuple(ide.workspace.pending_spec_files),
             )
         elif panel_id == 'plan':
             draw_plan(

@@ -218,6 +218,12 @@
           "enum": ["off", "pulse", "circuit", "surge"],
           "default": "off",
           "title": "Synapse"
+        },
+        "agent_climate": {
+          "type": "string",
+          "enum": ["off", "subtle", "normal", "intense"],
+          "default": "off",
+          "title": "Agent Climate"
         }
       }
     },

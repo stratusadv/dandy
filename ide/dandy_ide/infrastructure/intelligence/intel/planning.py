@@ -42,3 +42,9 @@ class PlansAndTasksIntel(BaseIntel):
 
 class PlanTasksIntel(BaseIntel):
     tasks: list[str]
+
+
+class DeviationFixPlanIntel(BaseIntel):
+    has_fix: bool = True
+    reason: str = ''
+    plan: PlanDraftIntel | None = None

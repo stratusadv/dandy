@@ -41,7 +41,7 @@ def draw_list_section_divider(painter: Painter, label: str, divider_rect: pygame
         painter.scaled_pixels(14),
     )
     painter.clipped(label, label_rect, theme.muted, small=True, pad=0, font=painter.hint_font)
-    label_width = painter.hint_font.size(label)[0]
+    label_width = painter._measure_text(painter.hint_font, label)
     line_left = label_rect.left + label_width + painter.scaled_pixels(6)
     line_right = divider_rect.right - painter.scaled_pixels(2)
     if line_right > line_left + painter.scaled_pixels(6):

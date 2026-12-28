@@ -3,6 +3,7 @@ import contextlib
 import io
 import os
 import selectors
+import shutil
 import signal
 import subprocess
 import threading
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import IO
 
 from dandy.shared.cancellation import StopSignal
+from dandy.shared.env import build_subprocess_env
 from dandy.shared.utils import OUTPUT_CHARACTER_LIMIT, truncate_output_keep_ends
 
 _POLL_INTERVAL_SECONDS = 0.1
@@ -146,6 +148,17 @@ def _kill_process_tree(process: subprocess.Popen[bytes]) -> None:
     if os.name == 'posix':
         with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
             os.killpg(process.pid, signal.SIGKILL)
+    else:
+        taskkill = shutil.which('taskkill')
+        if taskkill:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    [taskkill, '/F', '/T', '/PID', str(process.pid)],
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                )
 
     with contextlib.suppress(OSError):
         process.kill()
@@ -201,6 +214,7 @@ def run_subprocess(
     killed and a short error line is returned so the caller can notice the
     stop promptly.
     """
+    child_env = build_subprocess_env()
     try:
         if os.name == 'posix':
             process = subprocess.Popen(
@@ -209,11 +223,19 @@ def run_subprocess(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 shell=use_shell,
+                env=child_env,
                 start_new_session=True,
             )
         else:
+            creationflags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
             process = subprocess.Popen(
-                command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=use_shell
+                command,
+                cwd=cwd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                shell=use_shell,
+                env=child_env,
+                creationflags=creationflags,
             )
     except OSError as error:
         return f'Error: failed to run command: {error}'

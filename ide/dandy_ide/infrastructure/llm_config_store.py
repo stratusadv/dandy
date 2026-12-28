@@ -4,14 +4,13 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import tempfile
 from typing import TYPE_CHECKING
 
 from dotenv import dotenv_values
 
 from dandy.shared.paths import DandyPaths
-from dandy.shared.settings.inspect import inspect_runtime_config
 from dandy_ide.domain.agent import LlmConfigValues
-from dandy_ide.infrastructure.connection_monitor import EXTRA_ENV_PATHS
 from dandy_ide.infrastructure.intelligence.bootstrap import refresh_dandy_settings
 from dandy_ide.infrastructure.state_paths import user_env_path
 
@@ -84,18 +83,27 @@ class EnvLlmConfigRepository:
         return path
 
     def load(self, project_root: str) -> LlmConfigValues:
-        if self._env_path is not None:
-            env = _read_single_env_file(self._env_path)
-        else:
-            env = inspect_runtime_config(
-                project_root, extra_env_paths=EXTRA_ENV_PATHS
-            ).effective_env
-        host = env.get('AI_API_HOST', '') or env.get('OPENAI_HOST', '')
-        api_key = env.get('AI_API_KEY', '') or env.get('OPENAI_API_KEY', '')
+        del project_root
+        target = self.target_path()
+        env = _read_single_env_file(target) if target.is_file() else {}
+        host = (
+            env.get('AI_API_HOST', '')
+            or env.get('OPENAI_HOST', '')
+            or os.environ.get('AI_API_HOST', '')
+        )
+        api_key = (
+            env.get('AI_API_KEY', '')
+            or env.get('OPENAI_API_KEY', '')
+            or os.environ.get('AI_API_KEY', '')
+        )
         if api_key == 'test-key':
             api_key = ''
-        default_model = env.get('LLM_DEFAULT_MODEL', '')
-        thinking_model = env.get('LLM_THINKING_MODEL', '') or default_model
+        default_model = env.get('LLM_DEFAULT_MODEL', '') or os.environ.get('LLM_DEFAULT_MODEL', '')
+        thinking_model = (
+            env.get('LLM_THINKING_MODEL', '')
+            or os.environ.get('LLM_THINKING_MODEL', '')
+            or default_model
+        )
         return LlmConfigValues(
             host=host, api_key=api_key, default_model=default_model, thinking_model=thinking_model
         )
@@ -141,11 +149,37 @@ class EnvLlmConfigRepository:
         )
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        content = '\n'.join(output_lines) + ('\n' if output_lines else '')
-        path.write_text(content, encoding='utf-8')
         if os.name == 'posix':
             with contextlib.suppress(OSError):
-                path.chmod(0o600)
+                path.parent.chmod(0o700)
+        if path.is_symlink():
+            error_message = f'Refusing to write credentials to symlink: {path}'
+            raise OSError(error_message)
+        content = '\n'.join(output_lines) + ('\n' if output_lines else '')
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode='w',
+                encoding='utf-8',
+                dir=path.parent,
+                prefix=f'.{path.name}.',
+                suffix='.tmp',
+                delete=False,
+            ) as handle:
+                tmp_path = Path(handle.name)
+                if os.name == 'posix':
+                    with contextlib.suppress(OSError):
+                        tmp_path.chmod(0o600)
+                handle.write(content)
+                handle.flush()
+                with contextlib.suppress(OSError):
+                    os.fsync(handle.fileno())
+            tmp_path.replace(path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                with contextlib.suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
 
         for key, val in updates.items():
             if val:

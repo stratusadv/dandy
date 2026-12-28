@@ -42,7 +42,7 @@ def atomic_write_text(
 ) -> None:
     """Atomically replace *path* via a sibling temp file, optionally keeping a rolling .bak."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if backup and path.is_file():
+    if backup and path.is_file() and not path.is_symlink():
         try:
             existing = path.read_text(encoding='utf-8')
             if existing.strip():

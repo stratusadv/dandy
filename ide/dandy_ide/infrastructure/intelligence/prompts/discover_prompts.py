@@ -30,6 +30,12 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
         'symbols you actually observed.'
     ),
     (
+        'Read static web pages and documentation with `web_fetch`; reach for `browser` '
+        'when inspecting a live page or local dev server that needs JavaScript rendering, '
+        'interactive navigation/clicks/forms, or a visual screenshot. Prefer `snapshot` '
+        'over `screenshot` for reading text and structure, and `screenshot` for visual layout.'
+    ),
+    (
         'You have full read visibility into everything happening in the Dandy IDE via '
         '`get_ide_status` (live active task, queue, console logs, open file, git state), '
         '`list_specs`, `inspect_spec`, and `inspect_plan`. Use these freely whenever the '

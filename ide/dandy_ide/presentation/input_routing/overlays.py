@@ -68,6 +68,9 @@ def handle_click(
         if dev_inspector['next_button'].collidepoint(position):
             service.step_inspected_deviation(1)
             return HandledClick()
+        if dev_inspector['plan_fix'].collidepoint(position):
+            service.plan_inspected_deviation_fix()
+            return HandledClick()
         if dev_inspector['acknowledge'].collidepoint(position):
             service.toggle_inspected_deviation_acknowledged(advance=True)
             return HandledClick()

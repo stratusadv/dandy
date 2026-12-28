@@ -9,10 +9,12 @@ from dandy.shared.jobs import job_registry
 
 _LEADING_CD_PATTERN = re.compile(
     r'^\s*cd\s+(?:--\s+)?'
-    r'(?P<target>"(?:\\.|[^"\\])*"|\'[^\']*\'|(?:\\.|[^\s;&|])+)'
+    r'(?P<target>"(?:\\.|[^"\\])*"|\'[^\']*\'|(?:\\.|[^\s;&|\\])+)'
     r'\s*(?:&&|;)\s*(?P<rest>.+)$',
     re.DOTALL,
 )
+_MIN_COMMAND_TIMEOUT_SECONDS = 1
+_MAX_COMMAND_TIMEOUT_SECONDS = 600
 
 
 def _unquote_cd_target(raw_target: str) -> str:
@@ -70,6 +72,7 @@ class RunCommandTool(BaseTool):
     action_label = 'Running'
     can_mutate_state = True
     can_affect_system = True
+    is_dangerous = True
 
     timeout_seconds = 120
     use_shell = True
@@ -98,8 +101,11 @@ class RunCommandTool(BaseTool):
                 f"Check on it with job_output(job_id='{job.job_id}')."
             )
 
+        clamped_timeout = max(
+            _MIN_COMMAND_TIMEOUT_SECONDS, min(int(timeout_seconds), _MAX_COMMAND_TIMEOUT_SECONDS)
+        )
         return self.run_subprocess(
             command=command,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=clamped_timeout,
             stop_signal=current_cancellation_token(),
         )

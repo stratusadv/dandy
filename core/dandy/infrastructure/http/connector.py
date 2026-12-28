@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import requests
 
 from dandy.infrastructure.http.exceptions import HttpConnectorError
@@ -11,6 +13,12 @@ from dandy.shared.exceptions import RUN_STOPPED_MESSAGE, RunStoppedError
 from dandy.shared.settings import settings
 
 _ERROR_BODY_CHARACTER_LIMIT = 4000
+_URL_QUERY_REDACTION_PATTERN = re.compile(r'(https?://[^\s\'"?]+)\?[^\s\'"]*')
+
+
+def _redact_url_queries(text: str) -> str:
+    return _URL_QUERY_REDACTION_PATTERN.sub(r'\1?<redacted>', text)
+
 
 RETRIED_REQUEST_ERRORS = (
     requests.exceptions.Timeout,
@@ -83,7 +91,7 @@ class HttpConnector(BaseConnector):
         reason = response_intel.reason
 
         if last_error is not None and response_intel.status_code == 0:
-            reason = f'{type(last_error).__name__}: {last_error}'
+            reason = _redact_url_queries(f'{type(last_error).__name__}: {last_error}')
 
         body_text = response_intel.text or ''
         if len(body_text) > _ERROR_BODY_CHARACTER_LIMIT:

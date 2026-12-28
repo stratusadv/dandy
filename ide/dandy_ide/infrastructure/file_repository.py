@@ -3,14 +3,22 @@ import shutil
 
 from dandy_ide.domain.exceptions import DocumentNotReadableExternalError
 
+MAX_TEXT_DOCUMENT_BYTES = 20 * 1024 * 1024
+
 
 class FileDocumentRepository:
     def load(self, path: str) -> str:
         # verified-live: clicking a binary in the tree made read_text raise UnicodeDecodeError and
         # an unreadable path raise OSError, both of which took the whole GUI down. They collapse
         # into one named failure so the explorer can show "Unable to Display" instead.
+        target = Path(path)
         try:
-            text = Path(path).read_text(encoding='utf-8')
+            if target.stat().st_size > MAX_TEXT_DOCUMENT_BYTES:
+                error_message = (
+                    f'{path}: exceeds maximum readable size of {MAX_TEXT_DOCUMENT_BYTES} bytes'
+                )
+                raise DocumentNotReadableExternalError(error_message)
+            text = target.read_text(encoding='utf-8')
         except (UnicodeDecodeError, OSError) as error:
             error_message = f'{path}: {error}'
             raise DocumentNotReadableExternalError(error_message) from error

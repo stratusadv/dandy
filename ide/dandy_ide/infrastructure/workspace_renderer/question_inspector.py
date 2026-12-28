@@ -2,7 +2,13 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.planning import Specification, SpecQuestion
-from dandy_ide.infrastructure.workspace_renderer.geometry import QuestionInspectorWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    QuestionInspectorWidgets,
+    SelectableDocumentGeometry,
+    SelectableLineHit,
+    SelectableRunHit,
+)
+from dandy_ide.infrastructure.workspace_renderer.markdown import selection_span_for_item
 from dandy_ide.infrastructure.workspace_renderer.modal_window import (
     draw_modal_body_box,
     draw_modal_footer_nav,
@@ -115,18 +121,109 @@ def _draw_question_content(
 
     draw_modal_body_box(painter, shifted_body)
 
+    plain_parts: list[str] = []
+    line_spans: list[tuple[int, int]] = []
+    plain_cursor = 0
+    for line_index, (text_line, line_font, _line_color) in enumerate(lines):
+        if line_index > 0:
+            prev_text, prev_font, _prev_color = lines[line_index - 1]
+            is_soft_continuation = (
+                bool(text_line)
+                and bool(prev_text)
+                and line_font is prev_font
+                and line_font is not painter.hint_font
+                and not (text_line[0].isdigit() and '. ' in text_line[:4])
+            )
+            plain_parts.append(' ' if is_soft_continuation else '\n')
+            plain_cursor += 1
+        start = plain_cursor
+        plain_parts.append(text_line)
+        plain_cursor += len(text_line)
+        line_spans.append((start, plain_cursor))
+    plain_text = ''.join(plain_parts)
+    item_order = {'inspector:body': 0}
+    selection_span = (
+        selection_span_for_item(
+            painter,
+            'question_inspector',
+            question.id,
+            'inspector:body',
+            len(plain_text),
+            item_order,
+        )
+        if offset_x == 0
+        else None
+    )
+    selectable_lines: list[SelectableLineHit] = []
+
     previous_clip = painter.surface.get_clip()
     text_clip = shifted_body.inflate(-body_pad, -body_pad)
     painter.surface.set_clip(
         text_clip.clip(previous_clip) if previous_clip is not None else text_clip
     )
     cursor_y = shifted_body.top + body_pad
-    for text_line, font, color in lines[clamped_scroll : clamped_scroll + visible_lines + 1]:
+    for line_offset, (text_line, font, color) in enumerate(
+        lines[clamped_scroll : clamped_scroll + visible_lines + 1]
+    ):
+        global_index = clamped_scroll + line_offset
+        span_start, span_end = line_spans[global_index]
+        line_left = shifted_body.left + body_pad
         if text_line:
+            if selection_span is not None:
+                overlap_start = max(selection_span[0], span_start)
+                overlap_end = min(selection_span[1], span_end)
+                if overlap_end > overlap_start:
+                    sel_x0 = line_left + painter._measure_text(
+                        font, text_line[: overlap_start - span_start]
+                    )
+                    sel_x1 = line_left + painter._measure_text(
+                        font, text_line[: overlap_end - span_start]
+                    )
+                    if sel_x1 > sel_x0:
+                        pygame.draw.rect(
+                            painter.surface,
+                            theme.text_selection,
+                            pygame.Rect(sel_x0, cursor_y, max(2, sel_x1 - sel_x0), line_h),
+                            border_radius=2,
+                        )
             glyphs = painter.glyphs(font, text_line, color)
-            painter.surface.blit(glyphs, (shifted_body.left + body_pad, cursor_y))
+            painter.surface.blit(glyphs, (line_left, cursor_y))
+            if offset_x == 0:
+                run_rect = pygame.Rect(line_left, cursor_y, max(1, glyphs.get_width()), line_h)
+                clipped_run = run_rect.clip(text_clip)
+                if clipped_run.width > 0 and clipped_run.height > 0:
+                    font_kind = 'hint' if font is painter.hint_font else 'regular'
+                    selectable_lines.append(
+                        SelectableLineHit(
+                            item_id='inspector:body',
+                            rect=clipped_run,
+                            runs=(
+                                SelectableRunHit(
+                                    text=text_line,
+                                    text_start=span_start,
+                                    text_end=span_end,
+                                    rect=run_rect,
+                                    text_left=line_left,
+                                    font_kind=font_kind,
+                                ),
+                            ),
+                            line_start=span_start,
+                            line_end=span_end,
+                        )
+                    )
         cursor_y += line_h
     painter.surface.set_clip(previous_clip)
+
+    if offset_x == 0 and plain_text:
+        painter.register_selectable_document(
+            SelectableDocumentGeometry(
+                surface='question_inspector',
+                scope_id=question.id,
+                clip_rect=text_clip.copy(),
+                ordered_items=(('inspector:body', plain_text),),
+                lines=tuple(selectable_lines),
+            )
+        )
 
     draw_modal_scrollbar(
         painter,

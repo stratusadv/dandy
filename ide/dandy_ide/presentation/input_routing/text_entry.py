@@ -5,6 +5,11 @@ from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.keymap import FIELD_SCOPE, GLOBAL_SCOPE, KeyChord
 from dandy_ide.domain.palette import PaletteCategory
 from dandy_ide.domain.repositories import Clipboard
+from dandy_ide.domain.text.emoji import (
+    clamp_grapheme_boundary,
+    next_grapheme_index,
+    previous_grapheme_index,
+)
 from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     AppendTypedText,
@@ -27,7 +32,7 @@ from dandy_ide.presentation.input_routing.outcome import (
 
 
 def clamp_cursor(text: str, cursor: int) -> int:
-    return max(0, min(cursor, len(text)))
+    return clamp_grapheme_boundary(text, max(0, min(cursor, len(text))))
 
 
 def selection_range(text: str, anchor: int | None, cursor: int) -> tuple[int, int] | None:
@@ -60,10 +65,19 @@ def replace_selection(text: str, anchor: int | None, cursor: int, inserted: str)
     return insert_at_cursor(cleaned_text, position, inserted)
 
 
-def sanitize_pasted_text(raw: str, *, multiline: bool) -> str:
+SINGLE_LINE_PASTE_MAX_CHARS = 4_000
+
+
+def sanitize_pasted_text(raw: str, *, multiline: bool, max_chars: int | None = None) -> str:
     normalized = raw.replace('\r\n', '\n').replace('\r', '\n')
     if not multiline:
-        return ' '.join(normalized.splitlines())
+        collapsed = ' '.join(normalized.splitlines())
+        limit = SINGLE_LINE_PASTE_MAX_CHARS if max_chars is None else max_chars
+        if limit > 0 and len(collapsed) > limit:
+            return collapsed[:limit]
+        return collapsed
+    if max_chars is not None and max_chars > 0 and len(normalized) > max_chars:
+        return normalized[:max_chars]
     return normalized
 
 
@@ -116,7 +130,8 @@ def delete_backward_at_cursor(text: str, cursor: int) -> tuple[str, int]:
     position = clamp_cursor(text, cursor)
     if position == 0:
         return text, 0
-    return text[: position - 1] + text[position:], position - 1
+    previous_position = previous_grapheme_index(text, position)
+    return text[:previous_position] + text[position:], previous_position
 
 
 def delete_previous_word_at_cursor(text: str, cursor: int) -> tuple[str, int]:
@@ -134,7 +149,8 @@ def delete_forward_at_cursor(text: str, cursor: int) -> tuple[str, int]:
     position = clamp_cursor(text, cursor)
     if position >= len(text):
         return text, position
-    return text[:position] + text[position + 1 :], position
+    next_position = next_grapheme_index(text, position)
+    return text[:position] + text[next_position:], position
 
 
 def delete_next_word_at_cursor(text: str, cursor: int) -> tuple[str, int]:
@@ -154,11 +170,17 @@ def move_cursor(
     if delta < 0:
         if by_word:
             return _previous_word_boundary(text, position)
-        return max(0, position + delta)
+        moved = position
+        for _step in range(-delta):
+            moved = previous_grapheme_index(text, moved)
+        return moved
     if delta > 0:
         if by_word:
             return _next_word_boundary(text, position)
-        return min(len(text), position + delta)
+        moved = position
+        for _step in range(delta):
+            moved = next_grapheme_index(text, moved)
+        return moved
     return position
 
 
@@ -567,7 +589,11 @@ def commit_field_value(
         service.set_plan_search(buffer)
         return False, False
     if field_name == 'discover_input':
-        if text:
+        if (
+            text
+            or service.discover.library.pending_images
+            or service.discover.library.pending_files
+        ):
             service.send_discover_message(text)
         return False, False
     if field_name == 'plan_steer':

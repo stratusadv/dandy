@@ -10,6 +10,7 @@ from dandy_ide.domain.theme import Theme
 
 RAW_IMAGE_CACHE_LIMIT = 8
 SCALED_IMAGE_CACHE_LIMIT = 12
+THUMBNAIL_CACHE_LIMIT = 48
 CHECKER_TILE_CACHE_LIMIT = 8
 MAX_RASTER_DIMENSION = 4096
 
@@ -38,6 +39,9 @@ class ImageSurfaceCache:
         self._scaled_cache: OrderedDict[
             tuple[str, int, int, int, tuple[int, int, int] | None, str], pygame.Surface
         ] = OrderedDict()
+        self._thumbnail_cache: OrderedDict[tuple[str, int, int, int, int], pygame.Surface] = (
+            OrderedDict()
+        )
         self._checker_cache: OrderedDict[
             tuple[int, tuple[int, int, int], tuple[int, int, int]], pygame.Surface
         ] = OrderedDict()
@@ -45,7 +49,59 @@ class ImageSurfaceCache:
     def clear(self) -> None:
         self._raw_cache.clear()
         self._scaled_cache.clear()
+        self._thumbnail_cache.clear()
         self._checker_cache.clear()
+
+    def thumbnail_for(
+        self, path: str, max_width: int, max_height: int, *, corner_radius: int = 0
+    ) -> pygame.Surface | None:
+        bound_width = max(16, int(max_width))
+        bound_height = max(16, int(max_height))
+        radius = max(0, int(corner_radius))
+        try:
+            mtime_ns = Path(path).stat().st_mtime_ns
+        except OSError:
+            return None
+
+        thumb_key = (path, mtime_ns, bound_width, bound_height, radius)
+        cached = self._thumbnail_cache.get(thumb_key)
+        if cached is not None:
+            self._thumbnail_cache.move_to_end(thumb_key)
+            return cached
+
+        raw_surface = self._load_raw_raster(path, mtime_ns)
+        if raw_surface is None:
+            return None
+        raw_w, raw_h = raw_surface.get_size()
+        if raw_w <= 0 or raw_h <= 0:
+            return None
+
+        fit_ratio = min(bound_width / float(raw_w), bound_height / float(raw_h), 1.0)
+        if raw_w < 32 and raw_h < 32:
+            fit_ratio = min(bound_width / float(raw_w), bound_height / float(raw_h), 4.0)
+        target_w = max(1, round(raw_w * fit_ratio))
+        target_h = max(1, round(raw_h * fit_ratio))
+        scaled = self._scale_raster(raw_surface, (target_w, target_h))
+        if scaled is None:
+            return None
+
+        rgba = pygame.Surface((target_w, target_h), pygame.SRCALPHA)
+        rgba.blit(scaled, (0, 0))
+        if radius > 0:
+            effective_radius = min(radius, target_w // 2, target_h // 2)
+            mask = pygame.Surface((target_w, target_h), pygame.SRCALPHA)
+            pygame.draw.rect(
+                mask,
+                (255, 255, 255, 255),
+                (0, 0, target_w, target_h),
+                border_radius=effective_radius,
+            )
+            rgba.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+
+        if len(self._thumbnail_cache) >= THUMBNAIL_CACHE_LIMIT:
+            self._thumbnail_cache.popitem(last=False)
+        self._thumbnail_cache[thumb_key] = rgba
+        return rgba
 
     def surface_for(
         self, preview: ImagePreview, target_width: int, target_height: int, theme: Theme
@@ -111,6 +167,8 @@ class ImageSurfaceCache:
             self._raw_cache.move_to_end(raw_key)
             return cached
         try:
+            if Path(path).stat().st_size > 25 * 1024 * 1024:
+                return None
             loaded = pygame.image.load(path)
         except (pygame.error, OSError, ValueError):
             return None
@@ -148,7 +206,10 @@ class ImageSurfaceCache:
         theme: Theme,
     ) -> pygame.Surface | None:
         try:
-            raw_svg = Path(path).read_text(encoding='utf-8')
+            svg_path = Path(path)
+            if svg_path.stat().st_size > 2 * 1024 * 1024:
+                return None
+            raw_svg = svg_path.read_text(encoding='utf-8')
         except (OSError, UnicodeDecodeError):
             return None
         themed_svg = resolve_svg_tokens(raw_svg, primary_color, theme=theme)

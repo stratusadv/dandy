@@ -1,7 +1,9 @@
+import contextlib
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 from typing import Annotated, Any
 
 from dandy.application.agent.intelligence.tools.file.scan import (
@@ -13,10 +15,14 @@ from dandy.application.agent.intelligence.tools.paths import resolve_path, to_di
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
+from dandy.shared.cancellation import check_cancelled
+from dandy.shared.env import build_subprocess_env
 from dandy.shared.utils import OUTPUT_CHARACTER_LIMIT, truncate_output
 
 _MAX_LINE_CHARACTERS = 300
 _RG_TIMEOUT_SECONDS = 15
+_PYTHON_SEARCH_TIMEOUT_SECONDS = 15.0
+_MAX_RG_STDOUT_BYTES = 4 * 1024 * 1024
 
 
 class SearchFilesTool(BaseTool):
@@ -154,8 +160,16 @@ class SearchFilesTool(BaseTool):
         results: list[str] = []
         total_matches = 0
         output_chars = 0
+        deadline = time.monotonic() + _PYTHON_SEARCH_TIMEOUT_SECONDS
 
         for file_path in walk_project_files(search_path, include):
+            check_cancelled()
+            if time.monotonic() > deadline:
+                if results:
+                    results.append('... (search timed out; narrow query or path)')
+                    return truncate_output('\n'.join(results))
+                return f'Error: search timed out after {int(_PYTHON_SEARCH_TIMEOUT_SECONDS)}s.'
+
             lines = read_text_lines(file_path)
 
             if lines is None:
@@ -205,24 +219,20 @@ class SearchFilesTool(BaseTool):
 
         return truncate_output('\n'.join(results))
 
-    def _try_ripgrep(
+    def _build_ripgrep_command(
         self,
         *,
+        rg: str,
         query: str,
-        search_path: Path,
-        project_root: Path,
         use_regex: bool,
         include: str,
         count: bool,
         files_only: bool,
         case_sensitive: bool,
-    ) -> str | None:
-        rg = shutil.which('rg')
-        if rg is None:
-            return None
-
+    ) -> list[str]:
         command = [
             rg,
+            '--no-config',
             '--color=never',
             '--no-heading',
             '--sort=path',
@@ -243,30 +253,101 @@ class SearchFilesTool(BaseTool):
             command.append('--count-matches')
         else:
             command.extend(['--line-number', '--with-filename'])
-
         command.extend(['--', query, '.'])
+        return command
 
+    def _run_bounded_ripgrep(
+        self, command: list[str], search_path: Path
+    ) -> tuple[str | None, int | None, bool, bool]:
         try:
-            completed = subprocess.run(
+            process = subprocess.Popen(
                 command,
                 cwd=search_path,
-                capture_output=True,
-                text=True,
-                encoding='utf-8',
-                errors='replace',
-                check=False,
-                timeout=_RG_TIMEOUT_SECONDS,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=build_subprocess_env(),
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except OSError:
+            return None, None, False, False
+
+        collected = bytearray()
+        deadline = time.monotonic() + _RG_TIMEOUT_SECONDS
+        timed_out = False
+        try:
+            assert process.stdout is not None
+            while len(collected) < _MAX_RG_STDOUT_BYTES:
+                check_cancelled()
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    break
+                chunk = process.stdout.read(min(65536, _MAX_RG_STDOUT_BYTES - len(collected)))
+                if not chunk:
+                    break
+                collected.extend(chunk)
+            hit_cap = len(collected) >= _MAX_RG_STDOUT_BYTES
+            if timed_out or hit_cap:
+                with contextlib.suppress(OSError):
+                    process.kill()
+            remaining = max(0.1, deadline - time.monotonic())
+            try:
+                process.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                with contextlib.suppress(OSError):
+                    process.kill()
+                with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                    process.wait(timeout=1.0)
+        finally:
+            if process.stdout is not None:
+                with contextlib.suppress(OSError):
+                    process.stdout.close()
+
+        return (
+            collected.decode('utf-8', errors='replace'),
+            process.returncode,
+            timed_out,
+            len(collected) >= _MAX_RG_STDOUT_BYTES,
+        )
+
+    def _try_ripgrep(
+        self,
+        *,
+        query: str,
+        search_path: Path,
+        project_root: Path,
+        use_regex: bool,
+        include: str,
+        count: bool,
+        files_only: bool,
+        case_sensitive: bool,
+    ) -> str | None:
+        rg = shutil.which('rg')
+        if rg is None:
             return None
 
-        if completed.returncode == 1:
+        command = self._build_ripgrep_command(
+            rg=rg,
+            query=query,
+            use_regex=use_regex,
+            include=include,
+            count=count,
+            files_only=files_only,
+            case_sensitive=case_sensitive,
+        )
+        stdout_text, returncode, timed_out, hit_cap = self._run_bounded_ripgrep(
+            command, search_path
+        )
+        if stdout_text is None:
+            return None
+        if timed_out:
+            return f'Error: search timed out after {_RG_TIMEOUT_SECONDS}s.'
+        if returncode == 1 and not stdout_text:
             return f'No matches found for "{query}".'
-        if completed.returncode != 0:
+        if returncode not in (0, 1) and not hit_cap:
             return None
 
         return self._format_ripgrep_output(
-            completed.stdout,
+            stdout_text,
             search_path=search_path,
             project_root=project_root,
             count=count,

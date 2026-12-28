@@ -188,6 +188,7 @@ class BaseTool(HashMixin, ABC):
         self,
         command: list[str] | str,
         timeout_seconds: int | None = None,
+        use_shell: bool | None = None,
         stop_signal: StopSignal | None = None,
     ) -> str:
         """Run a command in `working_directory` and return its output as a string.
@@ -198,12 +199,13 @@ class BaseTool(HashMixin, ABC):
         asks to stop the run.
         """
         resolved_timeout = timeout_seconds if timeout_seconds is not None else self.timeout_seconds
+        resolved_use_shell = self.use_shell if use_shell is None else use_shell
 
         return run_subprocess(
             command=command,
             cwd=self.working_directory,
             timeout_seconds=resolved_timeout,
-            use_shell=self.use_shell,
+            use_shell=resolved_use_shell,
             stop_signal=stop_signal,
         )
 

@@ -126,10 +126,16 @@ class GitStatusWorker:
             indexed_files = list_project_files(job.root)
         ahead_behind_fn = getattr(repository, 'ahead_behind', None)
         ahead_behind = ahead_behind_fn() if callable(ahead_behind_fn) else None
-        repo_state_fn = getattr(repository, 'repo_state', None)
-        repo_state = repo_state_fn() if callable(repo_state_fn) else GitRepoState()
         list_stashes_fn = getattr(repository, 'list_stashes', None)
         stashes = parse_stash_list(list_stashes_fn()) if callable(list_stashes_fn) else ()
+        repo_state_fn = getattr(repository, 'repo_state', None)
+        if callable(repo_state_fn):
+            try:
+                repo_state = repo_state_fn(stash_count=len(stashes))
+            except TypeError:
+                repo_state = repo_state_fn()
+        else:
+            repo_state = GitRepoState()
         list_branches_fn = getattr(repository, 'list_branches', None)
         branches = parse_branch_list(list_branches_fn()) if callable(list_branches_fn) else None
         if ahead_behind is not None:

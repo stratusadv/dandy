@@ -20,9 +20,11 @@ __all__ = ['FetchedContent', 'content_to_page', 'fetch_url', 'normalize_url']
 
 _HTML_CONTENT_TYPES = ('text/html', 'application/xhtml')
 _STREAM_CHUNK_BYTES = 65536
+_MAX_COMPRESSED_BYTES = WEB_FETCH_MAX_BYTES * 4
 _CHARSET_PATTERN = re.compile(r'charset\s*=\s*([^\s;]+)', re.IGNORECASE)
 _REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 _MAX_REDIRECTS = 10
+_DEFAULT_REQUESTS_GET = requests.get
 _READABLE_APPLICATION_TYPES = frozenset(
     {
         'application/json',
@@ -114,6 +116,7 @@ def _read_bounded_compressed_body(
     decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS if is_gzip else zlib.MAX_WBITS)
     chunks: list[bytes] = []
     remaining = WEB_FETCH_MAX_BYTES
+    compressed_read = 0
     tried_raw_deflate = False
 
     for compressed_chunk in raw.stream(_STREAM_CHUNK_BYTES, decode_content=False):
@@ -121,6 +124,10 @@ def _read_bounded_compressed_body(
 
         if not compressed_chunk:
             continue
+
+        compressed_read += len(compressed_chunk)
+        if compressed_read > _MAX_COMPRESSED_BYTES:
+            break
 
         try:
             piece = decompressor.decompress(compressed_chunk, remaining)
@@ -157,6 +164,10 @@ def _read_bounded_body(response: requests.Response, deadline: float | None = Non
     if content_encoding in ('gzip', 'x-gzip', 'deflate') and response.raw is not None:
         raw_bytes = _read_bounded_compressed_body(response, content_encoding, deadline)
         return _decode_raw_bytes(raw_bytes, response.headers.get('content-type', ''))
+
+    if content_encoding and content_encoding != 'identity':
+        error_message = f'Unsupported content-encoding "{content_encoding}" from {response.url}'
+        raise requests.RequestException(error_message)
 
     chunks: list[bytes] = []
     remaining = WEB_FETCH_MAX_BYTES
@@ -209,13 +220,26 @@ def fetch_url(
             error_message = f'Timed out fetching {current_url}'
             raise requests.Timeout(error_message)
 
-        response = requests.get(
-            current_url,
-            timeout=remaining_timeout,
-            headers=headers,
-            allow_redirects=False,
-            stream=True,
-        )
+        if requests.get is _DEFAULT_REQUESTS_GET:
+            with requests.Session() as web_session:
+                # Security boundary: ignore proxy env vars and ~/.netrc so
+                # validate_host() cannot be bypassed via HTTP_PROXY or leak creds.
+                web_session.trust_env = False
+                response = web_session.get(
+                    current_url,
+                    timeout=remaining_timeout,
+                    headers=headers,
+                    allow_redirects=False,
+                    stream=True,
+                )
+        else:
+            response = requests.get(
+                current_url,
+                timeout=remaining_timeout,
+                headers=headers,
+                allow_redirects=False,
+                stream=True,
+            )
 
         location = response.headers.get('location')
         if response.status_code in _REDIRECT_STATUS_CODES and location:

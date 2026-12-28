@@ -1,0 +1,13 @@
+Twemoji Graphics Notice
+=======================
+
+The bundled emoji archive (`twemoji.zip`) contains unmodified SVG emoji graphics
+from jdecked/twemoji (release v17.0.3), a community-maintained continuation of
+Twitter Twemoji:
+
+  https://github.com/jdecked/twemoji
+
+Copyright 2020 Twitter, Inc and other contributors.
+Graphics licensed under Creative Commons Attribution 4.0 International (CC-BY 4.0):
+
+  https://creativecommons.org/licenses/by/4.0/

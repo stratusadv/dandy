@@ -35,7 +35,8 @@ class WebFetchTool(BaseTool):
         select: str = '',
         timeout_seconds: int = 0,
     ) -> str:
-        content = fetch_url(url, timeout_seconds=timeout_seconds or 30)
+        effective_timeout = max(1, min(int(timeout_seconds or 30), 60))
+        content = fetch_url(url, timeout_seconds=effective_timeout)
         page = content_to_page(content, select=select)
 
         if select and not (page.markdown or page.text).strip():

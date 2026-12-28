@@ -3,7 +3,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from dandy_ide.domain.animation import SMOOTH_SCROLL_SPEED, smooth_approach
-from dandy_ide.domain.discover.links import IdeLink, parse_ide_links
+from dandy_ide.domain.discover.links import IdeLink, deduplicate_ide_links, parse_ide_links
 from dandy_ide.domain.exceptions import EntityNotFoundUsageError
 from dandy_ide.domain.serialization import JsonObject
 
@@ -19,14 +19,21 @@ class DiscoverMessage:
     content: str
     timestamp: float = 0.0
     links: tuple[IdeLink, ...] = ()
+    image_paths: tuple[str, ...] = ()
+    file_paths: tuple[str, ...] = ()
 
     def to_dict(self) -> JsonObject:
-        return {
+        payload: JsonObject = {
             'role': self.role,
             'content': self.content,
             'timestamp': self.timestamp,
             'links': [link.to_dict() for link in self.links],
         }
+        if self.image_paths:
+            payload['image_paths'] = list(self.image_paths)
+        if self.file_paths:
+            payload['file_paths'] = list(self.file_paths)
+        return payload
 
     @classmethod
     def from_dict(cls, data: JsonObject) -> 'DiscoverMessage':
@@ -46,7 +53,26 @@ class DiscoverMessage:
                         links.append(parsed)
         if not links and role == 'assistant':
             links = list(parse_ide_links(content))
-        return cls(role=role, content=content, timestamp=timestamp, links=tuple(links))
+        raw_images = data.get('image_paths')
+        image_paths = tuple(
+            str(item).strip()
+            for item in (raw_images if isinstance(raw_images, list) else [])
+            if isinstance(item, str) and item.strip()
+        )
+        raw_files = data.get('file_paths')
+        file_paths = tuple(
+            str(item).strip()
+            for item in (raw_files if isinstance(raw_files, list) else [])
+            if isinstance(item, str) and item.strip()
+        )
+        return cls(
+            role=role,
+            content=content,
+            timestamp=timestamp,
+            links=deduplicate_ide_links(links),
+            image_paths=image_paths,
+            file_paths=file_paths,
+        )
 
 
 @dataclass
@@ -118,17 +144,37 @@ class DiscoverChat:
             id=uuid.uuid4().hex[:12], title=title.strip() or 'New Chat', updated_at=timestamp
         )
 
-    def add_user_message(self, content: str, *, now: float | None = None) -> DiscoverMessage:
+    def add_user_message(
+        self,
+        content: str,
+        *,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
+        now: float | None = None,
+    ) -> DiscoverMessage:
         cleaned = content.strip()
+        cleaned_images = tuple(path.strip() for path in image_paths if path.strip())
+        cleaned_files = tuple(path.strip() for path in file_paths if path.strip())
         timestamp = time.time() if now is None else now
-        message = DiscoverMessage(role='user', content=cleaned, timestamp=timestamp)
+        message = DiscoverMessage(
+            role='user',
+            content=cleaned,
+            timestamp=timestamp,
+            image_paths=cleaned_images,
+            file_paths=cleaned_files,
+        )
         self.messages.append(message)
         self.updated_at = timestamp
         self.has_new_output = False
         self.follow_tail = True
-        if self.title == 'New Chat' and cleaned:
-            first_line = cleaned.splitlines()[0].strip()
-            self.title = first_line[:48] + ('…' if len(first_line) > 48 else '')
+        if self.title == 'New Chat':
+            if cleaned:
+                first_line = cleaned.splitlines()[0].strip()
+                self.title = first_line[:48] + ('…' if len(first_line) > 48 else '')
+            elif cleaned_images:
+                self.title = 'Image attachment'
+            elif cleaned_files:
+                self.title = 'File attachment'
         return message
 
     def add_assistant_message(
@@ -215,6 +261,8 @@ class DiscoverLibrary:
         self.sidebar_scroll: int = 0
         self.focus_area: str = 'sidebar'
         self.diagram_source_keys: set[str] = set()
+        self.pending_images: list[str] = []
+        self.pending_files: list[str] = []
         self.auto_archive_limit: int = max(1, auto_archive_limit)
         self.enforce_auto_archive()
         if self.selected_chat_id is None and self.active_chats:
@@ -238,6 +286,40 @@ class DiscoverLibrary:
             return False
         self.diagram_source_keys.add(diagram_key)
         return True
+
+    def add_pending_image(self, image_path: str) -> bool:
+        cleaned = image_path.strip()
+        if not cleaned or cleaned in self.pending_images:
+            return False
+        self.pending_images.append(cleaned)
+        return True
+
+    def remove_pending_image(self, index: int) -> str | None:
+        if 0 <= index < len(self.pending_images):
+            return self.pending_images.pop(index)
+        return None
+
+    def clear_pending_images(self) -> tuple[str, ...]:
+        items = tuple(self.pending_images)
+        self.pending_images.clear()
+        return items
+
+    def add_pending_file(self, file_path: str) -> bool:
+        cleaned = file_path.strip()
+        if not cleaned or cleaned in self.pending_files:
+            return False
+        self.pending_files.append(cleaned)
+        return True
+
+    def remove_pending_file(self, index: int) -> str | None:
+        if 0 <= index < len(self.pending_files):
+            return self.pending_files.pop(index)
+        return None
+
+    def clear_pending_files(self) -> tuple[str, ...]:
+        items = tuple(self.pending_files)
+        self.pending_files.clear()
+        return items
 
     def _ordered(self, items: list[DiscoverChat]) -> list[DiscoverChat]:
         return sorted(items, key=lambda chat: chat.updated_at, reverse=True)

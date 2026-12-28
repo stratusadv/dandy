@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from dandy.shared.exceptions import RunStoppedError
 _ELEMENT_LIMIT = 200
 
 _MAX_SNAPSHOT_TEXT_CHARACTERS = 50_000
+_PLACEHOLDER_PATTERN = re.compile(r'__(?:HAS_TARGET|TARGET|VALUE|MODE|AMOUNT)__')
 
 _SCROLL_DEFAULT_PIXELS = 600
 
@@ -321,27 +323,20 @@ class PageActions:
         self._client.send_command('Input.insertText', {'text': text})
 
     def select_option(self, target: str, value: str) -> dict[str, Any]:
-        return (
-            self.evaluate(
-                _SELECT_BODY.replace('__TARGET__', json.dumps(target)).replace(
-                    '__VALUE__', json.dumps(value)
-                )
-            )
-            or {}
-        )
+        replacements = {'__TARGET__': json.dumps(target), '__VALUE__': json.dumps(value)}
+        body = _PLACEHOLDER_PATTERN.sub(lambda m: replacements[m.group(0)], _SELECT_BODY)
+        return self.evaluate(body) or {}
 
     def scroll(self, mode: str, target: str, amount: int) -> dict[str, Any]:
         resolved_amount = amount if amount > 0 else _SCROLL_DEFAULT_PIXELS
-
-        return (
-            self.evaluate(
-                _SCROLL_BODY.replace('__HAS_TARGET__', 'true' if target else 'false')
-                .replace('__TARGET__', json.dumps(target))
-                .replace('__MODE__', json.dumps(mode))
-                .replace('__AMOUNT__', str(resolved_amount))
-            )
-            or {}
-        )
+        replacements = {
+            '__HAS_TARGET__': 'true' if target else 'false',
+            '__TARGET__': json.dumps(target),
+            '__MODE__': json.dumps(mode),
+            '__AMOUNT__': str(resolved_amount),
+        }
+        body = _PLACEHOLDER_PATTERN.sub(lambda m: replacements[m.group(0)], _SCROLL_BODY)
+        return self.evaluate(body) or {}
 
     def press_key(self, key: str, target: str) -> dict[str, Any]:
         definition = KEY_DEFINITIONS.get(key)

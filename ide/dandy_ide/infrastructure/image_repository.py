@@ -6,6 +6,9 @@ import pygame
 from dandy_ide.domain.exceptions import DocumentNotReadableExternalError
 from dandy_ide.domain.explorer import ImageMetadata, image_format_label, is_vector_image_path
 
+MAX_IMAGE_FILE_BYTES = 25 * 1024 * 1024
+MAX_SVG_IMAGE_BYTES = 2 * 1024 * 1024
+
 
 class FileImageRepository:
     def inspect(self, path: str) -> ImageMetadata:
@@ -20,6 +23,10 @@ class FileImageRepository:
             raise DocumentNotReadableExternalError(error_message)
         if stat_result.st_size <= 0:
             error_message = f'{path}: empty image file'
+            raise DocumentNotReadableExternalError(error_message)
+        max_bytes = MAX_SVG_IMAGE_BYTES if is_vector_image_path(path) else MAX_IMAGE_FILE_BYTES
+        if stat_result.st_size > max_bytes:
+            error_message = f'{path}: image exceeds maximum supported size ({max_bytes} bytes)'
             raise DocumentNotReadableExternalError(error_message)
 
         try:

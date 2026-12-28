@@ -383,6 +383,50 @@ def pack_synapse_segments(segments: Sequence[SynapseSegment]) -> tuple[int, byte
     )
 
 
+def synapse_segments_bounds(
+    segments: Sequence[SynapseSegment],
+    *,
+    scale: float,
+    resolution: tuple[int, int],
+    focus_pos: tuple[float, float] | None = None,
+) -> pygame.Rect | None:
+    """Compute tight screen-space bounds covering all active Synapse laser segments and sparks."""
+    if not segments:
+        return None
+    width, height = resolution
+    if width <= 0 or height <= 0:
+        return None
+    margin = 44.0 * max(0.5, float(scale))
+    min_x = float(width)
+    min_y = float(height)
+    max_x = 0.0
+    max_y = 0.0
+    for segment in segments:
+        end_x = segment.x0 + (segment.x1 - segment.x0) * segment.head_t
+        end_y = segment.y0 + (segment.y1 - segment.y0) * segment.head_t
+        min_x = min(min_x, segment.x0, end_x)
+        max_x = max(max_x, segment.x0, end_x)
+        min_y = min(min_y, segment.y0, end_y)
+        max_y = max(max_y, segment.y0, end_y)
+        if segment.is_terminal:
+            min_x = min(min_x, segment.x1)
+            max_x = max(max_x, segment.x1)
+            min_y = min(min_y, segment.y1)
+            max_y = max(max_y, segment.y1)
+    if focus_pos is not None:
+        min_x = min(min_x, focus_pos[0])
+        max_x = max(max_x, focus_pos[0])
+        min_y = min(min_y, focus_pos[1])
+        max_y = max(max_y, focus_pos[1])
+    left = max(0, math.floor(min_x - margin))
+    top = max(0, math.floor(min_y - margin))
+    right = min(width, math.ceil(max_x + margin))
+    bottom = min(height, math.ceil(max_y + margin))
+    if right <= left or bottom <= top:
+        return None
+    return pygame.Rect(left, top, right - left, bottom - top)
+
+
 def synapse_theme_palette(
     accent: tuple[int, int, int], *, light_mode: bool
 ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
@@ -474,7 +518,8 @@ void main() {{
 
         float core_w = (u_mode == 3 ? 1.55 : 1.35) * scale;
         float halo_w = (u_mode == 3 ? 8.8 : 7.0) * scale * u_glow;
-        float core = exp(-pow(dist / core_w, 2.0));
+        float d_core = dist / core_w;
+        float core = exp(-(d_core * d_core));
         float halo = exp(-dist / halo_w) * 0.52;
 
         float beam_core = core * wake * fade * u_intensity;
@@ -489,7 +534,8 @@ void main() {{
             ) * (5.2 * scale) * env;
             float signed_perp = dot(p - closest, perp);
             float arc_dist = abs(signed_perp - wave);
-            float arc_core = exp(-pow(arc_dist / (1.05 * scale), 2.0)) * 0.72 * fade * env;
+            float d_arc = arc_dist / (1.05 * scale);
+            float arc_core = exp(-(d_arc * d_arc)) * 0.72 * fade * env;
             float arc_halo = exp(-arc_dist / (4.4 * scale)) * 0.24 * fade * env;
             beam_core += arc_core * u_intensity;
             beam_halo += arc_halo * u_intensity;
@@ -498,12 +544,14 @@ void main() {{
         // Leading photon head orb while traveling.
         float head_dist = length(p - active_b);
         float head_boost = (head_t < 0.995) ? 1.0 : (0.55 * fade);
-        float head_core = exp(-pow(head_dist / (3.2 * scale), 2.0)) * head_boost * fade * u_intensity;
+        float d_head = head_dist / (3.2 * scale);
+        float head_core = exp(-(d_head * d_head)) * head_boost * fade * u_intensity;
         float head_halo = exp(-head_dist / (11.5 * scale * u_glow)) * 0.42 * head_boost * fade * u_intensity;
 
         // Origin / elbow synapse node glint.
         float origin_dist = length(p - a);
-        float node_glint = exp(-pow(origin_dist / (2.8 * scale), 2.0)) * 0.45 * fade * u_intensity;
+        float d_origin = origin_dist / (2.8 * scale);
+        float node_glint = exp(-(d_origin * d_origin)) * 0.45 * fade * u_intensity;
 
         // Landing impact ring + optional Surge radial sparks at the terminal focus point.
         float ring_contrib = 0.0;
@@ -513,14 +561,16 @@ void main() {{
             float expand = 1.0 - fade;
             float ring_r = (5.0 + expand * 24.0) * scale;
             float ring_w = (1.65 * scale);
-            ring_contrib = exp(-pow((land_d - ring_r) / ring_w, 2.0)) * fade * 0.78 * u_intensity;
+            float d_ring = (land_d - ring_r) / ring_w;
+            ring_contrib = exp(-(d_ring * d_ring)) * fade * 0.78 * u_intensity;
 
             if (u_mode == 3 && land_d > 2.0 * scale && land_d < 34.0 * scale) {{
                 vec2 rel = p - b;
                 float ang = atan(rel.y, rel.x) + seed;
                 float rays = pow(max(0.0, cos(ang * 6.0)), 14.0);
                 float ray_r = (7.0 + expand * 22.0) * scale;
-                float ray_env = exp(-pow((land_d - ray_r) / (5.5 * scale), 2.0));
+                float d_ray = (land_d - ray_r) / (5.5 * scale);
+                float ray_env = exp(-(d_ray * d_ray));
                 spark_contrib = rays * ray_env * fade * 0.85 * u_intensity;
             }}
         }}
@@ -561,6 +611,20 @@ def _scaled_rgb(rgb: tuple[float, float, float]) -> tuple[int, int, int]:
     )
 
 
+_CPU_SYNAPSE_OVERLAY_SCRATCH: tuple[tuple[int, int], pygame.Surface] | None = None
+
+
+def _scratch_synapse_overlay(size: tuple[int, int]) -> pygame.Surface:
+    global _CPU_SYNAPSE_OVERLAY_SCRATCH  # noqa: PLW0603
+    if _CPU_SYNAPSE_OVERLAY_SCRATCH is not None and _CPU_SYNAPSE_OVERLAY_SCRATCH[0] == size:
+        surface = _CPU_SYNAPSE_OVERLAY_SCRATCH[1]
+        surface.fill((0, 0, 0, 0))
+        return surface
+    surface = pygame.Surface(size, pygame.SRCALPHA)
+    _CPU_SYNAPSE_OVERLAY_SCRATCH = (size, surface)
+    return surface
+
+
 def render_synapse_cpu(
     surface: pygame.Surface,
     *,
@@ -590,7 +654,7 @@ def render_synapse_cpu(
     primary = _scaled_rgb(primary_f)
     core = _scaled_rgb(core_f)
 
-    overlay = pygame.Surface((width, height), pygame.SRCALPHA)
+    overlay = _scratch_synapse_overlay((width, height))
     alpha_scale = (0.88 if light_mode else 0.96) * preset.intensity
 
     for seg in segments:

@@ -95,6 +95,10 @@ SYNAPSE_NAME = 'synapse'
 SYNAPSE_OFF = 'off'
 SYNAPSE_CHOICES = [SYNAPSE_OFF, 'pulse', 'circuit', 'surge']
 
+AGENT_CLIMATE_NAME = 'agent_climate'
+AGENT_CLIMATE_OFF = 'off'
+AGENT_CLIMATE_CHOICES = [AGENT_CLIMATE_OFF, 'subtle', 'normal', 'intense']
+
 EFFECT_CHOICE_NAMES = (
     TUBE_TV_NAME,
     RAIN_EFFECT_NAME,
@@ -104,6 +108,7 @@ EFFECT_CHOICE_NAMES = (
     KOI_POND_NAME,
     RETRO_NEON_NAME,
     SYNAPSE_NAME,
+    AGENT_CLIMATE_NAME,
 )
 
 GROUP_KIND = 'group'
@@ -416,6 +421,12 @@ EFFECTS_GROUP = {
             'enum': SYNAPSE_CHOICES,
             'default': SYNAPSE_OFF,
             'title': 'Synapse',
+        },
+        AGENT_CLIMATE_NAME: {
+            'type': 'string',
+            'enum': AGENT_CLIMATE_CHOICES,
+            'default': AGENT_CLIMATE_OFF,
+            'title': 'Agent Climate',
         },
     },
 }

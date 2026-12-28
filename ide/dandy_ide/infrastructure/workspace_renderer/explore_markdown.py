@@ -5,10 +5,20 @@ from typing import TYPE_CHECKING
 import pygame
 
 from dandy_ide.domain.explorer import extract_markdown_outline
-from dandy_ide.domain.markdown import parse_markdown
-from dandy_ide.infrastructure.workspace_renderer.geometry import hovered_vertical_row_index
-from dandy_ide.infrastructure.workspace_renderer.markdown import MeasuredMarkdown, draw_markdown
-from dandy_ide.infrastructure.workspace_renderer.markdown_measure import measure_markdown_text
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    SelectableDocumentGeometry,
+    SelectableLineHit,
+    hovered_vertical_row_index,
+)
+from dandy_ide.infrastructure.workspace_renderer.markdown import (
+    MeasuredMarkdown,
+    draw_markdown,
+    selection_span_for_item,
+)
+from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
+    measure_markdown_text,
+    parse_markdown_cached,
+)
 
 if TYPE_CHECKING:
     from dandy_ide.domain.discover.links import IdeLink
@@ -61,14 +71,17 @@ def draw_markdown_reader(
     pygame.draw.rect(painter.surface, theme.background, viewer_body)
 
     raw_blocks = (
-        parse_markdown(explorer.content, reflow_paragraphs=True) if explorer.content else ()
+        parse_markdown_cached(painter, explorer.content, reflow_paragraphs=True)
+        if explorer.content
+        else ()
     )
     outline_items = extract_markdown_outline(raw_blocks)
 
+    min_outline_viewer_w = painter.scaled_pixels(_OUTLINE_MIN_VIEWPORT_WIDTH)
     show_outline = (
         reader.outline_open
         and len(outline_items) >= 2
-        and viewer_body.width >= painter.scaled_pixels(_OUTLINE_MIN_VIEWPORT_WIDTH)
+        and viewer_body.width >= min_outline_viewer_w
     )
     outline_rect: pygame.Rect | None = None
     if show_outline:
@@ -95,9 +108,27 @@ def draw_markdown_reader(
         )
         return
 
+    # measured: lock prose wrapping to the settled target panel width during slide animations so
+    # multi-page Markdown files hit _markdown_measure_cache instead of re-wrapping every frame.
+    settled_viewer_width = max(
+        viewer_body.width, int(widgets.get('target_viewer_width', viewer_body.width))
+    )
+    settled_show_outline = (
+        reader.outline_open
+        and len(outline_items) >= 2
+        and settled_viewer_width >= min_outline_viewer_w
+    )
+    if settled_show_outline:
+        settled_outline_w = min(
+            painter.scaled_pixels(196), max(painter.scaled_pixels(148), settled_viewer_width // 4)
+        )
+        settled_doc_width = max(40, settled_viewer_width - settled_outline_w - 1)
+    else:
+        settled_doc_width = settled_viewer_width
+
     scrollbar_reserve = painter.scaled_pixels(14)
     min_side_pad = painter.scaled_pixels(24)
-    available_prose = max(120, doc_area.width - 2 * min_side_pad - scrollbar_reserve)
+    available_prose = max(120, settled_doc_width - 2 * min_side_pad - scrollbar_reserve)
     prose_width = min(available_prose, painter.scaled_pixels(_MAX_PROSE_WIDTH))
     prose_left = doc_area.left + max(
         min_side_pad, (doc_area.width - scrollbar_reserve - prose_width) // 2
@@ -148,6 +179,13 @@ def draw_markdown_reader(
     previous_clip = painter.surface.get_clip()
     effective_clip = doc_area.clip(previous_clip)
 
+    selectable_lines: list[SelectableLineHit] = []
+    md_scope_id = explorer.selected_file or ''
+    md_item_order = {'md:doc': 0}
+    md_selection_span = selection_span_for_item(
+        painter, 'explore_markdown', md_scope_id, 'md:doc', len(measured.plain_text), md_item_order
+    )
+
     if effective_clip.width > 0 and effective_clip.height > 0:
         painter.surface.set_clip(effective_clip)
         try:
@@ -175,7 +213,9 @@ def draw_markdown_reader(
 
                 draw_markdown(
                     painter,
-                    MeasuredMarkdown(blocks=(block,), height=block.height),
+                    MeasuredMarkdown(
+                        blocks=(block,), height=block.height, plain_text=measured.plain_text
+                    ),
                     prose_left,
                     screen_y,
                     prose_width,
@@ -186,9 +226,23 @@ def draw_markdown_reader(
                     diagram_expand_buttons=diagram_expand_buttons,
                     mouse_pos=mouse_pos,
                     copy_scope='explore',
+                    selection_item_id='md:doc',
+                    selection_span=md_selection_span,
+                    selection_collector=selectable_lines,
                 )
         finally:
             painter.surface.set_clip(previous_clip)
+
+    if measured.plain_text:
+        painter.register_selectable_document(
+            SelectableDocumentGeometry(
+                surface='explore_markdown',
+                scope_id=md_scope_id,
+                clip_rect=effective_clip.copy(),
+                ordered_items=(('md:doc', measured.plain_text),),
+                lines=tuple(selectable_lines),
+            )
+        )
 
     if top_visible_line is not None:
         reader.top_visible_line = top_visible_line

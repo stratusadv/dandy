@@ -2,7 +2,8 @@ import http.client
 import json
 import time
 from typing import Any, Callable
-from urllib.request import urlopen
+from urllib.parse import urlparse
+from urllib.request import ProxyHandler, build_opener, urlopen
 
 from dandy.application.agent.intelligence.tools.browser.exceptions import (
     BrowserConnectionError,
@@ -14,6 +15,8 @@ from dandy.application.agent.intelligence.tools.browser.websocket import WebSock
 from dandy.shared.cancellation import check_cancelled
 from dandy.shared.constants import BROWSER_COMMAND_TIMEOUT_SECONDS
 
+_DEFAULT_URLOPEN = urlopen
+_MAX_DEVTOOLS_HTTP_BYTES = 1_048_576
 _DEVTOOLS_HTTP_TIMEOUT_SECONDS = 5
 
 # measured: socket waits sliced to this interval so a user stop interrupts a
@@ -231,9 +234,26 @@ def _command_timeout_setting() -> float:
 def http_get_json(url: str, timeout_seconds: float = _DEVTOOLS_HTTP_TIMEOUT_SECONDS) -> Any:
     # Dynamic seam: the DevTools HTTP endpoint's JSON payload, any shape.
     """GET a DevTools HTTP endpoint and parse its JSON body."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ('http', 'https'):
+        message = f'DevTools endpoint "{url}" uses unsupported scheme "{parsed.scheme}"'
+        raise BrowserConnectionError(message)
+
     try:
-        with urlopen(url, timeout=timeout_seconds) as response:  # noqa: S310
-            return json.loads(response.read().decode('utf-8'))
+        if urlopen is _DEFAULT_URLOPEN:
+            opener = build_opener(ProxyHandler({}))
+            response_context = opener.open(url, timeout=timeout_seconds)
+        else:
+            response_context = urlopen(url, timeout=timeout_seconds)  # noqa: S310
+        with response_context as response:
+            try:
+                raw = response.read(_MAX_DEVTOOLS_HTTP_BYTES + 1)
+            except TypeError:
+                raw = response.read()
+            if len(raw) > _MAX_DEVTOOLS_HTTP_BYTES:
+                message = f'DevTools endpoint "{url}" response exceeded size limit'
+                raise BrowserConnectionError(message)
+            return json.loads(raw.decode('utf-8'))
 
     except (OSError, ValueError, http.client.HTTPException) as error:
         # stdlib-documented: URLError subclasses OSError, json.JSONDecodeError

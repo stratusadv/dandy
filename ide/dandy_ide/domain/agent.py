@@ -32,8 +32,21 @@ def sanitize_agent_config_overrides(raw: object) -> dict[str, str | None]:
     return cleaned
 
 
-AGENT_METRICS_WINDOW_SECONDS = 8.0
-AGENT_METRICS_SMOOTH_TIME = 0.65
+AGENT_METRICS_WINDOW_SECONDS = 30.0
+AGENT_METRICS_SMOOTH_TIME = 1.5
+AGENT_METRICS_DECAY_SMOOTH_TIME = 4.0
+
+LARGE_PASTE_CHAR_THRESHOLD = 4_000
+LARGE_PASTE_LINE_THRESHOLD = 40
+
+
+def is_large_paste(text: str) -> bool:
+    if not text:
+        return False
+    return (
+        len(text) > LARGE_PASTE_CHAR_THRESHOLD
+        or (text.count('\n') + 1) > LARGE_PASTE_LINE_THRESHOLD
+    )
 
 
 @dataclass(frozen=True)
@@ -81,6 +94,7 @@ class AgentMetrics:
     target_output_tokens_per_second: float = 0.0
     window_seconds: float = AGENT_METRICS_WINDOW_SECONDS
     smooth_time: float = AGENT_METRICS_SMOOTH_TIME
+    decay_smooth_time: float = AGENT_METRICS_DECAY_SMOOTH_TIME
     _clock: float = 0.0
     _turns_velocity: float = 0.0
     _input_tokens_velocity: float = 0.0
@@ -165,13 +179,28 @@ class AgentMetrics:
             return
         if dt <= 0.0:
             return
+        turns_smooth = (
+            self.decay_smooth_time
+            if self.target_turns_per_second < self.turns_per_second
+            else self.smooth_time
+        )
+        input_smooth = (
+            self.decay_smooth_time
+            if self.target_input_tokens_per_second < self.input_tokens_per_second
+            else self.smooth_time
+        )
+        output_smooth = (
+            self.decay_smooth_time
+            if self.target_output_tokens_per_second < self.output_tokens_per_second
+            else self.smooth_time
+        )
         self.turns_per_second, self._turns_velocity = smooth_damp(
             self.turns_per_second,
             self.target_turns_per_second,
             self._turns_velocity,
             dt,
-            smooth_time=self.smooth_time,
-            epsilon=0.005,
+            smooth_time=turns_smooth,
+            epsilon=0.002,
             minimum=0.0,
         )
         self.input_tokens_per_second, self._input_tokens_velocity = smooth_damp(
@@ -179,7 +208,7 @@ class AgentMetrics:
             self.target_input_tokens_per_second,
             self._input_tokens_velocity,
             dt,
-            smooth_time=self.smooth_time,
+            smooth_time=input_smooth,
             epsilon=0.05,
             minimum=0.0,
         )
@@ -188,7 +217,7 @@ class AgentMetrics:
             self.target_output_tokens_per_second,
             self._output_tokens_velocity,
             dt,
-            smooth_time=self.smooth_time,
+            smooth_time=output_smooth,
             epsilon=0.05,
             minimum=0.0,
         )
@@ -367,6 +396,7 @@ class BotJobKind(StrEnum):
     SUGGEST_CRITERIA = 'suggest_criteria'
     PLANS_AND_TASKS = 'plans_and_tasks'
     PLAN_TASKS = 'plan_tasks'
+    DEVIATION_FIX_PLAN = 'deviation_fix_plan'
     VALIDATE_CRITERIA = 'validate_criteria'
     DISCOVER = 'discover'
     DISCOVER_TITLE = 'discover_title'

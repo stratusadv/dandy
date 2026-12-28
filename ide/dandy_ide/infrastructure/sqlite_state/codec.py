@@ -34,8 +34,19 @@ def _encode(value: Any) -> str:
     return json.dumps(value, separators=(',', ':'), sort_keys=True)
 
 
+def _decode_dict(raw: str) -> JsonObject:
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def _decode(raw: str) -> Any:
-    return json.loads(raw)
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError):
+        return None
 
 
 def _without_keys(mapping: JsonObject, excluded: frozenset[str]) -> JsonObject:
@@ -458,7 +469,7 @@ def read_specifications(
         'SELECT id, plan_id, payload_json FROM tasks WHERE project_key = ? ORDER BY position ASC;',
         (project_key,),
     ):
-        task_dict = _decode(str(row['payload_json']))
+        task_dict = _decode_dict(str(row['payload_json']))
         task_dict['deviations'] = deviations_by_task.get(str(row['id']), [])
         tasks_by_plan.setdefault(str(row['plan_id']), []).append(task_dict)
 
@@ -470,14 +481,14 @@ def read_specifications(
         spec_id = str(row['spec_id'])
         if spec_id not in spec_ids:
             continue
-        plan_dict = _decode(str(row['payload_json']))
+        plan_dict = _decode_dict(str(row['payload_json']))
         plan_dict['tasks'] = tasks_by_plan.get(str(row['id']), [])
         plans_by_spec.setdefault(spec_id, []).append(plan_dict)
 
     specs: list[JsonObject] = []
     for row in spec_rows:
         spec_id = str(row['id'])
-        spec_dict = _decode(str(row['payload_json']))
+        spec_dict = _decode_dict(str(row['payload_json']))
         spec_dict['plans'] = plans_by_spec.get(spec_id, [])
         spec_dict['questions'] = questions_by_spec.get(spec_id, [])
         specs.append(spec_dict)
@@ -542,7 +553,7 @@ def _read_single_project(
     chats: list[JsonObject] = []
     for row in chat_rows:
         chat_id = str(row['id'])
-        chat_dict = _decode(str(row['payload_json']))
+        chat_dict = _decode_dict(str(row['payload_json']))
         chat_dict['messages'] = messages_by_chat.get(chat_id, [])
         chats.append(chat_dict)
 

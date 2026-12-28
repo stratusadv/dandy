@@ -30,21 +30,23 @@ _CATEGORY_ICON: dict[PaletteCategory, str] = {
 }
 
 
-def _draw_highlighted_title(
+def _draw_highlighted_text(
     painter: Painter,
     text: str,
-    query: str,
+    matched_positions: tuple[int, ...],
     rect: pygame.Rect,
     base_color: tuple[int, int, int],
     match_color: tuple[int, int, int],
+    *,
+    font: pygame.font.Font,
+    scratch_key: str = 'palette_title',
 ) -> None:
     if not text or rect.width <= 0:
         return
-    font = painter.small_font
     prefix, truncated = painter._clip_prefix(font, text, rect.width)
-    positions = set(match_positions(query, prefix))
+    positions = {pos for pos in matched_positions if 0 <= pos < len(prefix)}
     if not positions:
-        painter.clipped(text, rect, base_color, small=True, pad=0)
+        painter.clipped(text, rect, base_color, small=True, pad=0, font=font)
         return
     if not truncated:
         x = rect.left
@@ -71,7 +73,7 @@ def _draw_highlighted_title(
             run_start = run_end
         return
     line_h = font.get_height()
-    composed = painter.acquire_scratch_surface('palette_title', rect.width, line_h)
+    composed = painter.acquire_scratch_surface(scratch_key, rect.width, line_h)
     x = 0
     run_start = 0
     while run_start < len(prefix) and x < rect.width:
@@ -95,6 +97,26 @@ def _draw_highlighted_title(
     )
 
 
+def _draw_highlighted_title(
+    painter: Painter,
+    text: str,
+    query: str,
+    rect: pygame.Rect,
+    base_color: tuple[int, int, int],
+    match_color: tuple[int, int, int],
+) -> None:
+    _draw_highlighted_text(
+        painter,
+        text,
+        match_positions(query, text),
+        rect,
+        base_color,
+        match_color,
+        font=painter.small_font,
+        scratch_key='palette_title',
+    )
+
+
 def _draw_search_header(
     painter: Painter, input_rect: pygame.Rect, palette: CommandPalette, total_count: int
 ) -> None:
@@ -105,8 +127,13 @@ def _draw_search_header(
     icon_color = theme.accent if palette.query else theme.icon
     painter.icon('ui/search', icon_center, icon_size, icon_color)
 
-    count_label = f'{total_count}'
-    count_surf = painter.glyphs(painter.hint_font, count_label, theme.muted)
+    line_number = palette.parsed_query.line_number
+    count_label = (
+        f':L{line_number} · {total_count}' if line_number is not None else f'{total_count}'
+    )
+    count_surf = painter.glyphs(
+        painter.hint_font, count_label, theme.accent if line_number is not None else theme.muted
+    )
     count_x = input_rect.right - pad_x - count_surf.get_width()
     painter.surface.blit(count_surf, (count_x, input_rect.centery - count_surf.get_height() // 2))
 
@@ -117,7 +144,7 @@ def _draw_search_header(
     text_y = input_rect.centery - font.get_height() // 2
 
     if not palette.query:
-        placeholder = 'Search files, chats, specs, plans, commands...'
+        placeholder = 'Search files, commands (>cmd), or file:line...'
         painter.clipped(
             placeholder,
             pygame.Rect(text_left, input_rect.top, text_w, input_rect.height),
@@ -209,7 +236,8 @@ def draw(
 
     _draw_search_header(painter, input_rect, palette, total_count)
 
-    active_cat = palette.category_filter.value if palette.category_filter is not None else None
+    effective_filter = palette.effective_category_filter
+    active_cat = effective_filter.value if effective_filter is not None else None
     chip_radius = painter.scaled_pixels(4)
     for cat_key, label, raw_chip_rect in widgets['category_chips']:
         chip_rect = raw_chip_rect.move(0, slide_y)
@@ -306,12 +334,27 @@ def draw(
                 title_r = pygame.Rect(text_x, row_rect.centery - title_h // 2, text_w, title_h)
                 sub_r = None
 
-            _draw_highlighted_title(
-                painter, item.title, palette.query, title_r, theme.text, theme.accent
+            title_positions, subtitle_positions = palette.match_positions_for(item)
+            _draw_highlighted_text(
+                painter,
+                item.title,
+                title_positions,
+                title_r,
+                theme.text,
+                theme.accent,
+                font=painter.small_font,
+                scratch_key='palette_title',
             )
             if sub_r is not None and display_subtitle:
-                painter.clipped(
-                    display_subtitle, sub_r, theme.muted, small=True, pad=0, font=painter.hint_font
+                _draw_highlighted_text(
+                    painter,
+                    display_subtitle,
+                    subtitle_positions,
+                    sub_r,
+                    theme.muted,
+                    theme.accent,
+                    font=painter.hint_font,
+                    scratch_key='palette_subtitle',
                 )
 
         if total_count > visible_capacity:
@@ -337,7 +380,7 @@ def draw(
         footer_rect.height,
     )
     painter.clipped(
-        '↑↓ navigate · Tab / Ctrl+P filter · PgUp/Dn scroll · Enter open · Esc close',
+        '↑↓ navigate · Tab filter · > cmd · :line · Enter open · Esc close',
         hint_rect,
         painter.hint_color(),
         small=True,

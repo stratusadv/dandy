@@ -15,12 +15,21 @@ PACKAGE_DIRECTORY = Path(__file__).resolve().parents[2]
 REPOSITORY_ROOT = PACKAGE_DIRECTORY.parent
 WORKSPACE_ROOT = REPOSITORY_ROOT.parent
 ENVIRONMENT_FILENAME = 'development.env'
-_EXTRA_ENV_PATHS: tuple[Path, ...] = (
-    REPOSITORY_ROOT / ENVIRONMENT_FILENAME,
-    WORKSPACE_ROOT / ENVIRONMENT_FILENAME,
-)
 
-_BOOTSTRAP_STATE = {'bootstrapped': False}
+
+def _monorepo_extra_env_paths() -> tuple[Path, ...]:
+    pyproject = WORKSPACE_ROOT / 'pyproject.toml'
+    try:
+        if pyproject.is_file() and '[tool.uv.workspace]' in pyproject.read_text(encoding='utf-8'):
+            return (REPOSITORY_ROOT / ENVIRONMENT_FILENAME, WORKSPACE_ROOT / ENVIRONMENT_FILENAME)
+    except OSError:
+        pass
+    return ()
+
+
+_EXTRA_ENV_PATHS: tuple[Path, ...] = _monorepo_extra_env_paths()
+
+_BOOTSTRAP_STATE: dict[str, object] = {'bootstrapped': False, 'project_root': None}
 
 
 def refresh_dandy_settings(
@@ -29,7 +38,14 @@ def refresh_dandy_settings(
     agent_config_overrides: Mapping[str, str | None] | None = None,
 ) -> None:
     """Re-apply merged runtime settings to Dandy after project switch or config updates."""
-    resolved_root = Path(project_root) if project_root is not None else None
+    resolved_root = Path(project_root).resolve() if project_root is not None else None
+    previous_root = _BOOTSTRAP_STATE.get('project_root')
+    if resolved_root is not None and previous_root is not None and resolved_root != previous_root:
+        from dandy.infrastructure.recorder.recorder import Recorder
+
+        Recorder.clear_flight_events()
+    if resolved_root is not None:
+        _BOOTSTRAP_STATE['project_root'] = resolved_root
     configure_settings(
         build_runtime_settings(
             base_path=resolved_root,

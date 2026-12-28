@@ -32,6 +32,7 @@ def render_scenario(
         creating_spec=ctx.creating_spec,
         creating_plan=ctx.creating_plan,
         active_field=ctx.active_field,
+        buffer=ctx.buffer,
     )
     violations = tuple(check_layout_invariants(rects, scenario.size))
 
@@ -49,6 +50,7 @@ def render_scenario(
         spec_draft_end_state=ctx.spec_draft_end_state,
         plan_draft_name=ctx.plan_draft_name,
         plan_draft_state=ctx.plan_draft_state,
+        ui_selection=ctx.ui_selection,
     )
     effects = collect_workspace_shader_effects(
         rendered_rects,
@@ -57,6 +59,7 @@ def render_scenario(
         buffer=ctx.buffer,
         mouse_pos=ctx.mouse_pos,
         synapse_bolts=ctx.synapse_bolts,
+        agent_climate_temperature=ctx.agent_climate_temperature,
         time_seconds=2.4,
     )
     if effects:

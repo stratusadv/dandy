@@ -1,7 +1,10 @@
+from pathlib import Path
+
 from dandy import Bot
 from dandy.shared.settings.load import get_agent_llm_config
 from dandy_ide.infrastructure.intelligence.intel.planning import (
     CriteriaSuggestionIntel,
+    DeviationFixPlanIntel,
     PlansAndTasksIntel,
     PlanTasksIntel,
     SpecClassificationIntel,
@@ -10,6 +13,7 @@ from dandy_ide.infrastructure.intelligence.intel.planning import (
 )
 from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     classify_spec_prompt,
+    deviation_fix_plan_prompt,
     plan_tasks_prompt,
     plans_and_tasks_prompt,
     spec_questions_prompt,
@@ -44,13 +48,19 @@ class SpecClassifierBot(_ConfiguredStructuredBot):
     )
 
     def process(
-        self, *, snapshot: str, end_state: str, spec_context: str = ''
+        self,
+        *,
+        snapshot: str,
+        end_state: str,
+        spec_context: str = '',
+        image_file_paths: list[Path] | None = None,
     ) -> SpecClassificationIntel:
         return self.llm.prompt_to_intel(
             prompt=classify_spec_prompt(
                 snapshot=snapshot, end_state=end_state, spec_context=spec_context
             ),
             intel_class=SpecClassificationIntel,
+            image_file_paths=image_file_paths or None,
         )
 
 
@@ -63,12 +73,20 @@ class ZeroStateBot(_ConfiguredStructuredBot):
         'name, and concrete zero-state facts grounded in the project snapshot.'
     )
 
-    def process(self, *, snapshot: str, end_state: str, spec_context: str = '') -> ZeroStateIntel:
+    def process(
+        self,
+        *,
+        snapshot: str,
+        end_state: str,
+        spec_context: str = '',
+        image_file_paths: list[Path] | None = None,
+    ) -> ZeroStateIntel:
         return self.llm.prompt_to_intel(
             prompt=zero_state_prompt(
                 snapshot=snapshot, end_state=end_state, spec_context=spec_context
             ),
             intel_class=ZeroStateIntel,
+            image_file_paths=image_file_paths or None,
         )
 
 
@@ -97,6 +115,7 @@ class SpecQuestionsBot(_ConfiguredStructuredBot):
         existing_questions: list[tuple[str, str | None]],
         spec_context: str = '',
         is_followup: bool = False,
+        image_file_paths: list[Path] | None = None,
     ) -> SpecQuestionsIntel:
         return self.llm.prompt_to_intel(
             prompt=spec_questions_prompt(
@@ -108,6 +127,7 @@ class SpecQuestionsBot(_ConfiguredStructuredBot):
                 is_followup=is_followup,
             ),
             intel_class=SpecQuestionsIntel,
+            image_file_paths=image_file_paths or None,
         )
 
 
@@ -126,6 +146,7 @@ class CriteriaSuggestionBot(_ConfiguredStructuredBot):
         decisions: list[tuple[str, str]],
         existing_criteria: list[str],
         spec_context: str = '',
+        image_file_paths: list[Path] | None = None,
     ) -> CriteriaSuggestionIntel:
         return self.llm.prompt_to_intel(
             prompt=suggest_criteria_prompt(
@@ -137,6 +158,7 @@ class CriteriaSuggestionBot(_ConfiguredStructuredBot):
                 spec_context=spec_context,
             ),
             intel_class=CriteriaSuggestionIntel,
+            image_file_paths=image_file_paths or None,
         )
 
 
@@ -162,6 +184,7 @@ class PlansAndTasksBot(_ConfiguredStructuredBot):
         zero_state: list[str],
         decisions: list[tuple[str, str]] | None = None,
         spec_context: str = '',
+        image_file_paths: list[Path] | None = None,
     ) -> PlansAndTasksIntel:
         return self.llm.prompt_to_intel(
             prompt=plans_and_tasks_prompt(
@@ -173,6 +196,7 @@ class PlansAndTasksBot(_ConfiguredStructuredBot):
                 spec_context=spec_context,
             ),
             intel_class=PlansAndTasksIntel,
+            image_file_paths=image_file_paths or None,
         )
 
 
@@ -195,6 +219,7 @@ class PlanTasksBot(_ConfiguredStructuredBot):
         planned_state: str,
         decisions: list[tuple[str, str]] | None = None,
         spec_context: str = '',
+        image_file_paths: list[Path] | None = None,
     ) -> PlanTasksIntel:
         return self.llm.prompt_to_intel(
             prompt=plan_tasks_prompt(
@@ -206,4 +231,52 @@ class PlanTasksBot(_ConfiguredStructuredBot):
                 spec_context=spec_context,
             ),
             intel_class=PlanTasksIntel,
+            image_file_paths=image_file_paths or None,
+        )
+
+
+class DeviationFixPlanBot(_ConfiguredStructuredBot):
+    cli_task = 'THINKING'
+    intel_class = DeviationFixPlanIntel
+    role = 'Senior Software Architect & Remediation Planner'
+    task = (
+        'Assess a recorded task deviation and draft a focused remediation plan with concrete '
+        'tasks when fixable, or report that there is nothing to fix.'
+    )
+    guidelines = (
+        'Only propose a fix plan when the deviation represents a concrete defect, skipped '
+        'requirement, workaround, or divergence worth correcting. If there is nothing to fix, '
+        'return `has_fix=false` with a concise `reason` and `plan=null`.'
+    )
+
+    def process(
+        self,
+        *,
+        snapshot: str,
+        spec_end_state: str,
+        plan_name: str,
+        plan_planned_state: str,
+        task_instructions: str,
+        deviation_summary: str,
+        task_output: str = '',
+        zero_state: list[str] | None = None,
+        decisions: list[tuple[str, str]] | None = None,
+        spec_context: str = '',
+        image_file_paths: list[Path] | None = None,
+    ) -> DeviationFixPlanIntel:
+        return self.llm.prompt_to_intel(
+            prompt=deviation_fix_plan_prompt(
+                snapshot=snapshot,
+                spec_end_state=spec_end_state,
+                plan_name=plan_name,
+                plan_planned_state=plan_planned_state,
+                task_instructions=task_instructions,
+                deviation_summary=deviation_summary,
+                task_output=task_output,
+                zero_state=zero_state,
+                decisions=decisions,
+                spec_context=spec_context,
+            ),
+            intel_class=DeviationFixPlanIntel,
+            image_file_paths=image_file_paths or None,
         )

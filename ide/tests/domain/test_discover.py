@@ -173,3 +173,53 @@ def test_discover_reconcile_selection_keeps_preferred_index_slot():
     library.reconcile_selection(include_archived=False, preferred_index=len(ordered) - 1)
     assert library.selected_chat is not None
     assert library.selected_chat.title == "Chat 1"
+
+
+def test_parse_ide_links_deduplicates_variants_and_skips_hostnames():
+    from dandy_ide.domain.discover import deduplicate_ide_links
+
+    raw = (
+        "Check [auth.py](ide://file/./app/auth.py#L12), "
+        "also [auth.py](ide://file/app/auth.py#L12) and auth.py:12 and [auth.py](ide://file/app/auth.py), "
+        "plus [auth.py](ide://file/app/auth.py#L48), "
+        "and skip api.openai.com:443 or self.workspace:10."
+    )
+    links = parse_ide_links(raw)
+    assert links == (
+        IdeLink(label="auth.py:12", kind="file", target="app/auth.py", line=12),
+        IdeLink(label="auth.py:48", kind="file", target="app/auth.py", line=48),
+    )
+
+    assert parse_ide_link("Specs", "IDE://specs/abc123/") == IdeLink(
+        label="Specs", kind="spec", target="abc123"
+    )
+    assert parse_ide_link("Diff", "ide://git") == IdeLink(label="Diff", kind="changes", target="")
+    assert parse_ide_link("Spaces", "ide://file/docs/my%20note.md?line=7") == IdeLink(
+        label="Spaces", kind="file", target="docs/my note.md", line=7
+    )
+
+    deduped = deduplicate_ide_links(
+        [
+            IdeLink(label="sound.py", kind="file", target="sound.py"),
+            IdeLink(label="sound.py", kind="file", target="ide/sound.py", line=27),
+        ]
+    )
+    assert deduped == (IdeLink(label="sound.py", kind="file", target="ide/sound.py", line=27),)
+
+
+def test_discover_message_image_paths_and_pending_images_roundtrip():
+    library = DiscoverLibrary()
+    assert library.add_pending_image(".dandy/attachments/a.png") is True
+    assert library.add_pending_image(".dandy/attachments/a.png") is False
+    assert library.add_pending_image(".dandy/attachments/b.png") is True
+    assert library.remove_pending_image(0) == ".dandy/attachments/a.png"
+    assert library.clear_pending_images() == (".dandy/attachments/b.png",)
+    assert library.pending_images == []
+
+    chat = library.create_chat()
+    msg = chat.add_user_message("", image_paths=(".dandy/attachments/mockup.png",), now=10.0)
+    assert msg.image_paths == (".dandy/attachments/mockup.png",)
+    assert chat.title == "Image attachment"
+
+    reloaded = DiscoverLibrary.from_dict(library.to_dict())
+    assert reloaded.chats[0].messages[0].image_paths == (".dandy/attachments/mockup.png",)

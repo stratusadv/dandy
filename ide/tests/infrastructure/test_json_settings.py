@@ -96,6 +96,7 @@ def test_shipped_schema_declares_effects_group(tmp_path):
         "koi_pond",
         "retro_neon",
         "synapse",
+        "agent_climate",
     ]
     tube_tv = effects["properties"]["tube_tv"]
     assert tube_tv["title"] == "Tube TV"
@@ -114,6 +115,9 @@ def test_shipped_schema_declares_effects_group(tmp_path):
     assert effects["properties"]["synapse"]["title"] == "Synapse"
     assert effects["properties"]["synapse"]["default"] == "off"
     assert effects["properties"]["synapse"]["enum"] == ["off", "pulse", "circuit", "surge"]
+    assert effects["properties"]["agent_climate"]["title"] == "Agent Climate"
+    assert effects["properties"]["agent_climate"]["default"] == "off"
+    assert effects["properties"]["agent_climate"]["enum"] == ["off", "subtle", "normal", "intense"]
 
 
 def test_shipped_schema_declares_sounds_group(tmp_path):

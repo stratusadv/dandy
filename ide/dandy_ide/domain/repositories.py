@@ -47,6 +47,31 @@ class ImageRepository(Protocol):
     def inspect(self, path: str) -> ImageMetadata: ...
 
 
+class ImageAttachmentStore(Protocol):
+    def stage_image(self, source_path: str, project_root: str) -> str: ...
+
+    def stage_image_bytes(
+        self,
+        image_bytes: bytes,
+        project_root: str,
+        *,
+        extension: str = '.png',
+        prefix: str = 'pasted',
+    ) -> str: ...
+
+    def stage_text_file(self, source_path: str, project_root: str) -> str: ...
+
+    def stage_pasted_text(self, text: str, project_root: str, *, prefix: str = 'pasted') -> str: ...
+
+    def stage_attachment(self, source_path: str, project_root: str) -> tuple[str, str]: ...
+
+
+class FilePicker(Protocol):
+    def pick_images(self, *, initial_dir: str = '') -> tuple[str, ...]: ...
+
+    def pick_files(self, *, initial_dir: str = '') -> tuple[str, ...]: ...
+
+
 class CodeRepository(Protocol):
     def init_repo(self) -> None: ...
 
@@ -173,6 +198,8 @@ class AgentRunner(Protocol):
         yolo: bool = True,
         session_key: str | None = None,
         execution_mode: str = 'full',
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> str: ...
 
     def poll(self, run_id: str) -> AgentResult | None: ...
@@ -193,7 +220,12 @@ class AgentRunner(Protocol):
 
 class BotRunner(Protocol):
     def start_zero_state(
-        self, end_state: str, project_root: str, *, spec_context: str = ''
+        self,
+        end_state: str,
+        project_root: str,
+        *,
+        spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str: ...
 
     def start_plans_and_tasks(
@@ -205,6 +237,7 @@ class BotRunner(Protocol):
         *,
         decisions: list[tuple[str, str]] | None = None,
         spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str: ...
 
     def start_plan_tasks(
@@ -216,7 +249,24 @@ class BotRunner(Protocol):
         *,
         decisions: list[tuple[str, str]] | None = None,
         spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str: ...
+
+    def start_deviation_fix_plan(
+        self,
+        spec_end_state: str,
+        plan_name: str,
+        plan_planned_state: str,
+        task_instructions: str,
+        deviation_summary: str,
+        project_root: str,
+        *,
+        task_output: str = '',
+        zero_state: list[str] | None = None,
+        decisions: list[tuple[str, str]] | None = None,
+        spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
+    ) -> str | None: ...
 
     def start_discover_reply(
         self,
@@ -227,6 +277,8 @@ class BotRunner(Protocol):
         *,
         chat_id: str | None = None,
         ide_snapshot: dict[str, object] | None = None,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> str: ...
 
     def start_discover_title(
@@ -234,7 +286,12 @@ class BotRunner(Protocol):
     ) -> str | None: ...
 
     def start_classify_spec(
-        self, end_state: str, project_root: str, *, spec_context: str = ''
+        self,
+        end_state: str,
+        project_root: str,
+        *,
+        spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str | None: ...
 
     def start_spec_questions(
@@ -246,6 +303,7 @@ class BotRunner(Protocol):
         *,
         spec_context: str = '',
         is_followup: bool = False,
+        image_paths: tuple[str, ...] = (),
     ) -> str | None: ...
 
     def start_suggest_criteria(
@@ -257,6 +315,7 @@ class BotRunner(Protocol):
         project_root: str,
         *,
         spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str | None: ...
 
     def start_validate_criteria(
@@ -282,6 +341,8 @@ class BotRunner(Protocol):
         *,
         zero_state: list[str] | None = None,
         spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> str | None: ...
 
     def cancel_scouts(self) -> None: ...

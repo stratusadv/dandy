@@ -26,7 +26,10 @@ def compute_image_fit_scale(
 
 
 def _fit_header_path(painter: Painter, relative_name: str, available_width: int) -> str:
-    if available_width > 0 and painter.small_font.size(relative_name)[0] <= available_width:
+    if (
+        available_width > 0
+        and painter._measure_text(painter.small_font, relative_name) <= available_width
+    ):
         return relative_name
     return Path(relative_name).name
 

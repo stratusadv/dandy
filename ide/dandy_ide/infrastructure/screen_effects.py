@@ -299,9 +299,10 @@ void main() {{
     }}
 
     // Subtle analog horizontal sync micro-shimmer in Heavy/Vintage levels
+    float roll_pos = (t_jitter > 0.001) ? fract(u_time * 0.18) : 0.0;
     if (t_jitter > 0.001) {{
-        float roll_pos = fract(u_time * 0.18);
-        float roll_band = exp(-pow((sample_uv.y - roll_pos) * 18.0, 2.0));
+        float roll_d18 = (sample_uv.y - roll_pos) * 18.0;
+        float roll_band = exp(-(roll_d18 * roll_d18));
         sample_uv.x = clamp(
             sample_uv.x + sin(sample_uv.y * 190.0 + u_time * 18.0) * 0.00055 * t_jitter * (0.35 + roll_band),
             0.0,
@@ -311,16 +312,17 @@ void main() {{
 
     // Radial RGB phosphor chromatic aberration toward curved corners
     vec2 chroma_shift = warped_c * t_chroma;
+    vec3 center_tex = texture(u_frame, sample_uv).rgb;
     vec3 color;
     color.r = texture(u_frame, clamp(sample_uv + chroma_shift, 0.0, 1.0)).r;
-    color.g = texture(u_frame, sample_uv).g;
+    color.g = center_tex.g;
     color.b = texture(u_frame, clamp(sample_uv - chroma_shift, 0.0, 1.0)).b;
 
     if (u_blueprint_mode != 0) {{
         color = apply_blueprint(color, sample_uv, sample_uv * u_resolution, scale);
     }}
 
-    // Phosphor bloom
+    // Phosphor bloom (reusing center_tex eliminates 1 full-screen texture tap)
     if (t_bloom > 0.001) {{
         vec2 texel = 1.0 / max(u_resolution, vec2(1.0));
         vec3 raw_bloom = (
@@ -328,7 +330,7 @@ void main() {{
             texture(u_frame, clamp(sample_uv + vec2( 0.0, -2.0) * texel, 0.0, 1.0)).rgb +
             texture(u_frame, clamp(sample_uv + vec2( 1.5, -1.5) * texel, 0.0, 1.0)).rgb +
             texture(u_frame, clamp(sample_uv + vec2(-2.0,  0.0) * texel, 0.0, 1.0)).rgb +
-            texture(u_frame, sample_uv).rgb +
+            center_tex +
             texture(u_frame, clamp(sample_uv + vec2( 2.0,  0.0) * texel, 0.0, 1.0)).rgb +
             texture(u_frame, clamp(sample_uv + vec2(-1.5,  1.5) * texel, 0.0, 1.0)).rgb +
             texture(u_frame, clamp(sample_uv + vec2( 0.0,  2.0) * texel, 0.0, 1.0)).rgb +
@@ -355,8 +357,8 @@ void main() {{
 
     // Subtle analog rolling luminance bar & vintage phosphor warmth
     if (t_jitter > 0.001) {{
-        float roll_pos = fract(u_time * 0.18);
-        float roll_band = exp(-pow((sample_uv.y - roll_pos) * 14.0, 2.0));
+        float roll_d14 = (sample_uv.y - roll_pos) * 14.0;
+        float roll_band = exp(-(roll_d14 * roll_d14));
         color *= 1.0 + roll_band * 0.055 * t_jitter;
         float flicker = 1.0 + sin(u_time * 47.0) * 0.008 * t_jitter;
         color *= flicker;

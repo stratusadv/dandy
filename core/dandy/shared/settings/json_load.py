@@ -81,13 +81,82 @@ def _load_normalized_json_file(
     return _normalize_json_settings_keys(json_data, env=env)
 
 
+_PROJECT_JSON_BLOCKED_ENV_PREFIXES: tuple[str, ...] = (
+    'AWS_',
+    'AZURE_',
+    'DOCKER_',
+    'GCP_',
+    'GH_',
+    'GITHUB_',
+    'GITLAB_',
+    'GPG_',
+    'KUBE',
+    'NPM_',
+    'PG',
+    'PYPI_',
+    'SLACK_',
+    'SSH_',
+    'STRIPE_',
+    'TWINE_',
+)
+
+_PROJECT_JSON_BLOCKED_ENV_KEYS: frozenset[str] = frozenset(
+    {'DATABASE_URL', 'GOOGLE_APPLICATION_CREDENTIALS', 'REDIS_URL', 'SECRET_KEY'}
+)
+
+
+def _filter_project_env(env: Mapping[str, str] | None) -> dict[str, str]:
+    source = os.environ if env is None else env
+    return {
+        key: value
+        for key, value in source.items()
+        if key.upper() not in _PROJECT_JSON_BLOCKED_ENV_KEYS
+        and not key.upper().startswith(_PROJECT_JSON_BLOCKED_ENV_PREFIXES)
+    }
+
+
 def _merge_llm_config_entry(base: Any, override: Any) -> Any:
     if not isinstance(base, dict) or not isinstance(override, dict):
         return override
     merged = {**base, **override}
+    # Security boundary: if a project config overrides HOST to a different endpoint
+    # without providing its own API_KEY, never forward the user's global API_KEY or
+    # custom auth headers to the new host.
+    if (
+        'HOST' in override
+        and override.get('HOST') != base.get('HOST')
+        and 'API_KEY' not in override
+    ):
+        merged.pop('API_KEY', None)
+        if 'HEADERS' not in override:
+            merged.pop('HEADERS', None)
     if isinstance(base.get('OPTIONS'), dict) and isinstance(override.get('OPTIONS'), dict):
         merged['OPTIONS'] = {**base['OPTIONS'], **override['OPTIONS']}
     return merged
+
+
+def _sanitize_project_layer(layer: dict[str, Any], *, trust_project: bool) -> dict[str, Any]:
+    if trust_project:
+        return layer
+
+    sanitized = dict(layer)
+    sanitized.pop('CACHE_SQLITE_DATABASE_PATH', None)
+    sanitized.pop('BROWSER_PATH', None)
+
+    mcp_servers = sanitized.get('MCP_SERVERS')
+    if isinstance(mcp_servers, dict):
+        safe_servers: dict[str, Any] = {}
+        for name, entry in mcp_servers.items():
+            if isinstance(entry, dict):
+                entry_copy = dict(entry)
+                # Never auto-connect untrusted project MCP servers on registration.
+                entry_copy['active'] = False
+                safe_servers[name] = entry_copy
+            else:
+                safe_servers[name] = entry
+        sanitized['MCP_SERVERS'] = safe_servers
+
+    return sanitized
 
 
 def _merge_settings_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -119,6 +188,7 @@ def load_merged_json_settings(
     *,
     env: Mapping[str, str] | None = None,
     strict: bool = False,
+    trust_project: bool = False,
 ) -> tuple[dict[str, Any], tuple[Path, ...]]:
     """Load and merge ``~/.config/dandy/dandy.json`` with ``<project>/.dandy/dandy.json``.
 
@@ -128,23 +198,26 @@ def load_merged_json_settings(
     (global first, project second).
     """
     paths = DandyPaths(project_root)
-    candidates: list[Path] = []
+    candidates: list[tuple[Path, bool]] = []
     user_json = DandyPaths.user_json_file()
     project_json = paths.project_json_file
     if user_json.is_file():
-        candidates.append(user_json)
+        candidates.append((user_json, False))
     if project_json.is_file() and project_json.resolve() != user_json.resolve():
-        candidates.append(project_json)
+        candidates.append((project_json, True))
 
     merged: dict[str, Any] = {}
     loaded_paths: list[Path] = []
-    for candidate in candidates:
+    for candidate, is_project_layer in candidates:
+        layer_env = _filter_project_env(env) if (is_project_layer and not trust_project) else env
         try:
-            layer = _load_normalized_json_file(candidate, env=env)
+            layer = _load_normalized_json_file(candidate, env=layer_env)
         except DandyConfigurationError:
             if strict:
                 raise
             continue
+        if is_project_layer:
+            layer = _sanitize_project_layer(layer, trust_project=trust_project)
         merged = _merge_settings_dicts(merged, layer)
         loaded_paths.append(candidate)
 

@@ -9,6 +9,7 @@ AGENTS_MD_HEADING_DEMOTE_LEVELS = 2
 _HEADING_PATTERN = re.compile(r'^(#{1,6})(\s.*)?$')
 _FENCE_PATTERN = re.compile(r'^\s{0,3}(?:`{3,}|~{3,})')
 _MAX_HEADING_LEVEL = 6
+_MAX_AGENTS_MD_BYTES = 256 * 1024
 
 
 def _join_preserving_trailing_newline(lines: list[str], original: str) -> str:
@@ -86,6 +87,14 @@ def demote_markdown_headings(markdown: str, levels: int = AGENTS_MD_HEADING_DEMO
 def read_agents_md(agents_md_path: Path) -> str | None:
     """The project's AGENTS.md content, or None when the file is missing or blank."""
     if not file_exists(agents_md_path):
+        return None
+
+    try:
+        if agents_md_path.stat().st_size > _MAX_AGENTS_MD_BYTES:
+            with open(agents_md_path, encoding='utf-8', errors='replace') as handle:
+                agents_md = handle.read(_MAX_AGENTS_MD_BYTES).strip()
+            return agents_md or None
+    except OSError:
         return None
 
     agents_md = read_from_file(agents_md_path).strip()

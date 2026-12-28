@@ -7,12 +7,19 @@ from pathlib import Path
 
 from dandy.application.agent.session import session
 from dandy.domain.prompt.prompt import Prompt
+from dandy.shared.env import build_subprocess_env
 
 _HIDDEN_TOP_LEVEL_NAMES = frozenset(
     {'.git', '.dandy', '.venv', 'node_modules', '__pycache__', '.hypothesis'}
 )
 _GIT_COMMAND_TIMEOUT_SECONDS = 5
 _MAX_TOP_LEVEL_ENTRIES = 50
+_MAX_PROMPT_METADATA_LENGTH = 120
+
+
+def _sanitize_prompt_token(text: str) -> str:
+    cleaned = ' '.join(text.splitlines()).strip()
+    return ''.join(ch for ch in cleaned if ch >= ' ')[:_MAX_PROMPT_METADATA_LENGTH]
 
 
 def _find_git_root(project_base_path: Path) -> Path | None:
@@ -47,17 +54,29 @@ def _git_project_branch(project_base_path: Path) -> str | None:
 
     try:
         branch_result = subprocess.run(
-            [git, 'rev-parse', '--abbrev-ref', 'HEAD'],
+            [
+                git,
+                '-c',
+                'core.fsmonitor=false',
+                '-c',
+                'core.pager=cat',
+                '-c',
+                'core.hooksPath=/dev/null',
+                'rev-parse',
+                '--abbrev-ref',
+                'HEAD',
+            ],
             cwd=project_base_path,
             capture_output=True,
             text=True,
             check=False,
+            env=build_subprocess_env(),
             timeout=_GIT_COMMAND_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
 
-    branch = branch_result.stdout.strip()
+    branch = _sanitize_prompt_token(branch_result.stdout)
     if branch_result.returncode != 0 or not branch:
         return None
 
@@ -78,7 +97,10 @@ def _top_level_listing(project_base_path: Path) -> str:
         return 'unavailable'
 
     limited_entries = visible_entries[:_MAX_TOP_LEVEL_ENTRIES]
-    names = [entry.name + '/' if entry.is_dir() else entry.name for entry in limited_entries]
+    names = [
+        _sanitize_prompt_token(entry.name) + ('/' if entry.is_dir() else '')
+        for entry in limited_entries
+    ]
 
     if len(visible_entries) > _MAX_TOP_LEVEL_ENTRIES:
         hidden_count = len(visible_entries) - _MAX_TOP_LEVEL_ENTRIES

@@ -6,6 +6,13 @@ from dandy.shared.constants import SKILL_FILE_NAME
 from dandy.shared.paths import DandyPaths
 
 FRONTMATTER_DELIMITER = '---'
+_MAX_SKILL_FILE_BYTES = 256 * 1024
+_MAX_SKILL_META_LENGTH = 200
+
+
+def _sanitize_single_line(text: str) -> str:
+    cleaned = ' '.join(text.splitlines()).strip()
+    return ''.join(ch for ch in cleaned if ch >= ' ' or ch == '\t')[:_MAX_SKILL_META_LENGTH]
 
 
 def parse_skill_file(text: str) -> tuple[dict[str, str], str, list[str]]:
@@ -74,12 +81,31 @@ def build_skill(skill_dir: Path, frontmatter: dict[str, str], body: str) -> Base
     true; the markdown body is the skill prompt.
     """
     skill = BaseSkill(active=_parse_active(frontmatter.get('active', 'true')))
-    skill.name = frontmatter.get('name') or skill_dir.name
-    skill.description = frontmatter.get('description', '')
+    skill.name = _sanitize_single_line(frontmatter.get('name') or skill_dir.name)
+    skill.description = _sanitize_single_line(frontmatter.get('description', ''))
     skill.prompt = body.strip()
     skill.tools = []
 
     return skill
+
+
+def _read_safe_skill_text(
+    skill_dir: Path, resolved_directory: Path
+) -> tuple[str | None, str | None]:
+    skill_file = skill_dir / SKILL_FILE_NAME
+    if skill_dir.is_symlink() or skill_file.is_symlink():
+        return None, f'{skill_file}: symlinks are not allowed in skill directories'
+    if not skill_dir.is_dir() or not skill_file.is_file():
+        return None, None
+    try:
+        resolved_skill_file = skill_file.resolve()
+        if not resolved_skill_file.is_relative_to(resolved_directory):
+            return None, f'{skill_file}: path escapes skill directory'
+        if resolved_skill_file.stat().st_size > _MAX_SKILL_FILE_BYTES:
+            return None, f'{skill_file}: exceeds maximum size of {_MAX_SKILL_FILE_BYTES} bytes'
+        return resolved_skill_file.read_text(encoding='utf-8'), None
+    except OSError as error:
+        return None, f'{skill_file}: could not be read ({error})'
 
 
 def load_skill_files(directories: list[Path]) -> tuple[list[BaseSkill], list[str]]:
@@ -100,16 +126,15 @@ def load_skill_files(directories: list[Path]) -> tuple[list[BaseSkill], list[str
         if not directory.is_dir():
             continue
 
+        resolved_directory = directory.resolve()
+
         for skill_dir in sorted(directory.iterdir()):
             skill_file = skill_dir / SKILL_FILE_NAME
-
-            if not skill_dir.is_dir() or not skill_file.is_file():
+            text, read_issue = _read_safe_skill_text(skill_dir, resolved_directory)
+            if read_issue is not None:
+                issues.append(read_issue)
                 continue
-
-            try:
-                text = skill_file.read_text(encoding='utf-8')
-            except OSError as error:
-                issues.append(f'{skill_file}: could not be read ({error})')
+            if text is None:
                 continue
 
             frontmatter, body, parse_issues = parse_skill_file(text)

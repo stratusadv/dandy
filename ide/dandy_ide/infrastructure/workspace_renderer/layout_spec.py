@@ -314,8 +314,24 @@ def widgets(
         )
         name_y = name_header_top + metrics.section_header_height + metrics.section_label_gap
         spec_name_field = pygame.Rect(inner_x, name_y, inner_width, metrics.input_height)
+        images_header_top = spec_name_field.bottom + metrics.section_gap
+        out['new_spec_images_header'] = pygame.Rect(
+            inner_x, images_header_top, inner_width, metrics.section_header_height
+        )
+        attach_y = images_header_top + metrics.section_header_height + metrics.section_label_gap
+        attach_width = min(metrics.scaled_pixels(120), inner_width)
+        attach_button = pygame.Rect(inner_x, attach_y, attach_width, metrics.button_height)
+        out['attach_spec_image'] = attach_button
+        bar_left = attach_button.right + metrics.scaled_pixels(8)
+        bar_width = max(0, inner_x + inner_width - bar_left)
+        if bar_width >= metrics.scaled_pixels(60):
+            out['spec_pending_image_bar'] = pygame.Rect(
+                bar_left, attach_y, bar_width, metrics.button_height
+            )
+        out['remove_spec_image_buttons'] = []
+        out['remove_spec_file_buttons'] = []
         submit_width = metrics.scaled_pixels(132)
-        submit_y = spec_name_field.bottom + metrics.section_gap
+        submit_y = attach_button.bottom + metrics.section_gap
         submit_button = pygame.Rect(inner_x, submit_y, submit_width, metrics.button_height)
         out['end_state_field'] = end_state_field
         out['spec_name_field'] = spec_name_field
@@ -664,6 +680,13 @@ def widgets(
             )
             if has_context_section:
                 total_h += section_gap + section_header_height + section_label_gap + ctx_h
+            if selected.image_paths or selected.file_paths:
+                total_h += (
+                    section_gap
+                    + section_header_height
+                    + section_label_gap
+                    + metrics.scaled_pixels(28)
+                )
             total_h += viewport_pad_y
             return end_h, summary_h, 0, ctx_h, [], total_h, end_md, None, ctx_md
 
@@ -711,6 +734,10 @@ def widgets(
         )
         if has_context_section:
             total_h += section_gap + section_header_height + section_label_gap + ctx_h
+        if selected.image_paths or selected.file_paths:
+            total_h += (
+                section_gap + section_header_height + section_label_gap + metrics.scaled_pixels(28)
+            )
         total_h += viewport_pad_y
         return end_h, zero_h, criteria_h, ctx_h, measured_criteria, total_h, end_md, zero_md, ctx_md
 
@@ -731,6 +758,8 @@ def widgets(
         selected.zero_state_working,
         tuple(selected.zero_state),
         tuple(selected.criteria),
+        tuple(selected.image_paths),
+        tuple(selected.file_paths),
         metrics.scale,
         diagram_cache_key,
     )
@@ -850,6 +879,17 @@ def widgets(
             ctx_top = content_y + section_header_height + section_label_gap
             out['context_box'] = pygame.Rect(inner_x, origin_y + ctx_top, content_width, ctx_h)
             out['edit_context_span'] = (content_y, ctx_top + ctx_h)
+            content_y = ctx_top + ctx_h
+        if selected.image_paths or selected.file_paths:
+            out['divider_spec_images_y'] = origin_y + content_y + section_gap // 2
+            content_y += section_gap
+            out['spec_images_header'] = pygame.Rect(
+                inner_x, origin_y + content_y, content_width, section_header_height
+            )
+            images_top = content_y + section_header_height + section_label_gap
+            out['spec_images_box'] = pygame.Rect(
+                inner_x, origin_y + images_top, content_width, metrics.scaled_pixels(28)
+            )
         return out
 
     zero_header_rect = pygame.Rect(
@@ -955,5 +995,17 @@ def widgets(
         ctx_top = content_y + section_header_height + section_label_gap
         out['context_box'] = pygame.Rect(inner_x, origin_y + ctx_top, content_width, ctx_h)
         out['edit_context_span'] = (content_y, ctx_top + ctx_h)
+        content_y = ctx_top + ctx_h
+
+    if selected.image_paths or selected.file_paths:
+        out['divider_spec_images_y'] = origin_y + content_y + section_gap // 2
+        content_y += section_gap
+        out['spec_images_header'] = pygame.Rect(
+            inner_x, origin_y + content_y, content_width, section_header_height
+        )
+        images_top = content_y + section_header_height + section_label_gap
+        out['spec_images_box'] = pygame.Rect(
+            inner_x, origin_y + images_top, content_width, metrics.scaled_pixels(28)
+        )
 
     return out

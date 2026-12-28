@@ -94,6 +94,12 @@ class WebSocketConnection:
         if parsed.query:
             path = f'{path}?{parsed.query}'
 
+        if any(char in host for char in ('\r', '\n', ' ', '\t')) or any(
+            char in path for char in ('\r', '\n', ' ', '\t')
+        ):
+            message = 'WebSocket URL contains invalid control or whitespace characters'
+            raise WebSocketError(message)
+
         try:
             sock = socket.create_connection((host, port), timeout=timeout_seconds)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -163,7 +169,8 @@ class WebSocketConnection:
         text = handshake_head.decode('latin-1')
         status_line, _, header_text = text.partition('\r\n')
 
-        if ' 101 ' not in f'{status_line} ':
+        parts = status_line.split(' ', 2)
+        if len(parts) < 2 or not parts[0].startswith('HTTP/1.') or parts[1] != '101':
             message = f'WebSocket handshake failed: {status_line}'
             raise WebSocketError(message)
 
@@ -192,6 +199,20 @@ class WebSocketConnection:
     def send_text(self, text: str) -> None:
         self._send_frame(_OPCODE_TEXT, text.encode('utf-8'))
 
+    def _read_validated_frame(self, deadline: float | None) -> tuple[bool, int, bytes]:
+        if deadline is not None and time.monotonic() >= deadline:
+            message = 'WebSocket read timed out'
+            raise WebSocketTimeoutError(message)
+
+        fin, opcode, payload = self._read_frame(deadline)
+
+        if opcode >= 0x8 and (not fin or len(payload) > _MAX_IMMEDIATE_PAYLOAD_LENGTH):
+            self._close_silently()
+            message = 'Invalid WebSocket control frame'
+            raise WebSocketError(message)
+
+        return fin, opcode, payload
+
     def receive_text(self, deadline: float | None = None) -> str:
         """Read one complete text message, optionally giving up at a monotonic deadline.
 
@@ -209,7 +230,7 @@ class WebSocketConnection:
             raise WebSocketError(message) from error
 
         while True:
-            fin, opcode, payload = self._read_frame(deadline)
+            fin, opcode, payload = self._read_validated_frame(deadline)
 
             if opcode == _OPCODE_CLOSE:
                 self._reset_fragments()

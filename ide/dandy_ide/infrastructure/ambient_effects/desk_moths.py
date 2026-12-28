@@ -301,7 +301,7 @@ vec2 moth_orbit_offset(int idx, float t, float scale, int mouse_active) {
     );
 }
 
-vec2 moth_position(int idx, float t, vec2 res, float scale, vec2 mouse_pos, int mouse_active) {
+vec2 moth_safe_anchor(int idx, vec2 res, float scale, vec2 mouse_pos, int mouse_active) {
     float fi = float(idx);
     vec2 idle_anchors[5] = vec2[5](
         vec2(0.72, 0.28),
@@ -314,9 +314,7 @@ vec2 moth_position(int idx, float t, vec2 res, float scale, vec2 mouse_pos, int 
     float orbit_ry = ((mouse_active != 0) ? (22.0 + fi * 14.0) : (64.0 + fi * 24.0)) * scale;
     vec2 raw_anchor = (mouse_active != 0) ? mouse_pos : (idle_anchors[idx % 5] * res);
     vec2 pad = min(vec2(orbit_rx + 46.0 * scale, orbit_ry + 38.0 * scale), res * 0.45);
-    vec2 safe_anchor = clamp(raw_anchor, pad, max(res - pad, pad));
-    vec2 pos = safe_anchor + moth_orbit_offset(idx, t, scale, mouse_active);
-    return clamp(pos, vec2(18.0 * scale), max(res - vec2(18.0 * scale), vec2(20.0 * scale)));
+    return clamp(raw_anchor, pad, max(res - pad, pad));
 }
 
 void main() {
@@ -326,6 +324,11 @@ void main() {
     float scale = max(0.5, u_scale);
     vec3 accum_rgb = vec3(0.0);
     float accum_a = 0.0;
+    vec2 edge_min = vec2(18.0 * scale);
+    vec2 edge_max = max(u_resolution - edge_min, vec2(20.0 * scale));
+    float moth_r = 26.0 * scale * u_size;
+    float moth_bound = moth_r * 1.65;
+    float moth_bound2 = moth_bound * moth_bound;
 
     vec3 wing_palettes[5] = vec3[5](
         vec3(0.96, 0.88, 0.70),  // warm cream-ochre
@@ -340,36 +343,51 @@ void main() {
             break;
         }
         float fi = float(i);
-        vec2 pos = moth_position(i, u_time, u_resolution, scale, u_mouse, u_mouse_active);
+        vec2 safe_anchor = moth_safe_anchor(i, u_resolution, scale, u_mouse, u_mouse_active);
         vec2 offset_now = moth_orbit_offset(i, u_time, scale, u_mouse_active);
+        vec2 pos = clamp(safe_anchor + offset_now, edge_min, edge_max);
+
+        vec2 rel = v_pos - pos;
+        float d_center2 = dot(rel, rel);
+        float trail_bound = ((u_mouse_active != 0) ? (125.0 + fi * 28.0) : (185.0 + fi * 38.0)) * scale + moth_bound;
+        if (d_center2 > trail_bound * trail_bound) {
+            continue;
+        }
+
+        // Soft trailing golden dust motes
+        for (int m = 1; m <= 4; m++) {
+            float fm = float(m);
+            vec2 m_pos = clamp(
+                safe_anchor + moth_orbit_offset(i, u_time - fm * 0.13, scale, u_mouse_active),
+                edge_min,
+                edge_max
+            );
+            m_pos += vec2(sin(u_time * 3.0 + fm * 2.1 + fi), cos(u_time * 2.6 + fm * 1.7)) * 4.5 * scale;
+            vec2 m_rel = v_pos - m_pos;
+            float mr = (1.6 - fm * 0.22) * scale;
+            float max_mr = mr + 1.2 * scale;
+            float md2 = dot(m_rel, m_rel);
+            if (md2 < max_mr * max_mr) {
+                float ma = (1.0 - smoothstep(mr * 0.2, max_mr, sqrt(md2))) * (0.48 - fm * 0.09);
+                if (ma > 0.005) {
+                    vec3 dust_col = (u_is_light != 0) ? vec3(0.68, 0.48, 0.14) : vec3(1.0, 0.90, 0.64);
+                    accum_rgb = mix(accum_rgb, dust_col, clamp(ma / max(accum_a + ma, 0.001), 0.0, 1.0));
+                    accum_a = max(accum_a, ma);
+                }
+            }
+        }
+
+        // Quick bounding check before wing SDF and heading calculation
+        if (d_center2 > moth_bound2) {
+            continue;
+        }
+        float d_center = sqrt(d_center2);
+
         vec2 offset_prev = moth_orbit_offset(i, u_time - 0.04, scale, u_mouse_active);
         vec2 vel = offset_now - offset_prev;
         float vlen = length(vel);
         vec2 fwd = (vlen > 0.001) ? (vel / vlen) : vec2(1.0, 0.0);
         vec2 right = vec2(-fwd.y, fwd.x);
-
-        // Soft trailing golden dust motes
-        for (int m = 1; m <= 4; m++) {
-            float fm = float(m);
-            vec2 m_pos = moth_position(i, u_time - fm * 0.13, u_resolution, scale, u_mouse, u_mouse_active);
-            m_pos += vec2(sin(u_time * 3.0 + fm * 2.1 + fi), cos(u_time * 2.6 + fm * 1.7)) * 4.5 * scale;
-            float md = length(v_pos - m_pos);
-            float mr = (1.6 - fm * 0.22) * scale;
-            float ma = (1.0 - smoothstep(mr * 0.2, mr + 1.2 * scale, md)) * (0.48 - fm * 0.09);
-            if (ma > 0.005) {
-                vec3 dust_col = (u_is_light != 0) ? vec3(0.68, 0.48, 0.14) : vec3(1.0, 0.90, 0.64);
-                accum_rgb = mix(accum_rgb, dust_col, clamp(ma / max(accum_a + ma, 0.001), 0.0, 1.0));
-                accum_a = max(accum_a, ma);
-            }
-        }
-
-        // Quick bounding check before wing SDF
-        float moth_r = 26.0 * scale * u_size;
-        vec2 rel = v_pos - pos;
-        float d_center = length(rel);
-        if (d_center > moth_r * 1.65) {
-            continue;
-        }
 
         // Warm subtle lantern glow around each moth
         float halo = exp(-d_center / (16.0 * scale * u_size)) * (u_is_light != 0 ? 0.10 : 0.22) * u_glow;
@@ -483,6 +501,67 @@ def _moth_position_cpu(
     )
 
 
+def desk_moths_bounds(
+    *,
+    level: str,
+    time_seconds: float,
+    resolution: tuple[int, int],
+    scale: float = 1.0,
+    mouse_pos: tuple[float, float] | None = None,
+) -> pygame.Rect | None:
+    """Compute tight screen-space bounds covering all active moths, halos, and dust trails."""
+    preset = desk_moths_preset_for_level(level)
+    if preset is None or preset.count <= 0:
+        return None
+    width, height = resolution
+    if width <= 0 or height <= 0:
+        return None
+    resolved_scale = max(0.5, float(scale))
+    moth_pad = 46.0 * resolved_scale * preset.size
+    dust_pad = 10.0 * resolved_scale
+    min_x = float(width)
+    min_y = float(height)
+    max_x = 0.0
+    max_y = 0.0
+    for moth_index in range(preset.count):
+        pos_x, pos_y = _moth_position_cpu(
+            moth_index, time_seconds, resolution, resolved_scale, mouse_pos
+        )
+        min_x = min(min_x, pos_x - moth_pad)
+        max_x = max(max_x, pos_x + moth_pad)
+        min_y = min(min_y, pos_y - moth_pad)
+        max_y = max(max_y, pos_y + moth_pad)
+        for mote_index in range(1, 5):
+            mote_x, mote_y = _moth_position_cpu(
+                moth_index, time_seconds - mote_index * 0.13, resolution, resolved_scale, mouse_pos
+            )
+            min_x = min(min_x, mote_x - dust_pad)
+            max_x = max(max_x, mote_x + dust_pad)
+            min_y = min(min_y, mote_y - dust_pad)
+            max_y = max(max_y, mote_y + dust_pad)
+    left = max(0, math.floor(min_x))
+    top = max(0, math.floor(min_y))
+    right = min(width, math.ceil(max_x))
+    bottom = min(height, math.ceil(max_y))
+    if right <= left or bottom <= top:
+        return None
+    return pygame.Rect(left, top, right - left, bottom - top)
+
+
+_CPU_MOTHS_OVERLAY_SCRATCH: tuple[tuple[int, int], pygame.Surface] | None = None
+
+
+def _scratch_moths_overlay(size: tuple[int, int]) -> pygame.Surface:
+    global _CPU_MOTHS_OVERLAY_SCRATCH  # noqa: PLW0603
+    if _CPU_MOTHS_OVERLAY_SCRATCH is not None and _CPU_MOTHS_OVERLAY_SCRATCH[0] == size:
+        surface = _CPU_MOTHS_OVERLAY_SCRATCH[1]
+        surface.fill((0, 0, 0, 0))
+        return surface
+    surface = pygame.Surface(size, pygame.SRCALPHA)
+    _CPU_MOTHS_OVERLAY_SCRATCH = (size, surface)
+    return surface
+
+
 def render_desk_moths_cpu(
     surface: pygame.Surface,
     *,
@@ -499,7 +578,7 @@ def render_desk_moths_cpu(
     if size[0] <= 0 or size[1] <= 0:
         return
     s = max(0.5, float(scale))
-    overlay = pygame.Surface(size, pygame.SRCALPHA)
+    overlay = _scratch_moths_overlay(size)
 
     palettes_dark = (
         (245, 224, 178),

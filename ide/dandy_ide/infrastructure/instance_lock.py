@@ -90,7 +90,11 @@ class InstanceLock:
         if fcntl is not None:
             handle: IO[str] | None = None
             try:
-                handle = self.path.open('a+', encoding='utf-8')
+                flags = os.O_CREAT | os.O_RDWR
+                if hasattr(os, 'O_NOFOLLOW'):
+                    flags |= os.O_NOFOLLOW
+                fd = os.open(str(self.path), flags, 0o600)
+                handle = os.fdopen(fd, 'r+', encoding='utf-8')
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 handle.seek(0)
                 handle.truncate()
@@ -112,7 +116,7 @@ class InstanceLock:
 
         # provider-documented: Windows lacks fcntl, so fall back to exclusive lockfile creation with stale PID cleanup.
         try:
-            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
             existing_pid = self._read_pid_from_path()
             self.holder_pid = existing_pid

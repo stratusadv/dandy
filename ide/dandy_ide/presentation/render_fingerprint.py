@@ -34,6 +34,8 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         settings.blueprint,
         settings.koi_pond,
         settings.retro_neon,
+        settings.synapse,
+        settings.agent_climate,
         settings.animations,
         settings.sound,
         settings.interface_font,
@@ -65,7 +67,11 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         workspace.system_dropdown_open,
         workspace.inspected_deviation_id,
         (
-            (dev_ctx[3].acknowledged, workspace.pending_deviation_advance is not None)
+            (
+                dev_ctx[3].acknowledged,
+                workspace.pending_deviation_advance is not None,
+                service.planning.is_planning_deviation_fix(dev_ctx[3].id),
+            )
             if (dev_ctx := service.inspected_deviation_context()) is not None
             else None
         ),
@@ -334,6 +340,10 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         workspace.show_archived_tasks,
         workspace.pending_plan_rollback_id,
         workspace.spec_create_mode,
+        tuple(workspace.pending_spec_images),
+        tuple(workspace.pending_spec_files),
+        tuple(service.discover.library.pending_images),
+        tuple(service.discover.library.pending_files),
         tuple(
             (
                 spec.id,
@@ -358,6 +368,8 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
                 selected_spec.name_customized,
                 selected_spec.title,
                 selected_spec.end_state,
+                tuple(selected_spec.image_paths),
+                tuple(selected_spec.file_paths),
                 len(selected_spec.criteria),
                 len(selected_spec.plans),
                 len(selected_spec.zero_state),
@@ -446,6 +458,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         app.buffer,
         app.cursor,
         app.selection_anchor,
+        app._ui_text_selection,
         app.creating_spec,
         app.creating_plan,
         app._spec_draft_name,

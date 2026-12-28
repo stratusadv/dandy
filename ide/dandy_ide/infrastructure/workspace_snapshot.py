@@ -40,16 +40,17 @@ def _link_directory(source: Path, target: Path) -> None:
     if not source.exists() or target.exists() or target.is_symlink():
         return
     if os.name == 'nt':
+        create_junction = None
         try:
-            subprocess.run(
-                ['cmd', '/c', 'mklink', '/J', str(target), str(source)],
-                check=True,
-                capture_output=True,
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
-        else:
-            return
+            import _winapi  # type: ignore[import-not-found]
+
+            create_junction = getattr(_winapi, 'CreateJunction', None)
+        except ImportError:
+            create_junction = None
+        if callable(create_junction):
+            with contextlib.suppress(OSError):
+                create_junction(str(source), str(target))
+                return
     with contextlib.suppress(OSError):
         target.symlink_to(source, target_is_directory=True)
 

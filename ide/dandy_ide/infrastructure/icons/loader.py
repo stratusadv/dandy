@@ -90,9 +90,15 @@ class SvgIconLibrary:
         for root in self._search_roots:
             if not root.is_dir():
                 continue
+            resolved_root = root.resolve()
             source_label = 'bundled' if root == self._bundled_root else 'override'
             for svg_path in sorted(root.rglob('*.svg')):
-                if not svg_path.is_file():
+                if svg_path.is_symlink() or not svg_path.is_file():
+                    continue
+                try:
+                    if not svg_path.resolve().is_relative_to(resolved_root):
+                        continue
+                except OSError:
                     continue
                 relative = svg_path.relative_to(root).as_posix()
                 try:
@@ -326,6 +332,8 @@ class SvgIconLibrary:
             stat = svg_path.stat()
         except OSError:
             return None
+        if stat.st_size > 1_048_576:
+            return None
         cached = self._svg_text_cache.get(svg_path)
         if cached is not None and cached[0] == stat.st_mtime_ns:
             return cached[1]
@@ -338,12 +346,17 @@ class SvgIconLibrary:
 
     def _read_manifest(self, manifest_path: Path) -> IconManifest | None:
         try:
+            if manifest_path.stat().st_size > 1_048_576:
+                return None
             payload = json.loads(manifest_path.read_text(encoding='utf-8'))
         except (OSError, json.JSONDecodeError):
             return None
         if not isinstance(payload, dict):
             return None
-        return parse_icon_manifest(payload)
+        try:
+            return parse_icon_manifest(payload)
+        except ValueError:
+            return None
 
 
 def default_icon_library(base_directory: str | Path | None = None) -> SvgIconLibrary:

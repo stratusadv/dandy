@@ -305,3 +305,65 @@ def plan_tasks_prompt(
             "and the project's actual files, layers, and test conventions."
         )
     )
+
+
+def deviation_fix_plan_prompt(
+    *,
+    snapshot: str,
+    spec_end_state: str,
+    plan_name: str,
+    plan_planned_state: str,
+    task_instructions: str,
+    deviation_summary: str,
+    task_output: str = '',
+    zero_state: list[str] | None = None,
+    decisions: list[tuple[str, str]] | None = None,
+    spec_context: str = '',
+) -> Prompt:
+    prompt = (
+        Prompt()
+        .text(snapshot)
+        .line_break()
+        .sub_heading('Specification End State')
+        .text(spec_end_state)
+    )
+    _append_spec_context(prompt, spec_context)
+    if zero_state:
+        prompt.line_break().sub_heading('Zero State Facts').list(zero_state)
+    _append_decisions(prompt, decisions)
+    prompt.line_break().sub_heading('Originating Plan & Task').text(
+        f'Plan Name: {plan_name}\n'
+        f'Planned State: {plan_planned_state}\n'
+        f'Task Instructions: {task_instructions}'
+    )
+    cleaned_output = task_output.strip()
+    if cleaned_output:
+        prompt.line_break().sub_heading('Task Output (Excerpt)').text(cleaned_output[:2000])
+    return (
+        prompt.line_break()
+        .sub_heading('Recorded Deviation')
+        .text(deviation_summary)
+        .line_break()
+        .sub_heading('Required Fields')
+        .list(
+            [
+                (
+                    'Evaluate whether this deviation describes an actionable defect, gap, '
+                    'workaround, skipped requirement, or divergence from the specification or '
+                    'plan that can and should be corrected in this repository.'
+                ),
+                (
+                    'If there is NOTHING to fix (for example, the deviation is purely '
+                    'informational, already resolved, or describes a harmless equivalent choice '
+                    'with no missing or broken behavior to correct), set `has_fix` to `false`, '
+                    '`plan` to `null`, and put a concise 1-sentence explanation in `reason`.'
+                ),
+                (
+                    'If a fix IS possible and warranted, set `has_fix` to `true` and populate '
+                    '`plan` with a concise `name`, a clear `planned_state` describing the '
+                    'corrected outcome, and concrete, ordered, directly verifiable `tasks` '
+                    "grounded in the project's actual files, layers, and test conventions."
+                ),
+            ]
+        )
+    )

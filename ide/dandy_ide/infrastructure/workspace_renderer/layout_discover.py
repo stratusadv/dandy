@@ -1,3 +1,5 @@
+from typing import TYPE_CHECKING
+
 import pygame
 
 from dandy_ide.domain.discover import DiscoverLibrary
@@ -9,6 +11,40 @@ from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
     PANEL_LIST_PADDING,
 )
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
+
+if TYPE_CHECKING:
+    from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
+
+DISCOVER_INPUT_MAX_LINES = 4
+
+
+def _discover_input_height(
+    buffer: str, input_width: int, max_height: int, metrics: Metrics, painter: 'Painter | None'
+) -> tuple[int, int]:
+    if not buffer:
+        return metrics.input_height, 1
+    inner_pad = metrics.scaled_pixels(8)
+    content_width = max(20, input_width - 2 * inner_pad)
+    if painter is not None:
+        wrapped = painter._wrap_with_spans(buffer, content_width, painter.small_font)
+        line_count = max(1, len(wrapped))
+        line_height = painter.small_font.get_height() + painter.scaled_pixels(3)
+    else:
+        approx_char_width = max(1, metrics.scaled_pixels(7))
+        chars_per_line = max(1, content_width // approx_char_width)
+        line_count = sum(
+            max(1, (len(paragraph) + chars_per_line - 1) // chars_per_line)
+            for paragraph in buffer.split('\n')
+        )
+        line_height = metrics.scaled_pixels(19)
+    if line_count <= 1:
+        return metrics.input_height, 1
+    visible_lines = min(DISCOVER_INPUT_MAX_LINES, line_count)
+    desired_height = max(
+        metrics.input_height, visible_lines * line_height + metrics.scaled_pixels(12)
+    )
+    clamped_max = max(metrics.input_height, max_height)
+    return min(desired_height, clamped_max), line_count
 
 
 def _compact_widgets(
@@ -46,6 +82,8 @@ def widgets(
     *,
     show_archived: bool = False,
     target_panel_width: int | None = None,
+    discover_buffer: str = '',
+    painter: 'Painter | None' = None,
 ) -> PanelWidgets:
     if view_state != PanelViewState.FULL:
         return _compact_widgets(panel_rect, view_state, library, metrics)
@@ -123,20 +161,47 @@ def widgets(
     )
 
     send_width = metrics.scaled_pixels(58)
-    input_rect = pygame.Rect(
-        chat_pane.left + padding,
-        chat_pane.bottom - padding - metrics.input_height,
-        max(40, chat_pane.width - 2 * padding - send_width - gap),
+    attach_size = metrics.input_height
+    input_left = chat_pane.left + padding + attach_size + gap
+    input_width = max(40, chat_pane.right - padding - send_width - gap - input_left)
+    has_pending_attachments = bool(library.pending_images or library.pending_files)
+    pending_bar_height = metrics.scaled_pixels(26) if has_pending_attachments else 0
+    pending_bar_gap = metrics.scaled_pixels(6) if has_pending_attachments else 0
+    max_composer_height = max(
         metrics.input_height,
+        chat_pane.height
+        - metrics.detail_header_height
+        - pending_bar_height
+        - pending_bar_gap
+        - 3 * gap
+        - padding
+        - metrics.scaled_pixels(48),
     )
-    send_button = pygame.Rect(
-        input_rect.right + gap, input_rect.top, send_width, metrics.input_height
+    input_height, input_line_count = _discover_input_height(
+        discover_buffer, input_width, max_composer_height, metrics, painter
     )
+    input_bottom = chat_pane.bottom - padding
+    input_top = input_bottom - input_height
+    button_top = input_bottom - metrics.input_height
+    attach_button = pygame.Rect(chat_pane.left + padding, button_top, attach_size, attach_size)
+    input_rect = pygame.Rect(input_left, input_top, input_width, input_height)
+    send_button = pygame.Rect(input_rect.right + gap, button_top, send_width, metrics.input_height)
+    if has_pending_attachments:
+        pending_image_bar = pygame.Rect(
+            chat_pane.left + padding,
+            input_rect.top - pending_bar_gap - pending_bar_height,
+            max(40, chat_pane.width - 2 * padding),
+            pending_bar_height,
+        )
+        out['pending_image_bar'] = pending_image_bar
+        messages_bottom = pending_image_bar.top - gap
+    else:
+        messages_bottom = input_rect.top - gap
     messages_area = pygame.Rect(
         chat_pane.left + padding,
         chat_header.bottom + gap,
         max(40, chat_pane.width - 2 * padding),
-        max(40, input_rect.top - chat_header.bottom - 2 * gap),
+        max(40, messages_bottom - chat_header.bottom - gap),
     )
 
     effective_target_width = (
@@ -164,8 +229,12 @@ def widgets(
             'chat_header': chat_header,
             'messages_area': messages_area,
             'target_messages_width': target_messages_width,
+            'attach_image': attach_button,
             'input': input_rect,
+            'input_line_count': input_line_count,
             'send': send_button,
+            'remove_pending_image_buttons': [],
+            'remove_pending_file_buttons': [],
             'link_buttons': [],
             'diagram_toggle_buttons': [],
             'diagram_expand_buttons': [],

@@ -360,16 +360,18 @@ def draw_modal_scrollbar(
         )
 
 
-def _fit_hint_segments(font: pygame.font.Font, hint_text: str, max_width: int) -> str | None:
-    if font.size(hint_text)[0] <= max_width:
+def _fit_hint_segments(
+    painter: Painter, font: pygame.font.Font, hint_text: str, max_width: int
+) -> str | None:
+    if painter._measure_text(font, hint_text) <= max_width:
         return hint_text
     parts = [part.strip() for part in hint_text.split('·') if part.strip()]
     while len(parts) > 1:
         parts.pop()
         candidate = ' · '.join(parts)
-        if font.size(candidate)[0] <= max_width:
+        if painter._measure_text(font, candidate) <= max_width:
             return candidate
-    if parts and font.size(parts[0])[0] <= max_width:
+    if parts and painter._measure_text(font, parts[0]) <= max_width:
         return parts[0]
     return None
 
@@ -409,14 +411,14 @@ def draw_modal_footer_nav(
         hint_rect = pygame.Rect(hint_left, prev_rect.top, hint_width, prev_rect.height)
         active_font = painter.small_font
         fitted: str | None = None
-        if active_font.size(hint_text)[0] <= hint_width:
+        if painter._measure_text(active_font, hint_text) <= hint_width:
             fitted = hint_text
-        elif painter.hint_font.size(hint_text)[0] <= hint_width:
+        elif painter._measure_text(painter.hint_font, hint_text) <= hint_width:
             active_font = painter.hint_font
             fitted = hint_text
         else:
             active_font = painter.hint_font
-            fitted = _fit_hint_segments(active_font, hint_text, hint_width)
+            fitted = _fit_hint_segments(painter, active_font, hint_text, hint_width)
         if fitted:
             image = painter.glyphs(active_font, fitted, theme.muted)
             painter.surface.blit(image, image.get_rect(center=hint_rect.center))

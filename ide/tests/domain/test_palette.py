@@ -201,3 +201,88 @@ def test_palette_precomputed_search_index_matches_match_score_and_refreshes_on_s
     palette.set_items(new_items)
     palette.set_query("brand_new")
     assert palette.filtered() == new_items
+
+
+def test_boundary_aware_fuzzy_ranking_acronyms_stems_and_paths() -> None:
+    from dandy_ide.domain.palette import PaletteHistory, parse_palette_query
+
+    # 1. Word-boundary match beats mid-word substring.
+    items = [
+        PaletteItem("1", PaletteCategory.FILE, "observations.py", "pkg/observations.py", "1"),
+        PaletteItem("2", PaletteCategory.FILE, "plan_service.py", "pkg/plan_service.py", "2"),
+    ]
+    palette = CommandPalette()
+    palette.show(items)
+    palette.set_query("serv")
+    assert [item.id for item in palette.filtered()] == ["2", "1"]
+
+    # 2. Exact stem match beats longer prefix match.
+    stem_items = [
+        PaletteItem("1", PaletteCategory.FILE, "palette_service.py", "app/palette_service.py", "1"),
+        PaletteItem("2", PaletteCategory.FILE, "palette.py", "domain/palette/palette.py", "2"),
+    ]
+    palette.show(stem_items)
+    palette.set_query("palette")
+    assert palette.filtered()[0].id == "2"
+
+    # 3. Acronym / boundary fuzzy matching ranks tightly aligned matches ahead of scattered letters.
+    acronym_items = [
+        PaletteItem("1", PaletteCategory.FILE, "raw_dispatches_applied.py", "a/b.py", "1"),
+        PaletteItem("2", PaletteCategory.FILE, "workspace_app.py", "presentation/workspace_app.py", "2"),
+        PaletteItem("3", PaletteCategory.FILE, "deviation_inspector.py", "renderer/deviation_inspector.py", "3"),
+    ]
+    palette.show(acronym_items)
+    palette.set_query("wsapp")
+    assert palette.filtered()[0].id == "2"
+    palette.set_query("devinsp")
+    assert palette.filtered()[0].id == "3"
+
+    # 4. Multi-token & path disambiguation highlights both title and subtitle.
+    dup_items = [
+        PaletteItem("1", PaletteCategory.FILE, "palette.py", "domain/palette/palette.py", "1"),
+        PaletteItem("2", PaletteCategory.FILE, "palette.py", "infrastructure/workspace_renderer/palette.py", "2"),
+    ]
+    palette.show(dup_items)
+    palette.set_query("renderer palette")
+    ranked = palette.filtered()
+    assert ranked[0].id == "2"
+    title_pos, sub_pos = palette.match_positions_for(ranked[0])
+    assert title_pos == (0, 1, 2, 3, 4, 5, 6)
+    assert len(sub_pos) >= len("renderer")
+
+    palette.set_query("infra/pal")
+    assert palette.filtered()[0].id == "2"
+
+    # 5. Inline category prefixes & :line parsing.
+    parsed_cmd = parse_palette_query(">git push")
+    assert parsed_cmd.category_override == PaletteCategory.COMMAND
+    assert parsed_cmd.tokens == ("git", "push")
+
+    parsed_line = parse_palette_query("workspace_app.py:42")
+    assert parsed_line.category_override == PaletteCategory.FILE
+    assert parsed_line.text == "workspace_app.py"
+    assert parsed_line.line_number == 42
+
+    parsed_only_line = parse_palette_query(":128")
+    assert parsed_only_line.category_override == PaletteCategory.FILE
+    assert parsed_only_line.text == ""
+    assert parsed_only_line.line_number == 128
+
+    # 6. Priority & frecency history ordering on empty query and round-trip persistence.
+    history = PaletteHistory(max_entries=3)
+    history.record("a")
+    history.record("b")
+    history.record("a")
+    assert history.bonus("a") > history.bonus("b") > 0
+    restored = PaletteHistory(max_entries=3)
+    restored.load_dict(history.to_dict())
+    assert restored.bonus("a") == history.bonus("a")
+    assert restored.bonus("b") == history.bonus("b")
+
+    prioritized = [
+        PaletteItem("low", PaletteCategory.SPEC, "Archived Spec", "Archived", "low", priority=-160),
+        PaletteItem("high", PaletteCategory.FILE, "active.py", "src/active.py", "high", priority=120),
+        PaletteItem("mid", PaletteCategory.COMMAND, "Toggle Settings", "Command", "mid", priority=10),
+    ]
+    palette.show(prioritized)
+    assert [item.id for item in palette.filtered()] == ["high", "mid", "low"]

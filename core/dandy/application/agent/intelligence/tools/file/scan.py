@@ -22,6 +22,7 @@ def matches_glob(file_path: Path, root: Path, include: str) -> bool:
 
 
 def walk_project_files(root: Path, include: str = '') -> Iterator[Path]:
+    resolved_root = root.resolve()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(name for name in dirnames if name not in EXCLUDED_DIRECTORIES)
         filenames.sort()
@@ -29,6 +30,12 @@ def walk_project_files(root: Path, include: str = '') -> Iterator[Path]:
         current_dir = Path(dirpath)
         for filename in filenames:
             file_path = current_dir / filename
+            if file_path.is_symlink():
+                try:
+                    if not file_path.resolve().is_relative_to(resolved_root):
+                        continue
+                except OSError:
+                    continue
             if not matches_glob(file_path, root, include):
                 continue
 

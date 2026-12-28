@@ -817,21 +817,58 @@ def draw_branch_dropdown(
                     )
                     row_right = rem_x - painter.scaled_pixels(6)
 
-            prefix = '✓ ' if is_current else ('· ' if is_remote else '  ')
             text_color = (
                 theme.accent
                 if is_current
                 else (theme.text if (is_hovered or is_kb_selected) else theme.muted)
             )
-            painter.clipped(
-                f'{prefix}{branch_name}',
-                pygame.Rect(
-                    row_rect.left, row_rect.top, max(10, row_right - row_rect.left), row_rect.height
-                ),
-                text_color,
-                small=True,
-                pad=6,
-            )
+            if is_current:
+                check_size = painter.scaled_pixels(ICON_MICRO_PX)
+                check_center = (
+                    row_rect.left + painter.scaled_pixels(6) + check_size // 2,
+                    row_rect.centery,
+                )
+                if painter.icon('ui/check', check_center, check_size, theme.accent):
+                    branch_left = row_rect.left + painter.scaled_pixels(10) + check_size
+                    painter.clipped(
+                        branch_name,
+                        pygame.Rect(
+                            branch_left,
+                            row_rect.top,
+                            max(10, row_right - branch_left),
+                            row_rect.height,
+                        ),
+                        text_color,
+                        small=True,
+                        pad=0,
+                    )
+                else:
+                    painter.clipped(
+                        f'* {branch_name}',
+                        pygame.Rect(
+                            row_rect.left,
+                            row_rect.top,
+                            max(10, row_right - row_rect.left),
+                            row_rect.height,
+                        ),
+                        text_color,
+                        small=True,
+                        pad=6,
+                    )
+            else:
+                prefix = '· ' if is_remote else '  '
+                painter.clipped(
+                    f'{prefix}{branch_name}',
+                    pygame.Rect(
+                        row_rect.left,
+                        row_rect.top,
+                        max(10, row_right - row_rect.left),
+                        row_rect.height,
+                    ),
+                    text_color,
+                    small=True,
+                    pad=6,
+                )
             if actions is not None:
                 merge_rect, del_rect = actions
                 painter.button(
@@ -1009,9 +1046,10 @@ def draw_connection_dropdown(
                 pad=0,
                 font=painter.hint_font,
             )
+            active_display = '•' * len(buffer) if field_id == 'llm_api_key' else buffer
             painter.field(
                 field_rect,
-                buffer if is_active else display_val,
+                active_display if is_active else display_val,
                 active=is_active,
                 placeholder=placeholder,
                 cursor=cursor if is_active else None,
@@ -1190,7 +1228,6 @@ def draw_connection_dropdown(
                 else f'Default ({cfg_name}{short_model})'
             )
             val_color = theme.accent if is_overridden else theme.muted
-        chevron = '▴' if is_expanded else '▾'
         val_x = row_rect.left + painter.scaled_pixels(84)
         val_w = max(40, row_rect.right - val_x - painter.scaled_pixels(18))
         painter.clipped(
@@ -1201,19 +1238,28 @@ def draw_connection_dropdown(
             pad=0,
             font=painter.hint_font,
         )
-        painter.clipped(
-            chevron,
-            pygame.Rect(
-                row_rect.right - painter.scaled_pixels(16),
-                row_rect.top,
-                painter.scaled_pixels(12),
-                row_rect.height,
-            ),
-            theme.muted,
-            small=True,
-            pad=0,
-            font=painter.hint_font,
-        )
+        role_chevron_size = painter.scaled_pixels(ICON_MICRO_PX)
+        role_chevron_center = (row_rect.right - painter.scaled_pixels(10), row_rect.centery)
+        role_chevron_color = theme.icon_active if (is_expanded or row_hovered) else theme.icon_muted
+        if not painter.icon(
+            'ui/chevron_up' if is_expanded else 'ui/chevron_down',
+            role_chevron_center,
+            role_chevron_size,
+            role_chevron_color,
+        ):
+            painter.clipped(
+                '^' if is_expanded else 'v',
+                pygame.Rect(
+                    row_rect.right - painter.scaled_pixels(16),
+                    row_rect.top,
+                    painter.scaled_pixels(12),
+                    row_rect.height,
+                ),
+                role_chevron_color,
+                small=True,
+                pad=0,
+                font=painter.hint_font,
+            )
         last_bottom = row_rect.bottom
 
         if is_expanded:
@@ -1249,19 +1295,26 @@ def draw_connection_dropdown(
                 painter.box(opt_rect, border=opt_border, fill=opt_fill, radius=radius)
                 check_w = painter.scaled_pixels(16)
                 if is_selected:
-                    painter.clipped(
-                        '✓',
-                        pygame.Rect(
-                            opt_rect.left + painter.scaled_pixels(6),
-                            opt_rect.top,
-                            check_w,
-                            opt_rect.height,
-                        ),
-                        theme.accent,
-                        small=True,
-                        pad=0,
-                        font=painter.hint_font,
+                    check_center = (
+                        opt_rect.left + painter.scaled_pixels(6) + check_w // 2,
+                        opt_rect.centery,
                     )
+                    if not painter.icon(
+                        'ui/check', check_center, painter.scaled_pixels(ICON_MICRO_PX), theme.accent
+                    ):
+                        painter.clipped(
+                            '*',
+                            pygame.Rect(
+                                opt_rect.left + painter.scaled_pixels(6),
+                                opt_rect.top,
+                                check_w,
+                                opt_rect.height,
+                            ),
+                            theme.accent,
+                            small=True,
+                            pad=0,
+                            font=painter.hint_font,
+                        )
                 text_left = opt_rect.left + painter.scaled_pixels(6) + check_w
                 painter.clipped(
                     opt_label,
@@ -1502,7 +1555,7 @@ def draw_system_dropdown(painter: Painter, widgets: SystemDropdownWidgets, ide: 
         inner_width,
         stat_line_height,
         label='Turns',
-        rate_text=f'{metrics.turns_per_second:.1f}/s',
+        rate_text=_format_turn_rate(metrics.turns_per_second),
         total_text=f'{_format_turns_count(metrics.total_turns)} total',
         rate_active=metrics.turns_per_second > 0.0,
     )
@@ -1557,6 +1610,15 @@ def _format_token_count(count: int) -> str:
     if value < 1_000_000_000:
         return f'{value / 1_000_000.0:.2f}M'
     return f'{value / 1_000_000_000.0:.2f}B'
+
+
+def _format_turn_rate(rate: float) -> str:
+    value = max(0.0, rate)
+    if value == 0.0:
+        return '0/s'
+    if value < 0.1:
+        return f'{value:.2f}/s'
+    return f'{value:.1f}/s'
 
 
 def _format_token_rate(rate: float) -> str:

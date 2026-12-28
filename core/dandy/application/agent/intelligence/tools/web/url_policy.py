@@ -54,17 +54,96 @@ def normalize_url(url: str) -> str:
 
 
 def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_blocked_ip(ip.ipv4_mapped)
+        if ip.sixtofour is not None and _is_blocked_ip(ip.sixtofour):
+            return True
+        if ip.teredo is not None:
+            server_ip, client_ip = ip.teredo
+            if _is_blocked_ip(server_ip) or _is_blocked_ip(client_ip):
+                return True
 
     return (
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_unspecified
     )
+
+
+def _is_cloud_metadata_or_non_loopback_private(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_cloud_metadata_or_non_loopback_private(ip.ipv4_mapped)
+        if ip.sixtofour is not None and _is_cloud_metadata_or_non_loopback_private(ip.sixtofour):
+            return True
+        if ip.teredo is not None:
+            server_ip, client_ip = ip.teredo
+            if _is_cloud_metadata_or_non_loopback_private(
+                server_ip
+            ) or _is_cloud_metadata_or_non_loopback_private(client_ip):
+                return True
+
+    if ip.is_loopback:
+        return False
+
+    return _is_blocked_ip(ip)
+
+
+def validate_browser_host(url: str, *, allow_loopback: bool = True) -> None:
+    """Reject cloud metadata, link-local, and private LAN hosts for live browser navigation."""
+    if not allow_loopback:
+        validate_host(url, allow_private_hosts=False)
+        return
+
+    parsed = urlparse(url)
+    hostname = (parsed.hostname or '').strip()
+    if not hostname:
+        error_message = f'"{url}" is missing a host name'
+        raise ValueError(error_message)
+
+    lowered = hostname.lower().rstrip('.')
+    if lowered == 'localhost' or lowered.endswith('.localhost'):
+        return
+
+    try:
+        literal_ip = ipaddress.ip_address(hostname.split('%')[0])
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        if _is_cloud_metadata_or_non_loopback_private(literal_ip):
+            error_message = (
+                f'Refusing to navigate browser to private or metadata IP address "{hostname}"'
+            )
+            raise ValueError(error_message)
+        return
+
+    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+    try:
+        addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return
+
+    for _family, _socktype, _proto, _canonname, sockaddr in addr_infos:
+        raw_ip = str(sockaddr[0]).split('%')[0]
+        try:
+            resolved_ip = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+
+        if _is_cloud_metadata_or_non_loopback_private(resolved_ip):
+            error_message = (
+                f'Refusing to navigate browser to "{hostname}" resolving to '
+                f'private or metadata IP "{raw_ip}"'
+            )
+            raise ValueError(error_message)
 
 
 def validate_host(url: str, *, allow_private_hosts: bool = False) -> None:

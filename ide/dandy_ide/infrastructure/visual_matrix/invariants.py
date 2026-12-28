@@ -304,7 +304,12 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         di = rects['deviation_inspector']
         _check_rect('deviation_inspector.rect', di['rect'])
         _check_rect('deviation_inspector.body', di['body'])
+        _check_rect('deviation_inspector.plan_fix', di['plan_fix'])
         _check_rect('deviation_inspector.acknowledge', di['acknowledge'])
+        if di['plan_fix'].colliderect(di['acknowledge']):
+            violations.append('deviation_inspector plan_fix overlaps acknowledge')
+        if di['plan_fix'].colliderect(di['next_button']):
+            violations.append('deviation_inspector plan_fix overlaps next_button')
     if rects['question_inspector'] is not None:
         qi = rects['question_inspector']
         _check_rect('question_inspector.rect', qi['rect'])

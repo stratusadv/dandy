@@ -884,6 +884,15 @@ def deviation_inspector_widgets(
     ack_btn = pygame.Rect(
         shell.rect.right - shell.pad - ack_w, shell.footer_y, ack_w, metrics.button_height
     )
+    plan_fix_w = metrics.scaled_pixels(96)
+    available_fix_w = max(60, ack_btn.left - shell.next_button.right - 2 * metrics.gap)
+    resolved_fix_w = min(plan_fix_w, available_fix_w)
+    plan_fix_btn = pygame.Rect(
+        max(shell.next_button.right + metrics.gap, ack_btn.left - metrics.gap - resolved_fix_w),
+        shell.footer_y,
+        resolved_fix_w,
+        metrics.button_height,
+    )
 
     body_h = max(80, shell.footer_y - metrics.scaled_pixels(12) - shell.content_top)
     body_rect = pygame.Rect(
@@ -895,6 +904,7 @@ def deviation_inspector_widgets(
         'close': shell.close_button,
         'prev_button': shell.prev_button,
         'next_button': shell.next_button,
+        'plan_fix': plan_fix_btn,
         'acknowledge': ack_btn,
     }
 

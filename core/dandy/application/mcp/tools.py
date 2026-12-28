@@ -168,6 +168,7 @@ class ActivateMcpServerTool(BaseTool):
 
     action_label = 'Using MCP Server'
     can_affect_system = True
+    is_dangerous = True
 
     def __init__(self, service: McpService) -> None:
         self._service: McpService = service

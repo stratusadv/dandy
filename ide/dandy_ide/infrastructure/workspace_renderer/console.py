@@ -414,7 +414,7 @@ def _draw_body(
                 if vis_right > vis_left:
                     pygame.draw.rect(
                         painter.surface,
-                        theme.selected_row,
+                        theme.text_selection,
                         pygame.Rect(
                             vis_left,
                             row_rect.top + 1,

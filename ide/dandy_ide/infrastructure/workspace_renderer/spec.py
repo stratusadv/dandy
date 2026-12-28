@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 
 import pygame
 
@@ -9,6 +10,8 @@ from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_BUTTON_PX, ICON_INLINE_PX
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     PanelWidgets,
+    SelectableDocumentGeometry,
+    SelectableLineHit,
     hovered_vertical_row_index,
 )
 from dandy_ide.infrastructure.workspace_renderer.icons import draw_spinner_icon
@@ -17,7 +20,9 @@ from dandy_ide.infrastructure.workspace_renderer.markdown import (
     MeasuredMarkdown,
     draw_markdown,
     measure_markdown,
+    selection_span_for_item,
 )
+from dandy_ide.infrastructure.workspace_renderer.markdown_measure import measure_markdown_text
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
 from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     ROW_CORNER_RADIUS,
@@ -420,6 +425,137 @@ def _draw_spec_list(
         )
 
 
+def _display_image_label(image_path: str) -> str:
+    name = Path(image_path).name
+    if '__' in name:
+        prefix, remainder = name.split('__', 1)
+        if len(prefix) == 15 and prefix[8:9] == 'T' and remainder:
+            return remainder
+    return name or image_path
+
+
+def _draw_spec_image_chip(
+    painter: Painter,
+    chip_rect: pygame.Rect,
+    label: str,
+    *,
+    hovered: bool,
+    accent: tuple[int, int, int],
+    removable: bool = False,
+    remove_hovered: bool = False,
+    icon_name: str = 'ui/image',
+) -> pygame.Rect | None:
+    theme = painter.theme
+    radius = painter.scaled_pixels(4)
+    pygame.draw.rect(
+        painter.surface,
+        theme.selected_row if hovered else theme.surface,
+        chip_rect,
+        border_radius=radius,
+    )
+    pygame.draw.rect(
+        painter.surface,
+        accent if hovered else theme.border,
+        chip_rect,
+        width=1,
+        border_radius=radius,
+    )
+    icon_size = painter.scaled_pixels(12)
+    icon_center = (chip_rect.left + painter.scaled_pixels(6) + icon_size // 2, chip_rect.centery)
+    painter.icon(icon_name, icon_center, icon_size, accent if hovered else theme.icon)
+    text_left = chip_rect.left + painter.scaled_pixels(10) + icon_size
+    remove_rect: pygame.Rect | None = None
+    text_right = chip_rect.right - painter.scaled_pixels(6)
+    if removable:
+        rm_size = painter.scaled_pixels(16)
+        remove_rect = pygame.Rect(
+            chip_rect.right - rm_size - painter.scaled_pixels(3),
+            chip_rect.centery - rm_size // 2,
+            rm_size,
+            rm_size,
+        )
+        text_right = remove_rect.left - painter.scaled_pixels(2)
+        painter.centered(
+            '×', remove_rect, theme.text if remove_hovered else theme.muted, small=True
+        )
+    painter.clipped(
+        label,
+        pygame.Rect(text_left, chip_rect.top, max(10, text_right - text_left), chip_rect.height),
+        accent if hovered else theme.text,
+        small=True,
+        pad=0,
+        font=painter.hint_font,
+    )
+    return remove_rect
+
+
+def _draw_spec_images_section(
+    painter: Painter,
+    widgets: PanelWidgets,
+    selected: Specification,
+    *,
+    mouse_pos: tuple[int, int] | None,
+    accent: tuple[int, int, int],
+    inner_x: int,
+    inner_right: int,
+    clip_rect: pygame.Rect,
+    link_buttons: list[tuple[IdeLink, pygame.Rect]],
+) -> None:
+    if 'spec_images_box' not in widgets or not (selected.image_paths or selected.file_paths):
+        return
+    theme = painter.theme
+    if 'divider_spec_images_y' in widgets:
+        draw_section_divider(painter, inner_x, inner_right, widgets['divider_spec_images_y'])
+    if selected.image_paths and selected.file_paths:
+        section_title = 'ATTACHMENTS'
+    elif selected.file_paths:
+        section_title = 'ATTACHED FILES'
+    else:
+        section_title = 'ATTACHED IMAGES'
+    painter.clipped(
+        section_title,
+        widgets['spec_images_header'],
+        theme.muted,
+        small=True,
+        pad=0,
+        font=painter.hint_font,
+    )
+    box: pygame.Rect = widgets['spec_images_box']
+    chip_h = painter.scaled_pixels(24)
+    chip_gap = painter.scaled_pixels(6)
+    chip_x = box.left
+    chip_y = box.centery - chip_h // 2
+    entries: list[tuple[str, str]] = [('ui/image', path) for path in selected.image_paths] + [
+        ('files/text', path) for path in selected.file_paths
+    ]
+    for icon_name, attachment_path in entries:
+        label = _display_image_label(attachment_path)
+        chip_w = min(
+            max(painter.scaled_pixels(64), box.right - chip_x),
+            painter.glyphs(painter.hint_font, label, theme.text).get_width()
+            + painter.scaled_pixels(30),
+        )
+        if chip_x + painter.scaled_pixels(48) > box.right:
+            break
+        chip_rect = pygame.Rect(chip_x, chip_y, chip_w, chip_h)
+        hovered = (
+            mouse_pos is not None
+            and chip_rect.collidepoint(mouse_pos)
+            and clip_rect.collidepoint(mouse_pos)
+        )
+        _draw_spec_image_chip(
+            painter, chip_rect, label, hovered=hovered, accent=accent, icon_name=icon_name
+        )
+        if chip_rect.colliderect(clip_rect):
+            link_buttons.append(
+                (
+                    IdeLink(label=label, kind='file', target=attachment_path),
+                    chip_rect.clip(clip_rect),
+                )
+            )
+        chip_x = chip_rect.right + chip_gap
+
+
 def _draw_discovery_context_section(
     painter: Painter,
     widgets: PanelWidgets,
@@ -436,6 +572,9 @@ def _draw_discovery_context_section(
     link_buttons: list[tuple[IdeLink, pygame.Rect]],
     diagram_toggle_buttons: list[tuple[str, pygame.Rect]],
     diagram_expand_buttons: list[tuple[str, str, pygame.Rect]],
+    selection_item_id: str | None = None,
+    selection_span: tuple[int, int] | None = None,
+    selection_collector: list[SelectableLineHit] | None = None,
 ) -> None:
     if 'context_box' not in widgets:
         return
@@ -539,6 +678,9 @@ def _draw_discovery_context_section(
                 diagram_expand_buttons=diagram_expand_buttons,
                 mouse_pos=mouse_pos,
                 copy_scope='spec',
+                selection_item_id=selection_item_id,
+                selection_span=selection_span,
+                selection_collector=selection_collector,
             )
     else:
         painter.centered(
@@ -566,6 +708,8 @@ def draw(
     spec_draft_name: str = '',
     spec_draft_end_state: str = '',
     spec_create_mode: str = 'auto',
+    pending_spec_images: tuple[str, ...] = (),
+    pending_spec_files: tuple[str, ...] = (),
 ) -> None:
     view_state: PanelViewState = widgets['view_state']
     theme = painter.theme
@@ -669,6 +813,114 @@ def draw(
             placeholder='Leave blank for AI-generated spec name...',
             cursor=cursor if name_active else None,
         )
+        images_header: pygame.Rect | None = widgets.get('new_spec_images_header')
+        if images_header is not None:
+            painter.clipped(
+                'ATTACHMENTS (optional · attach, drop, or paste)',
+                images_header,
+                theme.muted,
+                small=True,
+                pad=0,
+                font=painter.hint_font,
+            )
+        remove_spec_buttons: list[tuple[int, pygame.Rect]] = []
+        remove_spec_file_buttons: list[tuple[int, pygame.Rect]] = []
+        widgets['remove_spec_image_buttons'] = remove_spec_buttons
+        widgets['remove_spec_file_buttons'] = remove_spec_file_buttons
+        attach_spec_rect: pygame.Rect | None = widgets.get('attach_spec_image')
+        if attach_spec_rect is not None:
+            attach_hovered = mouse_pos is not None and attach_spec_rect.collidepoint(mouse_pos)
+            painter.box(
+                attach_spec_rect,
+                border=accent if attach_hovered else theme.border_strong,
+                fill=theme.selected_row if attach_hovered else theme.surface,
+                radius=painter.scaled_pixels(4),
+            )
+            icon_sz = painter.scaled_pixels(13)
+            icon_cx = attach_spec_rect.left + painter.scaled_pixels(10) + icon_sz // 2
+            painter.icon(
+                'ui/paperclip',
+                (icon_cx, attach_spec_rect.centery),
+                icon_sz,
+                accent if attach_hovered else theme.icon,
+            )
+            text_left = icon_cx + icon_sz // 2 + painter.scaled_pixels(6)
+            painter.clipped(
+                'Attach Files',
+                pygame.Rect(
+                    text_left,
+                    attach_spec_rect.top,
+                    max(10, attach_spec_rect.right - text_left - painter.scaled_pixels(6)),
+                    attach_spec_rect.height,
+                ),
+                accent if attach_hovered else theme.text,
+                small=True,
+                pad=0,
+            )
+        pending_bar: pygame.Rect | None = widgets.get('spec_pending_image_bar')
+        pending_entries: list[tuple[str, int, str]] = [
+            ('image', img_index, image_path)
+            for img_index, image_path in enumerate(pending_spec_images)
+        ] + [
+            ('file', file_index, file_path)
+            for file_index, file_path in enumerate(pending_spec_files)
+        ]
+        if pending_bar is not None and pending_entries:
+            chip_gap = painter.scaled_pixels(6)
+            chip_h = min(pending_bar.height, painter.scaled_pixels(26))
+            chip_y = pending_bar.centery - chip_h // 2
+            chip_x = pending_bar.left
+            total_pending = len(pending_entries)
+            shown_count = 0
+            for entry_idx, (entry_kind, item_index, item_path) in enumerate(pending_entries):
+                label = _display_image_label(item_path)
+                reserve_overflow = painter.scaled_pixels(34) if entry_idx < total_pending - 1 else 0
+                available_w = pending_bar.right - reserve_overflow - chip_x
+                if available_w < painter.scaled_pixels(54):
+                    break
+                chip_w = min(
+                    available_w,
+                    painter.glyphs(painter.hint_font, label, theme.text).get_width()
+                    + painter.scaled_pixels(48),
+                )
+                chip_rect = pygame.Rect(chip_x, chip_y, chip_w, chip_h)
+                rm_probe = pygame.Rect(
+                    chip_rect.right - painter.scaled_pixels(19),
+                    chip_rect.top,
+                    painter.scaled_pixels(19),
+                    chip_rect.height,
+                )
+                rm_hovered = mouse_pos is not None and rm_probe.collidepoint(mouse_pos)
+                chip_hovered = (
+                    mouse_pos is not None and chip_rect.collidepoint(mouse_pos) and not rm_hovered
+                )
+                remove_rect = _draw_spec_image_chip(
+                    painter,
+                    chip_rect,
+                    label,
+                    hovered=chip_hovered,
+                    accent=accent,
+                    removable=True,
+                    remove_hovered=rm_hovered,
+                    icon_name='ui/image' if entry_kind == 'image' else 'files/text',
+                )
+                if remove_rect is not None:
+                    if entry_kind == 'image':
+                        remove_spec_buttons.append((item_index, remove_rect))
+                    else:
+                        remove_spec_file_buttons.append((item_index, remove_rect))
+                chip_x = chip_rect.right + chip_gap
+                shown_count += 1
+            overflow = total_pending - shown_count
+            if overflow > 0 and chip_x < pending_bar.right - painter.scaled_pixels(16):
+                painter.clipped(
+                    f'+{overflow}',
+                    pygame.Rect(chip_x, chip_y, pending_bar.right - chip_x, chip_h),
+                    theme.muted,
+                    small=True,
+                    pad=4,
+                    font=painter.hint_font,
+                )
         submit_rect: pygame.Rect = widgets['submit_spec']
         draw_theme_button(
             painter,
@@ -908,6 +1160,48 @@ def draw(
     effective_clip = (
         previous_clip.clip(detail_viewport) if previous_clip is not None else detail_viewport
     )
+    target_inner_width_default = int(
+        widgets.get('target_inner_width', max(40, inner_right - inner_x))
+    )
+    spec_ordered_items: list[tuple[str, str]] = []
+    if active_field != 'spec_edit_end_state' and selected.end_state.strip():
+        cached_end_md = widgets.get('end_state_markdown')
+        if not isinstance(cached_end_md, MeasuredMarkdown):
+            cached_end_md = measure_markdown_text(
+                painter, selected.end_state, target_inner_width_default
+            )
+            widgets['end_state_markdown'] = cached_end_md
+        spec_ordered_items.append(('spec:end_state', cached_end_md.plain_text))
+    if selected.zero_state:
+        cached_zero_md = widgets.get('zero_state_markdown')
+        if not isinstance(cached_zero_md, MeasuredMarkdown):
+            facts_md = '\n'.join(f'- {fact}' for fact in selected.zero_state)
+            cached_zero_md = measure_markdown_text(painter, facts_md, target_inner_width_default)
+            widgets['zero_state_markdown'] = cached_zero_md
+        spec_ordered_items.append(('spec:zero_state', cached_zero_md.plain_text))
+    criteria_md_all = widgets.get('criteria_markdown', {})
+    for crit_index, crit_text in enumerate(selected.criteria):
+        cached_crit_md = criteria_md_all.get(crit_index)
+        spec_ordered_items.append(
+            (
+                f'spec:criterion:{crit_index}',
+                cached_crit_md.plain_text
+                if isinstance(cached_crit_md, MeasuredMarkdown)
+                else crit_text,
+            )
+        )
+    if active_field != 'spec_edit_context' and selected.context.strip():
+        cached_ctx_md = widgets.get('context_markdown')
+        if not isinstance(cached_ctx_md, MeasuredMarkdown):
+            cached_ctx_md = measure_markdown_text(
+                painter, selected.context, target_inner_width_default
+            )
+            widgets['context_markdown'] = cached_ctx_md
+        spec_ordered_items.append(('spec:context', cached_ctx_md.plain_text))
+    spec_item_order = {
+        item_id: order_index for order_index, (item_id, _text) in enumerate(spec_ordered_items)
+    }
+    spec_selectable_lines: list[SelectableLineHit] = []
     painter.surface.set_clip(effective_clip)
     try:
         end_box: pygame.Rect = widgets['end_state_box']
@@ -980,6 +1274,14 @@ def draw(
                     measured_end = measure_markdown(
                         painter, parse_markdown(selected.end_state), target_inner_width
                     )
+                end_span = selection_span_for_item(
+                    painter,
+                    'spec',
+                    selected.id,
+                    'spec:end_state',
+                    len(measured_end.plain_text),
+                    spec_item_order,
+                )
                 draw_markdown(
                     painter,
                     measured_end,
@@ -993,6 +1295,9 @@ def draw(
                     diagram_expand_buttons=diagram_expand_buttons,
                     mouse_pos=mouse_pos,
                     copy_scope='spec',
+                    selection_item_id='spec:end_state',
+                    selection_span=end_span,
+                    selection_collector=spec_selectable_lines,
                 )
 
         draw_section_divider(painter, inner_x, inner_right, widgets['divider_end_zero_y'])
@@ -1088,6 +1393,31 @@ def draw(
                 link_buttons=link_buttons,
                 diagram_toggle_buttons=diagram_toggle_buttons,
                 diagram_expand_buttons=diagram_expand_buttons,
+                selection_item_id='spec:context',
+                selection_span=selection_span_for_item(
+                    painter,
+                    'spec',
+                    selected.id,
+                    'spec:context',
+                    len(
+                        widgets['context_markdown'].plain_text
+                        if isinstance(widgets.get('context_markdown'), MeasuredMarkdown)
+                        else selected.context
+                    ),
+                    spec_item_order,
+                ),
+                selection_collector=spec_selectable_lines,
+            )
+            _draw_spec_images_section(
+                painter,
+                widgets,
+                selected,
+                mouse_pos=mouse_pos,
+                accent=accent,
+                inner_x=inner_x,
+                inner_right=inner_right,
+                clip_rect=effective_clip,
+                link_buttons=link_buttons,
             )
         else:
             zero_box: pygame.Rect = widgets['zero_state_box']
@@ -1190,6 +1520,14 @@ def draw(
                         measured_zero = measure_markdown(
                             painter, parse_markdown(facts_md), target_inner_width
                         )
+                    zero_span = selection_span_for_item(
+                        painter,
+                        'spec',
+                        selected.id,
+                        'spec:zero_state',
+                        len(measured_zero.plain_text),
+                        spec_item_order,
+                    )
                     draw_markdown(
                         painter,
                         measured_zero,
@@ -1203,6 +1541,9 @@ def draw(
                         diagram_expand_buttons=diagram_expand_buttons,
                         mouse_pos=mouse_pos,
                         copy_scope='spec',
+                        selection_item_id='spec:zero_state',
+                        selection_span=zero_span,
+                        selection_collector=spec_selectable_lines,
                     )
             else:
                 painter.centered('Zero state pending', zero_box, theme.muted, small=True)
@@ -1395,6 +1736,15 @@ def draw(
                     painter.surface.set_clip(line_clip)
                     try:
                         if isinstance(measured_crit, MeasuredMarkdown):
+                            crit_item_id = f'spec:criterion:{criterion_index}'
+                            crit_span = selection_span_for_item(
+                                painter,
+                                'spec',
+                                selected.id,
+                                crit_item_id,
+                                len(measured_crit.plain_text),
+                                spec_item_order,
+                            )
                             draw_markdown(
                                 painter,
                                 measured_crit,
@@ -1408,6 +1758,9 @@ def draw(
                                 diagram_expand_buttons=diagram_expand_buttons,
                                 mouse_pos=mouse_pos,
                                 copy_scope='spec',
+                                selection_item_id=crit_item_id,
+                                selection_span=crit_span,
+                                selection_collector=spec_selectable_lines,
                             )
                         else:
                             for line_idx, line_text in enumerate(wrapped_lines):
@@ -1461,9 +1814,45 @@ def draw(
                 link_buttons=link_buttons,
                 diagram_toggle_buttons=diagram_toggle_buttons,
                 diagram_expand_buttons=diagram_expand_buttons,
+                selection_item_id='spec:context',
+                selection_span=selection_span_for_item(
+                    painter,
+                    'spec',
+                    selected.id,
+                    'spec:context',
+                    len(
+                        widgets['context_markdown'].plain_text
+                        if isinstance(widgets.get('context_markdown'), MeasuredMarkdown)
+                        else selected.context
+                    ),
+                    spec_item_order,
+                ),
+                selection_collector=spec_selectable_lines,
+            )
+            _draw_spec_images_section(
+                painter,
+                widgets,
+                selected,
+                mouse_pos=mouse_pos,
+                accent=accent,
+                inner_x=inner_x,
+                inner_right=inner_right,
+                clip_rect=effective_clip,
+                link_buttons=link_buttons,
             )
     finally:
         painter.surface.set_clip(previous_clip)
+
+    if spec_ordered_items:
+        painter.register_selectable_document(
+            SelectableDocumentGeometry(
+                surface='spec',
+                scope_id=selected.id,
+                clip_rect=effective_clip.copy(),
+                ordered_items=tuple(spec_ordered_items),
+                lines=tuple(spec_selectable_lines),
+            )
+        )
 
     if has_detail_scrollbar:
         sb_rect = pygame.Rect(

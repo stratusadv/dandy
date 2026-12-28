@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from dandy.infrastructure.cache.exceptions import CacheUsageError
 from dandy.shared.constants import CACHE_KEY_HASH_LAYER_LIMIT
+from dandy.shared.context import current_project_context
 
 _MODEL_SCHEMA_STR_LOCK = threading.Lock()
 _MODEL_SCHEMA_STR_CACHE: WeakKeyDictionary[type[BaseModel], str] = WeakKeyDictionary()
@@ -89,7 +90,14 @@ def convert_to_hashable_str(hashable_value: Any, hash_layer: int = 1) -> str:  #
                 )
 
             elif hasattr(hashable_value, 'recorder_event_id'):
-                hashable_string = str(hashable_value.__class__.__qualname__)
+                parts = [str(hashable_value.__class__.__qualname__)]
+                project_context = current_project_context()
+                if project_context is not None and project_context.project_base_path is not None:
+                    parts.append(str(project_context.project_base_path.resolve()))
+                llm_config = getattr(hashable_value, 'llm_config', None)
+                if llm_config is not None and hasattr(llm_config, 'deep_hash'):
+                    parts.append(str(llm_config.deep_hash()))
+                hashable_string = '|'.join(parts)
 
             elif hasattr(hashable_value, '__dict__'):
                 hashable_string = convert_to_hashable_str(hashable_value.__dict__, hash_layer + 1)

@@ -328,3 +328,57 @@ def test_full_spec_focus_slide_stays_smooth_and_caches_wraps(
         assert len(app.renderer.painter._wrap_cache) <= 12
     finally:
         pygame.quit()
+
+
+def test_explore_markdown_reader_focus_slide_stays_smooth_and_caches_measure(
+    tmp_path: Path,
+) -> None:
+    sections = [
+        (
+            f"## Section {index}: Architecture 🚀\n\n"
+            f"Paragraph for section {index} describing **Markdown reader** layout stability "
+            f"with `inline_symbol_{index}()` and smooth 60fps panel transitions.\n\n"
+            f"- Bullet item 1 for section {index}\n"
+            f"- [x] Checklist item for section {index}\n\n"
+            f"| Column | Value |\n"
+            f"| --- | --- |\n"
+            f"| Module | `mod_{index}` |\n\n"
+            f"```python\n"
+            f"def handler_{index}(x: int) -> int:\n"
+            f"    return x + {index}\n"
+            f"```\n"
+        )
+        for index in range(1, 20)
+    ]
+    md_path = tmp_path / "GUIDE.md"
+    md_path.write_text("# Multi-Page Guide\n\n" + "\n".join(sections), encoding="utf-8")
+
+    app, _code_repo = _build_populated_app(tmp_path)
+    try:
+        app.service.explorer_open_file(str(md_path))
+        app.service.select_panel("explore")
+        app.service.tick(1.0)
+        app.run_frame(0.016)
+        assert app.service.explorer.explorer.is_reading_markdown is True
+
+        app.service.select_panel("spec")
+        app.service.tick(1.0)
+        app.run_frame(0.016)
+
+        cached_before = len(app.renderer.painter._markdown_measure_cache)
+        app.service.select_panel("explore")
+        frame_times_ms: list[float] = []
+        for _ in range(18):
+            started = time.perf_counter()
+            app.run_frame(0.016)
+            frame_times_ms.append((time.perf_counter() - started) * 1000.0)
+
+        avg_ms = sum(frame_times_ms) / len(frame_times_ms)
+        max_ms = max(frame_times_ms)
+        assert avg_ms < 16.67, (
+            f"Explore Markdown slide avg {avg_ms:.2f}ms exceeded 60fps budget"
+        )
+        assert max_ms < 25.0, f"Explore Markdown slide max {max_ms:.2f}ms too slow"
+        assert len(app.renderer.painter._markdown_measure_cache) == cached_before
+    finally:
+        pygame.quit()

@@ -133,8 +133,12 @@ class DiscoverWidgets(TypedDict, total=False):
     chat_header: pygame.Rect
     messages_area: pygame.Rect
     target_messages_width: int
+    pending_image_bar: pygame.Rect
+    attach_image: pygame.Rect
     input: pygame.Rect
     send: pygame.Rect
+    remove_pending_image_buttons: list[tuple[int, pygame.Rect]]
+    remove_pending_file_buttons: list[tuple[int, pygame.Rect]]
     link_buttons: list[tuple[object, pygame.Rect]]
     diagram_toggle_buttons: list[tuple[str, pygame.Rect]]
     diagram_expand_buttons: list[tuple[str, str, pygame.Rect]]
@@ -167,13 +171,21 @@ class SpecWidgets(TypedDict, total=False):
     detail_header: pygame.Rect
     new_end_state_header: pygame.Rect
     new_spec_name_header: pygame.Rect
+    new_spec_images_header: pygame.Rect
     end_state_field: pygame.Rect
     spec_name_field: pygame.Rect
+    attach_spec_image: pygame.Rect
+    spec_pending_image_bar: pygame.Rect
+    remove_spec_image_buttons: list[tuple[int, pygame.Rect]]
+    remove_spec_file_buttons: list[tuple[int, pygame.Rect]]
     submit_spec: pygame.Rect
     spec_mode_switch: pygame.Rect
     spec_mode_auto: pygame.Rect
     spec_mode_quick: pygame.Rect
     spec_mode_full: pygame.Rect
+    spec_images_header: pygame.Rect
+    spec_images_box: pygame.Rect
+    divider_spec_images_y: int
     all_archived: bool
     archive_btn: pygame.Rect
     remake_btn: pygame.Rect
@@ -331,6 +343,34 @@ class TextViewportMetrics:
     visible_first_index: int = 0
 
 
+@dataclass(frozen=True)
+class SelectableRunHit:
+    text: str
+    text_start: int
+    text_end: int
+    rect: pygame.Rect
+    text_left: int
+    font_kind: str
+
+
+@dataclass(frozen=True)
+class SelectableLineHit:
+    item_id: str
+    rect: pygame.Rect
+    runs: tuple[SelectableRunHit, ...]
+    line_start: int
+    line_end: int
+
+
+@dataclass(frozen=True)
+class SelectableDocumentGeometry:
+    surface: str
+    scope_id: str
+    clip_rect: pygame.Rect
+    ordered_items: tuple[tuple[str, str], ...]
+    lines: tuple[SelectableLineHit, ...]
+
+
 class SettingsDropdownWidgets(TypedDict):
     key: str
     trigger: pygame.Rect
@@ -404,6 +444,7 @@ class DeviationInspectorWidgets(TypedDict):
     close: pygame.Rect
     prev_button: pygame.Rect
     next_button: pygame.Rect
+    plan_fix: pygame.Rect
     acknowledge: pygame.Rect
 
 
@@ -532,6 +573,7 @@ class SceneLayout(TypedDict):
     scrollbars: list[ScrollbarHandle]
     copy_targets: list[CopyTarget]
     text_viewports: dict[str, TextViewportMetrics]
+    selectable_documents: dict[str, SelectableDocumentGeometry]
 
 
 DEFAULT_ROW_GAP_BRIDGE_PX: int = 14

@@ -27,6 +27,9 @@ def _get_http_session() -> requests.Session:
         return holder.session
 
     session = requests.Session()
+    # Security boundary: prevent requests from silently inheriting untrusted
+    # HTTP_PROXY/REQUESTS_CA_BUNDLE env vars or attaching ~/.netrc credentials.
+    session.trust_env = False
     # upstream-documented: a requests.Session persists Set-Cookie across every
     # request it makes, which would leak one request's session identity into
     # unrelated later requests over the shared pool; the empty policy keeps the

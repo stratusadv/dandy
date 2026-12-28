@@ -1,57 +1,33 @@
 from dataclasses import dataclass
-from enum import StrEnum
 
 from dandy_ide.domain.animation import PulseState, SmoothScroll, smooth_approach
-
-
-class PaletteCategory(StrEnum):
-    FILE = 'file'
-    CHAT = 'chat'
-    SPEC = 'spec'
-    PLAN = 'plan'
-    TASK = 'task'
-    DEVIATION = 'deviation'
-    SETTING = 'setting'
-    COMMAND = 'command'
-
-    @property
-    def badge(self) -> str:
-        return CATEGORY_BADGES[self]
-
-
-CATEGORY_BADGES: dict[PaletteCategory, str] = {
-    PaletteCategory.FILE: 'FILE',
-    PaletteCategory.CHAT: 'CHAT',
-    PaletteCategory.SPEC: 'SPEC',
-    PaletteCategory.PLAN: 'PLAN',
-    PaletteCategory.TASK: 'TASK',
-    PaletteCategory.DEVIATION: 'DEV',
-    PaletteCategory.SETTING: 'SET',
-    PaletteCategory.COMMAND: 'CMD',
-}
-
-CATEGORY_LABELS: dict[PaletteCategory, str] = {
-    PaletteCategory.FILE: 'File',
-    PaletteCategory.CHAT: 'Chat',
-    PaletteCategory.SPEC: 'Spec',
-    PaletteCategory.PLAN: 'Plan',
-    PaletteCategory.TASK: 'Task',
-    PaletteCategory.DEVIATION: 'Deviation',
-    PaletteCategory.SETTING: 'Setting',
-    PaletteCategory.COMMAND: 'Command',
-}
-
-PALETTE_FILTER_ORDER: tuple[PaletteCategory | None, ...] = (
-    None,
-    PaletteCategory.FILE,
-    PaletteCategory.CHAT,
-    PaletteCategory.SPEC,
-    PaletteCategory.PLAN,
-    PaletteCategory.TASK,
-    PaletteCategory.DEVIATION,
-    PaletteCategory.COMMAND,
-    PaletteCategory.SETTING,
+from dandy_ide.domain.palette.categories import (
+    CATEGORY_BADGES,
+    CATEGORY_LABELS,
+    PALETTE_FILTER_ORDER,
+    PaletteCategory,
 )
+from dandy_ide.domain.palette.matching import (
+    PaletteMatch,
+    ParsedPaletteQuery,
+    match_positions,
+    parse_palette_query,
+    score_palette_item,
+)
+
+__all__ = [
+    'CATEGORY_BADGES',
+    'CATEGORY_LABELS',
+    'PALETTE_FILTER_ORDER',
+    'CommandPalette',
+    'PaletteCategory',
+    'PaletteItem',
+    'PaletteMatch',
+    'ParsedPaletteQuery',
+    'match_positions',
+    'match_score',
+    'parse_palette_query',
+]
 
 
 @dataclass(frozen=True)
@@ -62,72 +38,23 @@ class PaletteItem:
     subtitle: str = ''
     target_id: str = ''
     shortcut: str = ''
-
-
-def match_positions(query: str, text: str) -> tuple[int, ...]:
-    needle = query.strip().lower()
-    if not needle or not text:
-        return ()
-    haystack = text.lower()
-    match_index = haystack.find(needle)
-    if match_index != -1:
-        return tuple(range(match_index, match_index + len(needle)))
-    tokens = needle.split()
-    if len(tokens) > 1:
-        hits: set[int] = set()
-        for token in tokens:
-            token_index = haystack.find(token)
-            if token_index != -1:
-                hits.update(range(token_index, token_index + len(token)))
-        if hits:
-            return tuple(sorted(hits))
-    positions: list[int] = []
-    search_position = 0
-    for character in needle:
-        found = haystack.find(character, search_position)
-        if found == -1:
-            return ()
-        positions.append(found)
-        search_position = found + 1
-    return tuple(positions)
-
-
-def _score_precomputed(
-    needle: str, tokens: tuple[str, ...], title_lower: str, combined_lower: str
-) -> int | None:
-    if not needle:
-        return 100
-    if title_lower == needle:
-        return 1000
-    if title_lower.startswith(needle):
-        return 800 - len(title_lower)
-    title_idx = title_lower.find(needle)
-    if title_idx != -1:
-        return 600 - title_idx
-    combined_idx = combined_lower.find(needle)
-    if combined_idx != -1:
-        return 400 - combined_idx
-
-    if len(tokens) > 1 and all(token in combined_lower for token in tokens):
-        return 500 - len(title_lower)
-
-    search_position = 0
-    for character in needle:
-        found = title_lower.find(character, search_position)
-        if found == -1:
-            return None
-        search_position = found + 1
-    return 200 - (search_position - len(needle))
+    priority: int = 0
 
 
 def match_score(query: str, item: PaletteItem) -> int | None:
-    needle = query.strip().lower()
-    if not needle:
-        return 100
-    title_lower = item.title.lower()
-    combined_lower = f'{item.category.value} {title_lower} {item.subtitle.lower()}'
-    tokens = tuple(needle.split()) if ' ' in needle else (needle,)
-    return _score_precomputed(needle, tokens, title_lower, combined_lower)
+    parsed = parse_palette_query(query)
+    if parsed.category_override is not None and item.category != parsed.category_override:
+        return None
+    matched = score_palette_item(
+        parsed,
+        title=item.title,
+        title_lower=item.title.lower(),
+        subtitle=item.subtitle,
+        subtitle_lower=item.subtitle.lower(),
+        category_value=item.category.value,
+        base_priority=item.priority,
+    )
+    return matched.score if matched is not None else None
 
 
 class CommandPalette:
@@ -144,9 +71,26 @@ class CommandPalette:
         self.impact = PulseState(duration=0.32)
         self._items_version: int = 0
         self._search_index_version: int = -1
-        self._search_index: list[tuple[PaletteCategory, str, str, int, PaletteItem]] = []
+        self._search_index: list[tuple[PaletteCategory, str, str, str, int, PaletteItem]] = []
+        self._parsed_query_source: str | None = None
+        self._parsed_query_cache: ParsedPaletteQuery = ParsedPaletteQuery(
+            raw='', text='', tokens=()
+        )
         self._filtered_cache_key: tuple[int, str, PaletteCategory | None, int] | None = None
         self._filtered_cache: list[PaletteItem] = []
+        self._positions_cache: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {}
+
+    @property
+    def parsed_query(self) -> ParsedPaletteQuery:
+        if self._parsed_query_source != self.query:
+            self._parsed_query_cache = parse_palette_query(self.query)
+            self._parsed_query_source = self.query
+        return self._parsed_query_cache
+
+    @property
+    def effective_category_filter(self) -> PaletteCategory | None:
+        override = self.parsed_query.category_override
+        return override if override is not None else self.category_filter
 
     @property
     def scroll_offset(self) -> int:
@@ -217,16 +161,18 @@ class CommandPalette:
     def set_cursor(self, cursor: int) -> None:
         self.cursor = max(0, min(cursor, len(self.query)))
 
-    def _ensure_search_index(self) -> list[tuple[PaletteCategory, str, str, int, PaletteItem]]:
+    def _ensure_search_index(self) -> list[tuple[PaletteCategory, str, str, str, int, PaletteItem]]:
         if self._search_index_version == self._items_version and len(self._search_index) == len(
             self.items
         ):
             return self._search_index
-        index: list[tuple[PaletteCategory, str, str, int, PaletteItem]] = []
+        index: list[tuple[PaletteCategory, str, str, str, int, PaletteItem]] = []
         for item_index, item in enumerate(self.items):
             title_lower = item.title.lower()
-            combined_lower = f'{item.category.value} {title_lower} {item.subtitle.lower()}'
-            index.append((item.category, title_lower, combined_lower, -item_index, item))
+            subtitle_lower = item.subtitle.lower()
+            index.append(
+                (item.category, item.category.value, title_lower, subtitle_lower, -item_index, item)
+            )
         self._search_index = index
         self._search_index_version = self._items_version
         return index
@@ -235,31 +181,69 @@ class CommandPalette:
         cache_key = (self._items_version, self.query, self.category_filter, len(self.items))
         if self._filtered_cache_key == cache_key:
             return self._filtered_cache
-        needle = self.query.strip().lower()
-        category_filter = self.category_filter
-        if not needle:
-            if category_filter is None:
-                result = list(self.items)
-            else:
-                result = [item for item in self.items if item.category == category_filter]
+
+        parsed = self.parsed_query
+        active_filter = (
+            parsed.category_override
+            if parsed.category_override is not None
+            else self.category_filter
+        )
+        search_index = self._ensure_search_index()
+
+        if not parsed.tokens:
+            candidates = [
+                (item.priority, neg_index, item)
+                for item_category, _cat_val, _title_l, _sub_l, neg_index, item in search_index
+                if active_filter is None or item_category == active_filter
+            ]
+            if any(priority != 0 for priority, _neg, _item in candidates):
+                candidates.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+            result = [item for _, _, item in candidates]
             self._filtered_cache_key = cache_key
             self._filtered_cache = result
+            self._positions_cache = {}
             return result
 
-        tokens = tuple(needle.split()) if ' ' in needle else (needle,)
-        search_index = self._ensure_search_index()
         scored: list[tuple[int, int, PaletteItem]] = []
-        for item_category, title_lower, combined_lower, neg_index, item in search_index:
-            if category_filter is not None and item_category != category_filter:
+        positions_map: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {}
+        for (
+            item_category,
+            category_value,
+            title_lower,
+            subtitle_lower,
+            neg_index,
+            item,
+        ) in search_index:
+            if active_filter is not None and item_category != active_filter:
                 continue
-            score = _score_precomputed(needle, tokens, title_lower, combined_lower)
-            if score is not None:
-                scored.append((score, neg_index, item))
+            matched = score_palette_item(
+                parsed,
+                title=item.title,
+                title_lower=title_lower,
+                subtitle=item.subtitle,
+                subtitle_lower=subtitle_lower,
+                category_value=category_value,
+                base_priority=item.priority,
+            )
+            if matched is not None:
+                scored.append((matched.score, neg_index, item))
+                positions_map[item.id] = (matched.title_positions, matched.subtitle_positions)
         scored.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
         result = [item for _, _, item in scored]
         self._filtered_cache_key = cache_key
         self._filtered_cache = result
+        self._positions_cache = positions_map
         return result
+
+    def match_positions_for(self, item: PaletteItem) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        self.filtered()
+        cached = self._positions_cache.get(item.id)
+        if cached is not None:
+            return cached
+        parsed = self.parsed_query
+        if not parsed.tokens:
+            return ((), ())
+        return (match_positions(parsed.text, item.title), ())
 
     def selected_item(self) -> PaletteItem | None:
         results = self.filtered()

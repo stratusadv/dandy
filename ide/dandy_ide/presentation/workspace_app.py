@@ -1,4 +1,5 @@
 import contextlib
+import queue
 import signal
 import threading
 import time
@@ -7,6 +8,7 @@ import pygame
 
 from dandy_ide import __version__
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.agent import is_large_paste
 from dandy_ide.domain.animation import (
     EXPLORE_HORIZONTAL_WHEEL_COLS_PER_NOTCH,
     EXPLORE_WHEEL_LINES_PER_NOTCH,
@@ -16,13 +18,17 @@ from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.domain.keymap import GLOBAL_SCOPE
 from dandy_ide.domain.palette import PaletteCategory
-from dandy_ide.domain.repositories import Clipboard, WorkspaceLockPort
+from dandy_ide.domain.repositories import Clipboard, FilePicker, WorkspaceLockPort
+from dandy_ide.domain.text.ui_selection import UiTextSelection
 from dandy_ide.domain.workspace import PANEL_IDS
 from dandy_ide.infrastructure.assets import load_window_icon
 from dandy_ide.infrastructure.clipboard import SystemClipboard
+from dandy_ide.infrastructure.file_picker import OsFilePicker
 from dandy_ide.infrastructure.ambient_effects import (
+    AgentClimateTracker,
     SynapseBolt,
     SynapseTracker,
+    resolve_agent_climate_activity,
     resolve_moth_focus_target,
     resolve_synapse_focus,
 )
@@ -69,6 +75,19 @@ from dandy_ide.presentation.scrollbar_drag import (
     focus_scrollbar_target,
     hit_test_scrollbar,
 )
+from dandy_ide.presentation.ui_selection_routing import (
+    UI_SELECTION_DRAG_THRESHOLD_PX,
+    PendingUiSelectionDrag,
+    extract_document_selection,
+    hit_test_selectable_document,
+    is_interactive_control_hit,
+    paragraph_selection_in_document,
+    point_from_document,
+    select_all_in_document,
+    surface_copy_scope,
+    surface_scroll_target,
+    word_selection_in_document,
+)
 from dandy_ide.presentation.input_routing import (
     ActivateField,
     AppendTypedText,
@@ -88,11 +107,13 @@ from dandy_ide.presentation.input_routing import (
     MoveCursor,
     PAGE_SCROLL_VIEWPORT_FRACTION,
     PasteField,
+    PickImageAttachment,
     QuitRequested,
     RemakeSpec,
     RoutingOutcome,
     ScrollActiveView,
     SelectAllField,
+    SelectAllSurface,
     StartConsoleSplitterDrag,
     StartCreatePlan,
     StartCreateSpec,
@@ -205,6 +226,7 @@ class WorkspaceApp:
         service: IdeService | None = None,
         project_arg: str | None = None,
         clipboard: Clipboard | None = None,
+        file_picker: FilePicker | None = None,
         display_probe: DisplayProbe | None = None,
         workspace_lock: WorkspaceLockPort | None = None,
     ) -> None:
@@ -229,6 +251,11 @@ class WorkspaceApp:
                 probe=resolved_probe, minimum_window_size=MINIMUM_WINDOW_SIZE
             )
             self._clipboard: Clipboard = clipboard if clipboard is not None else SystemClipboard()
+            self._file_picker: FilePicker = (
+                file_picker if file_picker is not None else OsFilePicker()
+            )
+            self._image_pick_queue: queue.Queue[tuple[str, tuple[str, ...]]] = queue.Queue()
+            self._image_pick_in_flight: bool = False
             initial_size = scaled_window_size(size, self.service.settings.ui_scale)
             icon = load_window_icon()
             self.crt = CrtEffect()
@@ -278,6 +305,12 @@ class WorkspaceApp:
             self._scrollbar_drag: ActiveScrollbarDrag | None = None
             self._last_md_block_click: tuple[float, int] = (0.0, -1)
             self._text_selection_drag: tuple[str, bool, tuple[int, int]] | None = None
+            self._ui_text_selection: UiTextSelection | None = None
+            self._ui_selection_drag: PendingUiSelectionDrag | None = None
+            self._ui_click_at: float = 0.0
+            self._ui_click_pos: tuple[int, int] | None = None
+            self._ui_click_surface: str | None = None
+            self._ui_click_count: int = 0
             self._last_text_click_at: float = 0.0
             self._last_text_click_pos: tuple[int, int] | None = None
             self._last_text_click_surface: str | None = None
@@ -294,6 +327,7 @@ class WorkspaceApp:
             self._neon_focus_vel: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
             self._last_neon_step_at: float | None = None
             self._synapse_tracker = SynapseTracker()
+            self._agent_climate_tracker = AgentClimateTracker()
             self._cursor_mode: str = 'arrow'
             self._is_maximized: bool = False
             self._is_fullscreen: bool = False
@@ -439,6 +473,14 @@ class WorkspaceApp:
         return True
 
     def _copy_active_surface(self) -> bool:
+        if self._last_layout is not None and self._ui_text_selection is not None:
+            selected_ui_text = extract_document_selection(
+                self._ui_text_selection,
+                self._last_layout.get('selectable_documents', {}),
+                self._last_layout,
+            )
+            if selected_ui_text:
+                return self._copy_payload(selected_ui_text, 'Copied selection')
         service = self.service
         if service.workspace.inspected_deviation_id is not None:
             ctx = service.inspected_deviation_context()
@@ -529,9 +571,253 @@ class WorkspaceApp:
             return tuple(entry.message for entry in self.service.console.console.filtered_entries())
         return ()
 
+    def _current_scope_for_surface(self, surface: str) -> str | None:
+        workspace = self.service.workspace
+        if surface == 'deviation_inspector':
+            return workspace.inspected_deviation_id
+        if surface == 'question_inspector':
+            return workspace.inspected_question_id
+        if surface == 'discover':
+            chat = self.service.discover.library.selected_chat
+            return chat.id if (workspace.active_panel == 'discover' and chat is not None) else None
+        if surface == 'spec':
+            spec_obj = self.service.planning.library.selected_spec
+            return (
+                spec_obj.id if (workspace.active_panel == 'spec' and spec_obj is not None) else None
+            )
+        if surface == 'plan':
+            plan_obj = self.service.planning.library.selected_plan
+            return (
+                plan_obj.id if (workspace.active_panel == 'plan' and plan_obj is not None) else None
+            )
+        if surface == 'explore_markdown':
+            explorer_state = self.service.explorer.explorer
+            if workspace.active_panel == 'explore' and explorer_state.is_reading_markdown:
+                return explorer_state.selected_file or ''
+            return None
+        return None
+
+    def _validate_ui_selection(self) -> None:
+        selection = self._ui_text_selection
+        if selection is None:
+            return
+        explorer_state = self.service.explorer.explorer
+        console_state = self.service.console.console
+        if (
+            console_state.has_selection
+            or explorer_state.has_viewer_selection
+            or explorer_state.has_diff_selection
+        ):
+            self._ui_text_selection = None
+            self._ui_selection_drag = None
+            return
+        expected_scope = self._current_scope_for_surface(selection.surface)
+        if expected_scope is None or expected_scope != selection.scope_id:
+            self._ui_text_selection = None
+            self._ui_selection_drag = None
+
+    def _select_all_active_surface(self) -> bool:
+        if self._last_layout is None:
+            return False
+        documents = self._last_layout.get('selectable_documents', {})
+        workspace = self.service.workspace
+        preferred_surface: str | None = None
+        if workspace.inspected_deviation_id is not None:
+            preferred_surface = 'deviation_inspector'
+        elif workspace.inspected_question_id is not None:
+            preferred_surface = 'question_inspector'
+        elif (
+            workspace.active_panel == 'explore'
+            and self.service.explorer.explorer.is_reading_markdown
+        ):
+            preferred_surface = 'explore_markdown'
+        elif workspace.active_panel in ('discover', 'spec', 'plan'):
+            preferred_surface = workspace.active_panel
+        if preferred_surface is None:
+            return False
+        document = documents.get(preferred_surface)
+        if document is None:
+            return False
+        if surface_copy_scope(preferred_surface) not in allowed_copy_scopes(self._last_layout):
+            return False
+        selected = select_all_in_document(document)
+        if selected is None or selected.is_empty:
+            return False
+        self._ui_text_selection = selected
+        self.service.emit(FeedbackEvent.SELECT)
+        return True
+
+    def _try_begin_ui_selection(self, position: tuple[int, int]) -> bool:
+        if self._last_layout is None:
+            return False
+        allowed_scroll = allowed_scrollbar_targets(self._last_layout)
+        if (
+            hit_test_scrollbar(
+                self._last_layout.get('scrollbars', []), position, allowed_targets=allowed_scroll
+            )
+            is not None
+        ):
+            return False
+        if (
+            hit_test_copy_target(
+                self._last_layout.get('copy_targets', []),
+                position,
+                allowed_scopes=allowed_copy_scopes(self._last_layout),
+            )
+            is not None
+        ):
+            return False
+        documents = self._last_layout.get('selectable_documents', {})
+        document = hit_test_selectable_document(documents, position, self._last_layout)
+        if document is None:
+            return False
+        if is_interactive_control_hit(document.surface, position, self._last_layout):
+            return False
+        if document.surface == 'explore_markdown':
+            on_text = any(line.rect.collidepoint(position) for line in document.lines)
+            if not on_text:
+                return False
+        elif document.surface in ('spec', 'plan'):
+            on_text = any(line.rect.inflate(4, 2).collidepoint(position) for line in document.lines)
+            if not on_text:
+                return False
+
+        point = point_from_document(document, position, self.renderer.painter)
+        if point is None:
+            return False
+
+        if self.active_field is not None:
+            self._blur_field()
+        self.service.explorer.explorer.clear_viewer_selection()
+        self.service.explorer.explorer.clear_diff_selection()
+        self.service.console.console.clear_selection()
+
+        now = time.monotonic()
+        same_spot = (
+            self._ui_click_surface == document.surface
+            and self._ui_click_pos is not None
+            and abs(position[0] - self._ui_click_pos[0]) <= 6
+            and abs(position[1] - self._ui_click_pos[1]) <= 6
+            and (now - self._ui_click_at) <= 0.40
+        )
+        click_count = (self._ui_click_count + 1) if same_spot else 1
+        self._ui_click_at = now
+        self._ui_click_pos = position
+        self._ui_click_surface = document.surface
+        self._ui_click_count = click_count
+
+        if click_count == 2:
+            word_sel = word_selection_in_document(document, point)
+            self._ui_text_selection = word_sel
+            self._ui_selection_drag = None
+            return True
+        if click_count >= 3:
+            para_sel = paragraph_selection_in_document(document, point)
+            self._ui_text_selection = para_sel
+            self._ui_selection_drag = None
+            return True
+
+        shift_held = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
+        existing = self._ui_text_selection
+        if (
+            shift_held
+            and existing is not None
+            and existing.surface == document.surface
+            and existing.scope_id == document.scope_id
+        ):
+            self._ui_text_selection = UiTextSelection(
+                surface=document.surface,
+                scope_id=document.scope_id,
+                anchor=existing.anchor,
+                focus=point,
+            )
+            self._ui_selection_drag = PendingUiSelectionDrag(
+                surface=document.surface,
+                scope_id=document.scope_id,
+                anchor=existing.anchor,
+                down_pos=position,
+                shift_held=True,
+                started_drag=True,
+                had_existing_selection=True,
+            )
+            return True
+
+        had_existing = existing is not None and not existing.is_empty
+        self._ui_selection_drag = PendingUiSelectionDrag(
+            surface=document.surface,
+            scope_id=document.scope_id,
+            anchor=point,
+            down_pos=position,
+            shift_held=False,
+            started_drag=False,
+            had_existing_selection=had_existing,
+        )
+        return True
+
+    def _update_ui_selection_drag(self, position: tuple[int, int]) -> None:
+        drag = self._ui_selection_drag
+        if drag is None or self._last_layout is None:
+            return
+        if not drag.started_drag:
+            dx = abs(position[0] - drag.down_pos[0])
+            dy = abs(position[1] - drag.down_pos[1])
+            if dx < UI_SELECTION_DRAG_THRESHOLD_PX and dy < UI_SELECTION_DRAG_THRESHOLD_PX:
+                return
+            drag.started_drag = True
+        document = self._last_layout.get('selectable_documents', {}).get(drag.surface)
+        if document is None or document.scope_id != drag.scope_id:
+            return
+        focus_point = point_from_document(document, position, self.renderer.painter)
+        if focus_point is None:
+            return
+        self._ui_text_selection = UiTextSelection(
+            surface=drag.surface, scope_id=drag.scope_id, anchor=drag.anchor, focus=focus_point
+        )
+
+    def _step_ui_selection_autoscroll(self, elapsed: float) -> None:
+        drag = self._ui_selection_drag
+        if (
+            drag is None
+            or not drag.started_drag
+            or self._mouse_pos is None
+            or self._last_layout is None
+            or elapsed <= 0.0
+        ):
+            return
+        document = self._last_layout.get('selectable_documents', {}).get(drag.surface)
+        if document is None or document.scope_id != drag.scope_id:
+            return
+        mouse_y = self._mouse_pos[1]
+        overshoot = 0
+        if mouse_y < document.clip_rect.top:
+            overshoot = mouse_y - document.clip_rect.top
+        elif mouse_y > document.clip_rect.bottom:
+            overshoot = mouse_y - document.clip_rect.bottom
+        if overshoot == 0:
+            return
+        scroll_target = surface_scroll_target(drag.surface)
+        if scroll_target is None:
+            return
+        speed_factor = max(0.35, min(3.5, abs(overshoot) / 28.0))
+        direction = 1.0 if overshoot > 0 else -1.0
+        step = direction * speed_factor * max(0.016, elapsed) * 10.0
+        if scroll_target == 'discover_messages':
+            self._scroll_active_view('discover_chat', delta_steps=step)
+        elif scroll_target == 'explore_markdown':
+            self._scroll_active_view('explore_viewer', delta_steps=step)
+        elif scroll_target in ('spec_detail', 'plan_detail'):
+            self._scroll_active_view(scroll_target, delta_steps=step)
+        elif scroll_target == 'deviation_inspector':
+            self.service.scroll_deviation_inspector(step)
+        elif scroll_target == 'question_inspector':
+            self.service.scroll_question_inspector(step)
+        self._update_ui_selection_drag(self._mouse_pos)
+
     def _begin_text_selection(
         self, surface: str, line_mode: bool, position: tuple[int, int]
     ) -> None:
+        self._ui_text_selection = None
+        self._ui_selection_drag = None
         lines = self._viewport_lines(surface)
         if not lines:
             return
@@ -542,7 +828,7 @@ class WorkspaceApp:
         )
         if viewport is None:
             return
-        text_pos = position_from_viewport(viewport, position, lines)
+        text_pos = position_from_viewport(viewport, position, lines, painter=self.renderer.painter)
         now = time.monotonic()
         same_spot = (
             self._last_text_click_surface == surface
@@ -632,7 +918,7 @@ class WorkspaceApp:
         lines = self._viewport_lines(surface)
         if not lines:
             return
-        text_pos = position_from_viewport(viewport, position, lines)
+        text_pos = position_from_viewport(viewport, position, lines, painter=self.renderer.painter)
         if surface == 'code':
             self.service.explorer.explorer.extend_viewer_selection(text_pos, line_mode=line_mode)
             if self.service.explorer.explorer.is_editing:
@@ -706,6 +992,7 @@ class WorkspaceApp:
             self.creating_spec = False
             self._spec_draft_name = ''
             self._spec_draft_end_state = ''
+            self.service.clear_spec_pending_images()
         if self.creating_plan and active_panel != 'plan':
             self.creating_plan = False
             self._plan_draft_name = ''
@@ -1272,6 +1559,22 @@ class WorkspaceApp:
                 target_panel['diagram_toggle_buttons'] = list(last_panel['diagram_toggle_buttons'])
             if 'diagram_expand_buttons' in last_panel:
                 target_panel['diagram_expand_buttons'] = list(last_panel['diagram_expand_buttons'])
+            if 'remove_pending_image_buttons' in last_panel:
+                target_panel['remove_pending_image_buttons'] = list(
+                    last_panel['remove_pending_image_buttons']
+                )
+            if 'remove_pending_file_buttons' in last_panel:
+                target_panel['remove_pending_file_buttons'] = list(
+                    last_panel['remove_pending_file_buttons']
+                )
+            if 'remove_spec_image_buttons' in last_panel:
+                target_panel['remove_spec_image_buttons'] = list(
+                    last_panel['remove_spec_image_buttons']
+                )
+            if 'remove_spec_file_buttons' in last_panel:
+                target_panel['remove_spec_file_buttons'] = list(
+                    last_panel['remove_spec_file_buttons']
+                )
             if panel_id == 'explore':
                 for key in (
                     'markdown_checkboxes',
@@ -1482,6 +1785,7 @@ class WorkspaceApp:
             creating_plan=self.creating_plan,
             active_field=self.active_field,
             painter=self.renderer.painter,
+            buffer=self.buffer,
         )
         if self._last_layout is not None:
             self._carry_discover_hit_targets(rects)
@@ -1660,6 +1964,7 @@ class WorkspaceApp:
             creating_plan=self.creating_plan,
             active_field=self.active_field,
             painter=self.renderer.painter,
+            buffer=self.buffer,
         )
         self._carry_discover_hit_targets(rects)
         painter = self.renderer.painter
@@ -1966,6 +2271,9 @@ class WorkspaceApp:
                     self.service,
                     creating_spec=self.creating_spec,
                     creating_plan=self.creating_plan,
+                    active_field=self.active_field,
+                    painter=self.renderer.painter,
+                    buffer=self.buffer,
                 )
             )
             console_widgets = resolved_rects['agent_console']
@@ -2097,6 +2405,17 @@ class WorkspaceApp:
                     is not None
                 ):
                     desired = 'ibeam'
+                else:
+                    selectable_doc = hit_test_selectable_document(
+                        self._last_layout.get('selectable_documents', {}),
+                        self._mouse_pos,
+                        resolved_rects,
+                        require_line_hit=True,
+                    )
+                    if selectable_doc is not None and not is_interactive_control_hit(
+                        selectable_doc.surface, self._mouse_pos, resolved_rects
+                    ):
+                        desired = 'ibeam'
         if desired == self._cursor_mode:
             return
         self._cursor_mode = desired
@@ -2180,6 +2499,8 @@ class WorkspaceApp:
                         self.buffer = initial
                     self.cursor = len(self.buffer)
                     self.selection_anchor = None
+                self._ui_text_selection = None
+                self._ui_selection_drag = None
                 return True
             case ClearField():
                 leaving_discover_input = self.active_field == 'discover_input'
@@ -2192,6 +2513,7 @@ class WorkspaceApp:
                 self.creating_plan = False
                 self._spec_draft_name = ''
                 self._spec_draft_end_state = ''
+                self.service.clear_spec_pending_images()
                 self._plan_draft_name = ''
                 self._plan_draft_state = ''
                 if leaving_discover_input:
@@ -2297,6 +2619,9 @@ class WorkspaceApp:
                     self.cursor = len(self.buffer)
                 return True
             case CopyField():
+                if self.active_field == 'llm_api_key':
+                    self.service.show_notice('Copying API key is disabled')
+                    return True
                 chosen = (
                     text_entry.selected_text(self.buffer, self.selection_anchor, self.cursor)
                     or self.buffer
@@ -2306,6 +2631,9 @@ class WorkspaceApp:
                     self.service.show_notice('Copied to clipboard')
                 return True
             case CutField():
+                if self.active_field == 'llm_api_key':
+                    self.service.show_notice('Cutting API key is disabled')
+                    return True
                 span = text_entry.selection_range(self.buffer, self.selection_anchor, self.cursor)
                 if span is not None:
                     chosen = self.buffer[span[0] : span[1]]
@@ -2322,18 +2650,50 @@ class WorkspaceApp:
                 return True
             case PasteField():
                 raw_clip = self._clipboard.get_text()
-                pasted = text_entry.sanitize_pasted_text(
-                    raw_clip, multiline=text_entry.is_multiline_field(self.active_field)
-                )
+                if (
+                    raw_clip.strip()
+                    and self.active_field == 'discover_input'
+                    and is_large_paste(raw_clip)
+                ):
+                    self.service.attach_discover_pasted_text(raw_clip)
+                    return True
+                if (
+                    raw_clip.strip()
+                    and self.active_field in ('spec_end_state', 'spec_new_name')
+                    and is_large_paste(raw_clip)
+                ):
+                    self.service.attach_spec_pasted_text(raw_clip)
+                    return True
+                is_multiline = text_entry.is_multiline_field(self.active_field)
+                pasted = text_entry.sanitize_pasted_text(raw_clip, multiline=is_multiline)
                 if pasted:
                     self.buffer, self.cursor = text_entry.replace_selection(
                         self.buffer, self.selection_anchor, self.cursor, pasted
                     )
                     self.selection_anchor = None
                     self._sync_active_field_buffer()
+                    if not is_multiline and len(raw_clip) > text_entry.SINGLE_LINE_PASTE_MAX_CHARS:
+                        self.service.show_notice(
+                            f'Pasted text capped at {text_entry.SINGLE_LINE_PASTE_MAX_CHARS:,} chars'
+                        )
+                elif self.active_field in ('discover_input', 'spec_end_state', 'spec_new_name'):
+                    image_getter = getattr(self._clipboard, 'get_image_bytes', None)
+                    image_payload = image_getter() if callable(image_getter) else None
+                    if image_payload is not None:
+                        image_bytes, ext = image_payload
+                        if self.active_field == 'discover_input':
+                            self.service.attach_discover_image_bytes(image_bytes, extension=ext)
+                        else:
+                            self.service.attach_spec_image_bytes(image_bytes, extension=ext)
+                return True
+            case PickImageAttachment(target=target):
+                self._start_image_picker(target)
                 return True
             case CopySurface():
                 self._copy_active_surface()
+                return True
+            case SelectAllSurface():
+                self._select_all_active_surface()
                 return True
             case CopyText(text=text, notice=notice):
                 self._copy_payload(text, notice)
@@ -2389,7 +2749,19 @@ class WorkspaceApp:
                         pass
                     elif not was_search or self.service.explorer.explorer.focus_area == 'viewer':
                         self._blur_field()
-                elif self.creating_spec and self._spec_draft_end_state.strip():
+                elif self.service.workspace.active_panel == 'discover' and (
+                    self.service.discover.library.pending_images
+                    or self.service.discover.library.pending_files
+                ):
+                    self.service.send_discover_message('')
+                elif (
+                    self.creating_spec
+                    or (
+                        self.service.workspace.active_panel == 'spec'
+                        and self.service.planning.library.selected_spec is None
+                        and self.service.planning.library.archived_spec_count == 0
+                    )
+                ) and self._spec_draft_end_state.strip():
                     try:
                         clear_spec, _ = text_entry.commit_field_value(
                             'spec_end_state',
@@ -2439,6 +2811,11 @@ class WorkspaceApp:
                 self.cursor = len(self.buffer)
                 self._spec_draft_end_state = removed.end_state
                 self._spec_draft_name = removed.name if removed.name_customized else ''
+                self.service.clear_spec_pending_images()
+                for image_path in removed.image_paths:
+                    self.service.workspace.add_pending_spec_image(image_path)
+                for file_path in removed.file_paths:
+                    self.service.workspace.add_pending_spec_file(file_path)
                 return True
             case StartCreatePlan():
                 self.creating_plan = True
@@ -2566,6 +2943,8 @@ class WorkspaceApp:
                 self.service.set_window_focused(False)
                 self._held_keys.clear()
                 self._held_unicode_by_key.clear()
+                self._ui_selection_drag = None
+                self._text_selection_drag = None
             elif event.type in (_WINDOW_SIZE_CHANGED_EVENT, _WINDOW_RESIZED_EVENT):
                 self._sync_window_surface()
             elif event.type == pygame.VIDEORESIZE:
@@ -2601,6 +2980,19 @@ class WorkspaceApp:
                 )
                 question_before = self.service.workspace.inspected_question_id
                 self._last_editor_keydown_text = ''
+                if (
+                    event.key == pygame.K_ESCAPE
+                    and self.active_field is None
+                    and self._ui_text_selection is not None
+                    and not self._ui_text_selection.is_empty
+                    and not self.service.settings.open
+                    and not self.service.palette.palette.open
+                    and not self.service.keymap_open
+                    and not self.service.explorer.explorer.repo_search.open
+                ):
+                    self._ui_text_selection = None
+                    self._ui_selection_drag = None
+                    continue
                 outcome = self.handle_key(event, is_repeat=repeated)
                 if self._last_editor_keydown_text:
                     keydown_emitted_text.append(self._last_editor_keydown_text)
@@ -2634,13 +3026,29 @@ class WorkspaceApp:
                 self._clamp_viewer_horizontal_scroll()
             elif event.type == pygame.TEXTINPUT:
                 self._handle_text_input(event, keydown_emitted_text)
+            elif event.type == pygame.DROPFILE:
+                dropped_path = str(getattr(event, 'file', '') or '').strip()
+                if dropped_path:
+                    self._handle_dropped_file(dropped_path)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 mapped_pos = self._map_pointer(event.pos)
                 self._mouse_pos = mapped_pos
+                if self._try_begin_ui_selection(mapped_pos):
+                    self._sync_field_focus()
+                    continue
+                self._ui_text_selection = None
+                self._ui_selection_drag = None
                 click_outcome = self.route_click(mapped_pos)
                 if self.active_field is not None and not isinstance(
                     click_outcome,
-                    (ActivateField, CommitField, StartCreateSpec, StartCreatePlan, RemakeSpec),
+                    (
+                        ActivateField,
+                        CommitField,
+                        PickImageAttachment,
+                        StartCreateSpec,
+                        StartCreatePlan,
+                        RemakeSpec,
+                    ),
                 ):
                     self._blur_field()
                 if not self.apply_outcome(click_outcome):
@@ -2648,6 +3056,30 @@ class WorkspaceApp:
                 self._sync_field_focus()
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 self._mouse_pos = self._map_pointer(event.pos)
+                if self._ui_selection_drag is not None:
+                    pending_drag = self._ui_selection_drag
+                    self._ui_selection_drag = None
+                    if not pending_drag.started_drag:
+                        if pending_drag.had_existing_selection:
+                            self._ui_text_selection = None
+                        else:
+                            self._ui_text_selection = None
+                            click_outcome = self.route_click(pending_drag.down_pos)
+                            if self.active_field is not None and not isinstance(
+                                click_outcome,
+                                (
+                                    ActivateField,
+                                    CommitField,
+                                    PickImageAttachment,
+                                    StartCreateSpec,
+                                    StartCreatePlan,
+                                    RemakeSpec,
+                                ),
+                            ):
+                                self._blur_field()
+                            if not self.apply_outcome(click_outcome):
+                                running = False
+                            self._sync_field_focus()
                 if self._dragging_splitter:
                     self._dragging_splitter = False
                     self.service.explorer_set_tree_width(self.service.explorer.explorer.tree_width)
@@ -2691,6 +3123,8 @@ class WorkspaceApp:
                     self.service.console.set_height(logical_h)
                 elif self._scrollbar_drag is not None:
                     apply_scrollbar_drag(self._scrollbar_drag, mapped_pos, self.service)
+                elif self._ui_selection_drag is not None:
+                    self._update_ui_selection_drag(mapped_pos)
                 elif self._text_selection_drag is not None:
                     self._update_text_selection_drag(mapped_pos)
                 elif self._dragging_horizontal_scroll:
@@ -2725,6 +3159,8 @@ class WorkspaceApp:
                 self.handle_scroll(
                     delta_y, pointer, delta_x=delta_x, shift_held=shift_held, ctrl_held=ctrl_held
                 )
+                if self._ui_selection_drag is not None and self._ui_selection_drag.started_drag:
+                    self._update_ui_selection_drag(pointer)
         return running
 
     def _map_pointer(self, pos: tuple[int, int]) -> tuple[int, int]:
@@ -2773,8 +3209,13 @@ class WorkspaceApp:
 
         self.service.tick(elapsed)
         self.service.poll()
+        self._poll_image_picker()
         self._sync_field_focus()
-        is_animating = self.service.has_active_motion()
+        self._validate_ui_selection()
+        self._step_ui_selection_autoscroll(elapsed)
+        is_animating = self.service.has_active_motion() or (
+            self._ui_selection_drag is not None and self._ui_selection_drag.started_drag
+        )
         fingerprint = self._render_fingerprint()
         should_render = (
             self._needs_redraw or is_animating or fingerprint != self._last_render_fingerprint
@@ -2798,6 +3239,7 @@ class WorkspaceApp:
                 selection=text_entry.selection_range(
                     self.buffer, self.selection_anchor, self.cursor
                 ),
+                ui_selection=self._ui_text_selection,
                 active_scrollbar=(
                     self._scrollbar_drag.target if self._scrollbar_drag is not None else None
                 ),
@@ -2929,11 +3371,25 @@ class WorkspaceApp:
         )
         return (bolts, target or self._synapse_tracker.last_anchor)
 
+    def _step_agent_climate(self, now: float) -> tuple[float, float]:
+        if not self.service.settings.agent_climate_active:
+            self._agent_climate_tracker.reset()
+            return (0.0, 0.0)
+        active_workers = resolve_agent_climate_activity(self.service)
+        temperature = self._agent_climate_tracker.step(
+            active_workers=active_workers,
+            now=now,
+            level=self.service.settings.agent_climate,
+            animated=self.service.settings.animations,
+        )
+        return (temperature, self._agent_climate_tracker.flame_phase)
+
     def _active_shader_effects(self) -> tuple[ShaderEffect, ...]:
         now = shader_time_seconds()
         moth_target = self._step_moth_anchor()
         neon_focus_rect = self._step_neon_focus_rect()
         synapse_bolts, synapse_focus = self._step_synapse_bolts(now)
+        agent_climate_temperature, agent_climate_flame_phase = self._step_agent_climate(now)
         return collect_workspace_shader_effects(
             self._last_layout,
             self.service,
@@ -2944,6 +3400,8 @@ class WorkspaceApp:
             neon_focus_rect=neon_focus_rect,
             synapse_bolts=synapse_bolts,
             synapse_focus=synapse_focus,
+            agent_climate_temperature=agent_climate_temperature,
+            agent_climate_flame_phase=agent_climate_flame_phase,
             time_seconds=now,
         )
 
@@ -2998,6 +3456,63 @@ class WorkspaceApp:
         for sig_num, handler in previous.items():
             with contextlib.suppress(OSError, ValueError):
                 signal.signal(sig_num, handler)  # type: ignore[arg-type]
+
+    def _start_image_picker(self, target: str) -> None:
+        if self._image_pick_in_flight:
+            return
+        initial_dir = self.service.project.root
+        picker_fn = getattr(self._file_picker, 'pick_files', self._file_picker.pick_images)
+        if not isinstance(self._file_picker, OsFilePicker):
+            picked = picker_fn(initial_dir=initial_dir)
+            self._apply_picked_images(target, picked)
+            return
+        self._image_pick_in_flight = True
+
+        def _worker() -> None:
+            try:
+                picked = picker_fn(initial_dir=initial_dir)
+            except Exception:
+                # Declared best-effort boundary (verified-live): OS file dialog failures must not crash the IDE.
+                picked = ()
+            self._image_pick_queue.put((target, picked))
+            with contextlib.suppress(pygame.error):
+                pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+
+        threading.Thread(target=_worker, name='dandy-image-picker', daemon=True).start()
+
+    def _poll_image_picker(self) -> None:
+        while True:
+            try:
+                target, picked = self._image_pick_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._image_pick_in_flight = False
+            self._apply_picked_images(target, picked)
+
+    def _apply_picked_images(self, target: str, picked_paths: tuple[str, ...]) -> None:
+        if not picked_paths:
+            return
+        for raw_path in picked_paths:
+            if target == 'discover':
+                self.service.attach_discover_dropped_file(raw_path)
+            elif target == 'spec':
+                self.service.attach_spec_dropped_file(raw_path)
+        self._needs_redraw = True
+
+    def _handle_dropped_file(self, dropped_path: str) -> None:
+        active_panel = self.service.workspace.active_panel
+        if active_panel == 'discover':
+            self.service.attach_discover_dropped_file(dropped_path)
+            self._needs_redraw = True
+            return
+        if active_panel == 'spec':
+            library = self.service.planning.library
+            showing_new_spec = self.creating_spec or (
+                library.selected_spec is None and library.archived_spec_count == 0
+            )
+            if showing_new_spec:
+                self.service.attach_spec_dropped_file(dropped_path)
+                self._needs_redraw = True
 
     def run(self) -> None:
         previous_signals = self._install_signal_handlers()

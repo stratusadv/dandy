@@ -6,17 +6,23 @@ from typing import Protocol
 import pygame
 
 from dandy_ide.infrastructure.ambient_effects import (
+    AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
     AMBIENT_VERTEX_SHADER_SOURCE,
     CAUSTICS_FRAGMENT_SHADER_SOURCE,
     DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
     KOI_POND_FRAGMENT_SHADER_SOURCE,
     SYNAPSE_FRAGMENT_SHADER_SOURCE,
+    agent_climate_bounds,
+    agent_climate_preset_for_level,
     caustics_preset_for_level,
+    desk_moths_bounds,
     desk_moths_preset_for_level,
     expand_synapse_segments,
+    koi_pond_bounds,
     koi_pond_preset_for_level,
     pack_synapse_segments,
     synapse_preset_for_level,
+    synapse_segments_bounds,
     synapse_theme_palette,
 )
 from dandy_ide.infrastructure.crt_effect import CrtEffect
@@ -216,8 +222,9 @@ class OpenGlWindowPresenter:
         self.window = window
         self._context = context
         self._program = program
+        self._program_uniforms: dict[str, object] = {}
         self._vertex_array = vertex_array
-        self._effect_programs: dict[str, tuple[object, object]] = {}
+        self._effect_programs: dict[str, tuple[object, object, dict[str, object]]] = {}
         self._texture = texture
         self.surface = surface
         self._viewport_size: tuple[int, int] | None = None
@@ -234,9 +241,10 @@ class OpenGlWindowPresenter:
         'koi_pond': (AMBIENT_VERTEX_SHADER_SOURCE, KOI_POND_FRAGMENT_SHADER_SOURCE),
         'retro_neon': (AMBIENT_VERTEX_SHADER_SOURCE, RETRO_NEON_FRAGMENT_SHADER_SOURCE),
         'synapse': (AMBIENT_VERTEX_SHADER_SOURCE, SYNAPSE_FRAGMENT_SHADER_SOURCE),
+        'agent_climate': (AMBIENT_VERTEX_SHADER_SOURCE, AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE),
     }
 
-    def _get_effect_pipeline(self, key: str) -> tuple[object, object]:
+    def _get_effect_pipeline(self, key: str) -> tuple[object, object, dict[str, object]]:
         cached = self._effect_programs.get(key)
         if cached is not None:
             return cached
@@ -246,9 +254,48 @@ class OpenGlWindowPresenter:
             vertex_shader=vertex_shader, fragment_shader=fragment_shader
         )
         vao = self._context.vertex_array(program, [])  # type: ignore[attr-defined]
-        pair = (program, vao)
-        self._effect_programs[key] = pair
-        return pair
+        uniforms: dict[str, object] = {}
+        entry = (program, vao, uniforms)
+        self._effect_programs[key] = entry
+        return entry
+
+    @staticmethod
+    def _set_uniform(
+        uniforms: dict[str, object], program: object, name: str, value: object
+    ) -> None:
+        handle = uniforms.get(name)
+        if handle is None:
+            handle = program[name]  # type: ignore[index]
+            uniforms[name] = handle
+        handle.value = value  # type: ignore[attr-defined]
+
+    @staticmethod
+    def _write_uniform(
+        uniforms: dict[str, object], program: object, name: str, payload: bytes
+    ) -> None:
+        handle = uniforms.get(name)
+        if handle is None:
+            handle = program[name]  # type: ignore[index]
+            uniforms[name] = handle
+        handle.write(payload)  # type: ignore[attr-defined]
+
+    def _apply_scissor(
+        self, rect: pygame.Rect | None, *, scale_x: float, scale_y: float, win_w: int, win_h: int
+    ) -> bool:
+        if rect is None:
+            self._context.scissor = None
+            return True
+        scissor_x = max(0, min(win_w, round(rect.left * scale_x)))
+        scissor_right = max(0, min(win_w, round(rect.right * scale_x)))
+        scissor_top = max(0, min(win_h, round(rect.top * scale_y)))
+        scissor_bottom = max(0, min(win_h, round(rect.bottom * scale_y)))
+        scissor_w = scissor_right - scissor_x
+        scissor_h = scissor_bottom - scissor_top
+        if scissor_w <= 0 or scissor_h <= 0:
+            return False
+        scissor_y = max(0, win_h - scissor_bottom)
+        self._context.scissor = (scissor_x, scissor_y, scissor_w, scissor_h)
+        return True
 
     @staticmethod
     def _configure_gl_attributes() -> None:
@@ -333,25 +380,39 @@ class OpenGlWindowPresenter:
         now = time_seconds if time_seconds is not None else shader_time_seconds()
         effective_tube = _resolve_tube_tv_level(tube_tv, crt_effect)
         tube_preset = tube_tv_preset_for_level(effective_tube)
-        self._program['u_resolution'].value = (float(current_size[0]), float(current_size[1]))
-        self._program['u_time'].value = float(now)
-        self._program['u_scale'].value = float(scale)
-        self._program['u_is_light'].value = 1 if light_mode else 0
-        self._program['u_blueprint_mode'].value = int(blueprint_mode_code(blueprint))
+        screen_u = self._program_uniforms
+        self._set_uniform(
+            screen_u,
+            self._program,
+            'u_resolution',
+            (float(current_size[0]), float(current_size[1])),
+        )
+        self._set_uniform(screen_u, self._program, 'u_time', float(now))
+        self._set_uniform(screen_u, self._program, 'u_scale', float(scale))
+        self._set_uniform(screen_u, self._program, 'u_is_light', 1 if light_mode else 0)
+        self._set_uniform(
+            screen_u, self._program, 'u_blueprint_mode', int(blueprint_mode_code(blueprint))
+        )
         if tube_preset is not None:
-            self._program['u_crt'].value = 1
-            self._program['u_tube_curve'].value = float(tube_preset.curvature)
-            self._program['u_tube_corner'].value = float(tube_preset.corner_radius)
-            self._program['u_tube_pad'].value = float(tube_preset.bezel_pad)
-            self._program['u_tube_chroma'].value = float(tube_preset.chroma)
-            self._program['u_tube_scanline'].value = float(tube_preset.scanline)
-            self._program['u_tube_bloom'].value = float(tube_preset.bloom)
-            self._program['u_tube_vignette'].value = float(tube_preset.vignette)
-            self._program['u_tube_glint'].value = float(tube_preset.glint)
-            self._program['u_tube_jitter'].value = float(tube_preset.jitter)
-            self._program['u_tube_warmth'].value = float(tube_preset.warmth)
+            self._set_uniform(screen_u, self._program, 'u_crt', 1)
+            self._set_uniform(screen_u, self._program, 'u_tube_curve', float(tube_preset.curvature))
+            self._set_uniform(
+                screen_u, self._program, 'u_tube_corner', float(tube_preset.corner_radius)
+            )
+            self._set_uniform(screen_u, self._program, 'u_tube_pad', float(tube_preset.bezel_pad))
+            self._set_uniform(screen_u, self._program, 'u_tube_chroma', float(tube_preset.chroma))
+            self._set_uniform(
+                screen_u, self._program, 'u_tube_scanline', float(tube_preset.scanline)
+            )
+            self._set_uniform(screen_u, self._program, 'u_tube_bloom', float(tube_preset.bloom))
+            self._set_uniform(
+                screen_u, self._program, 'u_tube_vignette', float(tube_preset.vignette)
+            )
+            self._set_uniform(screen_u, self._program, 'u_tube_glint', float(tube_preset.glint))
+            self._set_uniform(screen_u, self._program, 'u_tube_jitter', float(tube_preset.jitter))
+            self._set_uniform(screen_u, self._program, 'u_tube_warmth', float(tube_preset.warmth))
         else:
-            self._program['u_crt'].value = 0
+            self._set_uniform(screen_u, self._program, 'u_crt', 0)
         self._vertex_array.render(self._moderngl.TRIANGLES, vertices=3)
         if effects:
             self._render_effects(effects, current_size)
@@ -369,36 +430,49 @@ class OpenGlWindowPresenter:
                 preset = caustics_preset_for_level(effect.level)
                 if preset is None:
                     continue
-                caustics_program, caustics_vao = self._get_effect_pipeline('caustics')
+                caustics_program, caustics_vao, caustics_u = self._get_effect_pipeline('caustics')
                 self._context.scissor = None
-                caustics_program['u_resolution'].value = res  # type: ignore[index]
-                caustics_program['u_time'].value = float(effect.time)  # type: ignore[index]
-                caustics_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
-                caustics_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
-                caustics_program['u_intensity'].value = float(preset.intensity)  # type: ignore[index]
-                caustics_program['u_speed'].value = float(preset.speed)  # type: ignore[index]
+                self._set_uniform(caustics_u, caustics_program, 'u_resolution', res)
+                self._set_uniform(caustics_u, caustics_program, 'u_time', float(effect.time))
+                self._set_uniform(caustics_u, caustics_program, 'u_scale', float(effect.scale))
+                self._set_uniform(
+                    caustics_u, caustics_program, 'u_is_light', 1 if effect.light_mode else 0
+                )
+                self._set_uniform(
+                    caustics_u, caustics_program, 'u_intensity', float(preset.intensity)
+                )
+                self._set_uniform(caustics_u, caustics_program, 'u_speed', float(preset.speed))
                 caustics_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'koi_pond':
                 preset = koi_pond_preset_for_level(effect.level)
                 if preset is None:
                     continue
-                koi_program, koi_vao = self._get_effect_pipeline('koi_pond')
-                self._context.scissor = None
-                koi_program['u_resolution'].value = res  # type: ignore[index]
-                koi_program['u_time'].value = float(effect.time)  # type: ignore[index]
-                koi_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
-                koi_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
-                koi_program['u_count'].value = int(preset.count)  # type: ignore[index]
-                koi_program['u_opacity'].value = float(preset.opacity)  # type: ignore[index]
-                koi_program['u_speed'].value = float(preset.speed)  # type: ignore[index]
+                bounds = koi_pond_bounds(
+                    level=effect.level,
+                    time_seconds=float(effect.time),
+                    resolution=resolution,
+                    scale=float(effect.scale),
+                )
+                if bounds is None or not self._apply_scissor(
+                    bounds, scale_x=scale_x, scale_y=scale_y, win_w=win_w, win_h=win_h
+                ):
+                    continue
+                koi_program, koi_vao, koi_u = self._get_effect_pipeline('koi_pond')
+                self._set_uniform(koi_u, koi_program, 'u_resolution', res)
+                self._set_uniform(koi_u, koi_program, 'u_time', float(effect.time))
+                self._set_uniform(koi_u, koi_program, 'u_scale', float(effect.scale))
+                self._set_uniform(koi_u, koi_program, 'u_is_light', 1 if effect.light_mode else 0)
+                self._set_uniform(koi_u, koi_program, 'u_count', int(preset.count))
+                self._set_uniform(koi_u, koi_program, 'u_opacity', float(preset.opacity))
+                self._set_uniform(koi_u, koi_program, 'u_speed', float(preset.speed))
                 koi_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'retro_neon':
                 preset = retro_neon_preset_for_level(effect.level)
                 if preset is None:
                     continue
-                retro_neon_program, retro_neon_vao = self._get_effect_pipeline('retro_neon')
+                retro_neon_program, retro_neon_vao, neon_u = self._get_effect_pipeline('retro_neon')
                 self._context.scissor = None
                 fr = effect.focus_rect
                 focus_vec = (
@@ -406,21 +480,25 @@ class OpenGlWindowPresenter:
                     if fr is not None
                     else (0.0, 0.0, 0.0, 0.0)
                 )
-                retro_neon_program['u_resolution'].value = res  # type: ignore[index]
-                retro_neon_program['u_time'].value = float(effect.time)  # type: ignore[index]
-                retro_neon_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
-                retro_neon_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
-                retro_neon_program['u_intensity'].value = float(preset.intensity)  # type: ignore[index]
-                retro_neon_program['u_speed'].value = float(preset.speed)  # type: ignore[index]
-                retro_neon_program['u_mode'].value = int(preset.mode)  # type: ignore[index]
-                retro_neon_program['u_focus_rect'].value = focus_vec  # type: ignore[index]
+                self._set_uniform(neon_u, retro_neon_program, 'u_resolution', res)
+                self._set_uniform(neon_u, retro_neon_program, 'u_time', float(effect.time))
+                self._set_uniform(neon_u, retro_neon_program, 'u_scale', float(effect.scale))
+                self._set_uniform(
+                    neon_u, retro_neon_program, 'u_is_light', 1 if effect.light_mode else 0
+                )
+                self._set_uniform(
+                    neon_u, retro_neon_program, 'u_intensity', float(preset.intensity)
+                )
+                self._set_uniform(neon_u, retro_neon_program, 'u_speed', float(preset.speed))
+                self._set_uniform(neon_u, retro_neon_program, 'u_mode', int(preset.mode))
+                self._set_uniform(neon_u, retro_neon_program, 'u_focus_rect', focus_vec)
                 retro_neon_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'rain':
                 preset = rain_preset_for_level(effect.level)
                 if preset is None:
                     continue
-                rain_program, rain_vao = self._get_effect_pipeline('rain')
+                rain_program, rain_vao, rain_u = self._get_effect_pipeline('rain')
                 self._context.scissor = None
                 if (
                     self._cached_rain_packed is not None
@@ -431,43 +509,113 @@ class OpenGlWindowPresenter:
                     ledge_count, packed_ledges = pack_rain_ledges(effect.ledges)
                     self._cached_rain_ledges_ref = effect.ledges
                     self._cached_rain_packed = (ledge_count, packed_ledges)
-                rain_program['u_resolution'].value = res  # type: ignore[index]
-                rain_program['u_time'].value = float(effect.time)  # type: ignore[index]
-                rain_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
-                rain_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
-                rain_program['u_density'].value = float(preset.density)  # type: ignore[index]
-                rain_program['u_speed'].value = float(preset.speed)  # type: ignore[index]
-                rain_program['u_wind'].value = float(preset.wind)  # type: ignore[index]
-                rain_program['u_streak_len'].value = float(preset.streak_len)  # type: ignore[index]
-                rain_program['u_splash_scale'].value = float(preset.splash_scale)  # type: ignore[index]
-                rain_program['u_opacity'].value = float(preset.opacity)  # type: ignore[index]
-                rain_program['u_storm'].value = float(preset.storm)  # type: ignore[index]
-                rain_program['u_ledge_count'].value = int(ledge_count)  # type: ignore[index]
-                rain_program['u_ledges'].write(packed_ledges)  # type: ignore[index]
+                self._set_uniform(rain_u, rain_program, 'u_resolution', res)
+                self._set_uniform(rain_u, rain_program, 'u_time', float(effect.time))
+                self._set_uniform(rain_u, rain_program, 'u_scale', float(effect.scale))
+                self._set_uniform(rain_u, rain_program, 'u_is_light', 1 if effect.light_mode else 0)
+                self._set_uniform(rain_u, rain_program, 'u_density', float(preset.density))
+                self._set_uniform(rain_u, rain_program, 'u_speed', float(preset.speed))
+                self._set_uniform(rain_u, rain_program, 'u_wind', float(preset.wind))
+                self._set_uniform(rain_u, rain_program, 'u_streak_len', float(preset.streak_len))
+                self._set_uniform(
+                    rain_u, rain_program, 'u_splash_scale', float(preset.splash_scale)
+                )
+                self._set_uniform(rain_u, rain_program, 'u_opacity', float(preset.opacity))
+                self._set_uniform(rain_u, rain_program, 'u_storm', float(preset.storm))
+                self._set_uniform(rain_u, rain_program, 'u_ledge_count', int(ledge_count))
+                self._write_uniform(rain_u, rain_program, 'u_ledges', packed_ledges)
                 rain_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
+                continue
+            if effect.kind == 'agent_climate':
+                preset = agent_climate_preset_for_level(effect.level)
+                console_rect = effect.console_rect
+                if preset is None or console_rect is None:
+                    continue
+                bounds = agent_climate_bounds(
+                    console_rect,
+                    temperature=float(effect.climate_temperature),
+                    preset=preset,
+                    scale=float(effect.scale),
+                    resolution=resolution,
+                )
+                if bounds is None or not self._apply_scissor(
+                    bounds, scale_x=scale_x, scale_y=scale_y, win_w=win_w, win_h=win_h
+                ):
+                    continue
+                climate_program, climate_vao, climate_u = self._get_effect_pipeline('agent_climate')
+                self._set_uniform(climate_u, climate_program, 'u_resolution', res)
+                self._set_uniform(climate_u, climate_program, 'u_time', float(effect.time))
+                self._set_uniform(climate_u, climate_program, 'u_scale', float(effect.scale))
+                self._set_uniform(
+                    climate_u, climate_program, 'u_is_light', 1 if effect.light_mode else 0
+                )
+                self._set_uniform(
+                    climate_u,
+                    climate_program,
+                    'u_console_rect',
+                    (
+                        float(console_rect.x),
+                        float(console_rect.y),
+                        float(console_rect.width),
+                        float(console_rect.height),
+                    ),
+                )
+                self._set_uniform(
+                    climate_u, climate_program, 'u_temperature', float(effect.climate_temperature)
+                )
+                resolved_flame_phase = (
+                    float(effect.climate_flame_phase)
+                    if effect.climate_flame_phase is not None
+                    else float(effect.time) * 3.8
+                )
+                self._set_uniform(climate_u, climate_program, 'u_flame_phase', resolved_flame_phase)
+                self._set_uniform(
+                    climate_u, climate_program, 'u_ice_intensity', float(preset.ice_intensity)
+                )
+                self._set_uniform(
+                    climate_u, climate_program, 'u_fire_intensity', float(preset.fire_intensity)
+                )
+                self._set_uniform(
+                    climate_u, climate_program, 'u_blaze_height', float(preset.blaze_height)
+                )
+                climate_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'desk_moths':
                 preset = desk_moths_preset_for_level(effect.level)
                 if preset is None:
                     continue
-                moths_program, moths_vao = self._get_effect_pipeline('desk_moths')
-                self._context.scissor = None
-                moths_program['u_resolution'].value = res  # type: ignore[index]
-                moths_program['u_time'].value = float(effect.time)  # type: ignore[index]
-                moths_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
-                moths_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
-                moths_program['u_count'].value = int(preset.count)  # type: ignore[index]
-                moths_program['u_glow'].value = float(preset.glow)  # type: ignore[index]
-                moths_program['u_size'].value = float(preset.size)  # type: ignore[index]
+                bounds = desk_moths_bounds(
+                    level=effect.level,
+                    time_seconds=float(effect.time),
+                    resolution=resolution,
+                    scale=float(effect.scale),
+                    mouse_pos=effect.mouse,
+                )
+                if bounds is None or not self._apply_scissor(
+                    bounds, scale_x=scale_x, scale_y=scale_y, win_w=win_w, win_h=win_h
+                ):
+                    continue
+                moths_program, moths_vao, moths_u = self._get_effect_pipeline('desk_moths')
+                self._set_uniform(moths_u, moths_program, 'u_resolution', res)
+                self._set_uniform(moths_u, moths_program, 'u_time', float(effect.time))
+                self._set_uniform(moths_u, moths_program, 'u_scale', float(effect.scale))
+                self._set_uniform(
+                    moths_u, moths_program, 'u_is_light', 1 if effect.light_mode else 0
+                )
+                self._set_uniform(moths_u, moths_program, 'u_count', int(preset.count))
+                self._set_uniform(moths_u, moths_program, 'u_glow', float(preset.glow))
+                self._set_uniform(moths_u, moths_program, 'u_size', float(preset.size))
                 if effect.mouse is not None:
-                    moths_program['u_mouse'].value = (  # type: ignore[index]
-                        float(effect.mouse[0]),
-                        float(effect.mouse[1]),
+                    self._set_uniform(
+                        moths_u,
+                        moths_program,
+                        'u_mouse',
+                        (float(effect.mouse[0]), float(effect.mouse[1])),
                     )
-                    moths_program['u_mouse_active'].value = 1  # type: ignore[index]
+                    self._set_uniform(moths_u, moths_program, 'u_mouse_active', 1)
                 else:
-                    moths_program['u_mouse'].value = (0.0, 0.0)  # type: ignore[index]
-                    moths_program['u_mouse_active'].value = 0  # type: ignore[index]
+                    self._set_uniform(moths_u, moths_program, 'u_mouse', (0.0, 0.0))
+                    self._set_uniform(moths_u, moths_program, 'u_mouse_active', 0)
                 moths_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'synapse':
@@ -479,74 +627,91 @@ class OpenGlWindowPresenter:
                 )
                 if not segments:
                     continue
-                synapse_program, synapse_vao = self._get_effect_pipeline('synapse')
+                bounds = synapse_segments_bounds(
+                    segments,
+                    scale=float(effect.scale),
+                    resolution=resolution,
+                    focus_pos=effect.mouse,
+                )
+                if bounds is None or not self._apply_scissor(
+                    bounds, scale_x=scale_x, scale_y=scale_y, win_w=win_w, win_h=win_h
+                ):
+                    continue
+                synapse_program, synapse_vao, synapse_u = self._get_effect_pipeline('synapse')
                 seg_count, packed_segs, packed_meta = pack_synapse_segments(segments)
                 accent_rgb, core_rgb = synapse_theme_palette(
                     effect.accent_color, light_mode=effect.light_mode
                 )
-                self._context.scissor = None
-                synapse_program['u_resolution'].value = res  # type: ignore[index]
-                synapse_program['u_time'].value = float(effect.time)  # type: ignore[index]
-                synapse_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
-                synapse_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
-                synapse_program['u_mode'].value = int(preset.mode)  # type: ignore[index]
-                synapse_program['u_intensity'].value = float(preset.intensity)  # type: ignore[index]
-                synapse_program['u_glow'].value = float(preset.glow)  # type: ignore[index]
-                synapse_program['u_accent'].value = accent_rgb  # type: ignore[index]
-                synapse_program['u_core'].value = core_rgb  # type: ignore[index]
+                self._set_uniform(synapse_u, synapse_program, 'u_resolution', res)
+                self._set_uniform(synapse_u, synapse_program, 'u_time', float(effect.time))
+                self._set_uniform(synapse_u, synapse_program, 'u_scale', float(effect.scale))
+                self._set_uniform(
+                    synapse_u, synapse_program, 'u_is_light', 1 if effect.light_mode else 0
+                )
+                self._set_uniform(synapse_u, synapse_program, 'u_mode', int(preset.mode))
+                self._set_uniform(
+                    synapse_u, synapse_program, 'u_intensity', float(preset.intensity)
+                )
+                self._set_uniform(synapse_u, synapse_program, 'u_glow', float(preset.glow))
+                self._set_uniform(synapse_u, synapse_program, 'u_accent', accent_rgb)
+                self._set_uniform(synapse_u, synapse_program, 'u_core', core_rgb)
                 if effect.mouse is not None:
-                    synapse_program['u_focus'].value = (  # type: ignore[index]
-                        float(effect.mouse[0]),
-                        float(effect.mouse[1]),
+                    self._set_uniform(
+                        synapse_u,
+                        synapse_program,
+                        'u_focus',
+                        (float(effect.mouse[0]), float(effect.mouse[1])),
                     )
-                    synapse_program['u_focus_active'].value = 1  # type: ignore[index]
+                    self._set_uniform(synapse_u, synapse_program, 'u_focus_active', 1)
                 else:
-                    synapse_program['u_focus'].value = (0.0, 0.0)  # type: ignore[index]
-                    synapse_program['u_focus_active'].value = 0  # type: ignore[index]
-                synapse_program['u_segment_count'].value = int(seg_count)  # type: ignore[index]
-                synapse_program['u_segments'].write(packed_segs)  # type: ignore[index]
-                synapse_program['u_seg_meta'].write(packed_meta)  # type: ignore[index]
+                    self._set_uniform(synapse_u, synapse_program, 'u_focus', (0.0, 0.0))
+                    self._set_uniform(synapse_u, synapse_program, 'u_focus_active', 0)
+                self._set_uniform(synapse_u, synapse_program, 'u_segment_count', int(seg_count))
+                self._write_uniform(synapse_u, synapse_program, 'u_segments', packed_segs)
+                self._write_uniform(synapse_u, synapse_program, 'u_seg_meta', packed_meta)
                 synapse_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind != 'flame':
                 continue
-            flame_program, flame_vao = self._get_effect_pipeline('flame')
-            if effect.clip_rect is not None:
-                sx = max(0, round(effect.clip_rect.left * scale_x))
-                sw = max(0, round(effect.clip_rect.width * scale_x))
-                sh = max(0, round(effect.clip_rect.height * scale_y))
-                sy = max(0, win_h - round(effect.clip_rect.bottom * scale_y))
-                self._context.scissor = (sx, sy, sw, sh)
-            else:
-                self._context.scissor = None
+            flame_program, flame_vao, flame_u = self._get_effect_pipeline('flame')
+            if not self._apply_scissor(
+                effect.clip_rect, scale_x=scale_x, scale_y=scale_y, win_w=win_w, win_h=win_h
+            ):
+                continue
             quad = flame_quad_rect(effect)
-            flame_program['u_resolution'].value = res  # type: ignore[index]
-            flame_program['u_button_rect'].value = (  # type: ignore[index]
-                float(effect.rect.left),
-                float(effect.rect.top),
-                float(effect.rect.width),
-                float(effect.rect.height),
+            self._set_uniform(flame_u, flame_program, 'u_resolution', res)
+            self._set_uniform(
+                flame_u,
+                flame_program,
+                'u_button_rect',
+                (
+                    float(effect.rect.left),
+                    float(effect.rect.top),
+                    float(effect.rect.width),
+                    float(effect.rect.height),
+                ),
             )
-            flame_program['u_quad_rect'].value = (  # type: ignore[index]
-                float(quad.left),
-                float(quad.top),
-                float(quad.width),
-                float(quad.height),
+            self._set_uniform(
+                flame_u,
+                flame_program,
+                'u_quad_rect',
+                (float(quad.left), float(quad.top), float(quad.width), float(quad.height)),
             )
-            flame_program['u_radius'].value = float(effect.radius)  # type: ignore[index]
-            flame_program['u_time'].value = float(effect.time)  # type: ignore[index]
-            flame_program['u_intensity'].value = float(effect.intensity)  # type: ignore[index]
-            flame_program['u_scale'].value = float(effect.scale)  # type: ignore[index]
-            flame_program['u_is_light'].value = 1 if effect.light_mode else 0  # type: ignore[index]
+            self._set_uniform(flame_u, flame_program, 'u_radius', float(effect.radius))
+            self._set_uniform(flame_u, flame_program, 'u_time', float(effect.time))
+            self._set_uniform(flame_u, flame_program, 'u_intensity', float(effect.intensity))
+            self._set_uniform(flame_u, flame_program, 'u_scale', float(effect.scale))
+            self._set_uniform(flame_u, flame_program, 'u_is_light', 1 if effect.light_mode else 0)
             flame_vao.render(self._moderngl.TRIANGLES, vertices=6)  # type: ignore[attr-defined]
         self._context.scissor = None
         self._context.disable(self._moderngl.BLEND)
 
     def release(self) -> None:
         effect_resources: list[object] = []
-        for program, vao in self._effect_programs.values():
+        for program, vao, _uniforms in self._effect_programs.values():
             effect_resources.extend((vao, program))
         self._effect_programs.clear()
+        self._program_uniforms.clear()
         for resource in (
             self._texture,
             *effect_resources,

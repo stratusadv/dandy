@@ -2,7 +2,7 @@ from pathlib import Path
 
 from dandy.infrastructure.recorder.renderer.renderer import BaseRecordingRenderer
 from dandy.infrastructure.recorder.utils import generate_recorder_event_id
-from dandy.shared.constants import __VERSION__, RECORDING_POSTFIX_NAME
+from dandy.shared.constants import __VERSION__
 
 
 def _escape_json_for_script_tag(json_str: str) -> str:
@@ -46,11 +46,8 @@ class HtmlRecordingRenderer(BaseRecordingRenderer):
             return event_template_html.read()
 
     def to_file(self, path: Path | str) -> None:
-        Path(path).mkdir(parents=True, exist_ok=True)
-
-        with open(
-            Path(path, f'{self.recording.name}{RECORDING_POSTFIX_NAME}.html'), 'w', encoding='utf-8'
-        ) as new_file:
+        output_path = self._safe_output_path(path)
+        with open(output_path, 'w', encoding='utf-8') as new_file:
             new_file.write(self.to_str())
 
     def to_str(self) -> str:

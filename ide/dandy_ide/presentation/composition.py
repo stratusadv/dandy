@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.repositories import WorkspaceLockPort
 from dandy_ide.domain.settings import WorkspaceSettings
@@ -20,6 +22,7 @@ from dandy_ide.infrastructure.background_worker import GitStatusWorker
 from dandy_ide.infrastructure.git_action_worker import GitActionWorker
 from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
 from dandy_ide.infrastructure.git_read_worker import GitReadWorker
+from dandy_ide.infrastructure.image_attachment_store import DiskImageAttachmentStore
 from dandy_ide.infrastructure.image_repository import FileImageRepository
 from dandy_ide.infrastructure.json_keymap import JsonKeymapRepository
 from dandy_ide.infrastructure.json_settings import JsonSettingsRepository
@@ -46,10 +49,6 @@ from dandy_ide.infrastructure.state_paths import (
 )
 from dandy_ide.infrastructure.system_stats import ProcStatsRepository
 from dandy_ide.infrastructure.system_theme import detect_theme_mode
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def settings_repository() -> JsonSettingsRepository:
@@ -93,6 +92,16 @@ def persisted_theme(detected_theme_mode: str | None = None) -> Theme:
     return ensured_theme_repository().theme(mode=settings.theme_choice, detected_mode=detected)
 
 
+def _create_state_repository(project_root: Path) -> SqliteStateRepository:
+    return SqliteStateRepository(
+        workspace_db_path(project_root),
+        legacy_json_paths=(
+            workspace_state_path(project_root),
+            legacy_state_directory(project_root) / WORKSPACE_FILENAME,
+        ),
+    )
+
+
 def default_service(
     project_arg: str | None = None,
     detected_scale_factor: float | None = None,
@@ -106,13 +115,7 @@ def default_service(
     project_root: Path = resolve_project_target(project_arg, last_project_file=last_file)
     migrate_legacy_ide_state(project_root)
     ensure_dandy_environment(project_root)
-    state_repo = SqliteStateRepository(
-        workspace_db_path(project_root),
-        legacy_json_paths=(
-            workspace_state_path(project_root),
-            legacy_state_directory(project_root) / WORKSPACE_FILENAME,
-        ),
-    )
+    state_repo = _create_state_repository(project_root)
     record_last_project(project_root, state_repo, last_project_file=last_file)
     prune_stale_snapshots()
 
@@ -125,6 +128,7 @@ def default_service(
         bot_runner=DandyBotRunner(),
         code_repository=GitCodeRepository(project_root),
         image_repository=FileImageRepository(),
+        attachment_store=DiskImageAttachmentStore(),
         search_repository=DiskCodeSearchRepository(),
         status_worker=GitStatusWorker(),
         action_worker=GitActionWorker(),
@@ -140,6 +144,7 @@ def default_service(
         recent_projects_repository=JsonRecentProjectsRepository(recent_projects_path()),
         llm_config_repository=EnvLlmConfigRepository(),
         code_repository_factory=GitCodeRepository,
+        state_repository_factory=_create_state_repository,
         sound_player=ProceduralSoundPlayer(),
         desktop_notifier=OsDesktopNotifier(),
         detected_scale_factor=(

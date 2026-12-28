@@ -185,7 +185,11 @@ def test_agent_metrics_tracks_totals_active_rates_and_roundtrips() -> None:
     assert metrics.target_input_tokens_per_second == 0.0
     assert metrics.target_output_tokens_per_second == 0.0
     assert metrics.target_tokens_per_second == 0.0
-    for _ in range(50):
+    for _ in range(30):
+        metrics.tick(0.1, animated=True)
+    assert metrics.turns_per_second > 0.0
+    assert metrics.input_tokens_per_second > 0.0
+    for _ in range(400):
         metrics.tick(0.1, animated=True)
     assert metrics.turns_per_second == 0.0
     assert metrics.input_tokens_per_second == 0.0
@@ -237,3 +241,17 @@ def test_system_stats_smooth_damp_eases_in_gently_and_is_framerate_independent()
         assert 0.0 <= val <= 100.0
     assert val == 100.0
     assert vel == 0.0
+
+
+def test_agent_metrics_default_window_stays_steady_between_slow_turns() -> None:
+    metrics = AgentMetrics()
+    assert metrics.window_seconds >= 30.0
+    assert metrics.decay_smooth_time > metrics.smooth_time
+
+    metrics.record(turns=1, input_tokens=3000, output_tokens=600)
+    for _ in range(120):
+        metrics.tick(0.1, animated=True)
+    # After a 12-second pause between LLM turns, throughput remains non-zero instead of bouncing to 0.
+    assert metrics.turns_per_second > 0.0
+    assert metrics.input_tokens_per_second > 50.0
+    assert metrics.output_tokens_per_second > 10.0

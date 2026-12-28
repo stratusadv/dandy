@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 
     from dandy.domain.mcp.intel import McpContentIntel
 
+_MAX_RESOURCE_BYTES = 25 * 1024 * 1024
+_MAX_NAME_HINT_LENGTH = 64
+
 _MEDIA_SUFFIXES_BY_MIME_TYPE = {
     'image/png': '.png',
     'image/jpeg': '.jpg',
@@ -57,25 +60,49 @@ def mcp_resources_directory() -> Path:
     )
 
 
-def store_content_block(block: McpContentIntel, name_hint: str = 'content') -> Path | None:
-    """Write one base64 content block into the project, or None when there is nothing to write."""
+def _decode_block_bytes(block: McpContentIntel) -> bytes | None:
     if not block.base64_data:
         return None
-
+    if len(block.base64_data) > (_MAX_RESOURCE_BYTES * 4) // 3 + 16:
+        return None
     try:
         raw_bytes = base64.b64decode(block.base64_data, validate=True)
     except (binascii.Error, ValueError):
         return None
+    return raw_bytes if len(raw_bytes) <= _MAX_RESOURCE_BYTES else None
+
+
+def store_content_block(block: McpContentIntel, name_hint: str = 'content') -> Path | None:
+    """Write one base64 content block into the project, or None when there is nothing to write."""
+    raw_bytes = _decode_block_bytes(block)
+    if raw_bytes is None:
+        return None
 
     directory = mcp_resources_directory()
+    if directory.is_symlink():
+        return None
     make_directory(directory)
+    resolved_dir = directory.resolve()
 
-    delivery = _unique_path(directory, _delivery_name(block, name_hint))
+    base_name = _delivery_name(block, name_hint)
+    suffix = Path(base_name).suffix
+    stem = base_name[: -len(suffix)] if suffix else base_name
 
-    with open(delivery, 'wb') as delivery_file:
-        delivery_file.write(raw_bytes)
+    for counter in range(1, 1000):
+        candidate_name = base_name if counter == 1 else f'{stem}-{counter}{suffix}'
+        delivery = directory / candidate_name
+        try:
+            if not delivery.resolve().is_relative_to(resolved_dir):
+                return None
+            with open(delivery, 'xb') as delivery_file:
+                delivery_file.write(raw_bytes)
+        except FileExistsError:
+            continue
+        except OSError:
+            return None
+        return delivery
 
-    return delivery
+    return None
 
 
 def block_is_image(block: McpContentIntel) -> bool:
@@ -104,12 +131,19 @@ def _delivery_name(block: McpContentIntel, name_hint: str) -> str:
     stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S')
     safe_hint = ''.join(
         character if character.isalnum() or character in '-_.' else '_' for character in name_hint
-    ).strip('._')
+    ).strip('._')[:_MAX_NAME_HINT_LENGTH]
 
     return f'{stamp}_{safe_hint or "content"}{_delivery_suffix(block)}'
 
 
 def _delivery_suffix(block: McpContentIntel) -> str:
+    sniffed_image = _sniffed_mime_type(block, get_image_mime_type_from_base64_string)
+    if sniffed_image is not None and sniffed_image in _MEDIA_SUFFIXES_BY_MIME_TYPE:
+        return _MEDIA_SUFFIXES_BY_MIME_TYPE[sniffed_image]
+    sniffed_audio = _sniffed_mime_type(block, get_audio_mime_type_from_base64_string)
+    if sniffed_audio is not None and sniffed_audio in _MEDIA_SUFFIXES_BY_MIME_TYPE:
+        return _MEDIA_SUFFIXES_BY_MIME_TYPE[sniffed_audio]
+
     mime_type = (block.mime_type or '').split(';')[0].strip().lower()
 
     return _MEDIA_SUFFIXES_BY_MIME_TYPE.get(mime_type, '.bin')

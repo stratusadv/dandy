@@ -3,6 +3,7 @@ from typing import Any
 
 from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
+from dandy.shared.cancellation import current_cancellation_token
 
 
 class GitLogTool(BaseTool):
@@ -40,7 +41,18 @@ class GitLogTool(BaseTool):
         return detail
 
     def handle(self, limit: int = 25, path: str = '', since: str = '') -> str:
-        command = ['git', 'log', '--oneline', f'--max-count={max(1, min(limit, 500))}']
+        command = [
+            'git',
+            '-c',
+            'core.fsmonitor=false',
+            '-c',
+            'core.pager=cat',
+            '-c',
+            'core.hooksPath=/dev/null',
+            'log',
+            '--oneline',
+            f'--max-count={max(1, min(limit, 500))}',
+        ]
 
         if since:
             command.append(f'--since={since}')
@@ -48,4 +60,4 @@ class GitLogTool(BaseTool):
         if path:
             command.extend(['--', path])
 
-        return self.run_subprocess(command=command)
+        return self.run_subprocess(command=command, stop_signal=current_cancellation_token())

@@ -243,57 +243,59 @@ void main() {
         // -------------------------------------------------------------------
         // 3. Layered Wireframe Synthwave Mountains (+ Cyberpunk Skyline)
         // -------------------------------------------------------------------
-        float h_far = mountain_ridge(nx, 7.5, 2.3);
-        float h_near = mountain_ridge(nx, 11.0, 8.7) * 0.78;
         float y_above = horizon_y - uv.y;
+        if (y_above < 0.24) {
+            float h_far = mountain_ridge(nx, 7.5, 2.3);
+            float h_near = mountain_ridge(nx, 11.0, 8.7) * 0.78;
 
-        // Subtle dark-violet mountain mass veil + glowing electric ridgeline
-        float far_edge = abs(y_above - h_far);
-        float near_edge = abs(y_above - h_near);
-        float px_y = 1.0 / res.y;
+            // Subtle dark-violet mountain mass veil + glowing electric ridgeline
+            float far_edge = abs(y_above - h_far);
+            float near_edge = abs(y_above - h_near);
+            float px_y = 1.0 / res.y;
 
-        if (y_above < h_far) {
-            // Subtle diagonal wireframe triangulation on far peaks
-            float mesh_a = abs(fract((nx * 24.0 + y_above * 28.0)) - 0.5);
-            float mesh_b = abs(fract((nx * 24.0 - y_above * 28.0)) - 0.5);
-            float wire = (1.0 - smoothstep(0.0, 0.055, min(mesh_a, mesh_b))) * 0.22;
-            float fill_a = 0.10 * u_intensity;
-            neon_rgb += (col_violet * (fill_a + wire * 0.42 * u_intensity));
-            neon_a = max(neon_a, fill_a + wire * 0.35 * u_intensity);
-        }
-        float far_rim = exp(-far_edge / (2.4 * px_y * scale)) * 0.62 * u_intensity;
-        neon_rgb += col_magenta * far_rim;
-        neon_a = max(neon_a, far_rim * 0.85);
+            if (y_above < h_far) {
+                // Subtle diagonal wireframe triangulation on far peaks
+                float mesh_a = abs(fract((nx * 24.0 + y_above * 28.0)) - 0.5);
+                float mesh_b = abs(fract((nx * 24.0 - y_above * 28.0)) - 0.5);
+                float wire = (1.0 - smoothstep(0.0, 0.055, min(mesh_a, mesh_b))) * 0.22;
+                float fill_a = 0.10 * u_intensity;
+                neon_rgb += (col_violet * (fill_a + wire * 0.42 * u_intensity));
+                neon_a = max(neon_a, fill_a + wire * 0.35 * u_intensity);
+            }
+            float far_rim = exp(-far_edge / (2.4 * px_y * scale)) * 0.62 * u_intensity;
+            neon_rgb += col_magenta * far_rim;
+            neon_a = max(neon_a, far_rim * 0.85);
 
-        if (y_above < h_near) {
-            float mesh_n = abs(fract((nx * 32.0 + y_above * 38.0)) - 0.5);
-            float wire_n = (1.0 - smoothstep(0.0, 0.05, mesh_n)) * 0.24;
-            neon_rgb += col_cyan * wire_n * 0.32 * u_intensity;
-            neon_a = max(neon_a, wire_n * 0.28 * u_intensity);
-        }
-        float near_rim = exp(-near_edge / (2.0 * px_y * scale)) * 0.72 * u_intensity;
-        neon_rgb += col_cyan * near_rim;
-        neon_a = max(neon_a, near_rim * 0.85);
+            if (y_above < h_near) {
+                float mesh_n = abs(fract((nx * 32.0 + y_above * 38.0)) - 0.5);
+                float wire_n = (1.0 - smoothstep(0.0, 0.05, mesh_n)) * 0.24;
+                neon_rgb += col_cyan * wire_n * 0.32 * u_intensity;
+                neon_a = max(neon_a, wire_n * 0.28 * u_intensity);
+            }
+            float near_rim = exp(-near_edge / (2.0 * px_y * scale)) * 0.72 * u_intensity;
+            neon_rgb += col_cyan * near_rim;
+            neon_a = max(neon_a, near_rim * 0.85);
 
-        // Cyberpunk Mode: Neo-Tokyo Skyline Towers & Neon Window Grids
-        if (u_mode == 3) {
-            float b_id, b_u;
-            float city_h = city_skyline(nx, b_id, b_u);
-            if (city_h > 0.005 && y_above < city_h) {
-                float roof_rim = exp(-abs(y_above - city_h) / (1.8 * px_y * scale));
-                float side_rim = exp(-min(b_u, 1.0 - b_u) * 26.0);
-                // Tiny glowing neon windows in tower grid
-                float win_x = fract(b_u * 4.0);
-                float win_y = fract(y_above * 190.0);
-                float win_cell = hash21(vec2(b_id * 5.0 + floor(b_u * 4.0), floor(y_above * 190.0)));
-                float win_on = step(0.62, win_cell)
-                    * step(0.24, win_x) * step(win_x, 0.76)
-                    * step(0.28, win_y) * step(win_y, 0.72);
-                vec3 win_col = (win_cell > 0.86) ? col_gold : ((win_cell > 0.74) ? col_magenta : col_cyan);
-                float tower_edge = max(roof_rim * 0.65, side_rim * 0.38);
-                float wa = (tower_edge * 0.52 + win_on * 0.46) * u_intensity;
-                neon_rgb += mix(col_cyan, win_col, win_on) * wa;
-                neon_a = max(neon_a, wa * 0.9);
+            // Cyberpunk Mode: Neo-Tokyo Skyline Towers & Neon Window Grids
+            if (u_mode == 3 && y_above < 0.18) {
+                float b_id, b_u;
+                float city_h = city_skyline(nx, b_id, b_u);
+                if (city_h > 0.005 && y_above < city_h) {
+                    float roof_rim = exp(-abs(y_above - city_h) / (1.8 * px_y * scale));
+                    float side_rim = exp(-min(b_u, 1.0 - b_u) * 26.0);
+                    // Tiny glowing neon windows in tower grid
+                    float win_x = fract(b_u * 4.0);
+                    float win_y = fract(y_above * 190.0);
+                    float win_cell = hash21(vec2(b_id * 5.0 + floor(b_u * 4.0), floor(y_above * 190.0)));
+                    float win_on = step(0.62, win_cell)
+                        * step(0.24, win_x) * step(win_x, 0.76)
+                        * step(0.28, win_y) * step(win_y, 0.72);
+                    vec3 win_col = (win_cell > 0.86) ? col_gold : ((win_cell > 0.74) ? col_magenta : col_cyan);
+                    float tower_edge = max(roof_rim * 0.65, side_rim * 0.38);
+                    float wa = (tower_edge * 0.52 + win_on * 0.46) * u_intensity;
+                    neon_rgb += mix(col_cyan, win_col, win_on) * wa;
+                    neon_a = max(neon_a, wa * 0.9);
+                }
             }
         }
     }
@@ -354,15 +356,17 @@ void main() {
                 float trail_z = 4.2;
                 if (dz_behind >= -0.25 && dz_behind <= trail_z) {
                     float lx_d = abs(road_x - lane_x);
-                    float along = 1.0 - smoothstep(0.0, trail_z, max(0.0, dz_behind));
-                    float tip = smoothstep(-0.25, 0.10, dz_behind);
-                    float beam = exp(-lx_d * lx_d * 28.0) * along * along * tip;
-                    float core_wire = exp(-lx_d * lx_d * 140.0) * along * tip;
-                    float flare = exp(-length(vec2(lx_d * 3.8, dz_behind * 1.6)) * 2.6);
-                    vec3 r_col = (r_i % 2 == 0) ? col_cyan : ((r_i == 3) ? col_gold : col_magenta);
-                    float ra = (beam * 0.78 + core_wire * 0.55 + flare * 0.95) * fog * u_intensity;
-                    racer_rgb += mix(r_col, vec3(1.0), clamp(flare * 0.72 + core_wire * 0.45, 0.0, 1.0)) * ra;
-                    racer_a = max(racer_a, ra);
+                    if (lx_d < 0.85) {
+                        float along = 1.0 - smoothstep(0.0, trail_z, max(0.0, dz_behind));
+                        float tip = smoothstep(-0.25, 0.10, dz_behind);
+                        float beam = exp(-lx_d * lx_d * 28.0) * along * along * tip;
+                        float core_wire = exp(-lx_d * lx_d * 140.0) * along * tip;
+                        float flare = exp(-length(vec2(lx_d * 3.8, dz_behind * 1.6)) * 2.6);
+                        vec3 r_col = (r_i % 2 == 0) ? col_cyan : ((r_i == 3) ? col_gold : col_magenta);
+                        float ra = (beam * 0.78 + core_wire * 0.55 + flare * 0.95) * fog * u_intensity;
+                        racer_rgb += mix(r_col, vec3(1.0), clamp(flare * 0.72 + core_wire * 0.45, 0.0, 1.0)) * ra;
+                        racer_a = max(racer_a, ra);
+                    }
                 }
             }
         }
@@ -504,6 +508,20 @@ def _mountain_ridge_cpu(nx: float, freq: float, seed: float) -> float:
     return (0.04 + (tri * 0.85 + sub) * 0.145) * flank
 
 
+_CPU_NEON_OVERLAY_SCRATCH: tuple[tuple[int, int], pygame.Surface] | None = None
+
+
+def _scratch_neon_overlay(size: tuple[int, int]) -> pygame.Surface:
+    global _CPU_NEON_OVERLAY_SCRATCH  # noqa: PLW0603
+    if _CPU_NEON_OVERLAY_SCRATCH is not None and _CPU_NEON_OVERLAY_SCRATCH[0] == size:
+        surface = _CPU_NEON_OVERLAY_SCRATCH[1]
+        surface.fill((0, 0, 0, 0))
+        return surface
+    surface = pygame.Surface(size, pygame.SRCALPHA)
+    _CPU_NEON_OVERLAY_SCRATCH = (size, surface)
+    return surface
+
+
 def render_retro_neon_cpu(
     surface: pygame.Surface,
     *,
@@ -525,7 +543,7 @@ def render_retro_neon_cpu(
     mode = preset.mode
     intensity = preset.intensity
     horizon_y = round(height * 0.625)
-    overlay = pygame.Surface((width, height), pygame.SRCALPHA)
+    overlay = _scratch_neon_overlay((width, height))
 
     col_magenta = (214, 24, 134) if light_mode else (255, 36, 174)
     col_cyan = (8, 148, 194) if light_mode else (20, 240, 255)

@@ -207,7 +207,9 @@ void main() {
         vec2 center = koi_path_point(i, t, u_resolution);
 
         // Quick bounding reject around the fish + wake ripples
-        if (length(v_pos - center) > 125.0 * fish_scale) {
+        vec2 delta_center = v_pos - center;
+        float koi_bound = 125.0 * fish_scale;
+        if (dot(delta_center, delta_center) > koi_bound * koi_bound) {
             continue;
         }
 
@@ -238,21 +240,26 @@ void main() {
         // Soft submerged pond-floor drop shadow offset down-right for 3D water depth
         vec2 sh_rel = (v_pos - (center + vec2(7.0, 9.0) * fish_scale)) / fish_scale;
         vec2 sh_local = vec2(dot(sh_rel, fwd), dot(sh_rel, right));
-        float sh_body, sh_fin, sh_dors, sh_s, sh_ny, sh_hw;
-        eval_koi_shape(
-            sh_local, t, fi, turn_bend, false, sh_body, sh_fin, sh_dors, sh_s, sh_ny, sh_hw
-        );
-        float sh_mask = max(sh_body, sh_fin * 0.65);
-        if (sh_mask > 0.01) {
-            vec3 sh_col = (u_is_light != 0) ? vec3(0.10, 0.16, 0.22) : vec3(0.01, 0.04, 0.07);
-            float sa = sh_mask * u_opacity * (u_is_light != 0 ? 0.34 : 0.48);
-            out_rgb = mix(out_rgb, sh_col, clamp(sa / max(out_a + sa, 0.001), 0.0, 1.0));
-            out_a = max(out_a, sa);
+        if (sh_local.x <= 36.0 && sh_local.x >= -58.0 && abs(sh_local.y) <= 38.0) {
+            float sh_body, sh_fin, sh_dors, sh_s, sh_ny, sh_hw;
+            eval_koi_shape(
+                sh_local, t, fi, turn_bend, false, sh_body, sh_fin, sh_dors, sh_s, sh_ny, sh_hw
+            );
+            float sh_mask = max(sh_body, sh_fin * 0.65);
+            if (sh_mask > 0.01) {
+                vec3 sh_col = (u_is_light != 0) ? vec3(0.10, 0.16, 0.22) : vec3(0.01, 0.04, 0.07);
+                float sa = sh_mask * u_opacity * (u_is_light != 0 ? 0.34 : 0.48);
+                out_rgb = mix(out_rgb, sh_col, clamp(sa / max(out_a + sa, 0.001), 0.0, 1.0));
+                out_a = max(out_a, sa);
+            }
         }
 
         // Fish-local coordinates
-        vec2 rel = (v_pos - center) / fish_scale;
+        vec2 rel = delta_center / fish_scale;
         vec2 local_p = vec2(dot(rel, fwd), dot(rel, right));
+        if (local_p.x > 36.0 || local_p.x < -58.0 || abs(local_p.y) > 38.0) {
+            continue;
+        }
         float body_mask, fin_mask, dorsal_mask, s_pos, ny, hw;
         eval_koi_shape(
             local_p, t, fi, turn_bend, true, body_mask, fin_mask, dorsal_mask, s_pos, ny, hw
@@ -369,6 +376,53 @@ def _koi_spine_bend_cpu(
     return wave + turn_bend * spine_fraction * spine_fraction * 16.0
 
 
+def koi_pond_bounds(
+    *, level: str, time_seconds: float, resolution: tuple[int, int], scale: float = 1.0
+) -> pygame.Rect | None:
+    """Compute tight screen-space bounds covering all active koi fish and wake ripples."""
+    preset = koi_pond_preset_for_level(level)
+    if preset is None or preset.count <= 0:
+        return None
+    width, height = resolution
+    if width <= 0 or height <= 0:
+        return None
+    resolved_scale = max(0.5, float(scale))
+    elapsed = time_seconds * preset.speed
+    min_x = float(width)
+    min_y = float(height)
+    max_x = 0.0
+    max_y = 0.0
+    for fish_index in range(preset.count):
+        fish_scale = (0.78 + 0.30 * ((fish_index * 0.618) % 1.0)) * resolved_scale
+        pad = 128.0 * fish_scale
+        center_x, center_y = _koi_path_point_cpu(fish_index, elapsed, resolution)
+        min_x = min(min_x, center_x - pad)
+        max_x = max(max_x, center_x + pad)
+        min_y = min(min_y, center_y - pad)
+        max_y = max(max_y, center_y + pad)
+    left = max(0, math.floor(min_x))
+    top = max(0, math.floor(min_y))
+    right = min(width, math.ceil(max_x))
+    bottom = min(height, math.ceil(max_y))
+    if right <= left or bottom <= top:
+        return None
+    return pygame.Rect(left, top, right - left, bottom - top)
+
+
+_CPU_KOI_OVERLAY_SCRATCH: tuple[tuple[int, int], pygame.Surface] | None = None
+
+
+def _scratch_koi_overlay(size: tuple[int, int]) -> pygame.Surface:
+    global _CPU_KOI_OVERLAY_SCRATCH  # noqa: PLW0603
+    if _CPU_KOI_OVERLAY_SCRATCH is not None and _CPU_KOI_OVERLAY_SCRATCH[0] == size:
+        surface = _CPU_KOI_OVERLAY_SCRATCH[1]
+        surface.fill((0, 0, 0, 0))
+        return surface
+    surface = pygame.Surface(size, pygame.SRCALPHA)
+    _CPU_KOI_OVERLAY_SCRATCH = (size, surface)
+    return surface
+
+
 def render_koi_pond_cpu(
     surface: pygame.Surface,
     *,
@@ -386,7 +440,7 @@ def render_koi_pond_cpu(
         return
     s = max(0.5, float(scale))
     t = time_seconds * preset.speed
-    overlay = pygame.Surface(size, pygame.SRCALPHA)
+    overlay = _scratch_koi_overlay(size)
     ripple_rgb = (42, 112, 148) if light_mode else (138, 214, 240)
 
     for i in range(preset.count):

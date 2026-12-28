@@ -52,10 +52,18 @@ def _default_mcp_service(project_root: Path) -> IdeService:
     )
 
 
+_MIN_SCREENSHOT_DIMENSION = 320
+_MAX_SCREENSHOT_DIMENSION = 4096
+_BLOCKED_MCP_PALETTE_PREFIXES: tuple[str, ...] = ('project_switch:',)
+_BLOCKED_MCP_PALETTE_IDS: frozenset[str] = frozenset({'git_push_force_with_lease'})
+
+
 def build_server(
     service: IdeService | None = None,
     screenshot_dir: Path | None = None,
     project_root: Path | None = None,
+    *,
+    read_only: bool = False,
 ) -> MCPServer:
     root = (project_root if project_root is not None else Path.cwd()).resolve()
     ide = service if service is not None else _default_mcp_service(root)
@@ -65,13 +73,28 @@ def build_server(
 
     server = MCPServer('dandy-ide')
 
+    def _require_writable(action_name: str) -> None:
+        if read_only:
+            error_message = (
+                f'MCP server is running in --read-only mode; "{action_name}" is disabled'
+            )
+            raise PermissionError(error_message)
+
     def _safe_screenshot_path(path: str | None) -> Path:
         if path is None:
             stamp = datetime.now().astimezone().strftime('%Y%m%d-%H%M%S')
             return shots / f'ide-{stamp}.png'
-        target = (root / path).resolve()
-        if not target.is_relative_to(root):
+        candidate = Path(path)
+        raw_target = candidate if candidate.is_absolute() else (root / candidate)
+        if raw_target.is_symlink():
+            error_message = f'refusing to overwrite symlink screenshot path: {path}'
+            raise PathOutsideRootUsageError(error_message)
+        target = raw_target.resolve()
+        if not target.is_relative_to(shots) and not target.is_relative_to(root):
             error_message = f'screenshot path outside project root: {path}'
+            raise PathOutsideRootUsageError(error_message)
+        if target.suffix.lower() != '.png':
+            error_message = f'screenshot path must end with .png: {path}'
             raise PathOutsideRootUsageError(error_message)
         return target
 
@@ -368,6 +391,7 @@ def build_server(
 
     @server.tool(description='Run a single Task with the YOLO AI Agent.')
     def run_task(task_id: str | None = None) -> dict[str, Any]:
+        _require_writable('run_task')
         task = ide.run_task(task_id=task_id)
         return task.to_dict()
 
@@ -396,6 +420,7 @@ def build_server(
         description='Run all remaining Tasks in the selected Plan sequentially with the YOLO AI Agent.'
     )
     def run_plan(plan_id: str | None = None) -> dict[str, Any]:
+        _require_writable('run_plan')
         started = ide.run_plan(plan_id=plan_id)
         return {'started': started, 'state': ide.snapshot()}
 
@@ -438,6 +463,10 @@ def build_server(
 
     @server.tool(description='Execute a Command Palette item by ID.')
     def execute_palette_item(item_id: str) -> dict[str, Any]:
+        _require_writable('execute_palette_item')
+        if item_id in _BLOCKED_MCP_PALETTE_IDS or item_id.startswith(_BLOCKED_MCP_PALETTE_PREFIXES):
+            error_message = f'palette item is not permitted via MCP: {item_id}'
+            raise PermissionError(error_message)
         if not ide.palette.palette.open:
             ide.open_command_palette()
         match = next((i for i in ide.palette.palette.items if i.id == item_id), None)
@@ -521,6 +550,7 @@ def build_server(
     def git_commit(
         message: str, stage_all_if_empty: bool = True, amend: bool = False
     ) -> dict[str, Any]:
+        _require_writable('git_commit')
         ok = ide.git_commit(message, stage_all_if_empty=stage_all_if_empty, amend=amend)
         return {
             'ok': ok,
@@ -575,6 +605,7 @@ def build_server(
         description='Run a git sync or stash action: fetch, pull, push, stash, or stash_pop.'
     )
     def git_sync(action: str = 'fetch') -> dict[str, Any]:
+        _require_writable('git_sync')
         normalized = action.strip().lower()
         if normalized == 'fetch':
             ok = ide.git_fetch()
@@ -619,7 +650,9 @@ def build_server(
     )
     def screenshot(path: str | None = None, width: int = 1280, height: int = 800) -> list[Any]:
         target = _safe_screenshot_path(path)
-        written = capture_workspace(ide, target, size=(width, height))
+        clamped_w = max(_MIN_SCREENSHOT_DIMENSION, min(int(width), _MAX_SCREENSHOT_DIMENSION))
+        clamped_h = max(_MIN_SCREENSHOT_DIMENSION, min(int(height), _MAX_SCREENSHOT_DIMENSION))
+        written = capture_workspace(ide, target, size=(clamped_w, clamped_h))
         return [Image(path=written), f'Saved screenshot to {written}']
 
     @server.tool(
@@ -656,7 +689,21 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument('--transport', choices=['stdio', 'streamable-http'], default='stdio')
     parser.add_argument('--project', default=None, help='Optional project directory to target')
+    parser.add_argument(
+        '--read-only',
+        action='store_true',
+        help='Disable mutating agent execution, palette actions, and git commit/sync tools',
+    )
+    parser.add_argument(
+        '--allow-unauthenticated-http',
+        action='store_true',
+        help='Explicitly opt into mutating tools over unauthenticated streamable-http',
+    )
     args = parser.parse_args(argv)
     project_root = Path(args.project).expanduser().resolve() if args.project else None
-    server = build_server(project_root=project_root)
+    effective_read_only = bool(
+        args.read_only
+        or (args.transport == 'streamable-http' and not args.allow_unauthenticated_http)
+    )
+    server = build_server(project_root=project_root, read_only=effective_read_only)
     server.run(transport=args.transport)

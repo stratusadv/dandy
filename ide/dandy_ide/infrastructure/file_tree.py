@@ -14,6 +14,14 @@ SHALLOW_DIRECTORIES = {
     '.pytest_cache',
     '.mypy_cache',
     '.ruff_cache',
+    '.hypothesis',
+    '.import_linter_cache',
+    '.tox',
+    '.nox',
+    'htmlcov',
+    '.next',
+    '.nuxt',
+    '.turbo',
 }
 SHALLOW_DIR_SUFFIXES = ('.egg-info',)
 MAX_DEPTH = 6
@@ -71,7 +79,11 @@ def list_project_files(root_path: str) -> tuple[str, ...]:
             name = entry.name
             rel_here = f'{rel_prefix}/{name}' if rel_prefix else name
             try:
-                is_dir = entry.is_dir()
+                if entry.is_symlink():
+                    resolved_target = Path(entry.path).resolve()
+                    if not resolved_target.is_relative_to(Path(normalized).resolve()):
+                        continue
+                is_dir = entry.is_dir(follow_symlinks=False)
             except OSError:
                 continue
             if is_dir:

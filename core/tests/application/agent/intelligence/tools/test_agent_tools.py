@@ -277,13 +277,14 @@ class TestGitTools(TestCase):
         result = GitStatusTool().handle()
 
         self.assertEqual(result, ' M file.py')
-        mock_run_subprocess.assert_called_once_with(
-            command=['git', 'status', '--short'],
-            cwd=session.project_base_path,
-            timeout_seconds=10,
-            use_shell=False,
-            stop_signal=None,
-        )
+        kwargs = mock_run_subprocess.call_args.kwargs
+        self.assertEqual(kwargs['command'][:1], ['git'])
+        self.assertIn('core.fsmonitor=false', kwargs['command'])
+        self.assertEqual(kwargs['command'][-2:], ['status', '--short'])
+        self.assertEqual(kwargs['cwd'], session.project_base_path)
+        self.assertEqual(kwargs['timeout_seconds'], 10)
+        self.assertFalse(kwargs['use_shell'])
+        self.assertIsNotNone(kwargs['stop_signal'])
 
     @mock.patch('dandy.domain.tool.tool.run_subprocess')
     def test_git_diff_whole_repository(self, mock_run_subprocess: mock.MagicMock) -> None:
@@ -292,13 +293,13 @@ class TestGitTools(TestCase):
         result = GitDiffTool().handle()
 
         self.assertEqual(result, 'diff output')
-        mock_run_subprocess.assert_called_once_with(
-            command=['git', 'diff'],
-            cwd=session.project_base_path,
-            timeout_seconds=10,
-            use_shell=False,
-            stop_signal=None,
-        )
+        kwargs = mock_run_subprocess.call_args.kwargs
+        self.assertIn('core.fsmonitor=false', kwargs['command'])
+        self.assertEqual(kwargs['command'][-3:], ['diff', '--no-ext-diff', '--no-textconv'])
+        self.assertEqual(kwargs['cwd'], session.project_base_path)
+        self.assertEqual(kwargs['timeout_seconds'], 10)
+        self.assertFalse(kwargs['use_shell'])
+        self.assertIsNotNone(kwargs['stop_signal'])
 
     @mock.patch('dandy.domain.tool.tool.run_subprocess')
     def test_git_diff_with_path(self, mock_run_subprocess: mock.MagicMock) -> None:
@@ -306,13 +307,12 @@ class TestGitTools(TestCase):
 
         GitDiffTool().handle(path='file.py')
 
-        mock_run_subprocess.assert_called_once_with(
-            command=['git', 'diff', '--', 'file.py'],
-            cwd=session.project_base_path,
-            timeout_seconds=10,
-            use_shell=False,
-            stop_signal=None,
+        kwargs = mock_run_subprocess.call_args.kwargs
+        self.assertEqual(
+            kwargs['command'][-5:], ['diff', '--no-ext-diff', '--no-textconv', '--', 'file.py']
         )
+        self.assertEqual(kwargs['cwd'], session.project_base_path)
+        self.assertFalse(kwargs['use_shell'])
 
     @mock.patch('dandy.domain.tool.tool.run_subprocess')
     def test_git_diff_with_absolute_path_outside_project(
@@ -329,12 +329,9 @@ class TestGitTools(TestCase):
 
         expected_path = str(outside_file.resolve())
 
-        mock_run_subprocess.assert_called_once_with(
-            command=['git', 'diff', '--', expected_path],
-            cwd=session.project_base_path,
-            timeout_seconds=10,
-            use_shell=False,
-            stop_signal=None,
+        kwargs = mock_run_subprocess.call_args.kwargs
+        self.assertEqual(
+            kwargs['command'][-5:], ['diff', '--no-ext-diff', '--no-textconv', '--', expected_path]
         )
 
     @mock.patch('dandy.domain.tool.tool.run_subprocess')
@@ -344,13 +341,11 @@ class TestGitTools(TestCase):
         result = GitLogTool().handle()
 
         self.assertEqual(result, 'abc1234 some commit')
-        mock_run_subprocess.assert_called_once_with(
-            command=['git', 'log', '--oneline', '--max-count=25'],
-            cwd=session.project_base_path,
-            timeout_seconds=10,
-            use_shell=False,
-            stop_signal=None,
-        )
+        kwargs = mock_run_subprocess.call_args.kwargs
+        self.assertIn('core.fsmonitor=false', kwargs['command'])
+        self.assertEqual(kwargs['command'][-3:], ['log', '--oneline', '--max-count=25'])
+        self.assertEqual(kwargs['cwd'], session.project_base_path)
+        self.assertFalse(kwargs['use_shell'])
 
     @mock.patch('dandy.domain.tool.tool.run_subprocess')
     def test_git_log_with_filters(self, mock_run_subprocess: mock.MagicMock) -> None:
@@ -358,21 +353,12 @@ class TestGitTools(TestCase):
 
         GitLogTool().handle(limit=5, since='2026-11-01', path='dandy/shared')
 
-        mock_run_subprocess.assert_called_once_with(
-            command=[
-                'git',
-                'log',
-                '--oneline',
-                '--max-count=5',
-                '--since=2026-11-01',
-                '--',
-                'dandy/shared',
-            ],
-            cwd=session.project_base_path,
-            timeout_seconds=10,
-            use_shell=False,
-            stop_signal=None,
+        kwargs = mock_run_subprocess.call_args.kwargs
+        self.assertEqual(
+            kwargs['command'][-6:],
+            ['log', '--oneline', '--max-count=5', '--since=2026-11-01', '--', 'dandy/shared'],
         )
+        self.assertFalse(kwargs['use_shell'])
 
     @mock.patch('dandy.domain.tool.tool.run_subprocess')
     def test_git_log_limit_is_bounded(self, mock_run_subprocess: mock.MagicMock) -> None:
@@ -389,12 +375,10 @@ class TestGitTools(TestCase):
         result = GitShowTool().handle(revision='HEAD~2')
 
         self.assertEqual(result, 'commit output')
-        mock_run_subprocess.assert_called_once_with(
-            command=['git', 'show', 'HEAD~2'],
-            cwd=session.project_base_path,
-            timeout_seconds=10,
-            use_shell=False,
-            stop_signal=None,
+        kwargs = mock_run_subprocess.call_args.kwargs
+        self.assertIn('core.fsmonitor=false', kwargs['command'])
+        self.assertEqual(
+            kwargs['command'][-4:], ['show', '--no-ext-diff', '--no-textconv', 'HEAD~2']
         )
 
     @mock.patch('dandy.domain.tool.tool.run_subprocess')
@@ -403,12 +387,10 @@ class TestGitTools(TestCase):
 
         GitShowTool().handle(revision='HEAD', file_path='dandy/shared/utils.py')
 
-        mock_run_subprocess.assert_called_once_with(
-            command=['git', 'show', 'HEAD:dandy/shared/utils.py'],
-            cwd=session.project_base_path,
-            timeout_seconds=10,
-            use_shell=False,
-            stop_signal=None,
+        kwargs = mock_run_subprocess.call_args.kwargs
+        self.assertEqual(
+            kwargs['command'][-4:],
+            ['show', '--no-ext-diff', '--no-textconv', 'HEAD:dandy/shared/utils.py'],
         )
 
     def test_git_show_refuses_option_like_revision(self) -> None:

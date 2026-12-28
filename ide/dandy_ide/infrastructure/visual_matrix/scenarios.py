@@ -6,6 +6,7 @@ from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
 from dandy_ide.domain.discover import parse_ide_links
 from dandy_ide.domain.palette import PaletteCategory
 from dandy_ide.domain.planning import TaskBrief, WorkStatus
+from dandy_ide.domain.text import UiTextPoint, UiTextSelection
 from dandy_ide.domain.workspace import SystemStats
 from dandy_ide.infrastructure.noop_runners import NoopCodeRepository
 from dandy_ide.infrastructure.visual_matrix.fixtures import _make_ide, _seed_rich_workspace
@@ -3633,18 +3634,18 @@ def _s211_connection_dropdown_models_dark(root: Path) -> RenderContext:
     ide.workspace_service.connection = ConnectionInfo(
         status=ConnectionStatus.CONNECTED,
         provider='2 hosts',
-        host='https://ai.api.lc.ca.stratusadv.com',
+        host='https://llm.example.com',
         models=(
-            ('DEFAULT', 'stratus.thinking'),
-            ('THINKING', 'stratus.thinking'),
+            ('DEFAULT', 'example.thinking'),
+            ('THINKING', 'example.thinking'),
             ('DEEPSEEK', 'deepseek-v4.1-flash-1214'),
         ),
         skills=('dandy', 'pytest'),
         mcp_servers=('dandy-ide mcp (stdio)', 'docs'),
         detail='All 2 connections reachable',
         available_configs=(
-            ('DEFAULT', 'stratus.thinking'),
-            ('THINKING', 'stratus.thinking'),
+            ('DEFAULT', 'example.thinking'),
+            ('THINKING', 'example.thinking'),
             ('DEEPSEEK', 'deepseek-v4.1-flash-1214'),
         ),
         default_agent_config=(
@@ -3657,15 +3658,15 @@ def _s211_connection_dropdown_models_dark(root: Path) -> RenderContext:
         config_sources=('~/.config/dandy/dandy.json', '.dandy/dandy.json'),
         endpoints=(
             EndpointConnection(
-                provider='ai.api.lc.ca.stratusadv.com',
-                host='https://ai.api.lc.ca.stratusadv.com',
+                provider='llm.example.com',
+                host='https://llm.example.com',
                 status=ConnectionStatus.CONNECTED,
                 config_names=('DEFAULT', 'THINKING'),
                 detail='Connected',
             ),
             EndpointConnection(
-                provider='token-plan.maas.qwencloudapi.com',
-                host='https://token-plan.maas.qwencloudapi.com/compatible-mode',
+                provider='secondary.example.net',
+                host='https://secondary.example.net/compatible-mode',
                 status=ConnectionStatus.CONNECTED,
                 config_names=('DEEPSEEK',),
                 detail='Connected',
@@ -5124,6 +5125,372 @@ def _s256_git_rebase_operation_banner_light_compact(root: Path) -> RenderContext
     return RenderContext(ide=ide)
 
 
+def _s257_connection_dropdown_models_sans_dark(root: Path) -> RenderContext:
+    ctx = _s211_connection_dropdown_models_dark(root)
+    ctx.ide.settings.interface_font = 'Plus Jakarta Sans'
+    return ctx
+
+
+def _s258_discover_image_attachments_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    chat = ide.create_discover_chat('UI Layout Mockup Review')
+    chat.add_user_message(
+        'Compare our current composer spacing against this reference screenshot.',
+        image_paths=('dandy_ide/assets/logos/dandy_icon_white_256.png',),
+        now=100.0,
+    )
+    reply = (
+        'The composer row sits cleanly in [discover.py](ide://file/dandy_ide/infrastructure/workspace_renderer/discover.py#L610) '
+        'with [layout_discover.py](ide://file/dandy_ide/infrastructure/workspace_renderer/layout_discover.py#L120).'
+    )
+    chat.add_assistant_message(reply, links=parse_ide_links(reply), mark_unread=False, now=101.0)
+    ide.discover.library.add_pending_image('.dandy/attachments/20261228T010510__dark_hover.png')
+    ide.discover.library.add_pending_image('.dandy/attachments/20261228T010512__light_mode.png')
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide, active_field='discover_input', buffer='Check contrast on both hover states too.'
+    )
+
+
+def _s262_discover_image_preview_bubble_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    chat = ide.create_discover_chat('Icon Variant Comparison')
+    chat.add_user_message(
+        'Can we compare both icon assets side by side?',
+        image_paths=(
+            'dandy_ide/assets/logos/dandy_icon_256.png',
+            'dandy_ide/assets/logos/dandy_icon_white_256.png',
+        ),
+        now=100.0,
+    )
+    chat.add_assistant_message(
+        'Both assets are 256×256 PNGs with crisp alpha edges.',
+        links=(),
+        mark_unread=False,
+        now=101.0,
+    )
+    chat.add_user_message('', image_paths=('dandy_ide/assets/logos/dandy_icon_256.png',), now=102.0)
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s259_new_spec_image_attachments_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.workspace.add_pending_spec_image('.dandy/attachments/20261228T010601__wireframe.png')
+    ide.workspace.add_pending_spec_image('.dandy/attachments/20261228T010605__error_state.png')
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide,
+        creating_spec=True,
+        active_field='spec_end_state',
+        buffer='Update the Discover composer to support drag-and-drop and clipboard image uploads.',
+        spec_draft_name='Image Upload Composer',
+        spec_draft_end_state=(
+            'Update the Discover composer to support drag-and-drop and clipboard image uploads.'
+        ),
+    )
+
+
+def _s260_spec_detail_attached_images_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    spec = ide.create_spec(
+        'Match the attached dark and light theme mockups for the top bar dropdown.',
+        name='Top Bar Polish',
+        mode='full',
+        image_paths=(
+            '.dandy/attachments/20261228T010701__topbar_dark.png',
+            '.dandy/attachments/20261228T010705__topbar_light.png',
+        ),
+    )
+    spec.complete_zero_state(['top_bar.py renders all dropdown rows with SVG icons'])
+    ide.add_criterion('Chevrons and checkmarks render cleanly across all fonts', spec.id)
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s261_explore_docker_and_just_highlighting_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    sample_dockerfile = (
+        '# Multi-stage build for Dandy service\n'
+        'FROM python:3.13-slim AS builder\n'
+        'ARG APP_ENV="production"\n'
+        'ENV PYTHONUNBUFFERED=1\n'
+        'WORKDIR /app\n'
+        'COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv\n'
+        'RUN uv sync --frozen --no-dev && echo "ready $APP_ENV"\n'
+        'EXPOSE 8080\n'
+        'ENTRYPOINT ["uv", "run", "dandy-ide", "mcp"]\n'
+    )
+    ide.explorer.explorer.open_file(str(root / 'Dockerfile'))
+    ide.explorer.explorer.set_content(sample_dockerfile)
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s263_discover_pasted_text_file_attachments_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    chat = ide.create_discover_chat('Crash Traceback Analysis')
+    chat.add_user_message(
+        'Can you diagnose why the worker stalled after reconnect?',
+        file_paths=(
+            '.dandy/attachments/20261228T081001__pasted_180lines.txt',
+            '.dandy/attachments/20261228T081004__worker_trace.log',
+        ),
+        now=100.0,
+    )
+    reply = (
+        'I inspected both attached files: the retry loop sleeps on a cancelled token in '
+        '[agent_runner.py](ide://file/dandy_ide/infrastructure/intelligence/agent_runner.py#L220).'
+    )
+    chat.add_assistant_message(reply, links=parse_ide_links(reply), mark_unread=False, now=101.0)
+    ide.discover.library.add_pending_image('.dandy/attachments/20261228T081010__flamegraph.png')
+    ide.discover.library.add_pending_file('.dandy/attachments/20261228T081012__pasted_64lines.txt')
+    ide.select_panel('discover')
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide, active_field='discover_input', buffer='Also check the shutdown timeout path.'
+    )
+
+
+def _s264_new_spec_mixed_file_and_image_attachments_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.workspace.add_pending_spec_image('.dandy/attachments/20261228T081101__error_dialog.png')
+    ide.workspace.add_pending_spec_file(
+        '.dandy/attachments/20261228T081103__spec_paste_95lines.txt'
+    )
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(
+        ide=ide,
+        creating_spec=True,
+        active_field='spec_end_state',
+        buffer='Auto-attach large clipboard pastes and dropped text logs without freezing the UI.',
+        spec_draft_name='Large Paste Attachments',
+        spec_draft_end_state=(
+            'Auto-attach large clipboard pastes and dropped text logs without freezing the UI.'
+        ),
+    )
+
+
+def _s265_deviation_inspector_plan_fix_planning_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    spec = ide.planning.library.selected_spec
+    plan = ide.planning.library.selected_plan
+    assert spec is not None
+    assert plan is not None
+    task = plan.active_tasks[1]
+    dev = task.deviations[0]
+    ide.planning._deviation_fix_jobs['visual-fix-job'] = (spec.id, plan.id, task.id, dev.id)
+    ide.inspect_deviation(dev.id)
+    ide.show_notice('Planning fix for deviation…')
+    ide.tick(0.2)
+    return RenderContext(ide=ide)
+
+
+def _s270_palette_path_and_line_jump_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.open_command_palette()
+    ide.palette_set_query('sound.py:24')
+    ide.tick(1.0)
+    return RenderContext(ide=ide, active_field='palette', buffer='sound.py:24')
+
+
+def _build_emoji_and_selection_discover(root: Path, *, theme_mode: str) -> RenderContext:
+    ide = _make_ide(root, theme_mode=theme_mode)
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('discover')
+    chat = ide.discover.library.create_chat('Emoji & Selection 🚀')
+    chat.add_user_message(
+        'Can we ship color SVG emoji 🚀 with flags 🇺🇸, skin tones 👍🏽, and family 👨\u200d👩\u200d👧\u200d👦 plus drag-to-select?'
+    )
+    chat.add_assistant_message(
+        '### Packed Twemoji + Selection ✨\n\n'
+        'Yes! Keycaps 1\ufe0f\u20e3, hearts ❤️, and status ✅ render cleanly alongside `inline_emoji("🚀")`:\n\n'
+        '```python\n'
+        'status = "✅ Ready 🚀"\n'
+        'family = "👨\u200d👩\u200d👧\u200d👦"\n'
+        '```\n\n'
+        '| Feature | Status |\n'
+        '| --- | --- |\n'
+        '| Emoji SVG zip | ✅ Verified |\n'
+        '| Drag selection | ✨ Active |\n'
+    )
+    ide.select_discover_chat(chat.id)
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    selection = UiTextSelection(
+        surface='discover',
+        scope_id=chat.id,
+        anchor=UiTextPoint('msg:0', 12),
+        focus=UiTextPoint('msg:1', 120),
+    )
+    return RenderContext(ide=ide, ui_selection=selection)
+
+
+def _s266_emoji_and_selection_discover_dark(root: Path) -> RenderContext:
+    return _build_emoji_and_selection_discover(root, theme_mode='dark')
+
+
+def _s267_emoji_and_selection_discover_light(root: Path) -> RenderContext:
+    return _build_emoji_and_selection_discover(root, theme_mode='light')
+
+
+def _s268_emoji_and_selection_spec_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    spec.end_state = 'Render crisp color SVG emoji 🚀 ✨ 🇺🇸 👍🏽 across panels and support drag-to-select + Ctrl+C.'
+    spec.criteria = [
+        '✅ Twemoji archive rasterizes cleanly via NanoSVG',
+        '❤️ UI chrome glyphs (↑ ↓ ✓ · ×) stay crisp monochrome text',
+    ]
+    spec.context = 'Confirmed dedicated `text_selection` theme role across all 5 palettes.'
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    selection = UiTextSelection(
+        surface='spec',
+        scope_id=spec.id,
+        anchor=UiTextPoint('spec:end_state', 13),
+        focus=UiTextPoint('spec:criterion:0', 36),
+    )
+    return RenderContext(ide=ide, ui_selection=selection)
+
+
+def _s269_emoji_and_selection_plan_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    plan = ide.planning.library.selected_plan
+    assert plan is not None
+    plan.planned_state = 'Ship packed Twemoji 🚀 rendering and cross-panel drag-to-select ✨.'
+    if plan.active_tasks:
+        plan.active_tasks[0].instructions = 'Add lazy `twemoji.zip` loader ✅ with NanoSVG cache'
+    ide.select_panel('plan')
+    ide.set_plan_focus_area('tasks')
+    ide.tick(1.0)
+    focus_item = f'plan:task:{plan.active_tasks[0].id}' if plan.active_tasks else 'plan:state'
+    selection = UiTextSelection(
+        surface='plan',
+        scope_id=plan.id,
+        anchor=UiTextPoint('plan:state', 5),
+        focus=UiTextPoint(focus_item, 32),
+    )
+    return RenderContext(ide=ide, ui_selection=selection)
+
+
+def _s271_discover_multiline_input_3lines_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('discover')
+    chat = ide.discover.library.create_chat('Multiline Composer')
+    chat.add_user_message('Can we make the Discover chat composer expand as I type?')
+    chat.add_assistant_message(
+        'Yes — press `Shift+Enter` for a new line or keep typing to wrap up to 4 visible lines.'
+    )
+    ide.select_discover_chat(chat.id)
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    draft = (
+        'First line of my follow-up prompt 🚀\n'
+        'Second line with extra context on layout geometry\n'
+        'Third line asking about scrollbar behavior'
+    )
+    return RenderContext(ide=ide, active_field='discover_input', buffer=draft, cursor=len(draft))
+
+
+def _s272_discover_multiline_input_capped_4lines_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('discover')
+    chat = ide.discover.library.create_chat('Capped 4-Line Composer')
+    chat.add_user_message('Show a 6-line draft capped at 4 visible lines.')
+    chat.add_assistant_message('Once the draft exceeds 4 lines, the composer scrolls cleanly.')
+    ide.select_discover_chat(chat.id)
+    ide.discover.library.pending_files = ['.dandy/attachments/pasted_stacktrace.txt']
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    draft = (
+        'Line 1: check Discover layout\n'
+        'Line 2: keep paperclip and Send anchored at the bottom\n'
+        'Line 3: shift pending attachment chips upward\n'
+        'Line 4: cap visible height at 4 lines\n'
+        'Line 5: show scrollbar when overflowing\n'
+        'Line 6: caret stays visible on the active line ✅'
+    )
+    return RenderContext(ide=ide, active_field='discover_input', buffer=draft, cursor=len(draft))
+
+
+def _s273_agent_climate_frozen_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.agent_climate = 'normal'
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide, agent_climate_temperature=-0.96)
+
+
+def _s274_agent_climate_frozen_expanded_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.settings.agent_climate = 'intense'
+    ide.console.expand(animated=False)
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    return RenderContext(ide=ide, agent_climate_temperature=-0.88)
+
+
+def _s275_agent_climate_warming_igniting_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-climate-warm')
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.settings.agent_climate = 'normal'
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide, agent_climate_temperature=0.38)
+
+
+def _s276_agent_climate_rising_blaze_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-climate-blaze')
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.settings.agent_climate = 'intense'
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide, agent_climate_temperature=0.96)
+
+
+def _s277_agent_climate_blaze_expanded_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-climate-blaze-light')
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.settings.agent_climate = 'normal'
+    ide.console.expand(animated=False)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide, agent_climate_temperature=0.86)
+
+
 SCENARIOS: tuple[VisualScenario, ...] = (
     VisualScenario(
         '01_explore_tree_focus', 'Explore with Tree focused and row hover', _s01_explore_tree_focus
@@ -6401,5 +6768,110 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         'Light theme compact 1024x640 Explore Changes mid-rebase showing top bar REBASING badge, Abort/Continue banner, and conflict buttons',
         _s256_git_rebase_operation_banner_light_compact,
         size=(1024, 640),
+    ),
+    VisualScenario(
+        '257_connection_dropdown_models_sans_dark',
+        'Dark theme Connection dropdown rendered with Plus Jakarta Sans UI font showing crisp SVG chevrons and checkmark without missing glyph boxes',
+        _s257_connection_dropdown_models_sans_dark,
+    ),
+    VisualScenario(
+        '258_discover_image_attachments_dark',
+        'Dark theme Discover FULL with image attach button, pending removable image chips above composer, and clickable image chip inside user bubble',
+        _s258_discover_image_attachments_dark,
+    ),
+    VisualScenario(
+        '259_new_spec_image_attachments_light',
+        'Light theme Spec FULL New Specification form with Attach Files paperclip button and staged removable reference image chips',
+        _s259_new_spec_image_attachments_light,
+    ),
+    VisualScenario(
+        '260_spec_detail_attached_images_dark',
+        'Dark theme Spec FULL detail view displaying saved ATTACHED IMAGES clickable chips below criteria',
+        _s260_spec_detail_attached_images_dark,
+    ),
+    VisualScenario(
+        '261_explore_docker_and_just_highlighting_dark',
+        'Dark theme Explore FULL rendering Dockerfile syntax highlighting for instructions, stages, flags, variables, strings, and comments',
+        _s261_explore_docker_and_just_highlighting_dark,
+    ),
+    VisualScenario(
+        '262_discover_image_preview_bubble_light',
+        'Light theme Discover FULL rendering stacked multi-image previews and an image-only preview inside user chat bubbles',
+        _s262_discover_image_preview_bubble_light,
+    ),
+    VisualScenario(
+        '263_discover_pasted_text_file_attachments_dark',
+        'Dark theme Discover FULL showing clickable pasted-text file chips inside a user bubble and mixed image+text removable chips above composer',
+        _s263_discover_pasted_text_file_attachments_dark,
+    ),
+    VisualScenario(
+        '264_new_spec_mixed_file_and_image_attachments_light',
+        'Light theme Spec FULL New Specification form with mixed pending image and pasted text file removable chips',
+        _s264_new_spec_mixed_file_and_image_attachments_light,
+    ),
+    VisualScenario(
+        '265_deviation_inspector_plan_fix_planning_dark',
+        'Dark theme Deviation Inspector showing Plan Fix in Planning… state with toast notice above modal',
+        _s265_deviation_inspector_plan_fix_planning_dark,
+    ),
+    VisualScenario(
+        '266_emoji_and_selection_discover_dark',
+        'Dark theme Discover FULL showing Twemoji SVG emoji (single, ZWJ, flags, skin tones, keycaps, table, code) and cross-message text_selection highlight',
+        _s266_emoji_and_selection_discover_dark,
+    ),
+    VisualScenario(
+        '267_emoji_and_selection_discover_light',
+        'Light theme Discover FULL showing Twemoji SVG emoji and cross-message text_selection highlight on user and assistant bubbles',
+        _s267_emoji_and_selection_discover_light,
+    ),
+    VisualScenario(
+        '268_emoji_and_selection_spec_dark',
+        'Dark theme Spec FULL showing Twemoji SVG emoji and multi-section text_selection highlight spanning End State into Completion Criteria',
+        _s268_emoji_and_selection_spec_dark,
+    ),
+    VisualScenario(
+        '269_emoji_and_selection_plan_light',
+        'Light theme Plan FULL showing Twemoji SVG emoji and text_selection highlight across Planned State and Task instructions',
+        _s269_emoji_and_selection_plan_light,
+    ),
+    VisualScenario(
+        '270_palette_path_and_line_jump_dark',
+        'Dark theme Command Palette with file:line jump query highlighting title, Files chip, and :L24 indicator',
+        _s270_palette_path_and_line_jump_dark,
+    ),
+    VisualScenario(
+        '271_discover_multiline_input_3lines_dark',
+        'Dark theme Discover FULL with 3-line multiline chat composer expanded upward and bottom-aligned attach/Send buttons',
+        _s271_discover_multiline_input_3lines_dark,
+    ),
+    VisualScenario(
+        '272_discover_multiline_input_capped_4lines_light',
+        'Light theme Discover FULL with 6-line chat draft capped at 4 visible lines with vertical scrollbar and pending attachment chip above',
+        _s272_discover_multiline_input_capped_4lines_light,
+    ),
+    VisualScenario(
+        '273_agent_climate_frozen_dark',
+        'Dark theme Agent Climate frozen over collapsed bottom Agent Console with crystalline frost, corner hoarfrost, and hanging icicles',
+        _s273_agent_climate_frozen_dark,
+    ),
+    VisualScenario(
+        '274_agent_climate_frozen_expanded_light',
+        'Light theme Agent Climate intense freeze across expanded Agent Console preserving log legibility with arctic icicles and frost crystals',
+        _s274_agent_climate_frozen_expanded_light,
+    ),
+    VisualScenario(
+        '275_agent_climate_warming_igniting_dark',
+        'Dark theme Agent Climate warming up and catching fire along the bottom Agent Console border with molten glow and low flames',
+        _s275_agent_climate_warming_igniting_dark,
+    ),
+    VisualScenario(
+        '276_agent_climate_rising_blaze_dark',
+        'Dark theme Agent Climate intense rising blaze and ascending sparks above the bottom Agent Console during long-running agent activity',
+        _s276_agent_climate_rising_blaze_dark,
+    ),
+    VisualScenario(
+        '277_agent_climate_blaze_expanded_light',
+        'Light theme Agent Climate roaring blaze rising above an expanded Agent Console while keeping console log lines crisp and readable',
+        _s277_agent_climate_blaze_expanded_light,
     ),
 )

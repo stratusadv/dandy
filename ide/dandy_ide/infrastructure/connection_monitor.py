@@ -9,10 +9,19 @@ from dandy_ide.infrastructure.skill_discovery import DiskSkillRepository
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE_ROOT = REPOSITORY_ROOT.parent
-EXTRA_ENV_PATHS: tuple[Path, ...] = (
-    REPOSITORY_ROOT / 'development.env',
-    WORKSPACE_ROOT / 'development.env',
-)
+
+
+def _monorepo_extra_env_paths() -> tuple[Path, ...]:
+    pyproject = WORKSPACE_ROOT / 'pyproject.toml'
+    try:
+        if pyproject.is_file() and '[tool.uv.workspace]' in pyproject.read_text(encoding='utf-8'):
+            return (REPOSITORY_ROOT / 'development.env', WORKSPACE_ROOT / 'development.env')
+    except OSError:
+        pass
+    return ()
+
+
+EXTRA_ENV_PATHS: tuple[Path, ...] = _monorepo_extra_env_paths()
 
 
 def _effective_env(project_root: str) -> dict[str, str]:

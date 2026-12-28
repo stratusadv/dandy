@@ -1,14 +1,20 @@
+from __future__ import annotations
+
 from collections import OrderedDict
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import pygame
 
 from dandy_ide.domain.highlight import PLAIN, Token
+from dandy_ide.domain.text.emoji import iter_grapheme_spans, split_emoji_runs
 from dandy_ide.domain.theme import DEFAULT_THEME, Theme
+from dandy_ide.infrastructure.emoji import SvgEmojiLibrary, default_emoji_library
 from dandy_ide.infrastructure.icons import SvgIconLibrary, default_icon_library
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     CopyTarget,
     ScrollbarHandle,
+    SelectableDocumentGeometry,
     TextViewportMetrics,
 )
 from dandy_ide.infrastructure.scale import scaled_pixel
@@ -23,9 +29,13 @@ from dandy_ide.infrastructure.workspace_renderer.message_blocks import (
     MessageBlockSource,
 )
 
+if TYPE_CHECKING:
+    from dandy_ide.domain.text.ui_selection import UiTextSelection
+
 RENDER_CACHE_LIMIT = 2048
 FIT_CACHE_LIMIT = 1024
 WRAP_CACHE_LIMIT = 512
+PARAGRAPH_WRAP_CACHE_LIMIT = 4096
 HAIRLINE_WIDTH = 1
 EDGE_STROKE_WIDTH = 2
 _PRINTABLE_ASCII = ''.join(chr(code) for code in range(32, 127))
@@ -85,6 +95,7 @@ class Painter:
         scale: float = 1.0,
         theme: Theme = DEFAULT_THEME,
         icons: SvgIconLibrary | None = None,
+        emoji: SvgEmojiLibrary | None = None,
         *,
         hint_font: pygame.font.Font | None = None,
         small_bold_font: pygame.font.Font | None = None,
@@ -116,9 +127,12 @@ class Painter:
         self.scale = scale
         self.theme = theme
         self.icons: SvgIconLibrary = icons if icons is not None else default_icon_library()
+        self.emoji: SvgEmojiLibrary = emoji if emoji is not None else default_emoji_library()
         self.scrollbars: list[ScrollbarHandle] = []
         self.copy_targets: list[CopyTarget] = []
         self.text_viewports: dict[str, TextViewportMetrics] = {}
+        self.selectable_documents: dict[str, SelectableDocumentGeometry] = {}
+        self.ui_selection: UiTextSelection | None = None
         self.active_scrollbar: str | None = None
         self._render_cache: OrderedDict[
             tuple[pygame.font.Font, str, tuple[int, int, int]], pygame.Surface
@@ -134,6 +148,9 @@ class Painter:
             OrderedDict()
         )
         self._wrap_spans_cache: OrderedDict[
+            tuple[pygame.font.Font, str, int], list[tuple[str, int, int]]
+        ] = OrderedDict()
+        self._paragraph_wrap_cache: OrderedDict[
             tuple[pygame.font.Font, str, int], list[tuple[str, int, int]]
         ] = OrderedDict()
         self._font_metrics_cache: dict[pygame.font.Font, _FontMetrics] = {}
@@ -162,6 +179,7 @@ class Painter:
         self._scratch_surfaces.clear()
         self._wrap_cache.clear()
         self._wrap_spans_cache.clear()
+        self._paragraph_wrap_cache.clear()
         self._font_metrics_cache.clear()
         self._scaled_cache.clear()
         self._chat_layout_cache.clear()
@@ -173,6 +191,7 @@ class Painter:
         self._diagram_surface_cache.clear()
         self._scaled_cache_scale = self.scale
         self.icons.clear_cache()
+        self.emoji.clear_cache()
         self.images.clear()
 
     def acquire_scratch_surface(self, slot: str, width: int, height: int) -> pygame.Surface:
@@ -207,7 +226,13 @@ class Painter:
             self._font_metrics_cache[font] = cached
         return cached
 
-    def _measure_text(self, font: pygame.font.Font, value: str) -> int:
+    def emoji_box_pixels(self, font: pygame.font.Font) -> int:
+        return max(10, round(font.get_height() * 0.88))
+
+    def emoji_advance_pixels(self, font: pygame.font.Font) -> int:
+        return self.emoji_box_pixels(font) + max(2, self.scaled_pixels(2))
+
+    def _measure_plain_text(self, font: pygame.font.Font, value: str) -> int:
         if not value:
             return 0
         metrics = self._font_metrics(font)
@@ -227,6 +252,30 @@ class Painter:
                     pen += advance
             return max_right
         return font.size(value)[0]
+
+    def _measure_text(self, font: pygame.font.Font, value: str) -> int:
+        if not value:
+            return 0
+        if value.isascii():
+            metrics = self._font_metrics(font)
+            ascii_advance = metrics.ascii_advance
+            if ascii_advance is not None and value.isprintable():
+                return len(value) * ascii_advance
+            return font.size(value)[0]
+        segments = split_emoji_runs(value)
+        has_renderable_emoji = any(
+            segment.is_emoji and self.emoji.has_emoji(segment.text) for segment in segments
+        )
+        if not has_renderable_emoji:
+            return self._measure_plain_text(font, value)
+        emoji_advance = self.emoji_advance_pixels(font)
+        total_width = 0
+        for segment in segments:
+            if segment.is_emoji and self.emoji.has_emoji(segment.text):
+                total_width += emoji_advance
+            else:
+                total_width += font.size(segment.text)[0]
+        return total_width
 
     def text_width(self, value: str, small: bool = False) -> int:
         font = self.small_font if small else self.font
@@ -254,12 +303,12 @@ class Painter:
         if self._scaled_cache_scale != self.scale:
             self._scaled_cache.clear()
             self._scaled_cache_scale = self.scale
-        cached = self._scaled_cache.get(value)
-        if cached is not None:
-            return cached
-        computed = scaled_pixel(value, self.scale)
-        self._scaled_cache[value] = computed
-        return computed
+        try:
+            return self._scaled_cache[value]
+        except KeyError:
+            computed = scaled_pixel(value, self.scale)
+            self._scaled_cache[value] = computed
+            return computed
 
     def space_width(self, font: pygame.font.Font) -> int:
         return self._font_metrics(font).space_width
@@ -270,13 +319,49 @@ class Painter:
         key = (font, value, color)
         cached = self._render_cache.get(key)
         if cached is not None:
-            self._render_cache.move_to_end(key)
+            if len(self._render_cache) >= (RENDER_CACHE_LIMIT * 3) // 4:
+                self._render_cache.move_to_end(key)
             return cached
-        rendered = font.render(value, True, color)
+        rendered = self._render_glyphs_uncached(font, value, color)
         if len(self._render_cache) >= RENDER_CACHE_LIMIT:
             self._render_cache.popitem(last=False)
         self._render_cache[key] = rendered
         return rendered
+
+    def _render_glyphs_uncached(
+        self, font: pygame.font.Font, value: str, color: tuple[int, int, int]
+    ) -> pygame.Surface:
+        if not value or value.isascii():
+            return font.render(value, True, color)
+        segments = split_emoji_runs(value)
+        if not any(segment.is_emoji and self.emoji.has_emoji(segment.text) for segment in segments):
+            return font.render(value, True, color)
+
+        box_size = self.emoji_box_pixels(font)
+        emoji_advance = self.emoji_advance_pixels(font)
+        horizontal_inset = max(0, (emoji_advance - box_size) // 2)
+        pieces: list[tuple[pygame.Surface, int, int]] = []
+        total_width = 0
+        max_height = font.get_height()
+        for segment in segments:
+            if segment.is_emoji:
+                emoji_surface = self.emoji.surface(segment.text, box_size)
+                if emoji_surface is not None:
+                    pieces.append((emoji_surface, total_width + horizontal_inset, emoji_advance))
+                    total_width += emoji_advance
+                    max_height = max(max_height, emoji_surface.get_height())
+                    continue
+            text_surface = font.render(segment.text, True, color)
+            piece_width = text_surface.get_width()
+            pieces.append((text_surface, total_width, piece_width))
+            total_width += piece_width
+            max_height = max(max_height, text_surface.get_height())
+
+        composite = pygame.Surface((max(1, total_width), max(1, max_height)), pygame.SRCALPHA)
+        for piece_surface, offset_x, _advance in pieces:
+            offset_y = (max_height - piece_surface.get_height()) // 2
+            composite.blit(piece_surface, (offset_x, offset_y))
+        return composite
 
     def box(
         self,
@@ -400,6 +485,26 @@ class Painter:
                             if available_characters > 0
                             else ellipsis
                         )
+        if fitted is None and not value.isascii():
+            if self._measure_text(font, value) <= max_width:
+                fitted = value
+            elif max_width <= metrics.ellipsis_width:
+                fitted = ''
+            else:
+                ellipsis_limit = max_width - metrics.ellipsis_width
+                graphemes = iter_grapheme_spans(value)
+                cutoff_index = 0
+                low_slot = 0
+                high_slot = len(graphemes)
+                while low_slot < high_slot:
+                    mid_slot = (low_slot + high_slot + 1) // 2
+                    candidate_end = graphemes[mid_slot - 1][1]
+                    if self._measure_text(font, value[:candidate_end]) <= ellipsis_limit:
+                        low_slot = mid_slot
+                    else:
+                        high_slot = mid_slot - 1
+                cutoff_index = graphemes[low_slot - 1][1] if low_slot > 0 else 0
+                fitted = value[:cutoff_index].rstrip() + ellipsis if cutoff_index > 0 else ellipsis
         if fitted is None and metrics.ascii_advance is not None:
             # measured: cached (advance, right_extent) glyph metrics match SDL_ttf width
             # exactly without font.size() shaping on mixed Unicode strings during slides.
@@ -478,6 +583,23 @@ class Painter:
                 probe_prefix = value[: maximum_characters + 2]
                 if probe_prefix.isascii() and probe_prefix.isprintable():
                     result = (probe_prefix, True)
+        if result is None and not value.isascii():
+            if self._measure_text(font, value) <= max_width:
+                result = (value, False)
+            else:
+                graphemes = iter_grapheme_spans(value)
+                low_slot = 0
+                high_slot = len(graphemes)
+                while low_slot < high_slot:
+                    mid_slot = (low_slot + high_slot + 1) // 2
+                    candidate_end = graphemes[mid_slot - 1][1]
+                    if self._measure_text(font, value[:candidate_end]) <= max_width:
+                        low_slot = mid_slot
+                    else:
+                        high_slot = mid_slot - 1
+                cutoff_slot = min(len(graphemes), low_slot + 2)
+                cutoff_index = graphemes[cutoff_slot - 1][1] if cutoff_slot > 0 else 0
+                result = (value[:cutoff_index], True)
         if result is None and metrics.ascii_advance is not None:
             ascii_advance = metrics.ascii_advance
             pen = 0
@@ -731,6 +853,138 @@ class Painter:
                 )
             cursor_x += token_width
 
+    def _char_advance(self, font: pygame.font.Font, metrics: _FontMetrics, character: str) -> int:
+        if metrics.ascii_advance is not None and ord(character) < 128 and character.isprintable():
+            return metrics.ascii_advance
+        return max(1, _glyph_extent(font, metrics, character)[0])
+
+    def _window_for_single_line_field(
+        self, font: pygame.font.Font, value: str, caret_index: int, available_width: int
+    ) -> tuple[int, int, int, int]:
+        """Return `(win_start, win_end, local_caret_x, local_scroll_x)` in O(visible_chars)."""
+        metrics = self._font_metrics(font)
+        end_margin = self.scaled_pixels(6)
+        lookahead = (
+            min(available_width // 4, self.scaled_pixels(36))
+            if caret_index < len(value)
+            else end_margin
+        )
+        left_budget = available_width + self.scaled_pixels(32)
+        right_budget = available_width + self.scaled_pixels(32)
+
+        win_start = caret_index
+        left_px = 0
+        while win_start > 0 and left_px < left_budget:
+            win_start -= 1
+            left_px += self._char_advance(font, metrics, value[win_start])
+
+        win_end = caret_index
+        right_px = 0
+        length = len(value)
+        while win_end < length and right_px < right_budget:
+            right_px += self._char_advance(font, metrics, value[win_end])
+            win_end += 1
+
+        window_text = value[win_start:win_end]
+        local_caret = caret_index - win_start
+        local_caret_x = self._measure_text(font, window_text[:local_caret]) if local_caret else 0
+        window_width = self._measure_text(font, window_text) if window_text else 0
+
+        if win_start == 0 and win_end == length and window_width <= available_width:
+            return (0, length, local_caret_x, 0)
+
+        local_scroll_x = max(0, local_caret_x - available_width + lookahead)
+        local_scroll_x = min(local_scroll_x, max(0, window_width - available_width + end_margin))
+        return (win_start, win_end, local_caret_x, local_scroll_x)
+
+    def _draw_single_line_field_content(
+        self,
+        rect: pygame.Rect,
+        *,
+        text_left: int,
+        right_edge: int,
+        value: str,
+        active: bool,
+        placeholder: str,
+        cursor: int | None,
+    ) -> None:
+        font = self.small_font
+        available_width = max(1, right_edge - text_left)
+        caret_index = len(value) if cursor is None else max(0, min(cursor, len(value)))
+        if active and value:
+            win_start, win_end, local_caret_x, local_scroll_x = self._window_for_single_line_field(
+                font, value, caret_index, available_width
+            )
+            window_text = value[win_start:win_end]
+            if self.active_selection is not None:
+                sel_start = max(0, min(self.active_selection[0], len(value)))
+                sel_end = max(0, min(self.active_selection[1], len(value)))
+                if sel_end > sel_start and sel_end > win_start and sel_start < win_end:
+                    local_sel_start = max(0, sel_start - win_start)
+                    local_sel_end = min(len(window_text), sel_end - win_start)
+                    x0 = (
+                        text_left
+                        + self._measure_text(font, window_text[:local_sel_start])
+                        - local_scroll_x
+                    )
+                    x1 = (
+                        text_left
+                        + self._measure_text(font, window_text[:local_sel_end])
+                        - local_scroll_x
+                    )
+                    clamped_x0 = max(text_left, min(right_edge, x0))
+                    clamped_x1 = max(text_left, min(right_edge, x1))
+                    if clamped_x1 > clamped_x0:
+                        pygame.draw.rect(
+                            self.surface,
+                            self.theme.text_selection,
+                            pygame.Rect(
+                                clamped_x0,
+                                rect.top + self.scaled_pixels(4),
+                                clamped_x1 - clamped_x0,
+                                max(4, rect.height - self.scaled_pixels(8)),
+                            ),
+                            border_radius=2,
+                        )
+            image = self.glyphs(font, window_text, self.theme.text)
+            draw_y = rect.centery - image.get_height() // 2
+            self.surface.blit(
+                image,
+                (text_left, draw_y),
+                area=pygame.Rect(
+                    local_scroll_x,
+                    0,
+                    min(available_width, max(1, image.get_width() - local_scroll_x)),
+                    image.get_height(),
+                ),
+            )
+            cursor_x = max(
+                text_left,
+                min(rect.right - self.scaled_pixels(6), text_left + local_caret_x - local_scroll_x),
+            )
+        else:
+            shown = value or placeholder
+            color = self.theme.text if value else self.theme.muted
+            self.clipped(
+                shown,
+                pygame.Rect(text_left, rect.top, available_width, rect.height),
+                color,
+                small=True,
+                pad=0,
+            )
+            cursor_x = text_left
+        if active:
+            pygame.draw.rect(
+                self.surface,
+                self.theme.cursor,
+                (
+                    cursor_x,
+                    rect.top + self.scaled_pixels(5),
+                    HAIRLINE_WIDTH + 1,
+                    max(4, rect.height - self.scaled_pixels(10)),
+                ),
+            )
+
     def field(
         self,
         rect: pygame.Rect,
@@ -743,96 +997,16 @@ class Painter:
         radius = self.scaled_pixels(BORDER_RADIUS)
         pygame.draw.rect(self.surface, self.theme.field, rect, border_radius=radius)
         pygame.draw.rect(self.surface, border, rect, width=HAIRLINE_WIDTH, border_radius=radius)
-        font = self.small_font
         inner_pad = self.scaled_pixels(8)
-        text_left = rect.left + inner_pad
-        available_width = max(1, rect.width - 2 * inner_pad)
-        caret_index = len(value) if cursor is None else max(0, min(cursor, len(value)))
-        caret_offset = self._measure_text(font, value[:caret_index]) if value else 0
-        full_width = self._measure_text(font, value) if value else 0
-        if active and value and full_width > available_width:
-            end_margin = self.scaled_pixels(6)
-            lookahead = (
-                min(available_width // 4, self.scaled_pixels(36))
-                if caret_index < len(value)
-                else end_margin
-            )
-            scroll_x = max(0, caret_offset - available_width + lookahead)
-            scroll_x = min(scroll_x, max(0, full_width - available_width + end_margin))
-            if self.active_selection is not None:
-                sel_start = max(0, min(self.active_selection[0], len(value)))
-                sel_end = max(0, min(self.active_selection[1], len(value)))
-                if sel_end > sel_start:
-                    x0 = text_left + self._measure_text(font, value[:sel_start]) - scroll_x
-                    x1 = text_left + self._measure_text(font, value[:sel_end]) - scroll_x
-                    clamped_x0 = max(text_left, min(rect.right - inner_pad, x0))
-                    clamped_x1 = max(text_left, min(rect.right - inner_pad, x1))
-                    if clamped_x1 > clamped_x0:
-                        pygame.draw.rect(
-                            self.surface,
-                            self.theme.selected_row,
-                            pygame.Rect(
-                                clamped_x0,
-                                rect.top + self.scaled_pixels(4),
-                                clamped_x1 - clamped_x0,
-                                max(4, rect.height - self.scaled_pixels(8)),
-                            ),
-                            border_radius=2,
-                        )
-            image = self.glyphs(font, value, self.theme.text)
-            draw_y = rect.centery - image.get_height() // 2
-            self.surface.blit(
-                image,
-                (text_left, draw_y),
-                area=pygame.Rect(
-                    scroll_x,
-                    0,
-                    min(available_width, max(1, image.get_width() - scroll_x)),
-                    image.get_height(),
-                ),
-            )
-            cursor_x = max(
-                text_left,
-                min(rect.right - self.scaled_pixels(6), text_left + caret_offset - scroll_x),
-            )
-        else:
-            if active and value and self.active_selection is not None:
-                sel_start = max(0, min(self.active_selection[0], len(value)))
-                sel_end = max(0, min(self.active_selection[1], len(value)))
-                if sel_end > sel_start:
-                    x0 = text_left + self._measure_text(font, value[:sel_start])
-                    x1 = text_left + self._measure_text(font, value[:sel_end])
-                    clamped_x0 = max(text_left, min(rect.right - inner_pad, x0))
-                    clamped_x1 = max(text_left, min(rect.right - inner_pad, x1))
-                    if clamped_x1 > clamped_x0:
-                        pygame.draw.rect(
-                            self.surface,
-                            self.theme.selected_row,
-                            pygame.Rect(
-                                clamped_x0,
-                                rect.top + self.scaled_pixels(4),
-                                clamped_x1 - clamped_x0,
-                                max(4, rect.height - self.scaled_pixels(8)),
-                            ),
-                            border_radius=2,
-                        )
-            shown = value or placeholder
-            color = self.theme.text if value else self.theme.muted
-            self.clipped(shown, rect, color, small=True)
-            cursor_x = max(
-                text_left, min(rect.right - self.scaled_pixels(6), text_left + caret_offset)
-            )
-        if active:
-            pygame.draw.rect(
-                self.surface,
-                self.theme.cursor,
-                (
-                    cursor_x,
-                    rect.top + self.scaled_pixels(5),
-                    HAIRLINE_WIDTH + 1,
-                    max(4, rect.height - self.scaled_pixels(10)),
-                ),
-            )
+        self._draw_single_line_field_content(
+            rect,
+            text_left=rect.left + inner_pad,
+            right_edge=rect.right - inner_pad,
+            value=value,
+            active=active,
+            placeholder=placeholder,
+            cursor=cursor,
+        )
 
     def header_filter_field(
         self,
@@ -884,98 +1058,17 @@ class Painter:
         )
         self.icon('ui/search', icon_center, icon_size, icon_color)
 
-        font = self.small_font
         inner_right_pad = self.scaled_pixels(8)
         text_left = rect.left + icon_pad_left + icon_size + self.scaled_pixels(6)
-        available_width = max(1, rect.right - inner_right_pad - text_left)
-        caret_index = len(value) if cursor is None else max(0, min(cursor, len(value)))
-        caret_offset = self._measure_text(font, value[:caret_index]) if value else 0
-        full_width = self._measure_text(font, value) if value else 0
-
-        if active and value and full_width > available_width:
-            end_margin = self.scaled_pixels(6)
-            lookahead = (
-                min(available_width // 4, self.scaled_pixels(36))
-                if caret_index < len(value)
-                else end_margin
-            )
-            scroll_x = max(0, caret_offset - available_width + lookahead)
-            scroll_x = min(scroll_x, max(0, full_width - available_width + end_margin))
-            if self.active_selection is not None:
-                sel_start = max(0, min(self.active_selection[0], len(value)))
-                sel_end = max(0, min(self.active_selection[1], len(value)))
-                if sel_end > sel_start:
-                    x0 = text_left + self._measure_text(font, value[:sel_start]) - scroll_x
-                    x1 = text_left + self._measure_text(font, value[:sel_end]) - scroll_x
-                    clamped_x0 = max(text_left, min(rect.right - inner_right_pad, x0))
-                    clamped_x1 = max(text_left, min(rect.right - inner_right_pad, x1))
-                    if clamped_x1 > clamped_x0:
-                        pygame.draw.rect(
-                            self.surface,
-                            self.theme.selected_row,
-                            pygame.Rect(
-                                clamped_x0,
-                                rect.top + self.scaled_pixels(4),
-                                clamped_x1 - clamped_x0,
-                                max(4, rect.height - self.scaled_pixels(8)),
-                            ),
-                            border_radius=2,
-                        )
-            image = self.glyphs(font, value, self.theme.text)
-            draw_y = rect.centery - image.get_height() // 2
-            self.surface.blit(
-                image,
-                (text_left, draw_y),
-                area=pygame.Rect(
-                    scroll_x,
-                    0,
-                    min(available_width, max(1, image.get_width() - scroll_x)),
-                    image.get_height(),
-                ),
-            )
-            cursor_x = max(
-                text_left,
-                min(rect.right - self.scaled_pixels(6), text_left + caret_offset - scroll_x),
-            )
-        else:
-            if active and value and self.active_selection is not None:
-                sel_start = max(0, min(self.active_selection[0], len(value)))
-                sel_end = max(0, min(self.active_selection[1], len(value)))
-                if sel_end > sel_start:
-                    x0 = text_left + self._measure_text(font, value[:sel_start])
-                    x1 = text_left + self._measure_text(font, value[:sel_end])
-                    clamped_x0 = max(text_left, min(rect.right - inner_right_pad, x0))
-                    clamped_x1 = max(text_left, min(rect.right - inner_right_pad, x1))
-                    if clamped_x1 > clamped_x0:
-                        pygame.draw.rect(
-                            self.surface,
-                            self.theme.selected_row,
-                            pygame.Rect(
-                                clamped_x0,
-                                rect.top + self.scaled_pixels(4),
-                                clamped_x1 - clamped_x0,
-                                max(4, rect.height - self.scaled_pixels(8)),
-                            ),
-                            border_radius=2,
-                        )
-            shown = value or placeholder
-            color = self.theme.text if value else self.theme.muted
-            text_rect = pygame.Rect(text_left, rect.top, available_width, rect.height)
-            self.clipped(shown, text_rect, color, small=True, pad=0)
-            cursor_x = max(
-                text_left, min(rect.right - self.scaled_pixels(6), text_left + caret_offset)
-            )
-        if active:
-            pygame.draw.rect(
-                self.surface,
-                self.theme.cursor,
-                (
-                    cursor_x,
-                    rect.top + self.scaled_pixels(5),
-                    HAIRLINE_WIDTH + 1,
-                    max(4, rect.height - self.scaled_pixels(10)),
-                ),
-            )
+        self._draw_single_line_field_content(
+            rect,
+            text_left=text_left,
+            right_edge=rect.right - inner_right_pad,
+            value=value,
+            active=active,
+            placeholder=placeholder,
+            cursor=cursor,
+        )
 
     def list_row(
         self, rect: pygame.Rect, border: tuple[int, int, int], selected: bool = False
@@ -1041,6 +1134,9 @@ class Painter:
 
     def register_text_viewport(self, viewport: TextViewportMetrics) -> None:
         self.text_viewports[viewport.surface] = viewport
+
+    def register_selectable_document(self, document: SelectableDocumentGeometry) -> None:
+        self.selectable_documents[document.surface] = document
 
     def copy_button(
         self,
@@ -1366,7 +1462,7 @@ class Painter:
                     if x1 > x0:
                         pygame.draw.rect(
                             self.surface,
-                            self.theme.selected_row,
+                            self.theme.text_selection,
                             pygame.Rect(
                                 x0,
                                 line_y,
@@ -1405,6 +1501,119 @@ class Painter:
                 thumb_color=self.theme.accent if active else None,
             )
 
+    def _wrap_paragraph_with_spans(
+        self, paragraph: str, width: int, font: pygame.font.Font, metrics: _FontMetrics
+    ) -> list[tuple[str, int, int]]:
+        para_key = (font, paragraph, width)
+        cached = self._paragraph_wrap_cache.get(para_key)
+        if cached is not None:
+            self._paragraph_wrap_cache.move_to_end(para_key)
+            return cached
+
+        para_len = len(paragraph)
+        if para_len == 0:
+            return [('', 0, 0)]
+
+        ascii_advance = metrics.ascii_advance
+        use_mono_ascii = ascii_advance is not None and ascii_advance > 0 and paragraph.isascii()
+        max_chars = (
+            max(1, width // ascii_advance) if use_mono_ascii and ascii_advance is not None else 0
+        )
+        space_width = (
+            ascii_advance if use_mono_ascii and ascii_advance is not None else metrics.space_width
+        )
+
+        def _append_hard_broken(chunk_start: int, chunk_end: int) -> None:
+            if use_mono_ascii:
+                pos = chunk_start
+                while pos < chunk_end:
+                    nxt = min(chunk_end, pos + max_chars)
+                    out.append((paragraph[pos:nxt], pos, nxt))
+                    pos = nxt
+                return
+            if not paragraph.isascii():
+                graphemes = iter_grapheme_spans(paragraph[chunk_start:chunk_end])
+                grapheme_index = 0
+                while grapheme_index < len(graphemes):
+                    seg_start = chunk_start + graphemes[grapheme_index][0]
+                    seg_end = chunk_start + graphemes[grapheme_index][1]
+                    grapheme_index += 1
+                    while grapheme_index < len(graphemes):
+                        candidate_end = chunk_start + graphemes[grapheme_index][1]
+                        if self._measure_text(font, paragraph[seg_start:candidate_end]) > width:
+                            break
+                        seg_end = candidate_end
+                        grapheme_index += 1
+                    out.append((paragraph[seg_start:seg_end], seg_start, seg_end))
+                return
+            pos = chunk_start
+            while pos < chunk_end:
+                seg_start = pos
+                seg_px = 0
+                while pos < chunk_end:
+                    adv = self._char_advance(font, metrics, paragraph[pos])
+                    if pos > seg_start and seg_px + adv > width:
+                        break
+                    seg_px += adv
+                    pos += 1
+                out.append((paragraph[seg_start:pos], seg_start, pos))
+
+        out: list[tuple[str, int, int]] = []
+        line_start = 0
+        line_end = 0
+        line_px = 0
+        word_start = 0
+        while word_start < para_len:
+            space_index = paragraph.find(' ', word_start, para_len)
+            word_end = para_len if space_index == -1 else space_index
+            if use_mono_ascii:
+                word_px = (word_end - word_start) * (ascii_advance or 1)
+            elif not paragraph.isascii():
+                word_px = self._measure_text(font, paragraph[word_start:word_end])
+            else:
+                word_px = 0
+                for idx in range(word_start, word_end):
+                    word_px += self._char_advance(font, metrics, paragraph[idx])
+
+            if line_end == line_start:
+                if word_px > width:
+                    _append_hard_broken(word_start, word_end)
+                    line_start = word_end + 1 if space_index != -1 else word_end
+                    line_end = line_start
+                    line_px = 0
+                else:
+                    line_start = word_start
+                    line_end = word_end
+                    line_px = word_px
+            elif line_px + space_width + word_px <= width:
+                line_end = word_end
+                line_px += space_width + word_px
+            else:
+                out.append((paragraph[line_start:line_end], line_start, line_end))
+                if word_px > width:
+                    _append_hard_broken(word_start, word_end)
+                    line_start = word_end + 1 if space_index != -1 else word_end
+                    line_end = line_start
+                    line_px = 0
+                else:
+                    line_start = word_start
+                    line_end = word_end
+                    line_px = word_px
+
+            if space_index == -1:
+                break
+            word_start = space_index + 1
+
+        if line_start < para_len or not out:
+            final_end = max(line_end, para_len)
+            if line_start <= final_end:
+                out.append((paragraph[line_start:final_end], line_start, final_end))
+
+        if len(self._paragraph_wrap_cache) >= PARAGRAPH_WRAP_CACHE_LIMIT:
+            self._paragraph_wrap_cache.popitem(last=False)
+        self._paragraph_wrap_cache[para_key] = out
+        return out
+
     def _wrap_with_spans(
         self, text: str, width: int, font: pygame.font.Font
     ) -> list[tuple[str, int, int]]:
@@ -1414,45 +1623,17 @@ class Painter:
             self._wrap_spans_cache.move_to_end(key)
             return cached
         metrics = self._font_metrics(font)
-        ascii_advance = metrics.ascii_advance
-        use_monospace_fast_path = ascii_advance is not None and ascii_advance > 0 and text.isascii()
-        max_chars = (
-            max(1, width // ascii_advance)
-            if use_monospace_fast_path and ascii_advance is not None
-            else 0
-        )
         lines: list[tuple[str, int, int]] = []
         offset = 0
         for paragraph in text.split('\n'):
             paragraph_end = offset + len(paragraph)
             if not paragraph:
                 lines.append(('', offset, offset))
-                offset = paragraph_end + 1
-                continue
-            line_start = offset
-            line_end = offset
-            word_start = offset
-            while word_start < paragraph_end:
-                space_index = text.find(' ', word_start, paragraph_end)
-                word_end = paragraph_end if space_index == -1 else space_index
-                if use_monospace_fast_path:
-                    fits = line_end == line_start or (word_end - line_start) <= max_chars
-                else:
-                    fits = (
-                        line_end == line_start
-                        or self._measure_text(font, text[line_start:word_end]) <= width
-                    )
-                if fits:
-                    line_end = word_end
-                else:
-                    lines.append((text[line_start:line_end], line_start, line_end))
-                    line_start = word_start
-                    line_end = word_end
-                if space_index == -1:
-                    break
-                word_start = space_index + 1
-            line_end = max(line_end, paragraph_end)
-            lines.append((text[line_start:line_end], line_start, line_end))
+            else:
+                for seg_text, rel_start, rel_end in self._wrap_paragraph_with_spans(
+                    paragraph, width, font, metrics
+                ):
+                    lines.append((seg_text, offset + rel_start, offset + rel_end))
             offset = paragraph_end + 1
         result = lines or [('', 0, 0)]
         if len(self._wrap_spans_cache) >= WRAP_CACHE_LIMIT:
@@ -1505,7 +1686,11 @@ class Painter:
                 if max_lines is not None and len(lines) >= max_lines:
                     break
                 lines.append(text[line_start:line_end])
-            elif ascii_advance is not None and ascii_advance > 0:
+            elif (
+                ascii_advance is not None
+                and ascii_advance > 0
+                and text[paragraph_start:paragraph_end].isascii()
+            ):
                 # measured: monospace glyph metrics track exact (pen, max_right) in O(n) without
                 # re-measuring the full candidate line on every word.
                 line_start = paragraph_start

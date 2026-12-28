@@ -1,8 +1,10 @@
 import pygame
 
 from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.text.ui_selection import ui_selection_item_span
 from dandy_ide.infrastructure.workspace_renderer.code_view import draw_code_block
 from dandy_ide.infrastructure.workspace_renderer.diagram_renderer import draw_diagram_block
+from dandy_ide.infrastructure.workspace_renderer.geometry import SelectableLineHit, SelectableRunHit
 from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
     MeasuredBlock,
     MeasuredCode,
@@ -47,7 +49,22 @@ __all__ = [
     'draw_markdown',
     'measure_markdown',
     'measured_markdown_content_width',
+    'selection_span_for_item',
 ]
+
+
+def selection_span_for_item(
+    painter: Painter,
+    surface: str,
+    scope_id: str,
+    item_id: str,
+    item_length: int,
+    item_order: dict[str, int],
+) -> tuple[int, int] | None:
+    active = painter.ui_selection
+    if active is None or active.surface != surface or active.scope_id != scope_id:
+        return None
+    return ui_selection_item_span(active, item_id, item_length, item_order)
 
 
 def _is_light_rgb(color: tuple[int, int, int]) -> bool:
@@ -71,6 +88,9 @@ def _draw_measured_line(
     inline_code_bg: tuple[int, int, int] | None = None,
     link_buttons: list[tuple[IdeLink, pygame.Rect]] | None = None,
     mouse_pos: tuple[int, int] | None = None,
+    selection_item_id: str | None = None,
+    selection_span: tuple[int, int] | None = None,
+    selection_collector: list[SelectableLineHit] | None = None,
 ) -> None:
     if origin_y + line.height < clip_rect.top or origin_y > clip_rect.bottom:
         return
@@ -85,6 +105,7 @@ def _draw_measured_line(
     )
     calm_code_fg = _blend_rgb(theme.text, theme.color('code_definition'), 0.28)
     cursor_x = origin_x
+    run_hits: list[SelectableRunHit] = []
 
     for run in line.runs:
         font = _font_for_kind(painter, run.font_kind)
@@ -104,6 +125,33 @@ def _draw_measured_line(
         ):
             link_buttons.append((run.ide_link, hit_rect.clip(clip_rect)))
 
+        text_left = cursor_x + code_pad_x if run.code else cursor_x
+        if selection_collector is not None and selection_item_id is not None:
+            run_hits.append(
+                SelectableRunHit(
+                    text=run.text,
+                    text_start=run.text_start,
+                    text_end=run.text_end,
+                    rect=hit_rect,
+                    text_left=text_left,
+                    font_kind=run.font_kind,
+                )
+            )
+
+        sel_highlight_rect: pygame.Rect | None = None
+        if selection_span is not None and run.text_end > run.text_start:
+            overlap_start = max(selection_span[0], run.text_start)
+            overlap_end = min(selection_span[1], run.text_end)
+            if overlap_end > overlap_start:
+                local_start = overlap_start - run.text_start
+                local_end = overlap_end - run.text_start
+                sel_x0 = text_left + painter._measure_text(font, run.text[:local_start])
+                sel_x1 = text_left + painter._measure_text(font, run.text[:local_end])
+                if sel_x1 > sel_x0:
+                    sel_highlight_rect = pygame.Rect(
+                        sel_x0, origin_y, max(2, sel_x1 - sel_x0), line.height
+                    )
+
         if run.code:
             text_color = theme.accent if is_link else calm_code_fg
             glyph_surface = painter.glyphs(font, run.text, text_color)
@@ -120,6 +168,13 @@ def _draw_measured_line(
                 pill_rect,
                 border_radius=code_radius,
             )
+            if sel_highlight_rect is not None:
+                pygame.draw.rect(
+                    painter.surface,
+                    theme.text_selection,
+                    sel_highlight_rect.clip(pill_rect),
+                    border_radius=2,
+                )
             painter.surface.blit(glyph_surface, (cursor_x + code_pad_x, text_y))
             if is_link:
                 underline_y = min(pill_rect.bottom - 1, text_y + glyph_surface.get_height() - 1)
@@ -138,7 +193,11 @@ def _draw_measured_line(
             else:
                 text_color = base_color
 
-            if is_hovered:
+            if sel_highlight_rect is not None:
+                pygame.draw.rect(
+                    painter.surface, theme.text_selection, sel_highlight_rect, border_radius=2
+                )
+            elif is_hovered:
                 pygame.draw.rect(painter.surface, theme.box, hit_rect, border_radius=code_radius)
 
             glyph_surface = painter.glyphs(font, run.text, text_color)
@@ -167,6 +226,20 @@ def _draw_measured_line(
                 )
 
         cursor_x += run.width
+
+    if selection_collector is not None and selection_item_id is not None and run_hits:
+        line_rect = pygame.Rect(origin_x, origin_y, max(1, cursor_x - origin_x), line.height)
+        clipped_line = line_rect.clip(clip_rect)
+        if clipped_line.width > 0 and clipped_line.height > 0:
+            selection_collector.append(
+                SelectableLineHit(
+                    item_id=selection_item_id,
+                    rect=clipped_line,
+                    runs=tuple(run_hits),
+                    line_start=run_hits[0].text_start,
+                    line_end=run_hits[-1].text_end,
+                )
+            )
 
 
 def _draw_checkbox(
@@ -222,6 +295,9 @@ def _draw_table(
     inline_code_bg: tuple[int, int, int] | None = None,
     link_buttons: list[tuple[IdeLink, pygame.Rect]] | None = None,
     mouse_pos: tuple[int, int] | None = None,
+    selection_item_id: str | None = None,
+    selection_span: tuple[int, int] | None = None,
+    selection_collector: list[SelectableLineHit] | None = None,
 ) -> None:
     table_rect = pygame.Rect(origin_x, origin_y, width, table.height)
     if table_rect.bottom < clip_rect.top or table_rect.top > clip_rect.bottom:
@@ -277,6 +353,9 @@ def _draw_table(
                     inline_code_bg=inline_code_bg,
                     link_buttons=link_buttons,
                     mouse_pos=mouse_pos,
+                    selection_item_id=selection_item_id,
+                    selection_span=selection_span,
+                    selection_collector=selection_collector,
                 )
                 line_y += line.height
             col_x += col_width + 1
@@ -314,6 +393,9 @@ def draw_markdown(
     diagram_expand_buttons: list[tuple[str, str, pygame.Rect]] | None = None,
     mouse_pos: tuple[int, int] | None = None,
     copy_scope: str | None = None,
+    selection_item_id: str | None = None,
+    selection_span: tuple[int, int] | None = None,
+    selection_collector: list[SelectableLineHit] | None = None,
 ) -> None:
     theme = painter.theme
     text_color = base_color if base_color is not None else theme.text
@@ -351,6 +433,9 @@ def draw_markdown(
                     inline_code_bg=inline_code_bg,
                     link_buttons=link_buttons,
                     mouse_pos=mouse_pos,
+                    selection_item_id=selection_item_id,
+                    selection_span=selection_span,
+                    selection_collector=selection_collector,
                 )
                 line_y += line.height
             if block.level == 1:
@@ -372,6 +457,9 @@ def draw_markdown(
                     inline_code_bg=inline_code_bg,
                     link_buttons=link_buttons,
                     mouse_pos=mouse_pos,
+                    selection_item_id=selection_item_id,
+                    selection_span=selection_span,
+                    selection_collector=selection_collector,
                 )
                 line_y += line.height
 
@@ -387,6 +475,10 @@ def draw_markdown(
                 copy_scope=copy_scope,
                 mouse_pos=mouse_pos,
                 clip_rect=clip_rect,
+                selection_span=selection_span,
+                line_spans=block.line_spans,
+                selection_item_id=selection_item_id,
+                selection_collector=selection_collector,
             )
 
         elif isinstance(block, MeasuredDiagram):
@@ -464,6 +556,9 @@ def draw_markdown(
                         inline_code_bg=inline_code_bg,
                         link_buttons=link_buttons,
                         mouse_pos=mouse_pos,
+                        selection_item_id=selection_item_id,
+                        selection_span=selection_span,
+                        selection_collector=selection_collector,
                     )
                     line_y += line.height
                 item_y = item_bottom
@@ -498,6 +593,9 @@ def draw_markdown(
                 diagram_expand_buttons=diagram_expand_buttons,
                 mouse_pos=mouse_pos,
                 copy_scope=copy_scope,
+                selection_item_id=selection_item_id,
+                selection_span=selection_span,
+                selection_collector=selection_collector,
             )
 
         elif isinstance(block, MeasuredRule):
@@ -518,6 +616,9 @@ def draw_markdown(
                 inline_code_bg=_code_pill_bg(theme.background, theme.border),
                 link_buttons=link_buttons,
                 mouse_pos=mouse_pos,
+                selection_item_id=selection_item_id,
+                selection_span=selection_span,
+                selection_collector=selection_collector,
             )
 
         cursor_y = block_bottom

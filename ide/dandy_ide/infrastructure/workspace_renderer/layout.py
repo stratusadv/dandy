@@ -35,6 +35,7 @@ def layout(
     creating_plan: bool = False,
     active_field: str | None = None,
     painter: 'Painter | None' = None,
+    buffer: str = '',
 ) -> SceneLayout:
     width, height = size
     metrics = metrics_for_scale(ide.settings.ui_scale)
@@ -152,7 +153,12 @@ def layout(
         )
         if panel_id == 'explore':
             widgets[panel_id] = explore_widgets(
-                body_rect, view_state, ide.explorer.explorer, metrics, header_rect=header_rect
+                body_rect,
+                view_state,
+                ide.explorer.explorer,
+                metrics,
+                header_rect=header_rect,
+                target_panel_width=usable_target_width,
             )
         elif panel_id == 'discover':
             widgets[panel_id] = discover_widgets(
@@ -163,6 +169,8 @@ def layout(
                 metrics,
                 show_archived=ide.workspace.show_archived_chats,
                 target_panel_width=usable_target_width,
+                discover_buffer=buffer if active_field == 'discover_input' else '',
+                painter=painter,
             )
         elif panel_id == 'spec':
             widgets[panel_id] = spec_widgets(
@@ -273,4 +281,5 @@ def layout(
         'scrollbars': [],
         'copy_targets': [],
         'text_viewports': {},
+        'selectable_documents': {},
     }

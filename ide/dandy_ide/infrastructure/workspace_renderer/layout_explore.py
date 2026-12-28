@@ -86,6 +86,7 @@ def widgets(
     metrics: Metrics,
     *,
     header_rect: pygame.Rect | None = None,
+    target_panel_width: int | None = None,
 ) -> PanelWidgets:
     if view_state != PanelViewState.FULL:
         return _compact_widgets(panel_rect, view_state, explorer, metrics)
@@ -95,6 +96,17 @@ def widgets(
     scaled_tree_width = metrics.scaled_pixels(explorer.tree_width)
     max_tree = max(metrics.scaled_pixels(160), panel_rect.width - metrics.scaled_pixels(220))
     tree_w = max(metrics.scaled_pixels(150), min(scaled_tree_width, max_tree))
+
+    effective_target_width = (
+        max(panel_rect.width, target_panel_width)
+        if target_panel_width is not None
+        else panel_rect.width
+    )
+    target_max_tree = max(
+        metrics.scaled_pixels(160), effective_target_width - metrics.scaled_pixels(220)
+    )
+    target_tree_w = max(metrics.scaled_pixels(150), min(scaled_tree_width, target_max_tree))
+    target_viewer_width = max(0, effective_target_width - target_tree_w - 1)
 
     tree_pane = pygame.Rect(panel_rect.left, panel_rect.top, tree_w, panel_rect.height)
     splitter = pygame.Rect(
@@ -602,13 +614,6 @@ def widgets(
 
     if explorer.is_markdown_file:
         min_title_reserve = metrics.scaled_pixels(90)
-        if explorer.is_reading_markdown:
-            outline_w = metrics.scaled_pixels(56)
-            if right_edge - viewer_header.left > outline_w + min_title_reserve:
-                md_outline_toggle = pygame.Rect(
-                    right_edge - outline_w, button_y, outline_w, button_height
-                )
-                right_edge = md_outline_toggle.left - metrics.scaled_pixels(6)
         read_w = metrics.scaled_pixels(44)
         source_w = metrics.scaled_pixels(54)
         if right_edge - viewer_header.left > read_w + source_w + min_title_reserve:
@@ -617,6 +622,13 @@ def widgets(
                 md_mode_source.left - read_w, button_y, read_w, button_height
             )
             right_edge = md_mode_read.left - metrics.scaled_pixels(6)
+        if explorer.is_reading_markdown:
+            outline_w = metrics.scaled_pixels(56)
+            if right_edge - viewer_header.left > outline_w + min_title_reserve:
+                md_outline_toggle = pygame.Rect(
+                    right_edge - outline_w, button_y, outline_w, button_height
+                )
+                right_edge = md_outline_toggle.left - metrics.scaled_pixels(6)
 
     viewer_body_top = viewer_header.bottom + 1
     commit_files_bar: pygame.Rect | None = None
@@ -912,6 +924,7 @@ def widgets(
         'markdown_blocks': [],
         'markdown_outline_rows': [],
         'markdown_doc_area': None,
+        'target_viewer_width': target_viewer_width,
         'conflict_bar': conflict_bar,
         'conflict_reload': conflict_reload,
         'conflict_keep': conflict_keep,

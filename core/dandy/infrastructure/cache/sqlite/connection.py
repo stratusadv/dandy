@@ -1,3 +1,5 @@
+import contextlib
+import os
 import sqlite3
 from pathlib import Path
 from types import TracebackType
@@ -14,8 +16,15 @@ class SqliteConnection:
 
     def __enter__(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name == 'posix':
+            with contextlib.suppress(OSError):
+                self.db_path.parent.chmod(0o700)
         connection = sqlite3.connect(self.db_path, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+        if os.name == 'posix':
+            with contextlib.suppress(OSError):
+                self.db_path.chmod(0o600)
         try:
+            connection.execute('PRAGMA trusted_schema=OFF')
             connection.execute('PRAGMA journal_mode=WAL')
         except sqlite3.Error:
             connection.close()

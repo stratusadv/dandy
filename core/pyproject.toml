@@ -81,8 +81,7 @@ dandy-ide = { workspace = true }
 
 [build-system]
 requires = [
-    "build",
-    "setuptools",
+    "setuptools>=68",
     "wheel",
 ]
 

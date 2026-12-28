@@ -616,7 +616,7 @@ def test_archive_workflow_preserves_state_guards_running_and_reveals_from_palett
     ide.palette_set_query("Backup Plan")
     chosen = ide.palette.selected_item()
     assert chosen is not None and chosen.category == PaletteCategory.PLAN
-    assert "Archived" in chosen.title
+    assert "Archived" in chosen.subtitle
     ide.execute_palette_item(chosen)
     assert ide.workspace.active_panel == "plan"
     assert ide.workspace.show_archived_plans is True
@@ -2919,4 +2919,522 @@ def test_debounced_saves_coalesce_high_frequency_churn_and_flush_on_close(
     assert state_repo.save_calls == 2
     assert state_repo.load()["projects"][ide.project.root]["console_height"] == 280
     assert bot.closed is True
+
+
+def test_markdown_outline_toggle_persists_across_ide_restarts(tmp_path: Path) -> None:
+    state_repo = InMemoryStateRepo()
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=FakeBotRunner(),
+        state_repository=state_repo,
+    )
+    assert ide.explorer.explorer.markdown_reader.outline_open is True
+    assert ide.explorer_toggle_markdown_outline() is False
+
+    reloaded = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=FakeBotRunner(),
+        state_repository=state_repo,
+    )
+    assert reloaded.explorer.explorer.markdown_reader.outline_open is False
+
+    assert reloaded.explorer_toggle_markdown_outline() is True
+    reloaded_again = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=FakeBotRunner(),
+        state_repository=state_repo,
+    )
+    assert reloaded_again.explorer.explorer.markdown_reader.outline_open is True
+
+
+def test_discover_sanitizes_dead_and_duplicate_links_and_resolves_flexible_targets(
+    tmp_path: Path,
+) -> None:
+    from dandy_ide.domain.discover import IdeLink
+    from dandy_ide.infrastructure.file_repository import FileDocumentRepository
+
+    real_file = tmp_path / "src" / "auth.py"
+    real_file.parent.mkdir(parents=True)
+    real_file.write_text("line1 = 1\nline2 = 2\nline3 = 3\n", encoding="utf-8")
+
+    bot = FakeBotRunner()
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=bot,
+        state_repository=InMemoryStateRepo(),
+        sound_player=RecordingSoundPlayer(),
+    )
+    spec = ide.create_spec("Rotate webhook tokens", name="Webhook Auth")
+    ide.tick(0.1)
+    chat = ide.create_discover_chat("Auth Review")
+
+    bot.next_discover_result = BotResult(
+        success=True,
+        kind="discover",
+        reply=(
+            f"Inspect [auth.py](ide://file/./src/auth.py#L2) and [auth.py](ide://file/src/auth.py#L2) "
+            f"and [auth.py](ide://file/src/auth.py) and [ghost.py](ide://file/does/not/exist.py#L9) "
+            f"and [Webhook Auth](ide://spec/Webhook%20Auth) and [Missing Spec](ide://spec/unknown-id)."
+        ),
+    )
+    ide.send_discover_message("Where is auth?", chat_id=chat.id)
+    ide.tick(0.1)
+
+    links = chat.messages[-1].links
+    assert len(links) == 2
+    assert links[0] == IdeLink(label="auth.py", kind="file", target="src/auth.py", line=2)
+    assert links[1] == IdeLink(label="Webhook Auth", kind="spec", target=spec.id)
+
+    assert ide.open_ide_link(IdeLink(label="Ghost", kind="file", target="does/not/exist.py")) is False
+    assert "File not found" in ide.notice
+    assert ide.open_ide_link(IdeLink(label="Folder", kind="file", target="src")) is True
+    assert ide.open_ide_link(IdeLink(label="By Name", kind="spec", target="Webhook Auth")) is True
+    assert ide.planning.library.selected_spec is spec
+    assert ide.open_ide_link(IdeLink(label="Missing", kind="spec", target="no-such-spec")) is False
+    assert "Spec not found" in ide.notice
+
+
+def test_discover_and_spec_image_attachments_stage_and_persist(tmp_path: Path) -> None:
+    import base64
+    from dandy_ide.infrastructure.image_attachment_store import DiskImageAttachmentStore
+
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    source_image = tmp_path / "mockup.png"
+    source_image.write_bytes(png_bytes)
+
+    captured_discover_images: list[tuple[str, ...]] = []
+    captured_spec_images: list[tuple[str, ...]] = []
+
+    class RecordingBot(FakeBotRunner):
+        def start_discover_reply(
+            self,
+            message: str,
+            history: list[tuple[str, str]],
+            context: str,
+            project_root: str,
+            *,
+            chat_id: str | None = None,
+            ide_snapshot: dict | None = None,
+            image_paths: tuple[str, ...] = (),
+        ) -> str:
+            captured_discover_images.append(image_paths)
+            return super().start_discover_reply(message, history, context, project_root)
+
+        def start_zero_state(
+            self,
+            end_state: str,
+            project_root: str,
+            *,
+            spec_context: str = "",
+            image_paths: tuple[str, ...] = (),
+        ) -> str:
+            captured_spec_images.append(image_paths)
+            return super().start_zero_state(end_state, project_root)
+
+    state_repo = InMemoryStateRepo()
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=RecordingBot(),
+        attachment_store=DiskImageAttachmentStore(),
+        state_repository=state_repo,
+    )
+
+    staged = ide.attach_discover_image(str(source_image))
+    assert staged is not None
+    assert staged.startswith(".dandy/attachments/")
+    assert (tmp_path / staged).is_file()
+    assert ide.discover.library.pending_images == [staged]
+
+    ide.send_discover_message("")
+    assert ide.discover.library.pending_images == []
+    assert captured_discover_images == [(staged,)]
+    assert ide.discover.library.selected_chat is not None
+    assert ide.discover.library.selected_chat.messages[-1].image_paths == (staged,)
+
+    pasted = ide.attach_spec_image_bytes(png_bytes, extension=".png")
+    assert pasted is not None
+    assert ide.workspace.pending_spec_images == [pasted]
+
+    spec = ide.create_spec("Build UI from screenshot", name="Screenshot Spec", mode="full")
+    assert ide.workspace.pending_spec_images == []
+    assert spec.image_paths == [pasted]
+    assert captured_spec_images == [(pasted,)]
+
+    reloaded = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=FakeBotRunner(),
+        state_repository=state_repo,
+    )
+    assert reloaded.planning.library.specifications[0].image_paths == [pasted]
+    assert reloaded.discover.library.chats[0].messages[0].image_paths == (staged,)
+
+
+def test_large_paste_and_text_file_attachments_persist_and_forward_to_runners(tmp_path) -> None:
+    import base64
+    from dandy_ide.domain.agent import (
+        LARGE_PASTE_CHAR_THRESHOLD,
+        LARGE_PASTE_LINE_THRESHOLD,
+        is_large_paste,
+    )
+    from dandy_ide.domain.exceptions import DandyUsageError
+    from dandy_ide.infrastructure.image_attachment_store import DiskImageAttachmentStore
+
+    assert not is_large_paste("short snippet\nline 2")
+    assert is_large_paste("a" * (LARGE_PASTE_CHAR_THRESHOLD + 1))
+    assert is_large_paste("\n".join(f"row {i}" for i in range(LARGE_PASTE_LINE_THRESHOLD + 1)))
+
+    store = DiskImageAttachmentStore()
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    png_file = tmp_path / "shot.png"
+    png_file.write_bytes(png_bytes)
+    log_file = tmp_path / "trace.log"
+    log_file.write_text("ERROR: something broke\n" * 60, encoding="utf-8")
+    bin_file = tmp_path / "binary.dat"
+    bin_file.write_bytes(b"\x00\x01\x02\x03")
+
+    img_rel, img_kind = store.stage_attachment(str(png_file), str(tmp_path))
+    assert img_kind == "image"
+    assert img_rel.startswith(".dandy/attachments/")
+
+    log_rel, log_kind = store.stage_attachment(str(log_file), str(tmp_path))
+    assert log_kind == "file"
+    assert log_rel.startswith(".dandy/attachments/")
+
+    with pytest.raises(DandyUsageError):
+        store.stage_attachment(str(bin_file), str(tmp_path))
+
+    captured_discover_files: list[tuple[str, ...]] = []
+    captured_zero_state_contexts: list[str] = []
+
+    class RecordingBot(FakeBotRunner):
+        def start_discover_reply(
+            self,
+            message,
+            history,
+            context,
+            project_root,
+            *,
+            chat_id=None,
+            ide_snapshot=None,
+            image_paths=(),
+            file_paths=(),
+        ):
+            captured_discover_files.append(tuple(file_paths))
+            return super().start_discover_reply(
+                message, history, context, project_root, chat_id=chat_id, ide_snapshot=ide_snapshot
+            )
+
+        def start_zero_state(
+            self, end_state, project_root, *, spec_context="", image_paths=()
+        ):
+            captured_zero_state_contexts.append(spec_context)
+            return super().start_zero_state(end_state, project_root)
+
+    state_repo = InMemoryStateRepo()
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=RecordingBot(),
+        attachment_store=store,
+        state_repository=state_repo,
+    )
+
+    large_log = "\n".join(f"2026-12-28 line {i}: traceback entry" for i in range(55))
+    staged_paste = ide.attach_discover_pasted_text(large_log)
+    assert staged_paste is not None
+    assert staged_paste.endswith("_55lines.txt")
+    assert (tmp_path / staged_paste).read_text(encoding="utf-8") == large_log
+    assert ide.discover.library.pending_files == [staged_paste]
+
+    ide.send_discover_message("")
+    assert ide.discover.library.pending_files == []
+    assert captured_discover_files == [(staged_paste,)]
+    assert ide.discover.library.selected_chat is not None
+    assert ide.discover.library.selected_chat.messages[-1].file_paths == (staged_paste,)
+
+    staged_spec_file = ide.attach_spec_pasted_text(large_log)
+    assert staged_spec_file is not None
+    assert ide.workspace.pending_spec_files == [staged_spec_file]
+    spec = ide.create_spec("Fix failure described in attached log", name="Log Spec", mode="full")
+    assert ide.workspace.pending_spec_files == []
+    assert spec.file_paths == [staged_spec_file]
+    assert any(staged_spec_file in ctx for ctx in captured_zero_state_contexts)
+
+    reloaded = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=FakeBotRunner(),
+        state_repository=state_repo,
+    )
+    assert reloaded.planning.library.specifications[0].file_paths == [staged_spec_file]
+    assert reloaded.discover.library.chats[0].messages[0].file_paths == (staged_paste,)
+
+
+def test_plan_deviation_fix_creates_plan_or_raises_and_reports_error_when_nothing_to_fix(
+    tmp_path: Path,
+) -> None:
+    from dandy_ide.domain.agent import BotJobKind, BotResult, GeneratedPlanDraft
+    from dandy_ide.domain.console import ConsoleEntryKind
+    from dandy_ide.domain.exceptions import (
+        InvalidPlanUsageError,
+        InvalidSpecificationUsageError,
+    )
+
+    class FixPlannerBot(FakeBotRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fix_calls: list[dict[str, object]] = []
+            self.next_result: BotResult | None = None
+            self.next_job_id: str | None = "fix-job-1"
+            self._fix_results: dict[str, BotResult] = {}
+
+        def start_deviation_fix_plan(
+            self,
+            spec_end_state: str,
+            plan_name: str,
+            plan_planned_state: str,
+            task_instructions: str,
+            deviation_summary: str,
+            project_root: str,
+            *,
+            task_output: str = "",
+            zero_state: list[str] | None = None,
+            decisions: list[tuple[str, str]] | None = None,
+            spec_context: str = "",
+            image_paths: tuple[str, ...] = (),
+        ) -> str | None:
+            self.fix_calls.append(
+                {
+                    "spec_end_state": spec_end_state,
+                    "plan_name": plan_name,
+                    "task_instructions": task_instructions,
+                    "deviation_summary": deviation_summary,
+                }
+            )
+            if self.next_job_id is None:
+                return None
+            job_id = self.next_job_id
+            if self.next_result is not None:
+                self._fix_results[job_id] = self.next_result
+            return job_id
+
+        def poll(self, job_id: str) -> BotResult | None:
+            if job_id in self._fix_results:
+                return self._fix_results.pop(job_id)
+            return super().poll(job_id)
+
+    class RecordingSoundPlayer:
+        def __init__(self) -> None:
+            self.events: list[FeedbackEvent] = []
+
+        def play(self, event: FeedbackEvent) -> None:
+            self.events.append(event)
+
+    bot = FixPlannerBot()
+    sound = RecordingSoundPlayer()
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=bot,
+        sound_player=sound,
+    )
+    spec = ide.create_spec("Support deterministic retries", name="Retry Spec", mode="full")
+    spec.complete_zero_state(["Retry module exists in core/retry.py."])
+    ide.add_criterion("Retry jitter uses injectable RNG", spec.id)
+    plan = ide.create_plan("Core Retries", "Exponential backoff works", spec_id=spec.id)
+    task = ide.create_task("Add retry decorator", plan_id=plan.id)
+    deviation = ide.record_deviation("Hardcoded jitter seed to 0 instead of RNG", task_id=task.id)
+
+    # 1. Fixable deviation creates a new fix Plan in the originating Spec.
+    bot.next_job_id = "fix-job-1"
+    bot.next_result = BotResult(
+        success=True,
+        kind=BotJobKind.DEVIATION_FIX_PLAN,
+        plans=(
+            GeneratedPlanDraft(
+                name="Fix Retry Jitter RNG",
+                planned_state="Retry backoff uses injectable RNG with random default",
+                tasks=("Replace hardcoded seed with RNG parameter", "Add jitter spread test"),
+            ),
+        ),
+    )
+    ide.inspect_deviation(deviation.id)
+    job_id = ide.plan_deviation_fix()
+    assert job_id == "fix-job-1"
+    assert ide.planning.is_planning_deviation_fix(deviation.id) is True
+
+    # Duplicate request while already in flight raises an error.
+    with pytest.raises(InvalidPlanUsageError, match="Already planning"):
+        ide.plan_deviation_fix(deviation.id)
+
+    ide.tick(0.05)
+    assert ide.planning.is_planning_deviation_fix(deviation.id) is False
+    assert len(spec.plans) == 2
+    fix_plan = spec.plans[-1]
+    assert fix_plan.name == "Fix Retry Jitter RNG"
+    assert [t.instructions for t in fix_plan.tasks] == [
+        "Replace hardcoded seed with RNG parameter",
+        "Add jitter spread test",
+    ]
+    assert spec.selected_plan_id == fix_plan.id
+    assert "Fix Retry Jitter RNG" in ide.notice
+
+    # 2. Bot reports nothing to fix -> emits ERROR feedback, notice, and console error (no new plan).
+    bot.next_job_id = "fix-job-2"
+    bot.next_result = BotResult(
+        success=False,
+        kind=BotJobKind.DEVIATION_FIX_PLAN,
+        error="Nothing to fix: deviation was informational only.",
+    )
+    sound.events.clear()
+    ide.plan_deviation_fix(deviation.id)
+    ide.tick(0.05)
+    assert len(spec.plans) == 2
+    assert FeedbackEvent.ERROR in sound.events
+    assert "Nothing to fix" in ide.notice
+    assert any(
+        entry.kind == ConsoleEntryKind.ERROR and "Nothing to fix" in entry.message
+        for entry in ide.console.console.entries
+    )
+
+    # 3. Unavailable planner raises InvalidPlanUsageError synchronously and surfaces error via UI helper.
+    bot.next_job_id = None
+    with pytest.raises(InvalidPlanUsageError, match="Nothing to fix"):
+        ide.plan_deviation_fix(deviation.id)
+    sound.events.clear()
+    assert ide.plan_inspected_deviation_fix() is None
+    assert FeedbackEvent.ERROR in sound.events
+    assert "Nothing to fix" in ide.notice
+
+    # 4. Archived spec raises InvalidSpecificationUsageError.
+    bot.next_job_id = "fix-job-3"
+    ide.set_spec_archived(True, spec.id)
+    with pytest.raises(InvalidSpecificationUsageError, match="Restore specification"):
+        ide.plan_deviation_fix(deviation.id)
+
+
+def test_command_palette_frecency_context_prefixes_and_line_jump(tmp_path: Path) -> None:
+    from dandy_ide.domain.explorer import GitChangeItem
+    from dandy_ide.infrastructure.file_repository import FileDocumentRepository
+    from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+
+    app_file = tmp_path / "app.py"
+    app_file.write_text("\n".join(f"line_{i} = {i}" for i in range(1, 30)), encoding="utf-8")
+    init_file = tmp_path / "__init__.py"
+    init_file.write_text("", encoding="utf-8")
+    dirty_file = tmp_path / "service.py"
+    dirty_file.write_text("VALUE = 1\n", encoding="utf-8")
+
+    state_repo = InMemoryStateRepo()
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=FakeBotRunner(),
+        state_repository=state_repo,
+    )
+    ide.explorer.explorer.git_changes.is_git_repo = True
+    ide.explorer.explorer.git_changes.items = [
+        GitChangeItem(path="service.py", status_code="M", scope="unstaged")
+    ]
+
+    # Active spec + archived spec with similar titles -> active spec ranks above archived.
+    live_spec = ide.create_spec("Audio mixer polish", name="Audio Polish", mode="full")
+    archived_spec = ide.create_spec("Audio mixer legacy", name="Audio Polish Old", mode="full")
+    ide.set_spec_archived(True, archived_spec.id)
+
+    ide.open_command_palette()
+    ide.palette_set_query("Audio Polish")
+    spec_results = [
+        item for item in ide.palette.filtered() if item.category == PaletteCategory.SPEC
+    ]
+    assert spec_results[0].target_id == live_spec.id
+
+    # Settings drop redundant "Setting: " prefix so "theme" prefix-matches Theme cleanly.
+    ide.palette_set_query(",theme")
+    setting_results = ide.palette.filtered()
+    assert setting_results
+    assert all(item.category == PaletteCategory.SETTING for item in setting_results)
+    assert not setting_results[0].title.startswith("Setting:")
+
+    # Inline `>` prefix scopes to Commands immediately.
+    ide.palette_set_query(">git commit")
+    cmd_results = ide.palette.filtered()
+    assert cmd_results
+    assert all(item.category == PaletteCategory.COMMAND for item in cmd_results)
+    assert ide.palette.palette.effective_category_filter == PaletteCategory.COMMAND
+
+    # `file:line` opens the file and jumps directly to the requested line.
+    ide.palette_set_query("app.py:12")
+    assert ide.palette.palette.parsed_query.line_number == 12
+    result_text = ide.execute_palette_item()
+    assert result_text == "Opened app.py:12"
+    assert ide.explorer.explorer.selected_file == str(app_file)
+    assert ide.explorer.explorer.selected_viewer_text() == "line_12 = 12"
+
+    # Pure `:line` jumps within the currently open file.
+    ide.open_command_palette()
+    ide.palette_set_query(":5")
+    jump_text = ide.execute_palette_item()
+    assert jump_text == "Jumped to line 5"
+    assert ide.explorer.explorer.selected_viewer_text() == "line_5 = 5"
+
+    # Frecency persists across workspace reload and bubbles up frequently used items.
+    ide.open_command_palette()
+    ide.palette_set_query("service.py")
+    ide.execute_palette_item()
+    ide._flush_state()
+
+    reloaded = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=FakeBotRunner(),
+        state_repository=state_repo,
+    )
+    reloaded.open_command_palette()
+    top_ids = [item.id for item in reloaded.palette.filtered()[:5]]
+    assert f"file:{dirty_file}" in top_ids
+    assert f"file:{init_file}" not in top_ids[:2]
 

@@ -368,6 +368,8 @@ class Workspace:
         self.project_reset_confirming = False
         self.branch_dropdown_open = False
         self.spec_create_mode: str = 'auto'
+        self.pending_spec_images: list[str] = []
+        self.pending_spec_files: list[str] = []
         self.connection_dropdown_open = False
         self.connection_editing = False
         self.connection_role_picker: str | None = None
@@ -402,6 +404,40 @@ class Workspace:
         self.show_archived_plans: bool = False
         self.show_archived_tasks: bool = False
         self.pulse_clock = 0.0
+
+    def add_pending_spec_image(self, image_path: str) -> bool:
+        cleaned = image_path.strip()
+        if not cleaned or cleaned in self.pending_spec_images:
+            return False
+        self.pending_spec_images.append(cleaned)
+        return True
+
+    def remove_pending_spec_image(self, index: int) -> str | None:
+        if 0 <= index < len(self.pending_spec_images):
+            return self.pending_spec_images.pop(index)
+        return None
+
+    def clear_pending_spec_images(self) -> tuple[str, ...]:
+        items = tuple(self.pending_spec_images)
+        self.pending_spec_images.clear()
+        return items
+
+    def add_pending_spec_file(self, file_path: str) -> bool:
+        cleaned = file_path.strip()
+        if not cleaned or cleaned in self.pending_spec_files:
+            return False
+        self.pending_spec_files.append(cleaned)
+        return True
+
+    def remove_pending_spec_file(self, index: int) -> str | None:
+        if 0 <= index < len(self.pending_spec_files):
+            return self.pending_spec_files.pop(index)
+        return None
+
+    def clear_pending_spec_files(self) -> tuple[str, ...]:
+        items = tuple(self.pending_spec_files)
+        self.pending_spec_files.clear()
+        return items
 
     def shows_archived(self, panel_id: str) -> bool:
         if panel_id == 'discover':

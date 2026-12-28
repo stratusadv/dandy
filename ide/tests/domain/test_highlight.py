@@ -105,7 +105,9 @@ def test_unterminated_string_still_tokenises():
     assert tokens[-1].kind == "string"
 
 
-@pytest.mark.parametrize("language", ["python", "javascript", "clike", "json", "shell", "sql", "config"])
+@pytest.mark.parametrize(
+    "language", ["python", "javascript", "clike", "json", "shell", "sql", "config", "docker", "just"]
+)
 def test_every_supported_language_compiles(language):
     assert pattern_for_language(language) is not None
     assert tokenize("value = 1", language)
@@ -122,5 +124,62 @@ def test_language_for_fence_resolves_aliases_and_info_strings():
     assert language_for_fence("c++") == "clike"
     assert language_for_fence("yml") == "config"
     assert language_for_fence("postgresql") == "sql"
+    assert language_for_fence("docker") == "docker"
+    assert language_for_fence("dockerfile") == "docker"
+    assert language_for_fence("containerfile") == "docker"
+    assert language_for_fence("just") == "just"
+    assert language_for_fence("justfile") == "just"
     assert language_for_fence("") == DEFAULT_LANGUAGE
     assert language_for_fence("unknown_lang") == DEFAULT_LANGUAGE
+
+
+def test_language_for_path_detects_docker_and_just_files():
+    assert language_for_path("Dockerfile") == "docker"
+    assert language_for_path("/repo/Dockerfile.prod") == "docker"
+    assert language_for_path("/repo/app.dockerfile") == "docker"
+    assert language_for_path("/repo/Containerfile") == "docker"
+    assert language_for_path("/repo/Containerfile.ci") == "docker"
+    assert language_for_path("justfile") == "just"
+    assert language_for_path("/repo/Justfile") == "just"
+    assert language_for_path("/repo/.justfile") == "just"
+    assert language_for_path("/repo/tasks.just") == "just"
+
+
+def test_docker_and_just_tokenization_preserves_text_and_highlights_constructs():
+    docker_lines = [
+        "# Build stage",
+        'FROM python:3.13-slim AS builder',
+        'ARG APP_ENV="prod"',
+        'COPY --from=builder /app /srv/app',
+        'EXPOSE 8080',
+    ]
+    for line in docker_lines:
+        tokens = tokenize(line, "docker")
+        assert "".join(token.text for token in tokens) == line
+    assert tokenize("# Build stage", "docker") == [Token("# Build stage", "comment")]
+    from_tokens = tokenize("FROM python:3.13-slim AS builder", "docker")
+    assert Token("FROM", "keyword") in from_tokens
+    assert Token("AS", "keyword") in from_tokens
+    assert Token("builder", "definition") in from_tokens
+    copy_tokens = tokenize("COPY --from=builder /app /srv/app", "docker")
+    assert Token("COPY", "keyword") in copy_tokens
+    assert Token("--from", "definition") in copy_tokens
+
+    just_lines = [
+        "# Run tests",
+        'set dotenv-load := true',
+        '[private]',
+        'version := "3.0.0"',
+        'test target="all": lint',
+        '    @uv run pytest {{target}}',
+    ]
+    for line in just_lines:
+        tokens = tokenize(line, "just")
+        assert "".join(token.text for token in tokens) == line
+    assert tokenize("# Run tests", "just") == [Token("# Run tests", "comment")]
+    recipe_tokens = tokenize('test target="all": lint', "just")
+    assert Token("test", "definition") in recipe_tokens
+    assert Token('"all"', "string") in recipe_tokens
+    body_tokens = tokenize("    @uv run pytest {{target}}", "just")
+    assert Token("@", "keyword") in body_tokens
+    assert Token("{{target}}", "definition") in body_tokens

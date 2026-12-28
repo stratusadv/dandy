@@ -89,6 +89,11 @@ class CopySurface:
 
 
 @dataclass(frozen=True)
+class SelectAllSurface:
+    pass
+
+
+@dataclass(frozen=True)
 class CopyText:
     text: str
     notice: str = 'Copied to clipboard'
@@ -180,6 +185,11 @@ class ClickMarkdownLine:
     source_line: int
 
 
+@dataclass(frozen=True)
+class PickImageAttachment:
+    target: str
+
+
 RoutingOutcome = (
     QuitRequested
     | HandledClick
@@ -196,6 +206,7 @@ RoutingOutcome = (
     | CutField
     | PasteField
     | CopySurface
+    | SelectAllSurface
     | CopyText
     | StartTextSelectionDrag
     | CommitField
@@ -213,5 +224,6 @@ RoutingOutcome = (
     | ScrollActiveView
     | BeginExploreEdit
     | ClickMarkdownLine
+    | PickImageAttachment
     | None
 )

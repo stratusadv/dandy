@@ -16,6 +16,8 @@ class NoopAgentRunner:
         yolo: bool = True,  # noqa: ARG002
         session_key: str | None = None,  # noqa: ARG002
         execution_mode: str = 'full',  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
+        file_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str:
         return f'{self._prefix}-agent'
 
@@ -54,6 +56,7 @@ class NoopBotRunner:
         project_root: str,  # noqa: ARG002
         *,
         spec_context: str = '',  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str:
         return f'{self._prefix}-zero-state'
 
@@ -66,6 +69,7 @@ class NoopBotRunner:
         *,
         decisions: list[tuple[str, str]] | None = None,  # noqa: ARG002
         spec_context: str = '',  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str:
         return f'{self._prefix}-plans'
 
@@ -78,8 +82,26 @@ class NoopBotRunner:
         *,
         decisions: list[tuple[str, str]] | None = None,  # noqa: ARG002
         spec_context: str = '',  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str:
         return f'{self._prefix}-plan-tasks'
+
+    def start_deviation_fix_plan(
+        self,
+        spec_end_state: str,  # noqa: ARG002
+        plan_name: str,  # noqa: ARG002
+        plan_planned_state: str,  # noqa: ARG002
+        task_instructions: str,  # noqa: ARG002
+        deviation_summary: str,  # noqa: ARG002
+        project_root: str,  # noqa: ARG002
+        *,
+        task_output: str = '',  # noqa: ARG002
+        zero_state: list[str] | None = None,  # noqa: ARG002
+        decisions: list[tuple[str, str]] | None = None,  # noqa: ARG002
+        spec_context: str = '',  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
+    ) -> str | None:
+        return None
 
     def start_discover_reply(
         self,
@@ -90,6 +112,8 @@ class NoopBotRunner:
         *,
         chat_id: str | None = None,  # noqa: ARG002
         ide_snapshot: dict[str, object] | None = None,  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
+        file_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str:
         return f'{self._prefix}-discover'
 
@@ -107,6 +131,7 @@ class NoopBotRunner:
         project_root: str,  # noqa: ARG002
         *,
         spec_context: str = '',  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str | None:
         return None
 
@@ -119,6 +144,7 @@ class NoopBotRunner:
         *,
         spec_context: str = '',  # noqa: ARG002
         is_followup: bool = False,  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str | None:
         return None
 
@@ -131,6 +157,7 @@ class NoopBotRunner:
         project_root: str,  # noqa: ARG002
         *,
         spec_context: str = '',  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str | None:
         return None
 
@@ -163,6 +190,8 @@ class NoopBotRunner:
         *,
         zero_state: list[str] | None = None,  # noqa: ARG002
         spec_context: str = '',  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
+        file_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str | None:
         return None
 

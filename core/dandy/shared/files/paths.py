@@ -19,7 +19,7 @@ def expand_user_path(file_path: str | Path) -> Path:
     """
     path = Path(file_path)
 
-    if not path.parts[0].startswith('~'):
+    if not path.parts or not path.parts[0].startswith('~'):
         return path
 
     try:

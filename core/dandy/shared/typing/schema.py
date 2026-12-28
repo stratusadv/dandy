@@ -20,6 +20,12 @@ _JSON_TYPE_TO_PYTHON_TYPE = {
 }
 
 
+_MAX_SCHEMA_DEPTH = 16
+_RESERVED_MODEL_FIELD_NAMES: frozenset[str] = frozenset(
+    {'__base__', '__cls_kwargs__', '__config__', '__doc__', '__module__', '__validators__'}
+)
+
+
 def get_typed_kwargs_from_json_schema(json_schema: dict | str) -> TypedKwargs:
     """The kwargs a pydantic model needs to validate arguments against a schema.
 
@@ -39,11 +45,13 @@ def get_typed_kwargs_from_json_schema(json_schema: dict | str) -> TypedKwargs:
     typed_kwargs_dict = {}
 
     for name, property_schema in properties.items():
-        if not isinstance(name, str):
+        if not isinstance(name, str) or not name or name in _RESERVED_MODEL_FIELD_NAMES:
+            continue
+        if name.startswith('__') and name.endswith('__'):
             continue
 
         property_schema = property_schema if isinstance(property_schema, dict) else {}
-        annotation = _annotation_from_schema(property_schema)
+        annotation = _annotation_from_schema(property_schema, depth=0)
         typed_kwargs_dict[name] = _kwarg_pair(
             annotation, property_schema, name in required_names and 'default' not in property_schema
         )
@@ -83,27 +91,32 @@ def _allow_none(annotation: Any) -> Any:
     return annotation | None
 
 
-def _annotation_from_schema(property_schema: dict) -> Any:
+def _annotation_from_schema(property_schema: dict, *, depth: int = 0) -> Any:
+    if depth >= _MAX_SCHEMA_DEPTH:
+        return Any
+
     if 'enum' in property_schema:
         return _enum_annotation(property_schema['enum'])
 
     schema_type = property_schema.get('type')
-
     if isinstance(schema_type, list):
         return _union_annotation([_annotation_from_type(item) for item in schema_type])
-
     if isinstance(schema_type, str):
-        if schema_type == 'array':
-            return _array_annotation(property_schema)
-
-        return _annotation_from_type(schema_type)
+        return (
+            _array_annotation(property_schema, depth=depth + 1)
+            if schema_type == 'array'
+            else _annotation_from_type(schema_type)
+        )
 
     for keyword in ('anyOf', 'oneOf', 'allOf'):
         arms = property_schema.get(keyword)
-
         if isinstance(arms, list) and arms:
             return _union_annotation(
-                [_annotation_from_schema(arm) for arm in arms if isinstance(arm, dict)]
+                [
+                    _annotation_from_schema(arm, depth=depth + 1)
+                    for arm in arms
+                    if isinstance(arm, dict)
+                ]
             )
 
     return Any
@@ -116,11 +129,11 @@ def _annotation_from_type(schema_type: Any) -> Any:
     return Any
 
 
-def _array_annotation(item_schema: dict) -> Any:
+def _array_annotation(item_schema: dict, *, depth: int = 0) -> Any:
     items = item_schema.get('items')
 
-    if isinstance(items, dict):
-        return list[_annotation_from_schema(items)]
+    if isinstance(items, dict) and depth < _MAX_SCHEMA_DEPTH:
+        return list[_annotation_from_schema(items, depth=depth + 1)]
 
     return list
 

@@ -53,12 +53,17 @@ FILE_ICON_BY_SUFFIX: dict[str, str] = {
     '.tiff': 'image',
     '.tga': 'image',
     '.txt': 'text',
+    '.just': 'shell',
+    '.dockerfile': 'config',
+    '.containerfile': 'config',
 }
 
 FILE_ICON_BY_NAME: dict[str, str] = {
     'justfile': 'shell',
+    '.justfile': 'shell',
     'makefile': 'shell',
     'dockerfile': 'config',
+    'containerfile': 'config',
     '.gitignore': 'git',
 }
 
@@ -69,6 +74,10 @@ def file_icon_kind(name: str, is_dir: bool) -> str:
     lower = name.lower()
     if lower in FILE_ICON_BY_NAME:
         return FILE_ICON_BY_NAME[lower]
+    if lower.startswith(('dockerfile.', 'containerfile.')):
+        return 'config'
+    if lower.startswith(('justfile.', '.justfile.')):
+        return 'shell'
     dot_index = lower.rfind('.')
     suffix = lower[dot_index:] if dot_index > 0 else ''
     return FILE_ICON_BY_SUFFIX.get(suffix, 'file')

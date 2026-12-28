@@ -3,6 +3,7 @@ from typing import Any
 
 from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
+from dandy.shared.cancellation import current_cancellation_token
 
 
 class GitStatusTool(BaseTool):
@@ -24,4 +25,17 @@ class GitStatusTool(BaseTool):
         return session.project_base_path
 
     def handle(self) -> str:
-        return self.run_subprocess(command=['git', 'status', '--short'])
+        return self.run_subprocess(
+            command=[
+                'git',
+                '-c',
+                'core.fsmonitor=false',
+                '-c',
+                'core.pager=cat',
+                '-c',
+                'core.hooksPath=/dev/null',
+                'status',
+                '--short',
+            ],
+            stop_signal=current_cancellation_token(),
+        )

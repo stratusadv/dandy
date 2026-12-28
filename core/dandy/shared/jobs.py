@@ -18,13 +18,16 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from tempfile import gettempdir
 from typing import IO
 
 from dandy.shared.cancellation import CancellationToken, current_cancellation_token
 from dandy.shared.constants import JOB_LOG_MAX_AGE_HOURS
+from dandy.shared.env import build_subprocess_env
+from dandy.shared.paths import DandyPaths
 
 JOB_REGISTRY_LIMIT = 20
+JOB_LOG_MAX_BYTES = 20 * 1024 * 1024
+_MAX_TAIL_SCAN_BYTES = 512 * 1024
 _TAIL_READ_CHUNK_BYTES = 8192
 _STOP_POLL_INTERVAL_SECONDS = 0.25
 _COPIER_JOIN_TIMEOUT_SECONDS = 2.0
@@ -43,6 +46,7 @@ class BackgroundJob:
         self._cancellation_token: CancellationToken = current_cancellation_token()
 
     def start(self, cwd: Path) -> None:
+        child_env = build_subprocess_env()
         if os.name == 'posix':
             self._process = subprocess.Popen(  # noqa: S602
                 self.command,
@@ -50,12 +54,20 @@ class BackgroundJob:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 shell=True,
+                env=child_env,
                 start_new_session=True,
             )
             self._pgid = self._process.pid
         else:
+            creationflags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
             self._process = subprocess.Popen(  # noqa: S602
-                self.command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True
+                self.command,
+                cwd=cwd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                shell=True,
+                env=child_env,
+                creationflags=creationflags,
             )
 
         self._copier = threading.Thread(target=self._copy_output, daemon=True)
@@ -67,6 +79,8 @@ class BackgroundJob:
 
     def _copy_output_posix(self, stdout: IO[bytes], log_file: IO[bytes]) -> None:
         file_descriptor = stdout.fileno()
+        written_bytes = 0
+        truncated = False
         with selectors.DefaultSelector() as selector:
             selector.register(file_descriptor, selectors.EVENT_READ)
             while True:
@@ -90,8 +104,22 @@ class BackgroundJob:
                 if not chunk:
                     break
 
-                log_file.write(chunk)
-                log_file.flush()
+                if written_bytes < JOB_LOG_MAX_BYTES:
+                    allowance = JOB_LOG_MAX_BYTES - written_bytes
+                    to_write = chunk[:allowance]
+                    log_file.write(to_write)
+                    written_bytes += len(to_write)
+                    if len(to_write) < len(chunk) and not truncated:
+                        truncated = True
+                        log_file.write(b'\n[job log truncated at size limit]\n')
+                    log_file.flush()
+
+    def _open_private_log_file(self) -> IO[bytes]:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        if hasattr(os, 'O_NOFOLLOW'):
+            flags |= os.O_NOFOLLOW
+        file_descriptor = os.open(self.log_path, flags, 0o600)
+        return os.fdopen(file_descriptor, 'wb')
 
     def _copy_output(self) -> None:
         if self._process is None or self._process.stdout is None:
@@ -99,10 +127,12 @@ class BackgroundJob:
 
         stdout = self._process.stdout
         try:
-            with open(self.log_path, 'wb') as log_file:
+            with self._open_private_log_file() as log_file:
                 if os.name == 'posix':
                     self._copy_output_posix(stdout, log_file)
                 else:
+                    written_bytes = 0
+                    truncated = False
                     while True:
                         if self._cancellation_token.is_set():
                             self.kill()
@@ -114,8 +144,15 @@ class BackgroundJob:
                         if not chunk:
                             break
 
-                        log_file.write(chunk)
-                        log_file.flush()
+                        if written_bytes < JOB_LOG_MAX_BYTES:
+                            allowance = JOB_LOG_MAX_BYTES - written_bytes
+                            to_write = chunk[:allowance]
+                            log_file.write(to_write)
+                            written_bytes += len(to_write)
+                            if len(to_write) < len(chunk) and not truncated:
+                                truncated = True
+                                log_file.write(b'\n[job log truncated at size limit]\n')
+                            log_file.flush()
         except (OSError, ValueError):
             pass
         finally:
@@ -200,13 +237,21 @@ class BackgroundJob:
                 chunks: list[bytes] = []
                 position = file_size
                 newlines_found = 0
+                bytes_scanned = 0
 
-                while position > 0 and newlines_found <= tail_lines:
-                    read_size = min(_TAIL_READ_CHUNK_BYTES, position)
+                while (
+                    position > 0
+                    and newlines_found <= tail_lines
+                    and bytes_scanned < _MAX_TAIL_SCAN_BYTES
+                ):
+                    read_size = min(
+                        _TAIL_READ_CHUNK_BYTES, position, _MAX_TAIL_SCAN_BYTES - bytes_scanned
+                    )
                     position -= read_size
                     log_file.seek(position)
                     chunk = log_file.read(read_size)
                     chunks.append(chunk)
+                    bytes_scanned += len(chunk)
                     newlines_found += chunk.count(b'\n')
         except OSError:
             return '(no output recorded yet)'
@@ -228,8 +273,11 @@ class JobRegistry:
         self._log_prefix: str = f'{os.getpid()}-{id(self)}-{next(_REGISTRY_SEQUENCE)}'
 
     def _directory(self) -> Path:
-        directory = Path(gettempdir()) / 'dandy-jobs'
+        directory = DandyPaths.user_cache_dir() / 'jobs'
         directory.mkdir(parents=True, exist_ok=True)
+        if os.name == 'posix':
+            with contextlib.suppress(OSError):
+                directory.chmod(0o700)
         self._sweep_stale_logs_once(directory)
 
         return directory

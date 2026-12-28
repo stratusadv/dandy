@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
-import os
 from pathlib import Path
 import re
 import subprocess
 
+from dandy.shared.env import build_subprocess_env
 from dandy_ide.domain.exceptions import GitOperationExternalError, PathOutsideRootUsageError
 from dandy_ide.domain.explorer.git_models import GitAheadBehind, GitRepoState, parse_ahead_behind
 
@@ -60,6 +60,7 @@ def _patch_has_zero_context(patch: str) -> bool:
 class GitCodeRepository:
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).resolve()
+        self._git_dir_cache: Path | None = None
 
     def init_repo(self) -> None:
         try:
@@ -109,14 +110,24 @@ class GitCodeRepository:
             return GitAheadBehind()
         return parse_ahead_behind(output)
 
-    def repo_state(self) -> GitRepoState:
+    def _resolve_git_dir(self) -> Path | None:
+        if self._git_dir_cache is not None and self._git_dir_cache.exists():
+            return self._git_dir_cache
         try:
             git_dir_raw = self._git('rev-parse', '--git-dir').strip()
         except (subprocess.CalledProcessError, OSError):
-            return GitRepoState(head_exists=False)
+            self._git_dir_cache = None
+            return None
         git_dir = Path(git_dir_raw)
         if not git_dir.is_absolute():
             git_dir = (self.root / git_dir).resolve()
+        self._git_dir_cache = git_dir
+        return git_dir
+
+    def repo_state(self, *, stash_count: int | None = None) -> GitRepoState:
+        git_dir = self._resolve_git_dir()
+        if git_dir is None:
+            return GitRepoState(head_exists=False)
 
         operation = ''
         if (git_dir / 'rebase-merge').exists() or (git_dir / 'rebase-apply').exists():
@@ -128,22 +139,28 @@ class GitCodeRepository:
         elif (git_dir / 'REVERT_HEAD').exists():
             operation = 'revert'
 
-        head_exists = self.head_sha() is not None
+        # measured: a single `rev-parse --abbrev-ref HEAD` determines both head_exists and
+        # detached state without spawning separate head_sha + symbolic-ref subprocesses.
+        head_exists = True
         detached_sha: str | None = None
-        if head_exists:
-            try:
-                self._git('symbolic-ref', '-q', 'HEAD')
-            except subprocess.CalledProcessError:
+        try:
+            branch_ref = self._git('rev-parse', '--abbrev-ref', 'HEAD').strip()
+        except (subprocess.CalledProcessError, OSError):
+            head_exists = False
+        else:
+            if branch_ref == 'HEAD':
                 detached_sha = self._short_head_sha()
-            except OSError:
-                detached_sha = None
 
-        stash_count = len([line for line in self.list_stashes().splitlines() if line.strip()])
+        resolved_stashes = (
+            stash_count
+            if stash_count is not None
+            else len([line for line in self.list_stashes().splitlines() if line.strip()])
+        )
         return GitRepoState(
             operation=operation,
             detached_sha=detached_sha,
             head_exists=head_exists,
-            stash_count=stash_count,
+            stash_count=resolved_stashes,
         )
 
     def status(self) -> str:
@@ -247,10 +264,21 @@ class GitCodeRepository:
             raise GitOperationExternalError(_format_git_error(error)) from error
 
     def discard(self, path: str, *, untracked: bool = False) -> None:
-        target = self._inside_root(path)
         if untracked:
+            candidate = self.root / path
+            if candidate.is_symlink():
+                parent_resolved = candidate.parent.resolve()
+                if not parent_resolved.is_relative_to(self.root):
+                    error_message = f'Path escapes project root: {path}'
+                    raise PathOutsideRootUsageError(error_message)
+                try:
+                    candidate.unlink()
+                except OSError as error:
+                    raise GitOperationExternalError(str(error)) from error
+                return
+            target = self._inside_root(path)
             try:
-                if target.is_file() or target.is_symlink():
+                if target.is_file():
                     target.unlink()
                 else:
                     error_message = f'Cannot discard non-file path: {path}'
@@ -258,6 +286,7 @@ class GitCodeRepository:
             except OSError as error:
                 raise GitOperationExternalError(str(error)) from error
             return
+        self._inside_root(path)
         try:
             self._git('checkout', '--', path)
         except (subprocess.CalledProcessError, OSError) as error:
@@ -334,8 +363,9 @@ class GitCodeRepository:
             if '/' in branch:
                 prefix, local_name = branch.split('/', 1)
                 if prefix in remotes and local_name:
-                    if self._local_branch_exists(local_name):
-                        self._git('checkout', local_name)
+                    safe_local = _validate_ref_name(local_name)
+                    if self._local_branch_exists(safe_local):
+                        self._git('checkout', safe_local)
                     else:
                         self._git('checkout', '--track', branch)
                     return
@@ -445,10 +475,12 @@ class GitCodeRepository:
                     raise GitOperationExternalError(error_message) from error
                 remote_name = 'origin' if 'origin' in remotes else remotes[0]
                 if branch and not branch.startswith('@'):
+                    safe_remote = _validate_ref_name(remote_name)
+                    safe_branch = _validate_ref_name(branch)
                     retry_args = ['push', '-u']
                     if force_with_lease:
                         retry_args.append('--force-with-lease')
-                    retry_args.extend([remote_name, branch])
+                    retry_args.extend([safe_remote, safe_branch])
                     try:
                         self._git(*retry_args)
                     except (subprocess.CalledProcessError, OSError) as retry_error:
@@ -630,20 +662,30 @@ class GitCodeRepository:
             raise GitOperationExternalError(_format_git_error(error)) from error
 
     def _git(self, *args: str, env_overrides: dict[str, str] | None = None) -> str:
-        env = {**os.environ, **env_overrides} if env_overrides else None
+        env = build_subprocess_env()
+        if env_overrides:
+            env.update(env_overrides)
         result = subprocess.run(
-            ['git', *args], cwd=self.root, capture_output=True, text=True, check=True, env=env
+            ['git', '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+            timeout=60,
         )
         return result.stdout
 
     def _git_with_input(self, stdin_text: str, *args: str) -> str:
         result = subprocess.run(
-            ['git', *args],
+            ['git', '-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', *args],
             cwd=self.root,
             input=stdin_text,
             capture_output=True,
             text=True,
             check=True,
+            env=build_subprocess_env(),
+            timeout=60,
         )
         return result.stdout
 

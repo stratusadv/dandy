@@ -629,7 +629,7 @@ def draw_history_list(
             ref_label = primary_ref if len(primary_ref) <= 14 else f'{primary_ref[:13]}…'
             ref_w = min(
                 painter.scaled_pixels(84),
-                painter.hint_font.size(ref_label)[0] + painter.scaled_pixels(8),
+                painter._measure_text(painter.hint_font, ref_label) + painter.scaled_pixels(8),
             )
             ref_h = painter.scaled_pixels(14)
             ref_rect = pygame.Rect(text_left, row_rect.centery - ref_h // 2, ref_w, ref_h)
@@ -1182,7 +1182,7 @@ def draw_diff_viewer(
         cursor_x = viewer_header.left + painter.scaled_pixels(10)
         sha_label = selected_commit.short_sha
         sha_color = theme.color('git_added') if selected_commit.unpushed else accent
-        sha_width = painter.small_font.size(sha_label)[0] + painter.scaled_pixels(12)
+        sha_width = painter._measure_text(painter.small_font, sha_label) + painter.scaled_pixels(12)
         sha_height = painter.scaled_pixels(18)
         sha_rect = pygame.Rect(
             cursor_x, viewer_header.centery - sha_height // 2, sha_width, sha_height
@@ -1204,7 +1204,7 @@ def draw_diff_viewer(
         if parsed_diff.deletions > 0:
             stat_parts.append((f'-{parsed_diff.deletions}', theme.color('git_deleted')))
         stat_width = sum(
-            painter.small_font.size(text)[0] + painter.scaled_pixels(6)
+            painter._measure_text(painter.small_font, text) + painter.scaled_pixels(6)
             for text, _color in stat_parts
         )
         stat_gap = painter.scaled_pixels(8) if stat_parts else 0
@@ -1274,7 +1274,9 @@ def draw_diff_viewer(
         cursor_x = viewer_header.left + painter.scaled_pixels(10)
         scope_label = selected.scope.upper()
         scope_color = theme.color(_scope_color_role(selected.scope))
-        scope_width = painter.small_font.size(scope_label)[0] + painter.scaled_pixels(12)
+        scope_width = painter._measure_text(
+            painter.small_font, scope_label
+        ) + painter.scaled_pixels(12)
         scope_height = painter.scaled_pixels(18)
         scope_rect = pygame.Rect(
             cursor_x, viewer_header.centery - scope_height // 2, scope_width, scope_height
@@ -1289,7 +1291,7 @@ def draw_diff_viewer(
         if parsed_diff.deletions > 0:
             stat_parts.append((f'-{parsed_diff.deletions}', theme.color('git_deleted')))
         stat_width = sum(
-            painter.small_font.size(text)[0] + painter.scaled_pixels(6)
+            painter._measure_text(painter.small_font, text) + painter.scaled_pixels(6)
             for text, _color in stat_parts
         )
         stat_gap = painter.scaled_pixels(8) if stat_parts else 0
@@ -1546,7 +1548,7 @@ def draw_diff_viewer(
                 if diff_selection.line_mode:
                     low_line, high_line = diff_selection.line_range
                     if low_line <= line_index <= high_line:
-                        pygame.draw.rect(painter.surface, theme.selected_row, code_row)
+                        pygame.draw.rect(painter.surface, theme.text_selection, code_row)
                 else:
                     col_span = diff_selection.line_column_span(line_index, len(diff_line.text))
                     if col_span is not None:
@@ -1569,7 +1571,7 @@ def draw_diff_viewer(
                         if vis_right > vis_left:
                             pygame.draw.rect(
                                 painter.surface,
-                                theme.selected_row,
+                                theme.text_selection,
                                 pygame.Rect(
                                     vis_left, row_y, max(2, vis_right - vis_left), line_height
                                 ),

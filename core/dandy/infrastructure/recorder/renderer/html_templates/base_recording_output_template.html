@@ -1,228 +1,203 @@
 <!doctype html>
-
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
     <title>Dandy Debug: __recording_id__</title>
     <link rel="icon"
           href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj4KICA8Y2lyY2xlIGN4PSI1MCIgY3k9IjUwIiByPSI0MCIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSJyZWQiIC8+Cjwvc3ZnPg=="
           type="image/svg+xml">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
-          integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-
-    <style type="text/css">
-        .text-run {
-            color: #99AA99 !important;
-        }
-
-        .bg-run {
-            background-color: #DDE0DD !important;
-        }
-
-        .text-retry {
-            color: #999900 !important;
-        }
-
-        .bg-retry {
-            background-color: #DDDDAA !important;
-        }
-
-        .text-request {
-            color: #9900FF !important;
-        }
-
-        .bg-request {
-            background-color: #DDCCFF !important;
-        }
-
-        .text-response {
-            color: #0099FF !important;
-        }
-
-        .bg-response {
-            background-color: #CCDDFF !important;
-        }
-
-        .text-result {
-            color: #AA9999 !important;
-        }
-
-        .bg-result {
-            background-color: #D0CCCC !important;
-        }
-
-        .text-success {
-            color: #009900 !important;
-        }
-
-        .bg-success {
-            background-color: #DDFFDD !important;
-        }
-
-        .text-warning {
-            color: #FF9900 !important;
-        }
-
-        .bg-warning {
-            background-color: #FFDDAA !important;
-        }
-
-        .text-failure {
-            color: #BB0000 !important;
-        }
-
-        .bg-failure {
-            background-color: #FFCCCC !important;
-        }
-
-        .text-other {
-            color: #9999BB !important;
-        }
-
-        .bg-other {
-            background-color: #EEEEF3 !important;
-        }
-
-        .text-attribute {
-            color: #777777 !important;
-        }
-
-        .bg-attribute {
-            background-color: #f9f9f9 !important;
-        }
-
-        .bg-top {
-            background-color: #FFFFFF !important;
-        }
-
-        .white-space-pre-wrap {
-            white-space: pre-wrap;
-        }
-
-        .cursor-pointer {
-            cursor: pointer !important;
-        }
-
-        .fs-7 {
-            font-size: 0.8rem !important;
-        }
-
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f8f9fa; color: #212529; }
+        .topbar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem 1rem; background: #fff; border-bottom: 1px solid #343a40; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+        .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; }
+        .stat { text-align: center; }
+        .stat-label { font-size: 0.78rem; color: #6c757d; display: block; }
+        .stat-val { font-weight: 700; }
+        .actions { display: flex; align-items: center; gap: 0.5rem; }
+        button { padding: 0.35rem 0.7rem; border: 1px solid #212529; border-radius: 4px; background: #fff; cursor: pointer; font-size: 0.85rem; }
+        button:hover { background: #212529; color: #fff; }
+        .events { padding: 0.75rem 1rem; display: flex; flex-direction: column; gap: 0.45rem; }
+        .event-card { border: 1px solid #dee2e6; border-radius: 6px; background: #fff; overflow: hidden; }
+        .event-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.45rem 0.75rem; cursor: pointer; user-select: none; }
+        .event-title { display: flex; align-items: center; gap: 0.45rem; font-weight: 500; }
+        .event-metrics { display: flex; gap: 1rem; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+        .event-body { display: none; padding: 0.65rem 0.85rem; font-family: ui-monospace, monospace; font-size: 0.84rem; border-top: 1px solid #dee2e6; }
+        .event-card.open .event-body { display: block; }
+        .attr-table { width: 100%; border-collapse: collapse; }
+        .attr-table td { padding: 0.25rem 0.4rem; vertical-align: top; }
+        .attr-key { color: #666; text-align: right; white-space: nowrap; }
+        .attr-val { width: 100%; white-space: pre-wrap; word-break: break-word; }
+        .attr-card { border: 1px solid #e2e6ea; border-radius: 4px; background: #f9f9f9; padding: 0.5rem 0.75rem; margin-top: 0.4rem; }
+        .attr-dropdown-toggle { cursor: pointer; font-weight: 600; color: #555; }
+        .attr-dropdown-content { display: none; margin-top: 0.4rem; white-space: pre-wrap; word-break: break-word; }
+        .attr-card.open .attr-dropdown-content { display: block; }
+        .bg-run { background: #dde0dd; }
+        .bg-retry { background: #ddddaa; }
+        .bg-request { background: #ddccff; }
+        .bg-response { background: #ccddff; }
+        .bg-result { background: #d0cccc; }
+        .bg-success { background: #ddffdd; }
+        .bg-warning { background: #ffddaa; }
+        .bg-failure { background: #ffcccc; }
+        .bg-other { background: #eeeef3; }
+        .img-preview { max-width: 100%; border: 1px solid #dee2e6; border-radius: 4px; margin: 0.5rem 0; }
+        .footer-time { text-align: right; color: #6c757d; margin-top: 0.5rem; font-size: 0.8rem; }
     </style>
-
 </head>
+<body>
+    <header class="topbar">
+        <div class="meta">
+            <img style="height: 2rem;" alt="Dandy"
+                 src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj4KICA8Y2lyY2xlIGN4PSI1MCIgY3k9IjUwIiByPSI0MCIgc3Ryb2tlPSJibGFjayIgc3Ryb2tlLXdpZHRoPSIzIiBmaWxsPSJyZWQiIC8+Cjwvc3ZnPg==">
+            <div class="stat"><span class="stat-label">Dandy</span><span class="stat-val">v__dandy_version__</span></div>
+            <div class="stat"><span class="stat-label">Recording</span><span class="stat-val">__recording_id__</span></div>
+            <div class="stat"><span class="stat-label">Events</span><span class="stat-val" id="stat-events">0</span></div>
+            <div class="stat"><span class="stat-label">Date &amp; Time</span><span class="stat-val">__recording_datetime__</span></div>
+        </div>
+        <div class="actions">
+            <button type="button" id="btn-open-all">Expand All</button>
+            <button type="button" id="btn-close-all">Collapse All</button>
+            <div class="stat"><span class="stat-label">Token Usage</span><span class="stat-val" id="stat-tokens">0</span></div>
+            <div class="stat"><span class="stat-label">Run Time</span><span class="stat-val" id="stat-runtime">0.000s</span></div>
+        </div>
+    </header>
+    <main class="events" id="events-root"></main>
+    <!-- __recording_event_template__ -->
+    <script>
+    (function () {
+        const recording = __recording_json__;
+        const IMAGE_SIGNATURES = {
+            R0lGODdh: 'image/gif',
+            R0lGODlh: 'image/gif',
+            iVBORw0KGgo: 'image/png',
+            '/9j/': 'image/jpeg'
+        };
+        const BASE64_PATTERN = /^[A-Za-z0-9+/=\r\n]+$/;
 
-<body class="bg-light">
-
-<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-
-<script defer>
-    document.addEventListener('alpine:init', () => {
-        Alpine.data('dandy_recording', () => ({
-            init() {
-                for (let i = 0; i < this.recording.event_store.events.length; i++) {
-                    this.recording.event_store.events[i].show_details = false
-                }
-            },
-
-            open_all() {
-                for (let i = 0; i < this.recording.event_store.events.length; i++) {
-                    this.recording.event_store.events[i].show_details = true
-                }
-            },
-
-            close_all() {
-                for (let i = 0; i < this.recording.event_store.events.length; i++) {
-                    this.recording.event_store.events[i].show_details = false
-                }
-            },
-
-            recording: __recording_json__
-        }))
-    })
-</script>
-
-<script type="application/javascript">
-    function detect_mime_type(base64_string) {
-        const SIGNATURES = {
-            JVBERi0: "application/pdf",
-            R0lGODdh: "image/gif",
-            R0lGODlh: "image/gif",
-            iVBORw0KGgo: "image/png",
-            "/9j/": "image/jpg"
-        }
-
-        for (let signature in SIGNATURES) {
-            if (base64_string.indexOf(signature) === 0) {
-                return SIGNATURES[signature];
+        function safeImageDataUri(raw) {
+            if (typeof raw !== 'string' || !BASE64_PATTERN.test(raw)) {
+                return null;
             }
+            for (const sig in IMAGE_SIGNATURES) {
+                if (raw.indexOf(sig) === 0) {
+                    return 'data:' + IMAGE_SIGNATURES[sig] + ';base64,' + raw;
+                }
+            }
+            return null;
         }
-    }
-</script>
 
-<div x-data="dandy_recording" class="container-fluid bg-light">
+        function el(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined && text !== null) node.textContent = String(text);
+            return node;
+        }
 
-    <div class="row sticky-top bg-top py-1 mb-1 border-bottom border-dark shadow-sm">
-        <div class="col-lg-auto align-middle ps-3 pe-0 py-2 d-none d-lg-block">
-            <img style="height: 2.2rem;" src="https://dandysoftware.com/static/img/dandy_icon_128.png">
-        </div>
-        <div class="col-12 col-md-auto ps-3 pb-1">
-            <div class="pe-4 float-start text-center">
-                <span class="fs-7 text-muted">Dandy</span>
-                <br>
-                <span class="fw-bold">v__dandy_version__</span>
-            </div>
-            <div class="pe-4 float-start text-center">
-                <span class="fs-7 text-muted">Recording</span>
-                <br>
-                <span class="fw-bold">__recording_id__</span>
-            </div>
-            <div class="pe-4 float-start text-center">
-                <span class="fs-7 text-muted">Events</span>
-                <br>
-                <span class="fw-bold" x-html="recording.event_count"></span>
-            </div>
-            <div class="pe-4 float-start text-center">
-                <span class="fs-7 text-muted">Date & Time</span>
-                <br>
-                <span class="fw-bold" x-html="">__recording_datetime__</span>
-            </div>
-        </div>
+        document.getElementById('stat-events').textContent = String(recording.event_count || 0);
+        document.getElementById('stat-tokens').textContent = Number(recording.token_usage || 0).toLocaleString();
+        document.getElementById('stat-runtime').textContent = Number(recording.run_time_seconds || 0).toFixed(3) + 's';
 
-        <div class="col-12 col-md text-end pe-3 me-2">
-            <a class="btn btn-outline-dark pt-1 mt-2 me-2 shadow-sm" @click="open_all()"><i
-                    class="bi bi-arrows-expand"></i></a>
+        const root = document.getElementById('events-root');
+        const cards = [];
+        const events = (recording.event_store && recording.event_store.events) || [];
 
-            <a class="btn btn-outline-dark pt-1 mt-2 me-2 shadow-sm" @click="close_all()"><i
-                    class="bi bi-arrows-collapse"></i></a>
+        events.forEach(function (event) {
+            const card = el('section', 'event-card');
+            const bgClass = 'bg-' + String(event.type || 'other').replace(/[^a-z]/g, '');
+            const header = el('div', 'event-header ' + bgClass);
+            const title = el('div', 'event-title');
+            const toggleGlyph = el('span', '', '+');
+            title.appendChild(toggleGlyph);
+            title.appendChild(el('span', '', event.object_name || ''));
+            title.appendChild(el('span', '', '->'));
+            title.appendChild(el('span', '', event.callable_name || ''));
 
-            <div style="width: 90px;" class="float-end text-end pe-1 fw-bold">
-                <span class="fw-normal fs-7 text-muted">Run Time</span>
-                <br>
-                <span x-html="recording.run_time_seconds.toFixed(3) + 's'"></span>
-            </div>
+            const metrics = el('div', 'event-metrics');
+            metrics.appendChild(el('span', '', event.id || ''));
+            metrics.appendChild(el('span', '', event.token_usage > 0 ? Number(event.token_usage).toLocaleString() : '-'));
+            metrics.appendChild(el('span', '', Number(event.complete_run_time_seconds || 0).toFixed(3) + 's'));
 
-            <div style="width: 120px;" class="float-end text-end pe-1 fw-bold">
-                <span class="fw-normal fs-7 text-muted">Token Usage</span>
-                <br>
-                <span x-html="recording.token_usage.toLocaleString()"></span>
-            </div>
-        </div>
-    </div>
+            header.appendChild(title);
+            header.appendChild(metrics);
+            header.addEventListener('click', function () {
+                const isOpen = card.classList.toggle('open');
+                toggleGlyph.textContent = isOpen ? '-' : '+';
+            });
 
-    <template x-for="event in recording.event_store.events">
+            const body = el('div', 'event-body');
+            const table = el('table', 'attr-table');
+            const tbody = document.createElement('tbody');
+            const attrs = event.attributes || [];
 
-        __recording_event_template__
+            attrs.forEach(function (attr) {
+                if (attr.is_dropdown) {
+                    const tr = document.createElement('tr');
+                    const td = document.createElement('td');
+                    td.colSpan = 2;
+                    const box = el('div', 'attr-card');
+                    const btn = el('div', 'attr-dropdown-toggle', '+ ' + (attr.key || ''));
+                    const content = el('div', 'attr-dropdown-content', attr.value || '');
+                    btn.addEventListener('click', function () {
+                        const open = box.classList.toggle('open');
+                        btn.textContent = (open ? '- ' : '+ ') + (attr.key || '');
+                    });
+                    box.appendChild(btn);
+                    box.appendChild(content);
+                    td.appendChild(box);
+                    tr.appendChild(td);
+                    tbody.appendChild(tr);
+                } else if (attr.is_card) {
+                    const tr = document.createElement('tr');
+                    const td = document.createElement('td');
+                    td.colSpan = 2;
+                    const box = el('div', 'attr-card');
+                    box.appendChild(el('div', 'attr-key', (attr.key || '') + ':'));
+                    box.appendChild(el('div', 'attr-val', attr.value || ''));
+                    td.appendChild(box);
+                    tr.appendChild(td);
+                    tbody.appendChild(tr);
+                } else if (attr.is_base64_image) {
+                    const uri = safeImageDataUri(attr.value);
+                    if (uri) {
+                        const tr = document.createElement('tr');
+                        const td = document.createElement('td');
+                        td.colSpan = 2;
+                        const img = document.createElement('img');
+                        img.className = 'img-preview';
+                        img.alt = 'recorded image';
+                        img.src = uri;
+                        td.appendChild(img);
+                        tr.appendChild(td);
+                        tbody.appendChild(tr);
+                    }
+                } else {
+                    const tr = document.createElement('tr');
+                    tr.appendChild(el('td', 'attr-key', (attr.key || '') + ':'));
+                    tr.appendChild(el('td', 'attr-val', attr.value !== undefined ? attr.value : ''));
+                    tbody.appendChild(tr);
+                }
+            });
 
-    </template>
+            table.appendChild(tbody);
+            body.appendChild(table);
+            body.appendChild(el('div', 'footer-time', 'Run Time: ' + Number(event.run_time_seconds || 0).toFixed(3) + 's'));
+            card.appendChild(header);
+            card.appendChild(body);
+            root.appendChild(card);
+            cards.push({ card: card, toggleGlyph: toggleGlyph });
+        });
 
-</div>
-
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
-        integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
-        crossorigin="anonymous"></script>
-
+        document.getElementById('btn-open-all').addEventListener('click', function () {
+            cards.forEach(function (item) { item.card.classList.add('open'); item.toggleGlyph.textContent = '-'; });
+        });
+        document.getElementById('btn-close-all').addEventListener('click', function () {
+            cards.forEach(function (item) { item.card.classList.remove('open'); item.toggleGlyph.textContent = '+'; });
+        });
+    })();
+    </script>
 </body>
 </html>

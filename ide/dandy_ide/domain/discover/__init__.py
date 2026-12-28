@@ -10,6 +10,7 @@ from dandy_ide.domain.discover.chat import (
 from dandy_ide.domain.discover.links import (
     IDE_LINK_KINDS,
     IdeLink,
+    deduplicate_ide_links,
     find_file_line_references,
     parse_file_line_reference,
     parse_ide_link,
@@ -27,6 +28,7 @@ __all__ = [
     'DiscoverLibrary',
     'DiscoverMessage',
     'IdeLink',
+    'deduplicate_ide_links',
     'find_file_line_references',
     'parse_file_line_reference',
     'parse_ide_link',

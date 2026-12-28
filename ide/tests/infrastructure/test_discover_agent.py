@@ -1,6 +1,10 @@
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
+from dandy.application.agent.intelligence.tools.browser import browser_session as global_browser_session
+from dandy.application.agent.intelligence.tools.browser.browser_tool import BrowserTool
+from dandy.application.agent.intelligence.tools.browser.session import BrowserSession
 from dandy_ide.domain.agent import GeneratedPlanDraft, GeneratedSpecDraft
 from dandy_ide.infrastructure.intelligence.agents import IdeDiscoverAgent
 from dandy_ide.infrastructure.intelligence.bot_runner import (
@@ -15,7 +19,7 @@ from dandy_ide.infrastructure.intelligence.tools.workspace_tools import (
     build_workspace_draft_tools,
 )
 
-FORBIDDEN_MUTATING_TOOL_NAMES = {
+FORBIDDEN_PROJECT_MUTATING_TOOL_NAMES = {
     "write_file",
     "edit_file",
     "delete_file",
@@ -24,9 +28,10 @@ FORBIDDEN_MUTATING_TOOL_NAMES = {
     "run_command",
     "kill_job",
     "run_tests",
-    "browser",
     "job_output",
 }
+
+FORBIDDEN_READ_ONLY_TOOL_NAMES = FORBIDDEN_PROJECT_MUTATING_TOOL_NAMES | {"browser"}
 
 EXPECTED_READ_ONLY_TOOL_NAMES = {
     "list_directory",
@@ -40,6 +45,8 @@ EXPECTED_READ_ONLY_TOOL_NAMES = {
     "create_spec",
     "create_plan",
 }
+
+EXPECTED_DISCOVER_TOOL_NAMES = EXPECTED_READ_ONLY_TOOL_NAMES | {"browser"}
 
 
 def test_discover_tools_are_strictly_read_only_plus_draft_tools(tmp_path: Path) -> None:
@@ -55,7 +62,7 @@ def test_discover_tools_are_strictly_read_only_plus_draft_tools(tmp_path: Path) 
     tool_names = {tool.name for tool in tools}
 
     assert EXPECTED_READ_ONLY_TOOL_NAMES.issubset(tool_names)
-    assert tool_names.isdisjoint(FORBIDDEN_MUTATING_TOOL_NAMES)
+    assert tool_names.isdisjoint(FORBIDDEN_READ_ONLY_TOOL_NAMES)
     for tool in tools:
         assert is_read_only_tool(tool)
 
@@ -119,7 +126,7 @@ def test_workspace_draft_tools_validate_and_record_spec_and_plan_drafts() -> Non
     ]
 
 
-def test_ide_discover_agent_constructs_with_only_read_only_tools(
+def test_ide_discover_agent_constructs_with_read_only_and_browser_tools(
     tmp_path: Path,
 ) -> None:
     spec_sink: list[GeneratedSpecDraft] = []
@@ -134,17 +141,164 @@ def test_ide_discover_agent_constructs_with_only_read_only_tools(
     registered_names = {
         getattr(tool, "name", "") for tool in registered_tools
     }
-    assert EXPECTED_READ_ONLY_TOOL_NAMES.issubset(registered_names)
-    assert registered_names.isdisjoint(FORBIDDEN_MUTATING_TOOL_NAMES)
+    assert EXPECTED_DISCOVER_TOOL_NAMES.issubset(registered_names)
+    assert registered_names.isdisjoint(FORBIDDEN_PROJECT_MUTATING_TOOL_NAMES)
+
+    browser_tool = next(tool for tool in registered_tools if isinstance(tool, BrowserTool))
+    assert isinstance(browser_tool.session, BrowserSession)
+    assert browser_tool.session is not global_browser_session
 
     bot = getattr(agent, "bot")
     guidelines_text = bot.build_guidelines().to_str()
     assert "basic, targeted research" in guidelines_text.lower()
     assert "user directs the investigation" in guidelines_text.lower()
     assert "same branch" in guidelines_text.lower()
+    assert "`browser`" in guidelines_text.lower()
     assert "no user is available" not in guidelines_text.lower()
     assert "work autonomously to completion" not in guidelines_text.lower()
     assert "basic, targeted read-only research" in str(bot.task).lower()
+
+
+def test_ide_discover_agent_close_isolates_browser_session_from_global_resources(
+    tmp_path: Path,
+) -> None:
+    standalone_agent = IdeDiscoverAgent(tmp_path, spec_sink=[], plan_sink=[])
+    standalone_browser = next(
+        tool for tool in getattr(standalone_agent, "tools", ()) if isinstance(tool, BrowserTool)
+    )
+
+    with (
+        mock.patch.object(standalone_browser.session, "close") as own_close,
+        mock.patch.object(global_browser_session, "close") as global_browser_close,
+        mock.patch("dandy.application.coding.coding_agent.job_registry.kill_all") as kill_jobs,
+    ):
+        standalone_agent.close()
+
+    own_close.assert_called_once()
+    global_browser_close.assert_not_called()
+    kill_jobs.assert_not_called()
+
+    shared_session = BrowserSession()
+    runner_managed_agent = IdeDiscoverAgent(
+        tmp_path,
+        spec_sink=[],
+        plan_sink=[],
+        browser_session=shared_session,
+    )
+    managed_browser = next(
+        tool
+        for tool in getattr(runner_managed_agent, "tools", ())
+        if isinstance(tool, BrowserTool)
+    )
+    assert managed_browser.session is shared_session
+
+    with mock.patch.object(shared_session, "close") as shared_close:
+        runner_managed_agent.close()
+
+    shared_close.assert_not_called()
+
+
+def test_dandy_bot_runner_reuses_and_closes_per_chat_discover_browser_sessions() -> None:
+    runner = DandyBotRunner()
+    chat_a_first = runner._acquire_discover_browser_session("ide-discover-chat-a")
+    chat_a_second = runner._acquire_discover_browser_session("ide-discover-chat-a")
+    chat_b = runner._acquire_discover_browser_session("ide-discover-chat-b")
+
+    assert chat_a_first is chat_a_second
+    assert chat_a_first is not chat_b
+    assert chat_a_first is not global_browser_session
+
+    with (
+        mock.patch.object(chat_a_first, "close") as close_a,
+        mock.patch.object(chat_b, "close") as close_b,
+    ):
+        runner.close()
+
+    close_a.assert_called_once()
+    close_b.assert_called_once()
+
+
+def test_ide_discover_agent_executes_browser_tool_call_in_turn(tmp_path: Path) -> None:
+    import json
+
+    from dandy.infrastructure.http.intel import HttpResponseIntel
+    from dandy.shared.context import project_context_scope
+
+    fake_session = SimpleNamespace(
+        is_running=False,
+        close=mock.Mock(),
+        touch=mock.Mock(),
+    )
+    agent = IdeDiscoverAgent(
+        tmp_path,
+        spec_sink=[],
+        plan_sink=[],
+        browser_session=fake_session,  # type: ignore[arg-type]
+    )
+    responses = [
+        HttpResponseIntel(
+            status_code=200,
+            json_data={
+                "choices": [
+                    {
+                        "message": {
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_browser_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "browser",
+                                        "arguments": json.dumps(
+                                            {"action": "open", "url": "https://example.test"}
+                                        ),
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+        ),
+        HttpResponseIntel(
+            status_code=200,
+            json_data={
+                "choices": [{"message": {"content": "Opened Example Test successfully."}}]
+            },
+        ),
+    ]
+    fetched_page = SimpleNamespace(
+        url="https://example.test/",
+        title="Example Test",
+        text="Hello from Discover browser.",
+    )
+    with (
+        mock.patch(
+            "dandy.infrastructure.http.connector.HttpConnector.request_to_response",
+            side_effect=responses,
+        ),
+        mock.patch(
+            "dandy.application.agent.intelligence.tools.browser.browser_tool.find_browser_executable",
+            return_value=None,
+        ),
+        mock.patch(
+            "dandy.application.agent.intelligence.tools.browser.browser_tool.fetch_page",
+            return_value=fetched_page,
+        ) as fake_fetch,
+        mock.patch(
+            "dandy.application.agent.intelligence.tools.browser.browser_tool.render_page",
+            return_value="Title: Example Test\n\nHello from Discover browser.",
+        ),
+        project_context_scope(tmp_path),
+    ):
+        result = agent.turn("Open https://example.test in the browser.")
+
+    fake_fetch.assert_called_once_with("https://example.test")
+    assert result.text == "Opened Example Test successfully."
+    tool_messages = [m for m in agent.history.messages if m.role == "tool"]
+    assert len(tool_messages) == 1
+    assert "Hello from Discover browser." in str(tool_messages[0].content)
+    fake_session.close.assert_not_called()
 
 
 def test_dandy_bot_runner_extracts_agentic_discover_tuple_and_drains_beats() -> None:
@@ -352,6 +506,7 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
     )
     registered_names = {getattr(tool, "name", "") for tool in getattr(agent, "tools", ())}
     assert {
+        "browser",
         "get_ide_status",
         "list_specs",
         "inspect_spec",
@@ -360,7 +515,7 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
         "manage_plan",
         "trigger_ide_action",
     }.issubset(registered_names)
-    assert registered_names.isdisjoint(FORBIDDEN_MUTATING_TOOL_NAMES)
+    assert registered_names.isdisjoint(FORBIDDEN_PROJECT_MUTATING_TOOL_NAMES)
 
     extracted = extract_bot_result(
         "discover",

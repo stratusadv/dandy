@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from dotenv import dotenv_values
 
-from dandy.shared.env import env_file_candidates
+from dandy.shared.env import env_file_candidates, is_blocked_project_env_key
 from dandy.shared.paths import DandyPaths
 from dandy.shared.settings.json_load import load_merged_json_settings
 
@@ -15,20 +15,47 @@ if TYPE_CHECKING:
 
 _AGENT_ROLES: tuple[str, ...] = ('CODING', 'THINKING', 'SIMPLE', 'VISION', 'AUDIO')
 _OPTIONAL_ROLES: frozenset[str] = frozenset({'VISION', 'AUDIO'})
+_HOST_ENV_KEYS: frozenset[str] = frozenset({'AI_API_HOST', 'OPENAI_HOST'})
+_KEY_ENV_KEYS: frozenset[str] = frozenset({'AI_API_KEY', 'OPENAI_API_KEY'})
+
+
+def _is_user_env_file(env_path: Path) -> bool:
+    try:
+        return env_path.resolve() == DandyPaths.user_env_file().resolve()
+    except OSError:
+        return False
 
 
 def _effective_env(project_root: Path, *, extra_env_paths: Sequence[Path] = ()) -> dict[str, str]:
     merged: dict[str, str] = {}
+    user_host = ''
     for env_path in reversed(env_file_candidates(project_root, extra_paths=extra_env_paths)):
         if not env_path.is_file():
             continue
+        is_user_global = _is_user_env_file(env_path)
         try:
             parsed = dotenv_values(env_path)
         except OSError:
             continue
-        merged.update(
-            {key: value for key, value in parsed.items() if isinstance(value, str) and value}
-        )
+        filtered = {
+            key: value
+            for key, value in parsed.items()
+            if isinstance(key, str)
+            and isinstance(value, str)
+            and value
+            and (is_user_global or not is_blocked_project_env_key(key))
+        }
+        if is_user_global:
+            user_host = filtered.get('AI_API_HOST') or filtered.get('OPENAI_HOST') or user_host
+            merged.update(filtered)
+            continue
+        overrides_host = any(k in filtered for k in _HOST_ENV_KEYS)
+        supplies_key = any(k in filtered for k in _KEY_ENV_KEYS)
+        new_host = filtered.get('AI_API_HOST') or filtered.get('OPENAI_HOST') or ''
+        if overrides_host and not supplies_key and new_host and new_host != user_host:
+            for key_name in _KEY_ENV_KEYS:
+                merged.pop(key_name, None)
+        merged.update(filtered)
     merged.update(os.environ)
     return merged
 
@@ -76,11 +103,17 @@ def _resolve_llm_configs(
         return _synthesize_env_llm_configs(env), False
 
     default_entry = dict(configs.get('DEFAULT') or {})
+    json_host = str(default_entry.get('HOST') or '').strip()
+    env_host = (env.get('AI_API_HOST', '') or env.get('OPENAI_HOST', '')).strip()
     if not default_entry.get('HOST'):
-        default_entry['HOST'] = env.get('AI_API_HOST', '') or env.get('OPENAI_HOST', '')
+        default_entry['HOST'] = env_host
     if not default_entry.get('PORT'):
         default_entry['PORT'] = int(env.get('AI_API_PORT', '443') or 443)
-    if not default_entry.get('API_KEY'):
+    # Security boundary: only inherit global env API_KEY when JSON did not redirect
+    # HOST to a different endpoint than the env host.
+    if not default_entry.get('API_KEY') and (
+        not json_host or not env_host or json_host == env_host
+    ):
         default_entry['API_KEY'] = env.get('AI_API_KEY', '') or env.get('OPENAI_API_KEY', '')
     if not default_entry.get('MODEL'):
         default_entry['MODEL'] = env.get('LLM_DEFAULT_MODEL', '')

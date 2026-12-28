@@ -8,6 +8,7 @@ import subprocess
 import threading
 import uuid
 
+from dandy.shared.env import build_subprocess_env
 from dandy_ide.domain.agent import ActivityBeat, SentinelResult
 from dandy_ide.infrastructure.project_checks import VerificationStep, discover_project_checks
 from dandy_ide.infrastructure.workspace_snapshot import (
@@ -174,10 +175,10 @@ class SentinelWorker:
                 with self._lock:
                     state.snapshot_dir = snapshot_dir
                 work_dir = snapshot_dir
-                env = build_snapshot_env(snapshot_dir)
+                env = build_snapshot_env(snapshot_dir, base_env=build_subprocess_env())
             else:
                 work_dir = project_root
-                env = None
+                env = build_subprocess_env()
 
             for step in steps:
                 if state.cancelled.is_set():

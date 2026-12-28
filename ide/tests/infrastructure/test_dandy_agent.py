@@ -644,6 +644,38 @@ def test_dandy_bot_structured_extraction_and_text_fallbacks():
     assert plans_fallback.success is True
     assert plans_fallback.plans[0].name == "Setup"
 
+    from dandy_ide.infrastructure.intelligence.intel.planning import (
+        DeviationFixPlanIntel,
+        PlanDraftIntel,
+    )
+
+    fix_structured = extract_bot_result(
+        "deviation_fix_plan",
+        DeviationFixPlanIntel(
+            has_fix=True,
+            plan=PlanDraftIntel(
+                name="Fix Cache Eviction",
+                planned_state="LRU eviction honors max_entries bound",
+                tasks=["Add bounded eviction", "Add regression test"],
+            ),
+        ),
+    )
+    assert fix_structured.success is True
+    assert len(fix_structured.plans) == 1
+    assert fix_structured.plans[0].name == "Fix Cache Eviction"
+    assert fix_structured.plans[0].tasks == ("Add bounded eviction", "Add regression test")
+
+    no_fix_structured = extract_bot_result(
+        "deviation_fix_plan",
+        DeviationFixPlanIntel(
+            has_fix=False,
+            reason="Deviation is purely informational; no code fix is required.",
+            plan=None,
+        ),
+    )
+    assert no_fix_structured.success is False
+    assert "informational" in no_fix_structured.error
+
 
 def test_project_snapshot_includes_layout_and_docs(tmp_path):
     (tmp_path / "AGENTS.md").write_text("# Guide\nUse DDD layers.\n", encoding="utf-8")

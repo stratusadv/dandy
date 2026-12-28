@@ -48,6 +48,62 @@ class SystemClipboard:
             wrote = self._write_via_cli(text)
         return wrote or True
 
+    def get_image_bytes(self) -> tuple[bytes, str] | None:
+        if self._is_dummy_video():
+            return None
+        if sys.platform == 'darwin':
+            return None
+        if os.name == 'nt':
+            return None
+        wl_paste = shutil.which('wl-paste')
+        if wl_paste is not None:
+            try:
+                listed = subprocess.run(
+                    [wl_paste, '--list-types'],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                )
+            except (subprocess.SubprocessError, OSError):
+                listed = None
+            if listed is not None:
+                mime_types = {line.strip().lower() for line in listed.stdout.splitlines()}
+                for mime, ext in (
+                    ('image/png', '.png'),
+                    ('image/jpeg', '.jpg'),
+                    ('image/webp', '.webp'),
+                    ('image/gif', '.gif'),
+                    ('image/bmp', '.bmp'),
+                ):
+                    if mime in mime_types:
+                        try:
+                            data = subprocess.run(
+                                [wl_paste, '--type', mime],
+                                check=True,
+                                capture_output=True,
+                                timeout=2.0,
+                            ).stdout
+                        except (subprocess.SubprocessError, OSError):
+                            continue
+                        if data:
+                            return data, ext
+        xclip = shutil.which('xclip')
+        if xclip is not None:
+            for mime, ext in (('image/png', '.png'), ('image/jpeg', '.jpg')):
+                try:
+                    data = subprocess.run(
+                        [xclip, '-selection', 'clipboard', '-t', mime, '-o'],
+                        check=True,
+                        capture_output=True,
+                        timeout=2.0,
+                    ).stdout
+                except (subprocess.SubprocessError, OSError):
+                    continue
+                if data:
+                    return data, ext
+        return None
+
     @staticmethod
     def _read_via_cli() -> str | None:
         commands: list[list[str]]
@@ -104,8 +160,9 @@ class SystemClipboard:
 class MemoryClipboard:
     """In-memory clipboard implementation for deterministic unit/GUI tests."""
 
-    def __init__(self, initial: str = '') -> None:
+    def __init__(self, initial: str = '', image_bytes: tuple[bytes, str] | None = None) -> None:
         self._text = initial
+        self._image_bytes = image_bytes
 
     def get_text(self) -> str:
         return self._text
@@ -113,3 +170,6 @@ class MemoryClipboard:
     def set_text(self, text: str) -> bool:
         self._text = text
         return True
+
+    def get_image_bytes(self) -> tuple[bytes, str] | None:
+        return self._image_bytes

@@ -12,6 +12,10 @@ def clean_file_extensions(file_extensions: Sequence[str]) -> Sequence[str]:
     ]
 
 
+def _should_include_entry(path: Path, extension_set: frozenset[str] | None) -> bool:
+    return extension_set is None or path.suffix in extension_set
+
+
 def _walk_directory_listing(
     dir_path: Path,
     items: list[str],
@@ -41,15 +45,15 @@ def _walk_directory_listing(
             if max_items is not None and len(items) >= max_items:
                 return
 
+            if path.is_symlink():
+                continue
+
             is_dir = path.is_dir()
 
             if is_dir and exclude_dirs is not None and path.name in exclude_dirs:
                 continue
 
-            if extension_set is not None:
-                if path.suffix in extension_set:
-                    items.append(str(path))
-            else:
+            if _should_include_entry(path, extension_set):
                 items.append(str(path))
 
             if is_dir and (max_depth is None or current_depth < max_depth):

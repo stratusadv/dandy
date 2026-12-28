@@ -232,6 +232,8 @@ class CodingAgent(Agent):
                 progress_callback=progress_callback,
                 verbose_callback=verbose_callback,
                 max_tool_iterations=AGENT_MAX_TOOL_ROUNDS_DEFAULT,
+                guards=self.guards,
+                tool_policy=self.tool_policy,
             )
 
             if not session.agents_md_path.is_file():

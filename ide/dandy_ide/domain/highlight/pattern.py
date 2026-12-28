@@ -13,11 +13,23 @@ DEFINITION_PATTERN = (
 )
 STRING_PATTERN = r'"""[\s\S]*|\'\'\'[\s\S]*|"[^"\n]*"?|\'[^\'\n]*\'?|`[^`\n]*`?'
 NUMBER_PATTERN = r'\b\d[\d_]*(?:\.\d[\d_]*)?\b|\.\d[\d_]*'
-CASE_INSENSITIVE_LANGUAGES = frozenset({'sql'})
+CASE_INSENSITIVE_LANGUAGES = frozenset({'sql', 'docker'})
 QUOTED_TEXT_LANGUAGES = frozenset(
-    {'python', 'javascript', 'clike', 'json', 'shell', 'sql', 'config', 'html', 'css'}
+    {
+        'python',
+        'javascript',
+        'clike',
+        'json',
+        'shell',
+        'sql',
+        'config',
+        'html',
+        'css',
+        'docker',
+        'just',
+    }
 )
-PATTERN_CACHE_LIMIT = 16
+PATTERN_CACHE_LIMIT = 32
 
 
 @lru_cache(maxsize=PATTERN_CACHE_LIMIT)

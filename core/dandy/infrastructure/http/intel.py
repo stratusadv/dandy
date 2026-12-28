@@ -55,6 +55,14 @@ class HttpRequestIntel(BaseIntel):
     json_data: dict | list | None = None
     bearer_token: str | None = None
     stream: bool = False
+    allow_redirects: bool = False
+
+    def __repr__(self) -> str:
+        redacted_token = '<redacted>' if self.bearer_token is not None else None
+        return (
+            f'HttpRequestIntel(method={self.method!r}, url={self.url!r}, '
+            f'stream={self.stream!r}, bearer_token={redacted_token!r})'
+        )
 
     @property
     def json_str(self) -> str:
@@ -104,6 +112,7 @@ class HttpRequestIntel(BaseIntel):
             'data': self.data,
             'files': self.files,
             'json': self.json_data,
+            'allow_redirects': self.allow_redirects,
         }
 
     def _to_streamed_http_response_intel(self, url: str) -> HttpResponseIntel:

@@ -3,6 +3,7 @@ from dandy_ide.infrastructure.intelligence.bots.discover_bot import DiscoverTitl
 from dandy_ide.infrastructure.intelligence.bots.git_bot import CommitMessageBot
 from dandy_ide.infrastructure.intelligence.bots.planning_bots import (
     CriteriaSuggestionBot,
+    DeviationFixPlanBot,
     PlansAndTasksBot,
     PlanTasksBot,
     SpecClassifierBot,
@@ -15,6 +16,7 @@ from dandy_ide.infrastructure.intelligence.bots.validator_bot import IdeValidato
 __all__ = [
     'CommitMessageBot',
     'CriteriaSuggestionBot',
+    'DeviationFixPlanBot',
     'DiscoverTitleBot',
     'IdeCodingBot',
     'IdeDiscoverBot',

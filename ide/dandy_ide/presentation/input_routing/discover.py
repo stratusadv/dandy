@@ -8,6 +8,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     CommitField,
     HandledClick,
+    PickImageAttachment,
     RoutingOutcome,
 )
 
@@ -60,6 +61,20 @@ def handle_click(
         if expand_rect.collidepoint(position):
             service.open_diagram_inspector(source_text, title_text)
             return HandledClick()
+
+    for img_index, remove_rect in widgets.get('remove_pending_image_buttons', []):
+        if remove_rect.collidepoint(position):
+            service.remove_discover_pending_image(img_index)
+            return HandledClick()
+
+    for file_index, remove_rect in widgets.get('remove_pending_file_buttons', []):
+        if remove_rect.collidepoint(position):
+            service.remove_discover_pending_file(file_index)
+            return HandledClick()
+
+    if 'attach_image' in widgets and widgets['attach_image'].collidepoint(position):
+        service.discover.set_focus_area('chat')
+        return PickImageAttachment('discover')
 
     if 'send' in widgets and widgets['send'].collidepoint(position):
         return CommitField()

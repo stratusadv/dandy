@@ -14,6 +14,7 @@ from dandy.application.agent.intelligence.tools.browser.session import browser_s
 from dandy.application.agent.intelligence.tools.paths import to_display_path
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.application.agent.intelligence.tools.web.fetch import normalize_url
+from dandy.application.agent.intelligence.tools.web.url_policy import validate_browser_host
 from dandy.domain.tool.tool import BaseTool, ToolResult
 
 BrowserAction = Literal[
@@ -135,7 +136,9 @@ class BrowserTool(BaseTool):
             page = PageActions(self.session.ensure())
 
             if action == 'open':
-                return self._render_page_info(page.navigate(self._normalize_url(url)))
+                normalized_url = self._normalize_url(url)
+                validate_browser_host(normalized_url)
+                return self._render_page_info(page.navigate(normalized_url))
 
             if action in ('back', 'forward'):
                 page.evaluate(f'history.{action}()')

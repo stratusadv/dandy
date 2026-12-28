@@ -11,6 +11,7 @@ from dandy_ide.infrastructure.intelligence.intel.discover import DiscoverTitleIn
 from dandy_ide.infrastructure.intelligence.intel.git import CommitMessageIntel
 from dandy_ide.infrastructure.intelligence.intel.planning import (
     CriteriaSuggestionIntel,
+    DeviationFixPlanIntel,
     PlanDraftIntel,
     PlansAndTasksIntel,
     PlanTasksIntel,
@@ -271,6 +272,31 @@ def _extract_plan_tasks(kind: str, raw: object) -> BotResult:
     )
 
 
+def _extract_deviation_fix_plan(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, DeviationFixPlanIntel):
+        has_fix = raw.has_fix
+        reason = ' '.join(raw.reason.split()).strip()
+        raw_plan: object | None = raw.plan
+    else:
+        raw_has_fix = getattr(raw, 'has_fix', True)
+        has_fix = bool(raw_has_fix) if isinstance(raw_has_fix, bool) else True
+        raw_reason = getattr(raw, 'reason', '')
+        reason = ' '.join(raw_reason.split()).strip() if isinstance(raw_reason, str) else ''
+        raw_plan = getattr(raw, 'plan', None)
+
+    if not has_fix or raw_plan is None:
+        return BotResult(
+            success=False, kind=kind, error=reason or 'Nothing to fix for this deviation'
+        )
+
+    plans = _extract_plan_items([raw_plan])
+    if not plans:
+        return BotResult(
+            success=False, kind=kind, error=reason or 'Nothing to fix for this deviation'
+        )
+    return BotResult(success=True, kind=kind, plans=plans)
+
+
 def _extract_validate_criteria(kind: str, raw: object) -> BotResult:
     if isinstance(raw, tuple) and len(raw) == 3:
         agent_output, verified_indices, plan_drafts = raw
@@ -389,6 +415,7 @@ _EXTRACTORS = {
     BotJobKind.SUGGEST_CRITERIA: _extract_suggest_criteria,
     BotJobKind.PLANS_AND_TASKS: _extract_plans_and_tasks,
     BotJobKind.PLAN_TASKS: _extract_plan_tasks,
+    BotJobKind.DEVIATION_FIX_PLAN: _extract_deviation_fix_plan,
     BotJobKind.VALIDATE_CRITERIA: _extract_validate_criteria,
     BotJobKind.DISCOVER: _extract_discover,
     BotJobKind.DISCOVER_TITLE: _extract_discover_title,

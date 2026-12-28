@@ -879,3 +879,210 @@ def test_synapse_glsl_shader_compiles_and_renders_when_gl_available() -> None:
         fbo.release()
     finally:
         ctx.release()
+
+
+def test_agent_climate_tracker_freezes_when_idle_thaws_warms_and_blazes_when_active() -> None:
+    from dandy_ide.infrastructure.ambient_effects.agent_climate import (
+        IGNITION_TEMPERATURE,
+        AgentClimateTracker,
+    )
+
+    tracker = AgentClimateTracker()
+    assert tracker.temperature == 0.0
+
+    # Idle steps gradually freeze the console toward -1.0.
+    assert tracker.step(active_workers=0, now=1.0, level='normal') == 0.0
+    after_short_idle = tracker.step(active_workers=0, now=1.4, level='normal')
+    assert after_short_idle < 0.0
+
+    current_time = 1.4
+    for _ in range(100):
+        current_time += 0.4
+        tracker.step(active_workers=0, now=current_time, level='normal')
+    assert tracker.temperature == pytest.approx(-1.0)
+
+    # Active agents thaw the ice first, then slowly heat up, then catch fire and climb toward +1.0.
+    thawing_temp = tracker.step(active_workers=1, now=current_time + 0.5, level='normal')
+    assert thawing_temp > -1.0
+    assert thawing_temp < 0.0
+
+    saw_warming_before_ignition = False
+    saw_mid_blaze = False
+    for _ in range(140):
+        current_time += 0.4
+        temp = tracker.step(active_workers=1, now=current_time, level='normal')
+        if 0.02 < temp < IGNITION_TEMPERATURE:
+            saw_warming_before_ignition = True
+        if IGNITION_TEMPERATURE + 0.1 < temp < 0.85:
+            saw_mid_blaze = True
+    assert saw_warming_before_ignition is True
+    assert saw_mid_blaze is True
+    assert tracker.temperature == pytest.approx(1.0)
+
+    # Multiple active agents heat faster than a single agent.
+    single_tracker = AgentClimateTracker(initial_temperature=0.0)
+    multi_tracker = AgentClimateTracker(initial_temperature=0.0)
+    single_tracker.step(active_workers=1, now=0.0, level='normal')
+    multi_tracker.step(active_workers=3, now=0.0, level='normal')
+    for step_index in range(1, 20):
+        single_tracker.step(active_workers=1, now=step_index * 0.4, level='normal')
+        multi_tracker.step(active_workers=3, now=step_index * 0.4, level='normal')
+    assert multi_tracker.temperature > single_tracker.temperature
+
+    # Disabling resets temperature to neutral.
+    assert tracker.step(active_workers=1, now=current_time + 0.5, level='off') == 0.0
+    assert tracker.temperature == 0.0
+    assert tracker.flame_phase == 0.0
+
+
+def test_agent_climate_flame_phase_is_monotonic_during_growth_and_shrink_at_high_uptime() -> None:
+    from dandy_ide.infrastructure.ambient_effects.agent_climate import (
+        AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
+        AgentClimateTracker,
+    )
+
+    tracker = AgentClimateTracker(initial_temperature=0.30)
+    now = 500.0
+    tracker.step(active_workers=1, now=now, level='normal')
+    dt = 1.0 / 60.0
+
+    # Growing flame advances flame_phase smoothly and monotonically without uptime-scaled jumps.
+    previous_phase = tracker.flame_phase
+    for _ in range(120):
+        now += dt
+        tracker.step(active_workers=1, now=now, level='normal')
+        phase_delta = tracker.flame_phase - previous_phase
+        assert 2.5 * dt <= phase_delta <= 4.9 * dt
+        previous_phase = tracker.flame_phase
+
+    # Shrinking flame continues advancing flame_phase smoothly upward (never reverses or jitters).
+    for _ in range(120):
+        now += dt
+        tracker.step(active_workers=0, now=now, level='normal')
+        if tracker.temperature > 0.0:
+            phase_delta = tracker.flame_phase - previous_phase
+            assert 2.5 * dt <= phase_delta <= 4.9 * dt
+            previous_phase = tracker.flame_phase
+
+    assert 'u_time * scroll_speed' not in AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE
+    assert 'u_flame_phase' in AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE
+
+
+def test_agent_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp_path) -> None:
+    from dandy_ide.infrastructure.ambient_effects.agent_climate import render_agent_climate_cpu
+    from dandy_ide.infrastructure.ui_shaders import collect_workspace_shader_effects
+    from dandy_ide.infrastructure.workspace_renderer import layout
+
+    ide = _make_ide(tmp_path)
+    ide.settings.agent_climate = 'intense'
+    rects = layout((1280, 720), ide)
+
+    collected_cold = collect_workspace_shader_effects(
+        rects, ide, agent_climate_temperature=-0.92, time_seconds=2.4
+    )
+    assert [effect.kind for effect in collected_cold] == ['agent_climate']
+    assert collected_cold[0].climate_temperature == pytest.approx(-0.92)
+    assert collected_cold[0].console_rect is not None
+
+    # Frozen state paints visible cool blue/cyan frost & icicles on console.
+    for light_mode in (False, True):
+        background = (248, 249, 251) if light_mode else (18, 20, 26)
+        surface = pygame.Surface((640, 260))
+        surface.fill(background)
+        console_rect = pygame.Rect(0, 210, 640, 50)
+        render_agent_climate_cpu(
+            surface,
+            level='intense',
+            console_rect=console_rect,
+            temperature=-0.95,
+            time_seconds=2.4,
+            scale=1.0,
+            light_mode=light_mode,
+        )
+        frozen_pixels = sum(
+            1
+            for y_coord in range(200, 258, 2)
+            for x_coord in range(4, 636, 4)
+            if surface.get_at((x_coord, y_coord))[:3] != background
+        )
+        assert frozen_pixels > 150
+
+    # Higher fire temperature produces a taller rising blaze above the console than ignition.
+    def _count_lit_rows_above(temperature: float) -> int:
+        background = (18, 20, 26)
+        surface = pygame.Surface((640, 320))
+        surface.fill(background)
+        console_rect = pygame.Rect(0, 280, 640, 40)
+        render_agent_climate_cpu(
+            surface,
+            level='normal',
+            console_rect=console_rect,
+            temperature=temperature,
+            time_seconds=2.4,
+            scale=1.0,
+            light_mode=False,
+        )
+        return sum(
+            1
+            for y_coord in range(80, 278, 2)
+            if any(
+                surface.get_at((x_coord, y_coord))[:3] != background
+                for x_coord in range(8, 632, 8)
+            )
+        )
+
+    low_blaze_rows = _count_lit_rows_above(0.36)
+    high_blaze_rows = _count_lit_rows_above(0.96)
+    assert low_blaze_rows > 6
+    assert high_blaze_rows > low_blaze_rows + 15
+
+
+def test_agent_climate_glsl_shader_compiles_and_renders_ice_and_fire_when_gl_available() -> None:
+    try:
+        import moderngl
+    except ImportError:
+        pytest.skip('moderngl not installed')
+    try:
+        ctx = moderngl.create_standalone_context(require=330)
+    except Exception:
+        pytest.skip('No standalone OpenGL 3.3 context available')
+
+    from dandy_ide.infrastructure.ambient_effects.agent_climate import (
+        AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
+        agent_climate_preset_for_level,
+    )
+    from dandy_ide.infrastructure.ambient_effects.desk_moths import AMBIENT_VERTEX_SHADER_SOURCE
+
+    try:
+        fbo = ctx.simple_framebuffer((240, 180))
+        prog = ctx.program(
+            vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
+            fragment_shader=AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
+        )
+        vao = ctx.vertex_array(prog, [])
+        preset = agent_climate_preset_for_level('intense')
+        assert preset is not None
+
+        for temperature in (-0.92, 0.92):
+            fbo.use()
+            fbo.clear(0.0, 0.0, 0.0, 0.0)
+            prog['u_resolution'].value = (240.0, 180.0)
+            prog['u_time'].value = 2.4
+            prog['u_scale'].value = 1.0
+            prog['u_is_light'].value = 0
+            prog['u_console_rect'].value = (0.0, 144.0, 240.0, 36.0)
+            prog['u_temperature'].value = temperature
+            prog['u_flame_phase'].value = 9.1
+            prog['u_ice_intensity'].value = preset.ice_intensity
+            prog['u_fire_intensity'].value = preset.fire_intensity
+            prog['u_blaze_height'].value = preset.blaze_height
+            vao.render(moderngl.TRIANGLES, vertices=3)
+            raw = fbo.read(components=4)
+            lit_pixels = sum(1 for index in range(3, len(raw), 4) if raw[index] > 20)
+            assert lit_pixels > 200
+
+        vao.release()
+        prog.release()
+        fbo.release()
+    finally:
+        ctx.release()

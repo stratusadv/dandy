@@ -3,6 +3,7 @@ from typing import Any
 
 from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
+from dandy.shared.cancellation import current_cancellation_token
 
 
 class GitShowTool(BaseTool):
@@ -39,4 +40,21 @@ class GitShowTool(BaseTool):
 
         target = f'{revision}:{file_path}' if file_path else revision
 
-        return self.run_subprocess(command=['git', 'show', target])
+        return self.run_subprocess(
+            command=[
+                'git',
+                '-c',
+                'core.fsmonitor=false',
+                '-c',
+                'core.pager=cat',
+                '-c',
+                'diff.external=',
+                '-c',
+                'core.hooksPath=/dev/null',
+                'show',
+                '--no-ext-diff',
+                '--no-textconv',
+                target,
+            ],
+            stop_signal=current_cancellation_token(),
+        )

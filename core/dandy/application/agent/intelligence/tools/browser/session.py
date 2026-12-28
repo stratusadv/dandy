@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlparse
 
 from dandy.application.agent.intelligence.tools.browser.cdp import DevToolsClient, http_get_json
 from dandy.application.agent.intelligence.tools.browser.exceptions import (
@@ -21,6 +22,7 @@ from dandy.application.agent.intelligence.tools.browser.discovery import (
 )
 from dandy.application.agent.session import session
 from dandy.shared.cancellation import check_cancelled, wait_for_cancellation
+from dandy.shared.env import build_subprocess_env
 from dandy.shared.constants import (
     BROWSER_CONNECT_TIMEOUT_SECONDS,
     BROWSER_DIRECTORY_NAME,
@@ -51,6 +53,13 @@ _KILL_WAIT_SECONDS = 3.0
 Launcher = Callable[[BrowserExecutable, Path, bool], subprocess.Popen]
 
 
+def _validate_loopback_ws_url(ws_url: str) -> None:
+    parsed_ws = urlparse(ws_url)
+    if parsed_ws.scheme != 'ws' or parsed_ws.hostname not in ('127.0.0.1', 'localhost', '::1'):
+        message = f'Refusing non-loopback DevTools WebSocket URL "{ws_url}"'
+        raise BrowserConnectionError(message)
+
+
 def _is_headed() -> bool:
     return bool(getattr(settings, 'BROWSER_HEADED', False))
 
@@ -67,12 +76,14 @@ def default_launcher(
         'about:blank',
     ]
 
+    child_env = build_subprocess_env()
     if hasattr(subprocess, 'DETACHED_PROCESS'):
         return subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=child_env,
             creationflags=(subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP),
         )
 
@@ -81,6 +92,7 @@ def default_launcher(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=child_env,
         start_new_session=True,
     )
 
@@ -258,6 +270,7 @@ class BrowserSession:
 
             version = http_get_json(f'http://127.0.0.1:{port}/json/version')
             ws_url = version.get('webSocketDebuggerUrl') or f'ws://127.0.0.1:{port}{ws_path}'
+            _validate_loopback_ws_url(ws_url)
 
             self._client = DevToolsClient.for_target(
                 ws_url, timeout_seconds=BROWSER_CONNECT_TIMEOUT_SECONDS

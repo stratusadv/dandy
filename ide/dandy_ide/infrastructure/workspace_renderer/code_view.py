@@ -13,6 +13,7 @@ from dandy_ide.domain.explorer import (
     expand_tabs_line,
 )
 from dandy_ide.domain.highlight import DEFAULT_LANGUAGE, Token, tokenize
+from dandy_ide.infrastructure.workspace_renderer.geometry import SelectableLineHit, SelectableRunHit
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 
@@ -170,7 +171,7 @@ def draw_code_viewport(
                     if lo <= line_index <= hi:
                         pygame.draw.rect(
                             painter.surface,
-                            theme.selected_row,
+                            theme.text_selection,
                             pygame.Rect(code_area.left, row_y, code_area.width, line_height),
                         )
                 else:
@@ -200,7 +201,7 @@ def draw_code_viewport(
                         if vis_right > vis_left:
                             pygame.draw.rect(
                                 painter.surface,
-                                theme.selected_row,
+                                theme.text_selection,
                                 pygame.Rect(
                                     vis_left, row_y, max(2, vis_right - vis_left), line_height
                                 ),
@@ -212,7 +213,7 @@ def draw_code_viewport(
             ):
                 pygame.draw.rect(
                     painter.surface,
-                    theme.selected_row,
+                    theme.text_selection,
                     pygame.Rect(code_area.left, row_y, code_area.width, line_height),
                 )
 
@@ -574,6 +575,10 @@ def draw_code_block(
     copy_scope: str | None = None,
     mouse_pos: tuple[int, int] | None = None,
     clip_rect: pygame.Rect | None = None,
+    selection_span: tuple[int, int] | None = None,
+    line_spans: Sequence[tuple[int, int]] = (),
+    selection_item_id: str | None = None,
+    selection_collector: list[SelectableLineHit] | None = None,
 ) -> None:
     if rect.width <= 4 or rect.height <= 4:
         return
@@ -677,6 +682,23 @@ def draw_code_block(
             (gutter.right, gutter.bottom - 1),
             1,
         )
+        local_selection: TextSelection | None = None
+        if selection_span is not None and line_spans:
+            sel_start, sel_end = selection_span
+            start_pos: TextPosition | None = None
+            end_pos: TextPosition | None = None
+            for line_index, (span_start, span_end) in enumerate(line_spans):
+                if span_end < sel_start or span_start > sel_end:
+                    continue
+                overlap_start = max(span_start, sel_start)
+                overlap_end = min(span_end, sel_end)
+                if start_pos is None:
+                    start_pos = TextPosition(line_index, overlap_start - span_start)
+                end_pos = TextPosition(line_index, overlap_end - span_start)
+            if start_pos is not None and end_pos is not None and start_pos != end_pos:
+                local_selection = TextSelection(anchor=start_pos, focus=end_pos, line_mode=False)
+
+        code_left_pad = painter.scaled_pixels(8)
         draw_code_viewport(
             painter,
             viewer_body,
@@ -685,10 +707,48 @@ def draw_code_block(
             rendered_lines,
             language,
             top_padding=body_pad_y,
-            code_left_pad=painter.scaled_pixels(8),
+            code_left_pad=code_left_pad,
             code_right_pad=painter.scaled_pixels(8),
             include_git_indicator=False,
             line_tokens=line_tokens,
+            text_selection=local_selection,
         )
+        if selection_collector is not None and selection_item_id is not None and line_spans:
+            line_height = code_line_height(painter)
+            code_origin_x = code_area.left + code_left_pad
+            effective_clip = viewer_body.clip(clip_rect) if clip_rect is not None else viewer_body
+            for line_index, (span_start, span_end) in enumerate(line_spans):
+                if line_index >= len(rendered_lines):
+                    break
+                row_y = viewer_body.top + body_pad_y + line_index * line_height
+                row_rect = pygame.Rect(
+                    code_origin_x, row_y, max(1, code_area.width - code_left_pad), line_height
+                )
+                clipped_row = row_rect.clip(effective_clip)
+                if clipped_row.width <= 0 or clipped_row.height <= 0:
+                    continue
+                raw_line = rendered_lines[line_index]
+                text_width = max(
+                    1, painter._measure_text(painter.code_font, expand_tabs_line(raw_line))
+                )
+                run_rect = pygame.Rect(code_origin_x, row_y, text_width, line_height)
+                selection_collector.append(
+                    SelectableLineHit(
+                        item_id=selection_item_id,
+                        rect=clipped_row,
+                        runs=(
+                            SelectableRunHit(
+                                text=raw_line,
+                                text_start=span_start,
+                                text_end=span_end,
+                                rect=run_rect,
+                                text_left=code_origin_x,
+                                font_kind='code',
+                            ),
+                        ),
+                        line_start=span_start,
+                        line_end=span_end,
+                    )
+                )
 
     pygame.draw.rect(painter.surface, theme.border, rect, width=1, border_radius=radius)

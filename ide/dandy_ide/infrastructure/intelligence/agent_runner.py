@@ -27,6 +27,12 @@ EXECUTION_MODE_QUICK = 'quick'
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'Agent': ('dandy.application.agent.agent', 'Agent'),
     'AgentExternalError': ('dandy.application.agent.exceptions', 'AgentExternalError'),
+    'ATTACHMENT_KIND_IMAGE': ('dandy.application.agent.attachments.kinds', 'ATTACHMENT_KIND_IMAGE'),
+    'ATTACHMENT_KIND_PROJECT_FILE': (
+        'dandy.application.agent.attachments.kinds',
+        'ATTACHMENT_KIND_PROJECT_FILE',
+    ),
+    'TurnAttachment': ('dandy.application.agent.attachments.kinds', 'TurnAttachment'),
     'SessionStore': ('dandy.application.agent.session_store', 'SessionStore'),
     'IdeCodingAgent': (
         'dandy_ide.infrastructure.intelligence.agents.coding_agent',
@@ -147,6 +153,8 @@ class DandyAgentRunner:
         yolo: bool = True,
         session_key: str | None = None,
         execution_mode: str = EXECUTION_MODE_FULL,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> str:
         ensure_dandy_environment()
         normalized_mode = (
@@ -178,6 +186,8 @@ class DandyAgentRunner:
                     session_name,
                     run_token,
                     run_generation,
+                    tuple(image_paths),
+                    tuple(file_paths),
                 )
             with self._lock:
                 self._futures[run_id] = future
@@ -194,6 +204,8 @@ class DandyAgentRunner:
                 run_token,
                 run_generation,
                 normalized_mode,
+                tuple(image_paths),
+                tuple(file_paths),
             )
         with self._lock:
             self._futures[run_id] = future
@@ -209,6 +221,8 @@ class DandyAgentRunner:
         run_token: CancellationToken,
         run_generation: int,
         execution_mode: str = EXECUTION_MODE_FULL,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> object:
         deadline = time.monotonic() + _STOP_WAIT_TIMEOUT_SECONDS
         while self.reap_stopped():
@@ -233,7 +247,16 @@ class DandyAgentRunner:
                 project_root, session_name, yolo=yolo, execution_mode=execution_mode
             )
             sanitize_agent_history(agent)
-        return self._run_turn(agent, prompt, project_root, session_name, run_token, run_generation)
+        return self._run_turn(
+            agent,
+            prompt,
+            project_root,
+            session_name,
+            run_token,
+            run_generation,
+            image_paths,
+            file_paths,
+        )
 
     def _acquire_agent(
         self,
@@ -290,6 +313,31 @@ class DandyAgentRunner:
             # replace the turn's own result or error.
             return
 
+    @staticmethod
+    def _build_attachments(
+        project_root: Path, image_paths: tuple[str, ...], file_paths: tuple[str, ...] = ()
+    ) -> list[object]:
+        if not image_paths and not file_paths:
+            return []
+        attachment_cls = _lazy('TurnAttachment')
+        image_kind = _lazy('ATTACHMENT_KIND_IMAGE')
+        file_kind = _lazy('ATTACHMENT_KIND_PROJECT_FILE')
+        resolved: list[object] = []
+        for kind, raw_paths in ((image_kind, image_paths), (file_kind, file_paths)):
+            for raw_path in raw_paths:
+                cleaned = raw_path.strip()
+                if not cleaned:
+                    continue
+                candidate = Path(cleaned)
+                target = (
+                    candidate if candidate.is_absolute() else project_root / candidate
+                ).resolve()
+                if target.is_relative_to(project_root) and target.is_file():
+                    resolved.append(
+                        attachment_cls(source_path=target, kind=kind, delivery_path=target)
+                    )
+        return resolved
+
     def _run_turn(
         self,
         agent: object,
@@ -298,6 +346,8 @@ class DandyAgentRunner:
         session_name: str | None,
         run_token: CancellationToken,
         run_generation: int = 0,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> object:
         failed_or_stopped = False
         try:
@@ -305,11 +355,14 @@ class DandyAgentRunner:
                 reload_agents_md = getattr(agent, 'reload_agents_md', None)
                 if callable(reload_agents_md):
                     reload_agents_md()
-                return agent.turn(  # type: ignore[attr-defined]
-                    prompt,
-                    progress_callback=self._activity.put,
-                    steering_provider=self._drain_steering,
-                )
+                attachments = self._build_attachments(project_root, image_paths, file_paths)
+                turn_kwargs: dict[str, Any] = {
+                    'progress_callback': self._activity.put,
+                    'steering_provider': self._drain_steering,
+                }
+                if attachments:
+                    turn_kwargs['attachments'] = attachments
+                return agent.turn(prompt, **turn_kwargs)  # type: ignore[attr-defined]
         except DandyFlowError:
             failed_or_stopped = True
             raise

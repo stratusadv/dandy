@@ -12,8 +12,9 @@ from dandy.shared.exceptions import DandyConfigurationError
 
 
 class DandySettings:
-    def __init__(self) -> None:
+    def __init__(self, *, lazy: bool = False) -> None:
         self._has_loaded_user_settings: bool = False
+        self._initialized: bool = False
         from dandy.shared.settings import default_settings  # noqa: PLC0415
 
         self._settings_module_name: str | None = None
@@ -24,7 +25,12 @@ class DandySettings:
 
         self._default_settings: types.ModuleType = default_settings
 
-        self.load_user_settings()
+        if not lazy:
+            self.load_user_settings()
+
+    def _ensure_loaded(self) -> None:
+        if not self._initialized and not self._runtime_configured:
+            self.load_user_settings()
 
     def configure(
         self, config: Mapping[str, Any] | object, *, source_name: str = '<runtime>'
@@ -54,6 +60,7 @@ class DandySettings:
         self._json_settings_path = None
         self._runtime_configured = True
         self._has_loaded_user_settings = True
+        self._initialized = True
 
     def clear_runtime_config(self) -> None:
         """Clear explicit runtime settings and re-load from module / ``dandy.json``."""
@@ -61,11 +68,15 @@ class DandySettings:
         self._user_settings = None
         self._json_settings_path = None
         self._has_loaded_user_settings = False
+        self._initialized = False
         self.load_user_settings()
 
     def __getattr__(self, name: str) -> Any:
         # Dynamic seam: setting names and values are defined by the user's settings
         # module, so no fixed type exists for an arbitrary attribute read.
+        if not name.startswith('_'):
+            self._ensure_loaded()
+
         if self._has_loaded_user_settings:
             if hasattr(self._user_settings, name):
                 return getattr(self._user_settings, name)
@@ -87,6 +98,7 @@ class DandySettings:
         raise DandyConfigurationError(message)
 
     def load_user_settings(self) -> None:
+        self._initialized = True
         self._settings_module_name = get_settings_module_name()
 
         module_settings = self._import_settings_module()
@@ -146,7 +158,7 @@ class DandySettings:
             self.load_user_settings()
 
 
-settings = DandySettings()
+settings = DandySettings(lazy=True)
 
 
 def configure_settings(

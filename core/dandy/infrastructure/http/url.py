@@ -34,7 +34,7 @@ class Url(BaseModel):
             return (
                 initial_path
                 + '/'
-                + '/'.join([quote(parameter) for parameter in self.path_parameters])
+                + '/'.join([quote(parameter, safe='') for parameter in self.path_parameters])
             )
 
         return ''
@@ -48,4 +48,7 @@ class Url(BaseModel):
         return ''
 
     def to_str(self) -> str:
+        if self.parsed_url.scheme and self.parsed_url.scheme not in ('http', 'https'):
+            message = f'Unsupported URL scheme "{self.parsed_url.scheme}"; expected http or https.'
+            raise ValueError(message)
         return f'{self.parsed_url.scheme}://{self.parsed_url.netloc}:{self.port}{self.path}'

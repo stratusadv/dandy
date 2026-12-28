@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from dandy.shared.constants import RECORDING_POSTFIX_NAME, __VERSION__
+from dandy.shared.constants import __VERSION__
 from dandy.shared.utils import python_obj_to_markdown
 from dandy.infrastructure.recorder.renderer.renderer import BaseRecordingRenderer
 from dandy.infrastructure.recorder.utils import generate_recorder_event_id
@@ -20,11 +20,8 @@ class MarkdownRecordingRenderer(BaseRecordingRenderer):
         return markdown_str
 
     def to_file(self, path: Path | str) -> None:
-        Path(path).mkdir(parents=True, exist_ok=True)
-
-        with open(
-            Path(path, f'{self.recording.name}{RECORDING_POSTFIX_NAME}.md'), 'w', encoding='utf-8'
-        ) as new_file:
+        output_path = self._safe_output_path(path)
+        with open(output_path, 'w', encoding='utf-8') as new_file:
             new_file.write(self.to_str())
 
     def to_str(self) -> str:

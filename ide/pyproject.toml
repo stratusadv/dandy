@@ -7,6 +7,20 @@ name = "dandy-ide"
 version = "3.0.0"
 description = "Dandy IDE — hands-first AI software crafting built with pygame-ce"
 readme = "README.md"
+license = "MIT"
+authors = [
+    { name = "Nathan Johnson", email = "nathanj@stratusadv.com" },
+]
+keywords = ["dandy", "ide", "ai", "agent", "mcp", "pygame"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
 requires-python = ">=3.11"
 dependencies = [
     "dandy>=3.0.0,<4",
@@ -32,6 +46,8 @@ include = ["dandy_ide*"]
 [tool.setuptools.package-data]
 dandy_ide = [
     "assets/defaults/*.json",
+    "assets/emoji/*.zip",
+    "assets/emoji/NOTICE.txt",
     "assets/logos/*",
     "assets/fonts/*",
     "assets/icons/*.json",

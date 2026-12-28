@@ -144,6 +144,9 @@ def test_markdown_read_to_full_source_edit_checkbox_outline_and_smart_authoring(
 
     assert app._last_layout is not None
     explore_w = app._last_layout['widgets']['explore']
+    assert explore_w['md_outline_toggle'] is not None
+    assert explore_w['md_mode_read'] is not None
+    assert explore_w['md_outline_toggle'].right < explore_w['md_mode_read'].left
     assert len(explore_w['markdown_outline_rows']) == 3
     assert len(explore_w['markdown_checkboxes']) == 2
 

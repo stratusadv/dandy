@@ -18,6 +18,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     QuitRequested,
     RoutingOutcome,
     ScrollActiveView,
+    SelectAllSurface,
     ToggleFullScreen,
     ToggleMaximizeWindow,
 )
@@ -113,15 +114,6 @@ def handle_global_key(
     if command == 'navigate_back':
         if _any_overlay_open(service):
             return HandledClick()
-        explorer = service.explorer.explorer
-        if (
-            service.workspace.active_panel == 'explore'
-            and explorer.focus_area == 'viewer'
-            and explorer.is_previewing_image
-            and event.key == pygame.K_b
-        ):
-            service.explorer_cycle_image_backdrop()
-            return HandledClick()
         service.navigate_back()
         return HandledClick()
     if command == 'explore_changes':
@@ -181,27 +173,33 @@ def handle_global_key(
     shift = bool(event.mod & pygame.KMOD_SHIFT)
     if ctrl and not alt and not shift and event.key == pygame.K_c:
         return CopySurface()
-    if (
-        ctrl
-        and not alt
-        and not shift
-        and event.key == pygame.K_a
-        and not _any_overlay_open(service)
-    ):
-        if service.console.console.open and service.console.console.filtered_entries():
-            service.console.console.select_all_entries()
-            service.emit(FeedbackEvent.SELECT)
-            return HandledClick()
-        if service.workspace.active_panel == 'explore':
-            explorer_state = service.explorer.explorer
-            if explorer_state.is_showing_diff:
-                explorer_state.select_all_diff_lines()
+    if ctrl and not alt and not shift and event.key == pygame.K_a:
+        if service.workspace.inspected_deviation_id is not None or (
+            service.workspace.inspected_question_id is not None
+        ):
+            return SelectAllSurface()
+        if not _any_overlay_open(service):
+            if service.console.console.open and service.console.console.filtered_entries():
+                service.console.console.select_all_entries()
                 service.emit(FeedbackEvent.SELECT)
                 return HandledClick()
-            if explorer_state.selected_file is not None and not explorer_state.is_previewing_image:
-                explorer_state.select_all_viewer_lines()
-                service.emit(FeedbackEvent.SELECT)
-                return HandledClick()
+            if service.workspace.active_panel == 'explore':
+                explorer_state = service.explorer.explorer
+                if explorer_state.is_showing_diff:
+                    explorer_state.select_all_diff_lines()
+                    service.emit(FeedbackEvent.SELECT)
+                    return HandledClick()
+                if explorer_state.is_reading_markdown:
+                    return SelectAllSurface()
+                if (
+                    explorer_state.selected_file is not None
+                    and not explorer_state.is_previewing_image
+                ):
+                    explorer_state.select_all_viewer_lines()
+                    service.emit(FeedbackEvent.SELECT)
+                    return HandledClick()
+            if service.workspace.active_panel in ('discover', 'spec', 'plan'):
+                return SelectAllSurface()
     if command == 'keybindings':
         service.toggle_keymap_panel()
         return HandledClick()
@@ -279,6 +277,11 @@ def _handle_deviation_inspector_keys(
 ) -> RoutingOutcome:
     if event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT):
         return None
+    shift = bool(event.mod & pygame.KMOD_SHIFT)
+    if event.key == pygame.K_p and shift:
+        if not is_repeat:
+            service.plan_inspected_deviation_fix()
+        return HandledClick()
     if event.key in (pygame.K_UP, pygame.K_k):
         service.scroll_deviation_inspector(-2)
         return HandledClick()

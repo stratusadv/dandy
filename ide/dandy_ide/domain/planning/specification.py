@@ -35,6 +35,8 @@ class Specification:
     pending_quick_approval: bool = False
     context: str = ''
     source_chat_id: str | None = None
+    image_paths: list[str] = field(default_factory=list)
+    file_paths: list[str] = field(default_factory=list)
     plan_search_query: str = ''
 
     @classmethod
@@ -46,6 +48,8 @@ class Specification:
         kind: SpecKind = SpecKind.FULL,
         context: str = '',
         source_chat_id: str | None = None,
+        image_paths: list[str] | tuple[str, ...] = (),
+        file_paths: list[str] | tuple[str, ...] = (),
     ) -> 'Specification':
         cleaned = end_state.strip()
         if not cleaned:
@@ -57,6 +61,16 @@ class Specification:
             if isinstance(source_chat_id, str) and source_chat_id.strip()
             else None
         )
+        cleaned_images = list(
+            dict.fromkeys(
+                str(path).strip() for path in image_paths if isinstance(path, str) and path.strip()
+            )
+        )
+        cleaned_files = list(
+            dict.fromkeys(
+                str(path).strip() for path in file_paths if isinstance(path, str) and path.strip()
+            )
+        )
         return cls(
             id=uuid.uuid4().hex[:12],
             end_state=cleaned,
@@ -66,6 +80,8 @@ class Specification:
             kind=kind,
             context=context.strip(),
             source_chat_id=cleaned_chat_id,
+            image_paths=cleaned_images,
+            file_paths=cleaned_files,
         )
 
     @property
@@ -444,6 +460,8 @@ class Specification:
             'pending_quick_approval': self.pending_quick_approval,
             'context': self.context,
             'source_chat_id': self.source_chat_id,
+            **({'image_paths': list(self.image_paths)} if self.image_paths else {}),
+            **({'file_paths': list(self.file_paths)} if self.file_paths else {}),
         }
 
     @classmethod
@@ -500,6 +518,18 @@ class Specification:
             if isinstance(raw_source_chat, str) and raw_source_chat.strip()
             else None
         )
+        raw_images = data.get('image_paths')
+        parsed_images = [
+            str(item).strip()
+            for item in (raw_images if isinstance(raw_images, list) else [])
+            if isinstance(item, str) and item.strip()
+        ]
+        raw_files = data.get('file_paths')
+        parsed_files = [
+            str(item).strip()
+            for item in (raw_files if isinstance(raw_files, list) else [])
+            if isinstance(item, str) and item.strip()
+        ]
         spec = cls(
             id=str(data.get('id') or uuid.uuid4().hex[:12]),
             end_state=str(data.get('end_state') or ''),
@@ -519,6 +549,8 @@ class Specification:
             pending_quick_approval=bool(data.get('pending_quick_approval', False)),
             context=parsed_context,
             source_chat_id=parsed_source_chat,
+            image_paths=parsed_images,
+            file_paths=parsed_files,
         )
         if spec.selected_plan_id and not any(p.id == spec.selected_plan_id for p in spec.plans):
             active = spec.active_plans

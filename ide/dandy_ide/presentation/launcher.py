@@ -112,8 +112,15 @@ def _rotate_log_if_oversized(log_path: Path, max_bytes: int = MAX_LOG_BYTES) -> 
 def _open_log_file(log_path: Path) -> IO[bytes] | None:
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name == 'posix':
+            with contextlib.suppress(OSError):
+                log_path.parent.chmod(0o700)
         _rotate_log_if_oversized(log_path)
-        handle = log_path.open('ab')
+        flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND
+        if hasattr(os, 'O_NOFOLLOW'):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(str(log_path), flags, 0o600)
+        handle = os.fdopen(fd, 'ab')
         stamp = datetime.now().astimezone().strftime('%Y-%m-%d %H:%M:%S')
         header = f'\n--- dandy-ide v{__version__} launch {stamp} ---\n'.encode()
         handle.write(header)

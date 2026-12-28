@@ -77,6 +77,7 @@ class PlanningService:
         self._criteria_suggest_jobs: dict[str, str] = {}
         self._plans_gen_jobs: dict[str, str] = {}
         self._tasks_gen_jobs: dict[str, tuple[str, str]] = {}
+        self._deviation_fix_jobs: dict[str, tuple[str, str, str, str]] = {}
         self._criteria_validation_jobs: dict[str, str] = {}
         self._scout_jobs: dict[str, tuple[str, str, str, str]] = {}
         self._sentinel_jobs: dict[str, tuple[str, str]] = {}
@@ -119,6 +120,7 @@ class PlanningService:
             + len(self._criteria_suggest_jobs)
             + len(self._plans_gen_jobs)
             + len(self._tasks_gen_jobs)
+            + len(self._deviation_fix_jobs)
             + len(self._criteria_validation_jobs)
             + len(self._scout_jobs)
             + len(self._sentinel_jobs)
@@ -210,6 +212,12 @@ class PlanningService:
     def _drop_spec_jobs(self, spec_id: str) -> None:
         self._drop_zero_state_jobs_for(spec_id)
         self._drop_question_jobs_for(spec_id)
+        for job_id in [
+            candidate
+            for candidate, (owner_spec_id, _p, _t, _d) in self._deviation_fix_jobs.items()
+            if owner_spec_id == spec_id
+        ]:
+            del self._deviation_fix_jobs[job_id]
         for mapping in (
             self._classification_jobs,
             self._criteria_suggest_jobs,
@@ -273,6 +281,44 @@ class PlanningService:
             suggested_tests=cleaned_tests,
         )
 
+    @staticmethod
+    def _spec_context_with_attachments(
+        spec_context: str,
+        image_paths: list[str] | tuple[str, ...],
+        file_paths: list[str] | tuple[str, ...] = (),
+    ) -> str:
+        sections: list[str] = []
+        cleaned_context = spec_context.strip()
+        if cleaned_context:
+            sections.append(cleaned_context)
+        cleaned_images = [path.strip() for path in image_paths if path.strip()]
+        if cleaned_images:
+            lines = '\n'.join(f'- {path}' for path in cleaned_images)
+            sections.append(f'Attached Reference Images:\n{lines}')
+        cleaned_files = [path.strip() for path in file_paths if path.strip()]
+        if cleaned_files:
+            lines = '\n'.join(f'- {path}' for path in cleaned_files)
+            sections.append(f'Attached Reference Files:\n{lines}')
+        return '\n\n'.join(sections)
+
+    @staticmethod
+    def _image_kwargs(image_paths: list[str] | tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+        cleaned = tuple(path.strip() for path in image_paths if path.strip())
+        return {'image_paths': cleaned} if cleaned else {}
+
+    @staticmethod
+    def _attachment_kwargs(
+        image_paths: list[str] | tuple[str, ...], file_paths: list[str] | tuple[str, ...] = ()
+    ) -> dict[str, tuple[str, ...]]:
+        kwargs: dict[str, tuple[str, ...]] = {}
+        cleaned_images = tuple(path.strip() for path in image_paths if path.strip())
+        cleaned_files = tuple(path.strip() for path in file_paths if path.strip())
+        if cleaned_images:
+            kwargs['image_paths'] = cleaned_images
+        if cleaned_files:
+            kwargs['file_paths'] = cleaned_files
+        return kwargs
+
     def _start_zero_state_job(
         self,
         spec: Specification,
@@ -284,7 +330,14 @@ class PlanningService:
     ) -> str:
         self._drop_zero_state_jobs_for(spec.id)
         spec.begin_zero_state()
-        job_id = self._bot.start_zero_state(spec.end_state, project_root, spec_context=spec.context)
+        job_id = self._bot.start_zero_state(
+            spec.end_state,
+            project_root,
+            spec_context=self._spec_context_with_attachments(
+                spec.context, spec.image_paths, spec.file_paths
+            ),
+            **self._image_kwargs(spec.image_paths),
+        )
         self._zero_state_jobs[job_id] = spec.id
         if force_name:
             self._zero_state_force_name.add(job_id)
@@ -346,8 +399,20 @@ class PlanningService:
         source_chat_id: str | None = None,
         initial_zero_state: list[str] | tuple[str, ...] | None = None,
         initial_brief: TaskBrief | None = None,
+        image_paths: list[str] | tuple[str, ...] = (),
+        file_paths: list[str] | tuple[str, ...] = (),
     ) -> Specification:
         normalized_mode = normalize_spec_mode(mode)
+        cleaned_images = tuple(
+            dict.fromkeys(
+                str(path).strip() for path in image_paths if isinstance(path, str) and path.strip()
+            )
+        )
+        cleaned_files = tuple(
+            dict.fromkeys(
+                str(path).strip() for path in file_paths if isinstance(path, str) and path.strip()
+            )
+        )
         cleaned_zero_state = [
             str(fact).strip()
             for fact in (initial_zero_state or ())
@@ -360,11 +425,20 @@ class PlanningService:
                 kind=SpecKind.QUICK,
                 context=context,
                 source_chat_id=source_chat_id,
+                image_paths=cleaned_images,
+                file_paths=cleaned_files,
             )
             self._activate_quick_spec(spec, initial_brief=initial_brief)
             return spec
         if normalized_mode == SPEC_MODE_AUTO:
-            job_id = self._bot.start_classify_spec(end_state, project_root, spec_context=context)
+            job_id = self._bot.start_classify_spec(
+                end_state,
+                project_root,
+                spec_context=self._spec_context_with_attachments(
+                    context, cleaned_images, cleaned_files
+                ),
+                **self._image_kwargs(cleaned_images),
+            )
             if job_id is not None:
                 spec = self.library.create_spec(
                     end_state,
@@ -372,6 +446,8 @@ class PlanningService:
                     kind=SpecKind.FULL,
                     context=context,
                     source_chat_id=source_chat_id,
+                    image_paths=cleaned_images,
+                    file_paths=cleaned_files,
                 )
                 if cleaned_zero_state:
                     spec.complete_zero_state(cleaned_zero_state)
@@ -387,7 +463,13 @@ class PlanningService:
                 )
                 return spec
         spec = self.library.create_spec(
-            end_state, name=name, kind=SpecKind.FULL, context=context, source_chat_id=source_chat_id
+            end_state,
+            name=name,
+            kind=SpecKind.FULL,
+            context=context,
+            source_chat_id=source_chat_id,
+            image_paths=cleaned_images,
+            file_paths=cleaned_files,
         )
         if cleaned_zero_state:
             spec.complete_zero_state(cleaned_zero_state)
@@ -519,8 +601,11 @@ class PlanningService:
             list(spec.zero_state),
             existing,
             project_root,
-            spec_context=spec.context,
+            spec_context=self._spec_context_with_attachments(
+                spec.context, spec.image_paths, spec.file_paths
+            ),
             is_followup=is_followup,
+            **self._image_kwargs(spec.image_paths),
         )
         if job_id is None:
             return None
@@ -587,7 +672,10 @@ class PlanningService:
             spec.decisions_summary,
             list(spec.criteria),
             project_root,
-            spec_context=spec.context,
+            spec_context=self._spec_context_with_attachments(
+                spec.context, spec.image_paths, spec.file_paths
+            ),
+            **self._image_kwargs(spec.image_paths),
         )
         if job_id is None:
             return None
@@ -656,11 +744,63 @@ class PlanningService:
             list(spec.zero_state),
             project_root,
             decisions=decisions,
-            spec_context=spec.context,
+            spec_context=self._spec_context_with_attachments(
+                spec.context, spec.image_paths, spec.file_paths
+            ),
+            **self._image_kwargs(spec.image_paths),
         )
         self._plans_gen_jobs[job_id] = spec.id
         self._log_console(
             ConsoleEntryKind.BOT, 'Planner', f"Generating back-plans and tasks for '{spec.title}'"
+        )
+        return job_id
+
+    def is_planning_deviation_fix(self, deviation_id: str) -> bool:
+        return any(
+            tracked_dev_id == deviation_id
+            for _spec_id, _plan_id, _task_id, tracked_dev_id in self._deviation_fix_jobs.values()
+        )
+
+    def plan_deviation_fix(self, deviation_id: str, project_root: str) -> str:
+        spec, plan, task, found_id = self.library.locate_deviation(deviation_id)
+        deviation = next((dev for dev in task.deviations if dev.id == found_id), None)
+        if deviation is None:
+            error_message = f'deviation not found: {deviation_id}'
+            raise EntityNotFoundUsageError(error_message)
+        if spec.archived:
+            error_message = 'Restore specification before planning a deviation fix'
+            raise InvalidSpecificationUsageError(error_message)
+        if not deviation.summary.strip():
+            error_message = 'Nothing to fix: deviation has no details'
+            raise InvalidPlanUsageError(error_message)
+        if self.is_planning_deviation_fix(deviation.id):
+            error_message = 'Already planning a fix for this deviation'
+            raise InvalidPlanUsageError(error_message)
+        job_id = self._bot.start_deviation_fix_plan(
+            spec.end_state,
+            plan.name,
+            plan.planned_state,
+            task.instructions,
+            deviation.summary,
+            project_root,
+            task_output=task.output,
+            zero_state=list(spec.zero_state),
+            decisions=spec.decisions_summary,
+            spec_context=self._spec_context_with_attachments(
+                spec.context, spec.image_paths, spec.file_paths
+            ),
+            **self._image_kwargs(spec.image_paths),
+        )
+        if job_id is None:
+            error_message = 'Nothing to fix: deviation fix planner is unavailable'
+            raise InvalidPlanUsageError(error_message)
+        self._deviation_fix_jobs[job_id] = (spec.id, plan.id, task.id, deviation.id)
+        self._log_console(
+            ConsoleEntryKind.BOT,
+            'Planner',
+            f"Planning fix for deviation on '{plan.name}'",
+            plan_id=plan.id,
+            task_id=task.id,
         )
         return job_id
 
@@ -899,7 +1039,10 @@ class PlanningService:
             plan.planned_state,
             project_root,
             decisions=decisions,
-            spec_context=spec.context,
+            spec_context=self._spec_context_with_attachments(
+                spec.context, spec.image_paths, spec.file_paths
+            ),
+            **self._image_kwargs(spec.image_paths),
         )
         self._tasks_gen_jobs[job_id] = (spec.id, plan.id)
         self._log_console(
@@ -1199,6 +1342,7 @@ class PlanningService:
         self._criteria_suggest_jobs.clear()
         self._plans_gen_jobs.clear()
         self._tasks_gen_jobs.clear()
+        self._deviation_fix_jobs.clear()
         self._criteria_validation_jobs.clear()
         self._scout_jobs.clear()
         self._sentinel_jobs.clear()
@@ -1216,6 +1360,7 @@ class PlanningService:
         self._poll_criteria_suggest_jobs(summary)
         self._poll_plans_gen_jobs(summary)
         self._poll_tasks_gen_jobs(summary)
+        self._poll_deviation_fix_jobs(summary)
         self._poll_criteria_validation_jobs(summary)
         self._poll_scout_jobs(summary)
         self._poll_sentinel_jobs(project_root, summary)
@@ -1557,6 +1702,54 @@ class PlanningService:
                 summary.notice = error_text
                 self._log_console(ConsoleEntryKind.ERROR, 'Planner', error_text, plan_id=plan.id)
 
+    def _poll_deviation_fix_jobs(self, summary: PollSummary) -> None:
+        for job_id, (spec_id, plan_id, task_id, _deviation_id) in list(
+            self._deviation_fix_jobs.items()
+        ):
+            result = self._bot.poll(job_id)
+            if result is None:
+                continue
+            del self._deviation_fix_jobs[job_id]
+            summary.changed = True
+            summary.turns_recorded += 1
+            try:
+                spec = self.library.find_spec(spec_id)
+            except EntityNotFoundUsageError:
+                continue
+            if result.success and result.plans:
+                created_plans: list[Plan] = []
+                for draft in result.plans:
+                    new_plan = spec.add_plan(draft.name, draft.planned_state)
+                    for instructions in draft.tasks:
+                        if instructions.strip():
+                            new_plan.add_task(instructions)
+                    created_plans.append(new_plan)
+                if created_plans:
+                    spec.selected_plan_id = created_plans[0].id
+                    if not any(plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans):
+                        spec.status = WorkStatus.REVIEWING
+                    summary.events.append(FeedbackEvent.CREATE)
+                    summary.notice = f"Created fix plan '{created_plans[0].name}' in '{spec.title}'"
+                    self._log_console(
+                        ConsoleEntryKind.BOT,
+                        'Planner',
+                        f"Created deviation fix plan '{created_plans[0].name}' in '{spec.title}'",
+                        plan_id=created_plans[0].id,
+                        task_id=task_id,
+                    )
+            else:
+                error_text = result.error or 'Nothing to fix for this deviation'
+                summary.events.append(FeedbackEvent.ERROR)
+                summary.notifications.append(
+                    Notification(
+                        kind=NotificationKind.ERROR, title='Deviation Fix Error', body=error_text
+                    )
+                )
+                summary.notice = error_text
+                self._log_console(
+                    ConsoleEntryKind.ERROR, 'Planner', error_text, plan_id=plan_id, task_id=task_id
+                )
+
     def _poll_agent(self, project_root: str, summary: PollSummary) -> None:
         active_plan_id = self._active_task[1] if self._active_task is not None else None
         active_task_id = self._active_task[2] if self._active_task is not None else None
@@ -1859,7 +2052,10 @@ class PlanningService:
             candidate.instructions,
             project_root,
             zero_state=list(spec.zero_state),
-            spec_context=spec.context,
+            spec_context=self._spec_context_with_attachments(
+                spec.context, spec.image_paths, spec.file_paths
+            ),
+            **self._attachment_kwargs(spec.image_paths, spec.file_paths),
         )
         if job_id is None:
             return None
@@ -2133,6 +2329,8 @@ class PlanningService:
         yolo: bool,
         session_key: str,
         execution_mode: str,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> str:
         return self._agent.start(
             prompt,
@@ -2140,6 +2338,7 @@ class PlanningService:
             yolo=yolo,
             session_key=session_key,
             execution_mode=execution_mode,
+            **self._attachment_kwargs(image_paths, file_paths),
         )
 
     def _cancel_obsolete_scout_for_task(self, task_id: str) -> None:
@@ -2171,6 +2370,8 @@ class PlanningService:
             yolo=True,
             session_key=session_key,
             execution_mode=execution_mode,
+            image_paths=tuple(spec.image_paths),
+            file_paths=tuple(spec.file_paths),
         )
         task.run_id = run_id
         task.scouting = False
@@ -2216,6 +2417,16 @@ class PlanningService:
             if spec.context.strip():
                 sections.append(
                     f'Discovery Context (Agreed Approach & Findings):\n{spec.context.strip()}'
+                )
+            if spec.image_paths:
+                img_lines = '\n'.join(f'- {path}' for path in spec.image_paths)
+                sections.append(
+                    f'Attached Reference Images (inspect with `view_image` if needed):\n{img_lines}'
+                )
+            if spec.file_paths:
+                file_lines = '\n'.join(f'- {path}' for path in spec.file_paths)
+                sections.append(
+                    f'Attached Reference Files (read with file tools if needed):\n{file_lines}'
                 )
             brief_block = PlanningService._format_scout_brief(task.brief, project_root)
             if brief_block:
@@ -2281,6 +2492,16 @@ class PlanningService:
         if spec.context.strip():
             sections.append(
                 f'Discovery Context (Agreed Approach & Findings):\n{spec.context.strip()}'
+            )
+        if spec.image_paths:
+            img_lines = '\n'.join(f'- {path}' for path in spec.image_paths)
+            sections.append(
+                f'Attached Reference Images (inspect with `view_image` if needed):\n{img_lines}'
+            )
+        if spec.file_paths:
+            file_lines = '\n'.join(f'- {path}' for path in spec.file_paths)
+            sections.append(
+                f'Attached Reference Files (read with file tools if needed):\n{file_lines}'
             )
         sections.extend(
             [f'Acceptance Criteria:\n{criteria_lines}', f'Zero State Facts:\n{zero_state_lines}']

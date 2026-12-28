@@ -1,8 +1,9 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
 import time
 from typing import Any, TYPE_CHECKING
+from urllib.parse import unquote
 
 from dandy_ide.application.code_service import CodeService
 from dandy_ide.application.console_service import ConsoleService
@@ -10,6 +11,7 @@ from dandy_ide.application.discover_service import DiscoverService
 from dandy_ide.application.discover_workspace_bridge import (
     apply_discover_workspace_actions,
     build_discover_ide_snapshot,
+    resolve_plan_reference,
     resolve_spec_reference,
 )
 from dandy_ide.application.explorer_service import ExplorerService
@@ -30,7 +32,7 @@ from dandy_ide.domain.agent import (
 )
 from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
 from dandy_ide.domain.discover.blocks import extract_chat_blocks
-from dandy_ide.domain.discover import DiscoverChat, DiscoverLibrary, IdeLink
+from dandy_ide.domain.discover import DiscoverChat, DiscoverLibrary, IdeLink, deduplicate_ide_links
 from dandy_ide.domain.events import (
     FeedbackEvent,
     Notification,
@@ -41,6 +43,7 @@ from dandy_ide.domain.exceptions import (
     DandyExternalError,
     DandyUsageError,
     DeviationUnacknowledgedUsageError,
+    InvalidPlanUsageError,
     SpecQuestionsUnansweredUsageError,
 )
 from dandy_ide.domain.explorer import (
@@ -77,6 +80,7 @@ from dandy_ide.domain.repositories import (
     DesktopNotifier,
     DocumentRepository,
     FileTreeRepository,
+    ImageAttachmentStore,
     ImageRepository,
     KeymapRepository,
     LlmConfigRepository,
@@ -171,6 +175,7 @@ class IdeService:
         bot_runner: BotRunner,
         code_repository: CodeRepository | None = None,
         image_repository: ImageRepository | None = None,
+        attachment_store: ImageAttachmentStore | None = None,
         search_repository: CodeSearchRepository | None = None,
         connection_monitor: ConnectionMonitor | None = None,
         state_repository: StateRepository | None = None,
@@ -180,6 +185,7 @@ class IdeService:
         recent_projects_repository: RecentProjectsRepository | None = None,
         llm_config_repository: LlmConfigRepository | None = None,
         code_repository_factory: Callable[[Path], CodeRepository] | None = None,
+        state_repository_factory: Callable[[Path], StateRepository] | None = None,
         sound_player: SoundPlayer | None = None,
         desktop_notifier: DesktopNotifier | None = None,
         status_worker: StatusWorker | None = None,
@@ -204,11 +210,13 @@ class IdeService:
         self._recent_projects_repository = recent_projects_repository
         self._llm_config_repository = llm_config_repository
         self._code_repository_factory = code_repository_factory
+        self._state_repository_factory = state_repository_factory
         self._recent_projects: tuple[str, ...] = (
             recent_projects_repository.load() if recent_projects_repository is not None else ()
         )
         self._agent = agent_runner
         self._bot = bot_runner
+        self._attachment_store: ImageAttachmentStore | None = attachment_store
         self._connection_monitor: ConnectionMonitor = (
             connection_monitor or _StaticConnectionMonitor()
         )
@@ -455,6 +463,13 @@ class IdeService:
         if self.planning.is_agent_running:
             self.halt_agent()
         self._flush_state()
+        if self._state_repository_factory is not None:
+            previous_state_repo = self._state_repository
+            if previous_state_repo is not None:
+                close_fn = getattr(previous_state_repo, 'close', None)
+                if callable(close_fn):
+                    close_fn()
+            self._state_repository = self._state_repository_factory(resolved)
         new_code_repo = (
             self._code_repository_factory(resolved)
             if self._code_repository_factory is not None
@@ -474,6 +489,7 @@ class IdeService:
         self.planning.reset()
         self.discover.reset()
         self.explorer.explorer.set_recent_files([])
+        self.palette.reset_history()
         self.explorer.set_mode(EXPLORE_MODE_FILES)
         self.workspace.agent_metrics = AgentMetrics()
         self.workspace.inspected_deviation_id = None
@@ -1393,6 +1409,7 @@ class IdeService:
         else:
             self.workspace.connection_editing = False
             self.workspace.connection_role_picker = None
+            self.workspace.llm_draft_api_key = ''
             self.emit(FeedbackEvent.CLOSE_OVERLAY)
         return opened
 
@@ -1706,6 +1723,7 @@ class IdeService:
             self.project.root,
             discover=self.discover.library,
             recent_projects=self.recent_projects(),
+            active_panel=self.workspace.active_panel,
         )
         self.palette.open(items, category=category)
         self.emit(FeedbackEvent.OPEN_OVERLAY)
@@ -1741,19 +1759,49 @@ class IdeService:
         return self.palette.scroll_by(delta, visible_rows=visible_rows, animated=animated)
 
     def execute_palette_item(self, item: PaletteItem | None = None) -> str | None:
+        parsed_query = self.palette.palette.parsed_query
+        line_number = parsed_query.line_number
+        if (
+            item is None
+            and line_number is not None
+            and not parsed_query.text
+            and self.explorer.explorer.selected_file
+        ):
+            self.palette.palette.trigger_impact(f'Line {line_number}')
+            self.palette.close()
+            with self.navigation_transaction():
+                self.select_panel('explore')
+                self.explorer.set_mode(EXPLORE_MODE_FILES)
+                jumped = self.explorer.submit_goto_line(str(line_number))
+            if jumped is not None:
+                self.emit(FeedbackEvent.SELECT)
+                self.show_notice(f'Jumped to line {jumped}')
+                return f'Jumped to line {jumped}'
+            self.emit(FeedbackEvent.ERROR)
+            return None
+
         chosen = item if item is not None else self.palette.selected_item()
         if chosen is None:
             return None
+        self.palette.record_use(chosen.id)
         self.palette.palette.trigger_impact(chosen.title)
         self.palette.close()
         self.emit(FeedbackEvent.SELECT)
+        self._save_state(immediate=False)
 
         if chosen.category == PaletteCategory.FILE:
             with self.navigation_transaction():
                 self.select_panel('explore')
                 self.explorer.set_mode(EXPLORE_MODE_FILES)
-                if self.explorer.open_file(chosen.target_id):
+                opened = self.explorer.open_file(chosen.target_id)
+                jumped_line: int | None = None
+                if opened and line_number is not None:
+                    jumped_line = self.explorer.submit_goto_line(str(line_number))
+                if opened:
                     self._save_state()
+            if jumped_line is not None:
+                self.show_notice(f'Opened {chosen.title}:{jumped_line}')
+                return f'Opened {chosen.title}:{jumped_line}'
             return f'Opened {chosen.title}'
         if chosen.category == PaletteCategory.CHAT:
             with self.navigation_transaction():
@@ -2346,16 +2394,19 @@ class IdeService:
 
     def explorer_set_markdown_view_mode(self, mode: str) -> str:
         resolved = self.explorer.set_markdown_view_mode(mode)
+        self._save_state()
         self.emit(FeedbackEvent.SELECT)
         return resolved
 
     def explorer_toggle_markdown_view_mode(self) -> str:
         resolved = self.explorer.toggle_markdown_view_mode()
+        self._save_state()
         self.emit(FeedbackEvent.SELECT)
         return resolved
 
     def explorer_toggle_markdown_outline(self) -> bool:
         is_open = self.explorer.toggle_markdown_outline()
+        self._save_state()
         self.emit(FeedbackEvent.NAVIGATE)
         return is_open
 
@@ -2849,10 +2900,229 @@ class IdeService:
         self.emit(FeedbackEvent.NAVIGATE)
         return normalized
 
+    def attach_spec_image(self, source_path: str) -> str | None:
+        staged = self._stage_image_file(source_path)
+        if staged is None:
+            return None
+        if self.workspace.add_pending_spec_image(staged):
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Attached {Path(staged).name}')
+        return staged
+
+    def attach_spec_image_bytes(self, image_bytes: bytes, *, extension: str = '.png') -> str | None:
+        staged = self._stage_image_bytes(image_bytes, extension=extension, prefix='spec')
+        if staged is None:
+            return None
+        if self.workspace.add_pending_spec_image(staged):
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Pasted image {Path(staged).name}')
+        return staged
+
+    def attach_spec_file(self, source_path: str) -> str | None:
+        staged = self._stage_text_file(source_path)
+        if staged is None:
+            return None
+        if self.workspace.add_pending_spec_file(staged):
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Attached {Path(staged).name}')
+        return staged
+
+    def attach_spec_pasted_text(self, text: str) -> str | None:
+        staged = self._stage_pasted_text(text, prefix='spec_paste')
+        if staged is None:
+            return None
+        if self.workspace.add_pending_spec_file(staged):
+            self.emit(FeedbackEvent.CREATE)
+            line_count = text.count('\n') + 1
+            self.show_notice(f'Attached large paste ({line_count:,} lines, {len(text):,} chars)')
+        return staged
+
+    def attach_spec_dropped_file(self, source_path: str) -> str | None:
+        staged = self._stage_dropped_attachment(source_path)
+        if staged is None:
+            return None
+        rel_path, kind = staged
+        added = (
+            self.workspace.add_pending_spec_image(rel_path)
+            if kind == 'image'
+            else self.workspace.add_pending_spec_file(rel_path)
+        )
+        if added:
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Attached {Path(rel_path).name}')
+        return rel_path
+
+    def remove_spec_pending_image(self, index: int) -> bool:
+        removed = self.workspace.remove_pending_spec_image(index)
+        if removed is None:
+            return False
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def remove_spec_pending_file(self, index: int) -> bool:
+        removed = self.workspace.remove_pending_spec_file(index)
+        if removed is None:
+            return False
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def clear_spec_pending_images(self) -> None:
+        self.workspace.clear_pending_spec_images()
+        self.workspace.clear_pending_spec_files()
+
+    def attach_discover_image(self, source_path: str) -> str | None:
+        staged = self._stage_image_file(source_path)
+        if staged is None:
+            return None
+        if self.discover.library.add_pending_image(staged):
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Attached {Path(staged).name}')
+        return staged
+
+    def attach_discover_image_bytes(
+        self, image_bytes: bytes, *, extension: str = '.png'
+    ) -> str | None:
+        staged = self._stage_image_bytes(image_bytes, extension=extension, prefix='discover')
+        if staged is None:
+            return None
+        if self.discover.library.add_pending_image(staged):
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Pasted image {Path(staged).name}')
+        return staged
+
+    def attach_discover_file(self, source_path: str) -> str | None:
+        staged = self._stage_text_file(source_path)
+        if staged is None:
+            return None
+        if self.discover.library.add_pending_file(staged):
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Attached {Path(staged).name}')
+        return staged
+
+    def attach_discover_pasted_text(self, text: str) -> str | None:
+        staged = self._stage_pasted_text(text, prefix='pasted')
+        if staged is None:
+            return None
+        if self.discover.library.add_pending_file(staged):
+            self.emit(FeedbackEvent.CREATE)
+            line_count = text.count('\n') + 1
+            self.show_notice(f'Attached large paste ({line_count:,} lines, {len(text):,} chars)')
+        return staged
+
+    def attach_discover_dropped_file(self, source_path: str) -> str | None:
+        staged = self._stage_dropped_attachment(source_path)
+        if staged is None:
+            return None
+        rel_path, kind = staged
+        added = (
+            self.discover.library.add_pending_image(rel_path)
+            if kind == 'image'
+            else self.discover.library.add_pending_file(rel_path)
+        )
+        if added:
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Attached {Path(rel_path).name}')
+        return rel_path
+
+    def remove_discover_pending_image(self, index: int) -> bool:
+        removed = self.discover.library.remove_pending_image(index)
+        if removed is None:
+            return False
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def remove_discover_pending_file(self, index: int) -> bool:
+        removed = self.discover.library.remove_pending_file(index)
+        if removed is None:
+            return False
+        self.emit(FeedbackEvent.NAVIGATE)
+        return True
+
+    def _stage_image_file(self, source_path: str) -> str | None:
+        if self._attachment_store is None:
+            self.show_notice('Image attachments are unavailable')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        try:
+            return self._attachment_store.stage_image(source_path, self.project.root)
+        except (DandyUsageError, DandyExternalError, OSError) as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+
+    def _stage_image_bytes(
+        self, image_bytes: bytes, *, extension: str = '.png', prefix: str = 'pasted'
+    ) -> str | None:
+        if self._attachment_store is None:
+            self.show_notice('Image attachments are unavailable')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        try:
+            return self._attachment_store.stage_image_bytes(
+                image_bytes, self.project.root, extension=extension, prefix=prefix
+            )
+        except (DandyUsageError, DandyExternalError, OSError) as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+
+    def _stage_text_file(self, source_path: str) -> str | None:
+        if self._attachment_store is None:
+            self.show_notice('File attachments are unavailable')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        try:
+            return self._attachment_store.stage_text_file(source_path, self.project.root)
+        except (DandyUsageError, DandyExternalError, OSError) as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+
+    def _stage_pasted_text(self, text: str, *, prefix: str = 'pasted') -> str | None:
+        if self._attachment_store is None:
+            self.show_notice('File attachments are unavailable')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        try:
+            return self._attachment_store.stage_pasted_text(text, self.project.root, prefix=prefix)
+        except (DandyUsageError, DandyExternalError, OSError) as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+
+    def _stage_dropped_attachment(self, source_path: str) -> tuple[str, str] | None:
+        if self._attachment_store is None:
+            self.show_notice('Attachments are unavailable')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        try:
+            return self._attachment_store.stage_attachment(source_path, self.project.root)
+        except (DandyUsageError, DandyExternalError, OSError) as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+
     def create_spec(
-        self, end_state: str, name: str = '', *, mode: str = SPEC_MODE_AUTO
+        self,
+        end_state: str,
+        name: str = '',
+        *,
+        mode: str = SPEC_MODE_AUTO,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> Specification:
-        spec = self.planning.create_spec(end_state, self.project.root, name=name, mode=mode)
+        staged_images = self.workspace.clear_pending_spec_images()
+        staged_files = self.workspace.clear_pending_spec_files()
+        merged_images = tuple(dict.fromkeys((*staged_images, *image_paths)))
+        merged_files = tuple(dict.fromkeys((*staged_files, *file_paths)))
+        spec = self.planning.create_spec(
+            end_state,
+            self.project.root,
+            name=name,
+            mode=mode,
+            image_paths=merged_images,
+            file_paths=merged_files,
+        )
         self.workspace.spec_list_scroll = 0
         self.workspace.spec_detail_scroll = 0
         self.workspace.spec_create_mode = SPEC_MODE_AUTO
@@ -3814,6 +4084,27 @@ class IdeService:
             return self.unacknowledge_inspected_deviation()
         return self.acknowledge_inspected_deviation(advance=advance)
 
+    def plan_deviation_fix(self, deviation_id: str | None = None) -> str:
+        target_id = deviation_id or self.workspace.inspected_deviation_id
+        if target_id is None:
+            error_message = 'No deviation selected to fix'
+            raise InvalidPlanUsageError(error_message)
+        job_id = self.planning.plan_deviation_fix(target_id, self.project.root)
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice('Planning fix for deviation…')
+        self._save_state()
+        return job_id
+
+    def plan_inspected_deviation_fix(self) -> str | None:
+        try:
+            return self.plan_deviation_fix()
+        except DandyUsageError as error:
+            error_message = str(error)
+            self.emit(FeedbackEvent.ERROR)
+            self.show_notice(error_message)
+            self.console.log(ConsoleEntryKind.ERROR, 'Planner', error_message)
+            return None
+
     def scroll_deviation_inspector(self, delta_lines: float, *, animated: bool = False) -> None:
         if self.workspace.inspected_deviation_id is None:
             return
@@ -4143,13 +4434,32 @@ class IdeService:
         return self.select_discover_chat(chats[next_index].id)
 
     def send_discover_message(
-        self, text: str, *, chat_id: str | None = None
+        self,
+        text: str,
+        *,
+        chat_id: str | None = None,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> DiscoverChat | None:
+        staged_images = self.discover.library.clear_pending_images()
+        staged_files = self.discover.library.clear_pending_files()
+        merged_images = tuple(dict.fromkeys((*staged_images, *image_paths)))
+        merged_files = tuple(dict.fromkeys((*staged_files, *file_paths)))
         context, ide_snapshot = build_discover_ide_snapshot(self)
         sent = self.discover.send_message(
-            text, context, self.project.root, chat_id=chat_id, ide_snapshot=ide_snapshot
+            text,
+            context,
+            self.project.root,
+            chat_id=chat_id,
+            ide_snapshot=ide_snapshot,
+            image_paths=merged_images,
+            file_paths=merged_files,
         )
         if sent is None:
+            for path in staged_images:
+                self.discover.library.add_pending_image(path)
+            for path in staged_files:
+                self.discover.library.add_pending_file(path)
             return None
         self._save_state()
         self.emit(FeedbackEvent.CREATE)
@@ -4195,7 +4505,7 @@ class IdeService:
         return plan
 
     def _resolve_project_file_path(self, raw_target: str) -> Path | None:
-        raw = raw_target.strip()
+        raw = unquote(raw_target).strip().replace('\\', '/')
         if not raw:
             return None
         project_root = Path(self.project.root).resolve()
@@ -4204,20 +4514,26 @@ class IdeService:
             active_file = self.explorer.explorer.selected_file
             if active_file:
                 rel_to_file = (Path(active_file).parent / candidate).resolve()
-                if rel_to_file.is_relative_to(project_root) and rel_to_file.is_file():
+                if rel_to_file.is_relative_to(project_root) and self.explorer.has_readable_path(
+                    str(rel_to_file)
+                ):
                     return rel_to_file
         direct = (candidate if candidate.is_absolute() else project_root / candidate).resolve()
         if not direct.is_relative_to(project_root):
             return None
-        if direct.is_file():
+        if self.explorer.has_readable_path(str(direct)):
             return direct
         cleaned = raw.removeprefix('./')
         project_prefix = f'{project_root.name}/'
         if cleaned.startswith(project_prefix):
             trimmed = (project_root / cleaned[len(project_prefix) :]).resolve()
-            if trimmed.is_relative_to(project_root) and trimmed.is_file():
+            if trimmed.is_relative_to(project_root) and self.explorer.has_readable_path(
+                str(trimmed)
+            ):
                 return trimmed
-        normalized_suffix = cleaned.replace('\\', '/').lstrip('/')
+        normalized_suffix = cleaned.lstrip('/').rstrip('/')
+        if not normalized_suffix:
+            return None
         suffix_with_sep = f'/{normalized_suffix}'
         matches: list[Path] = []
         for node in self.explorer.explorer.searchable_files():
@@ -4233,7 +4549,124 @@ class IdeService:
         if matches:
             matches.sort(key=lambda item: (len(item.parts), str(item)))
             return matches[0]
-        return direct
+        return None
+
+    def _resolve_chat_reference(self, raw_ref: str) -> DiscoverChat | None:
+        cleaned = unquote(raw_ref).strip()
+        if not cleaned:
+            return None
+        for chat in self.discover.library.chats:
+            if chat.id == cleaned:
+                return chat
+        lowered = cleaned.casefold()
+        for chat in self.discover.library.chats:
+            if chat.title.casefold() == lowered:
+                return chat
+        for chat in self.discover.library.chats:
+            if lowered in chat.title.casefold():
+                return chat
+        return None
+
+    def _resolve_task_reference(self, raw_ref: str) -> tuple[Specification, Plan, Task] | None:
+        cleaned = unquote(raw_ref).strip()
+        if not cleaned:
+            return None
+        with suppress(DandyUsageError):
+            return self.planning.library.locate_task(cleaned)
+        lowered = cleaned.casefold()
+        for spec in self.planning.library.specifications:
+            for plan in spec.plans:
+                for task in plan.tasks:
+                    if lowered in task.instructions.casefold():
+                        return spec, plan, task
+        return None
+
+    def _resolve_deviation_reference(
+        self, raw_ref: str
+    ) -> tuple[Specification, Plan, Task, str] | None:
+        cleaned = unquote(raw_ref).strip()
+        if not cleaned:
+            return None
+        with suppress(DandyUsageError):
+            return self.planning.library.locate_deviation(cleaned)
+        return None
+
+    def _resolve_setting_reference(self, raw_ref: str) -> str | None:
+        cleaned = unquote(raw_ref).strip()
+        if not cleaned:
+            return ''
+        normalized = cleaned.replace('/', '.')
+        return self.settings.holds(normalized)
+
+    def _canonicalize_ide_link(self, link: IdeLink) -> IdeLink | None:
+        if link.kind == 'file':
+            resolved_path = self._resolve_project_file_path(link.target)
+            if resolved_path is None:
+                return None
+            project_root = Path(self.project.root).resolve()
+            try:
+                relative_target = resolved_path.relative_to(project_root).as_posix()
+            except ValueError:
+                relative_target = link.target
+            return IdeLink(
+                label=link.label,
+                kind='file',
+                target=relative_target,
+                line=link.line,
+                end_line=link.end_line,
+            )
+        if link.kind == 'changes':
+            return IdeLink(label=link.label or 'Changes', kind='changes', target='')
+        if link.kind == 'chat':
+            chat = self._resolve_chat_reference(link.target)
+            if chat is None:
+                return None
+            return IdeLink(label=link.label or chat.title, kind='chat', target=chat.id)
+        if link.kind == 'spec':
+            if not link.target.strip():
+                return None
+            spec = resolve_spec_reference(self, link.target)
+            if spec is None:
+                return None
+            return IdeLink(label=link.label or spec.title, kind='spec', target=spec.id)
+        if link.kind == 'plan':
+            if not link.target.strip():
+                return None
+            located_plan = resolve_plan_reference(self, link.target)
+            if located_plan is None:
+                return None
+            _spec, plan = located_plan
+            return IdeLink(label=link.label or plan.name, kind='plan', target=plan.id)
+        if link.kind == 'task':
+            located_task = self._resolve_task_reference(link.target)
+            if located_task is None:
+                return None
+            _spec, _plan, task = located_task
+            return IdeLink(label=link.label or 'Task', kind='task', target=task.id)
+        if link.kind == 'deviation':
+            located_dev = self._resolve_deviation_reference(link.target)
+            if located_dev is None:
+                return None
+            _spec, _plan, _task, deviation_id = located_dev
+            return IdeLink(label=link.label or 'Deviation', kind='deviation', target=deviation_id)
+        if link.kind == 'setting':
+            resolved_setting = self._resolve_setting_reference(link.target)
+            if resolved_setting is None:
+                return None
+            return IdeLink(
+                label=link.label or (resolved_setting or 'Settings'),
+                kind='setting',
+                target=resolved_setting,
+            )
+        return None
+
+    def _sanitize_discover_links(self, raw_links: Sequence[IdeLink]) -> tuple[IdeLink, ...]:
+        valid_links: list[IdeLink] = []
+        for link in raw_links:
+            canonical = self._canonicalize_ide_link(link)
+            if canonical is not None:
+                valid_links.append(canonical)
+        return deduplicate_ide_links(valid_links)
 
     def open_ide_link(self, link: IdeLink) -> bool:
         with self.navigation_transaction():
@@ -4249,17 +4682,26 @@ class IdeService:
                     return False
                 self.select_panel('explore')
                 self.explorer.set_mode(EXPLORE_MODE_FILES)
+                if full_path.is_dir():
+                    revealed = self.explorer.reveal_directory(str(full_path))
+                    if revealed:
+                        self.show_notice(f'Opened folder {full_path.name}/')
+                        self._save_state()
+                    return revealed
                 opened = self.explorer.open_file(str(full_path))
                 if opened:
                     self.explorer.explorer.select_path(str(full_path))
                     if link.line is not None and link.line > 0:
                         target_index = max(0, link.line - 1)
-                        self.explorer.jump_to(target_index, animated=self.settings.animations)
-                        self.explorer.explorer.select_viewer_line(target_index, extend=False)
-                        if link.end_line is not None and link.end_line > link.line:
-                            self.explorer.explorer.select_viewer_line(
-                                max(target_index, link.end_line - 1), extend=True
-                            )
+                        if self.explorer.explorer.is_reading_markdown:
+                            self.explorer.jump_markdown_line(target_index)
+                        else:
+                            self.explorer.jump_to(target_index, animated=self.settings.animations)
+                            self.explorer.explorer.select_viewer_line(target_index, extend=False)
+                            if link.end_line is not None and link.end_line > link.line:
+                                self.explorer.explorer.select_viewer_line(
+                                    max(target_index, link.end_line - 1), extend=True
+                                )
                         self.explorer.explorer.focus_area = 'viewer'
                         line_desc = (
                             f'{link.line}-{link.end_line}'
@@ -4268,50 +4710,85 @@ class IdeService:
                         )
                         self.show_notice(f'Opened {full_path.name}:{line_desc}')
                     self._save_state()
+                else:
+                    self.show_notice(f'Could not open file: {link.target}')
+                    self.emit(FeedbackEvent.ERROR)
                 return opened
             if link.kind == 'changes':
                 self.select_panel('explore')
                 self.explorer_set_mode(EXPLORE_MODE_CHANGES)
                 return True
             if link.kind == 'chat':
-                chat = self.select_discover_chat(link.target)
+                chat = self._resolve_chat_reference(link.target)
+                if chat is None:
+                    self.show_notice(f'Chat not found: {link.target}')
+                    self.emit(FeedbackEvent.ERROR)
+                    return False
+                self.select_discover_chat(chat.id)
                 if chat.archived:
                     self.workspace.show_archived_chats = True
                 self.select_panel('discover')
                 return True
             if link.kind == 'spec':
-                spec = self.planning.select_spec(link.target)
+                spec = resolve_spec_reference(self, link.target) if link.target.strip() else None
+                if spec is None:
+                    self.show_notice(f'Spec not found: {link.target}')
+                    self.emit(FeedbackEvent.ERROR)
+                    return False
+                self.planning.select_spec(spec.id)
                 self._reveal_archived_ancestors(spec=spec)
                 self.select_panel('spec')
                 return True
             if link.kind == 'plan':
-                spec, plan = self.planning.library.locate_plan(link.target)
+                located_plan = (
+                    resolve_plan_reference(self, link.target) if link.target.strip() else None
+                )
+                if located_plan is None:
+                    self.show_notice(f'Plan not found: {link.target}')
+                    self.emit(FeedbackEvent.ERROR)
+                    return False
+                spec, plan = located_plan
                 self._reveal_archived_ancestors(spec=spec, plan=plan)
-                self.planning.select_plan(link.target)
+                self.planning.select_plan(plan.id)
                 self.select_panel('plan')
                 return True
             if link.kind == 'task':
-                spec, plan, task = self.planning.library.locate_task(link.target)
+                located_task = self._resolve_task_reference(link.target)
+                if located_task is None:
+                    self.show_notice(f'Task not found: {link.target}')
+                    self.emit(FeedbackEvent.ERROR)
+                    return False
+                spec, plan, task = located_task
                 self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
-                self.planning.select_task(link.target)
+                self.planning.select_task(task.id)
                 self.select_panel('plan')
                 return True
             if link.kind == 'deviation':
+                located_dev = self._resolve_deviation_reference(link.target)
+                if located_dev is None:
+                    self.show_notice(f'Deviation not found: {link.target}')
+                    self.emit(FeedbackEvent.ERROR)
+                    return False
+                _spec, _plan, _task, deviation_id = located_dev
                 self.select_panel('plan')
-                return self.inspect_deviation(link.target) is not None
+                return self.inspect_deviation(deviation_id) is not None
             if link.kind == 'setting':
+                resolved = self._resolve_setting_reference(link.target)
+                if resolved is None:
+                    self.show_notice(f'Setting not found: {link.target}')
+                    self.emit(FeedbackEvent.ERROR)
+                    return False
                 if not self.settings.open:
                     self.toggle_settings()
-                if link.target:
-                    resolved = self.settings.holds(link.target)
-                    if resolved is not None:
-                        if self.settings.is_group(resolved):
-                            self.settings.open_group(resolved)
-                        elif '.' in resolved:
-                            self.settings.open_group(resolved.rsplit('.', 1)[0])
-                            self.settings.focus_rows(resolved)
+                if resolved:
+                    if self.settings.is_group(resolved):
+                        self.settings.open_group(resolved)
+                    elif '.' in resolved:
+                        self.settings.open_group(resolved.rsplit('.', 1)[0])
+                        self.settings.focus_rows(resolved)
                 return True
         except (DandyUsageError, DandyExternalError):
+            self.emit(FeedbackEvent.ERROR)
             return False
         return False
 
@@ -4607,7 +5084,15 @@ class IdeService:
                     )
                     applied_actions += action_count
                     extra_links.extend(action_links)
-                self.discover.attach_links(outcome.chat_id, extra_links)
+                with suppress(DandyUsageError):
+                    replied_chat = self.discover.library.find_chat(outcome.chat_id)
+                    existing_links = (
+                        replied_chat.messages[-1].links
+                        if replied_chat.messages and replied_chat.messages[-1].role == 'assistant'
+                        else ()
+                    )
+                    sanitized_links = self._sanitize_discover_links((*existing_links, *extra_links))
+                    self.discover.set_last_assistant_links(outcome.chat_id, sanitized_links)
             if created_specs or created_plans or applied_actions:
                 parts: list[str] = []
                 if created_specs:
@@ -4871,6 +5356,7 @@ class IdeService:
                 self.explorer.explorer.set_recent_files(
                     [entry for entry in recent_files if isinstance(entry, str)]
                 )
+            self.palette.load_history(project_data.get('palette_history'))
             raw_agent_metrics = project_data.get('agent_metrics')
             if isinstance(raw_agent_metrics, dict):
                 self.workspace.agent_metrics = AgentMetrics.from_dict(raw_agent_metrics)
@@ -4890,6 +5376,12 @@ class IdeService:
                     self.console.expand(animated=False)
                 else:
                     self.console.collapse(animated=False)
+            saved_md_outline = project_data.get('markdown_outline_open')
+            if isinstance(saved_md_outline, bool):
+                self.explorer.explorer.markdown_reader.outline_open = saved_md_outline
+            saved_md_view_mode = project_data.get('markdown_view_mode')
+            if isinstance(saved_md_view_mode, str):
+                self.explorer.explorer.markdown_reader.set_view_mode(saved_md_view_mode)
             self.workspace.agent_config_overrides = sanitize_agent_config_overrides(
                 project_data.get('agent_config_overrides')
             )
@@ -4924,10 +5416,13 @@ class IdeService:
         entry['tree_width'] = self.explorer.explorer.tree_width
         entry['console_height'] = self.console.console.expanded_height
         entry['recent_files'] = list(self.explorer.explorer.recent_files)
+        entry['palette_history'] = self.palette.export_history()
         entry['agent_metrics'] = self.workspace.agent_metrics.to_dict()
         entry['active_panel'] = self.workspace.active_panel
         entry['explore_mode'] = self.explorer.explorer.mode
         entry['console_open'] = self.console.console.open
+        entry['markdown_outline_open'] = self.explorer.explorer.markdown_reader.outline_open
+        entry['markdown_view_mode'] = self.explorer.explorer.markdown_reader.view_mode
         if self.workspace.agent_config_overrides:
             entry['agent_config_overrides'] = sanitize_agent_config_overrides(
                 self.workspace.agent_config_overrides

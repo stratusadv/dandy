@@ -1,8 +1,8 @@
-import pickle
 import sqlite3
 from typing import Any
 
 from dandy.infrastructure.cache.cache import BaseCache
+from dandy.infrastructure.cache.sqlite.codec import deserialize_cache_value, serialize_cache_value
 from dandy.infrastructure.cache.sqlite.connection import SqliteConnection
 from dandy.shared.constants import CACHE_DEFAULT_NAME, SQLITE_CACHE_DB_NAME, SQLITE_CACHE_TABLE_NAME
 
@@ -88,13 +88,13 @@ class SqliteCache(BaseCache):
             result = cursor.fetchone()
 
             if result:
-                return pickle.loads(result[0])
+                return deserialize_cache_value(result[0])
 
             return None
 
     def set(self, key: str, value: Any) -> None:
-        # Dynamic seam: a cache stores any picklable value a decorated function returned.
-        value_bytes = pickle.dumps(value)
+        # Dynamic seam: a cache stores any safely serializable value a decorated function returned.
+        value_bytes = serialize_cache_value(value)
 
         with SqliteConnection(SQLITE_CACHE_DB_NAME) as connection:
             cursor = connection.cursor()

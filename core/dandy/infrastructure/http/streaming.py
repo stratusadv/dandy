@@ -11,6 +11,10 @@ _ENVELOPE_KEYS = ('id', 'model', 'created', 'usage')
 # Cap accumulated streamed content/arguments so a runaway stream cannot OOM
 # the process (32 MB of text is well beyond any real completion window).
 MAX_STREAMED_CHARACTERS = 32 * 1024 * 1024
+_MAX_SSE_LINE_LENGTH = 2 * 1024 * 1024
+_MAX_IGNORED_SSE_LINES = 10_000
+_MAX_STREAMED_CHOICES = 64
+_MAX_STREAMED_TOOL_CALLS = 256
 
 
 def assemble_streamed_completion_body(
@@ -27,13 +31,25 @@ def assemble_streamed_completion_body(
     envelope = {}
     choices = {}
     accumulated_characters = 0
+    ignored_lines = 0
 
     for line in lines:
         check_cancelled()
 
+        if len(line) > _MAX_SSE_LINE_LENGTH:
+            message = (
+                f'The streamed LLM response line exceeded the maximum size of '
+                f'{_MAX_SSE_LINE_LENGTH} bytes.'
+            )
+            raise HttpConnectorError(message)
+
         data = _sse_data(line)
 
         if data is None:
+            ignored_lines += 1
+            if ignored_lines > _MAX_IGNORED_SSE_LINES:
+                message = 'The streamed LLM response sent too many empty or keep-alive frames.'
+                raise HttpConnectorError(message)
             continue
 
         if data == DONE_MARKER:
@@ -64,7 +80,11 @@ def _sse_data(line: str | bytes) -> str | None:
     Blank separators, keep-alive comments (`: ping`), and the other SSE fields
     (`event:`, `id:`) hold no payload, so they are skipped here.
     """
-    text = line.decode('utf-8') if isinstance(line, bytes) else line
+    try:
+        text = line.decode('utf-8') if isinstance(line, bytes) else line
+    except UnicodeDecodeError as error:
+        message = 'The streamed LLM response contained invalid UTF-8 bytes.'
+        raise HttpConnectorError(message) from error
     text = text.strip()
 
     if not text.startswith('data:'):
@@ -114,6 +134,9 @@ def _merge_choices(choices: dict[int, dict], chunk: dict) -> int:
 
     for streamed_choice in chunk.get('choices') or []:
         index = streamed_choice.get('index') or 0
+        if index not in choices and len(choices) >= _MAX_STREAMED_CHOICES:
+            message = f'The streamed LLM response exceeded {_MAX_STREAMED_CHOICES} choices.'
+            raise HttpConnectorError(message)
         choice = choices.setdefault(index, _new_choice(index))
         finish_reason = streamed_choice.get('finish_reason')
 
@@ -144,6 +167,9 @@ def _merge_delta(choice: dict, delta: dict) -> int:
 
 def _merge_tool_call_fragment(choice: dict, fragment: dict) -> int:
     index = fragment.get('index') or 0
+    if index not in choice['tool_calls'] and len(choice['tool_calls']) >= _MAX_STREAMED_TOOL_CALLS:
+        message = f'The streamed LLM response exceeded {_MAX_STREAMED_TOOL_CALLS} tool calls.'
+        raise HttpConnectorError(message)
     tool_call = choice['tool_calls'].setdefault(index, _new_tool_call())
     streamed_function = fragment.get('function') or {}
 

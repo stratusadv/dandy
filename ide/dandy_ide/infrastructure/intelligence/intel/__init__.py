@@ -2,6 +2,7 @@ from dandy_ide.infrastructure.intelligence.intel.discover import DiscoverTitleIn
 from dandy_ide.infrastructure.intelligence.intel.git import CommitMessageIntel
 from dandy_ide.infrastructure.intelligence.intel.planning import (
     CriteriaSuggestionIntel,
+    DeviationFixPlanIntel,
     PlanDraftIntel,
     PlansAndTasksIntel,
     PlanTasksIntel,
@@ -14,6 +15,7 @@ from dandy_ide.infrastructure.intelligence.intel.planning import (
 __all__ = [
     'CommitMessageIntel',
     'CriteriaSuggestionIntel',
+    'DeviationFixPlanIntel',
     'DiscoverTitleIntel',
     'PlanDraftIntel',
     'PlanTasksIntel',

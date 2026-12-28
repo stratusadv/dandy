@@ -46,6 +46,7 @@ def test_defaults_from_schema():
         "effects.koi_pond",
         "effects.retro_neon",
         "effects.synapse",
+        "effects.agent_climate",
         "typography.interface_font",
         "typography.code_font",
         "typography.interface_font_size",
@@ -425,6 +426,7 @@ def test_values_are_saved_in_the_schema_shape():
             "koi_pond": "off",
             "retro_neon": "off",
             "synapse": "off",
+            "agent_climate": "off",
         },
         "typography": {
             "interface_font": "Iosevka Mono",
@@ -775,3 +777,23 @@ def test_synapse_effect_setting_choices_and_active_flag() -> None:
     settings.synapse = "unknown"
     assert settings.synapse == "off"
     assert settings.synapse_active is False
+
+
+def test_agent_climate_setting_choices_active_flag_and_animated_state() -> None:
+    settings = WorkspaceSettings()
+    assert settings.label("effects.agent_climate") == "Agent Climate"
+    assert settings.agent_climate == "off"
+    assert settings.agent_climate_active is False
+    assert settings.has_animated_effects is False
+
+    for choice in ("subtle", "normal", "intense"):
+        settings.agent_climate = choice
+        assert settings.agent_climate == choice
+        assert settings.agent_climate_active is True
+        assert settings.has_animated_effects is True
+        assert settings.display("effects.agent_climate") == choice.capitalize()
+
+    settings.agent_climate = "unknown"
+    assert settings.agent_climate == "off"
+    assert settings.agent_climate_active is False
+    assert settings.has_animated_effects is False

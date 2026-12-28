@@ -170,13 +170,26 @@ def test_explore_image_keyboard_controls_svg_source_toggle_and_corrupt_fallback(
         app.run_frame(0.016)
         assert preview.zoom_level == pytest.approx(1.0)
 
-        _post_key(pygame.K_b, "b")
+        _post_key(pygame.K_b, "B", mod=pygame.KMOD_SHIFT)
         app.run_frame(0.016)
         assert preview.backdrop == IMAGE_BACKDROP_DARK
 
-        _post_key(pygame.K_b, "b")
+        _post_key(pygame.K_b, "B", mod=pygame.KMOD_SHIFT)
         app.run_frame(0.016)
         assert preview.backdrop == IMAGE_BACKDROP_LIGHT
+
+        # Plain 'b' navigates back instead of cycling the backdrop.
+        service.select_panel("discover")
+        service.select_panel("explore")
+        service.explorer.explorer.focus_area = "viewer"
+        app.run_frame(0.016)
+        _post_key(pygame.K_b, "b")
+        app.run_frame(0.016)
+        assert service.workspace.active_panel == "discover"
+        assert preview.backdrop == IMAGE_BACKDROP_LIGHT
+        service.select_panel("explore")
+        service.explorer.explorer.focus_area = "viewer"
+        app.run_frame(0.016)
 
         _post_key(pygame.K_0, "0")
         app.run_frame(0.016)

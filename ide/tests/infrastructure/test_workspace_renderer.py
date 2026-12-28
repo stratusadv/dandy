@@ -2010,3 +2010,68 @@ def test_code_view_caches_line_tokens_and_palette_build_avoids_relative_to(
         assert file_items[0].subtitle == 'sample.py'
     finally:
         pygame.quit()
+
+
+def test_large_text_field_and_wrapped_field_render_fast_without_oversized_surfaces() -> None:
+    import time
+
+    from dandy_ide.domain.theme import build_theme
+    from dandy_ide.infrastructure.fonts import load_font
+    from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
+
+    pygame.font.init()
+    try:
+        surface = pygame.Surface((800, 400))
+        painter = Painter(
+            surface, load_font(15, 1.0), load_font(13, 1.0), theme=build_theme('dark'), scale=1.0
+        )
+        max_glyph_width = 0
+        original_glyphs = painter.glyphs
+
+        def _spy_glyphs(font, text, color):
+            nonlocal max_glyph_width
+            rendered = original_glyphs(font, text, color)
+            max_glyph_width = max(max_glyph_width, rendered.get_width())
+            return rendered
+
+        painter.glyphs = _spy_glyphs  # type: ignore[method-assign]
+
+        huge_single_line = ('error→payload_café ' * 5_500).strip()
+        assert len(huge_single_line) > 100_000
+        field_rect = pygame.Rect(20, 20, 420, 32)
+        filter_rect = pygame.Rect(20, 70, 260, 28)
+
+        started = time.perf_counter()
+        painter.active_selection = (len(huge_single_line) // 2 - 40, len(huge_single_line) // 2)
+        painter.field(
+            field_rect, huge_single_line, active=True, cursor=len(huge_single_line) // 2
+        )
+        painter.active_selection = None
+        painter.header_filter_field(
+            filter_rect, huge_single_line, active=True, cursor=len(huge_single_line)
+        )
+        single_line_elapsed = time.perf_counter() - started
+        assert single_line_elapsed < 1.0
+        assert max_glyph_width < field_rect.width * 3
+
+        huge_wrapped = (
+            '\n'.join(f'line {idx}: café payload value={idx * 7}' for idx in range(400))
+            + '\n'
+            + ('X' * 10_000)
+        )
+        wrapped_rect = pygame.Rect(20, 120, 500, 140)
+        started_wrap = time.perf_counter()
+        painter.wrapped_field(
+            wrapped_rect, huge_wrapped, active=True, cursor=len(huge_wrapped) - 5
+        )
+        wrap_elapsed = time.perf_counter() - started_wrap
+        assert wrap_elapsed < 1.0
+
+        started_cached = time.perf_counter()
+        painter.wrapped_field(
+            wrapped_rect, huge_wrapped, active=True, cursor=len(huge_wrapped) - 3
+        )
+        cached_elapsed = time.perf_counter() - started_cached
+        assert cached_elapsed < 0.25
+    finally:
+        pygame.quit()

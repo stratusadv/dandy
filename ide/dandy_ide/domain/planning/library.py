@@ -101,9 +101,17 @@ class SpecificationLibrary:
         kind: SpecKind = SpecKind.FULL,
         context: str = '',
         source_chat_id: str | None = None,
+        image_paths: list[str] | tuple[str, ...] = (),
+        file_paths: list[str] | tuple[str, ...] = (),
     ) -> Specification:
         spec = Specification.create(
-            end_state, name=name, kind=kind, context=context, source_chat_id=source_chat_id
+            end_state,
+            name=name,
+            kind=kind,
+            context=context,
+            source_chat_id=source_chat_id,
+            image_paths=image_paths,
+            file_paths=file_paths,
         )
         self.specifications.insert(0, spec)
         self.selected_spec_id = spec.id

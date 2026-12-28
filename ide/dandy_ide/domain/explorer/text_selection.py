@@ -1,6 +1,12 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from dandy_ide.domain.text.emoji import (
+    clamp_grapheme_boundary,
+    iter_grapheme_spans,
+    split_emoji_runs,
+)
+
 
 @dataclass(frozen=True, order=True)
 class TextPosition:
@@ -12,7 +18,8 @@ def clamp_text_position(lines: Sequence[str], position: TextPosition) -> TextPos
     if not lines:
         return TextPosition(0, 0)
     line_index = max(0, min(position.line, len(lines) - 1))
-    column = max(0, min(position.column, len(lines[line_index])))
+    line_text = lines[line_index]
+    column = clamp_grapheme_boundary(line_text, max(0, min(position.column, len(line_text))))
     return TextPosition(line_index, column)
 
 
@@ -28,6 +35,38 @@ def word_bounds_in_line(line: str, column: int) -> tuple[int, int]:
     if not line:
         return (0, 0)
     length = len(line)
+    if not line.isascii():
+        clamped_column = max(0, min(column, length - 1))
+        for segment in split_emoji_runs(line):
+            if segment.is_emoji and segment.start <= clamped_column < segment.end:
+                return (segment.start, segment.end)
+        graphemes = iter_grapheme_spans(line)
+        target_index = 0
+        for grapheme_index, (span_start, span_end) in enumerate(graphemes):
+            if span_start <= clamped_column < span_end:
+                target_index = grapheme_index
+                break
+        target_start, target_end = graphemes[target_index]
+        target_kind = _char_class(line[target_start:target_end])
+        start_grapheme = target_index
+        while start_grapheme > 0:
+            prev_start, prev_end = graphemes[start_grapheme - 1]
+            prev_slice = line[prev_start:prev_end]
+            if any(seg.is_emoji for seg in split_emoji_runs(prev_slice)):
+                break
+            if _char_class(prev_slice) != target_kind:
+                break
+            start_grapheme -= 1
+        end_grapheme = target_index + 1
+        while end_grapheme < len(graphemes):
+            next_start, next_end = graphemes[end_grapheme]
+            next_slice = line[next_start:next_end]
+            if any(seg.is_emoji for seg in split_emoji_runs(next_slice)):
+                break
+            if _char_class(next_slice) != target_kind:
+                break
+            end_grapheme += 1
+        return (graphemes[start_grapheme][0], graphemes[end_grapheme - 1][1])
     idx = max(0, min(column, length - 1))
     if column >= length > 0:
         idx = length - 1

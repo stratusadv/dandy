@@ -47,7 +47,7 @@ def build_coding_toolset(
             and getattr(tool, 'name', '') not in _EXCLUDED_READ_ONLY_TOOL_NAMES
         ]
         if include_run_tests:
-            tools.append(RunTestsTool(allow_custom_command=allow_custom_test_command))
+            tools.append(RunTestsTool(allow_custom_command=False))
         return tools
 
     if not allow_custom_test_command:

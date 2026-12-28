@@ -1,7 +1,12 @@
 from dataclasses import dataclass
 import re
 
-from dandy_ide.domain.highlight.languages import DEFAULT_LANGUAGE
+from dandy_ide.domain.highlight.languages import (
+    DEFAULT_LANGUAGE,
+    DOCKER_KEYWORDS,
+    JUST_KEYWORDS,
+    SHELL_KEYWORDS,
+)
 from dandy_ide.domain.highlight.pattern import pattern_for_language
 
 PLAIN = 'plain'
@@ -129,9 +134,196 @@ def _tokenize_markdown_line(line: str) -> list[Token]:
     return _tokenize_markdown_inline(line, base_kind=PLAIN)
 
 
+_DOCKER_COMMENT_RE = re.compile(r'^([ \t]*)(#.*)$')
+_DOCKER_INSTRUCTION_RE = re.compile(
+    r'^([ \t]*)(FROM|RUN|CMD|LABEL|MAINTAINER|EXPOSE|ENV|ADD|COPY|ENTRYPOINT|VOLUME|USER|WORKDIR|ARG|ONBUILD|STOPSIGNAL|HEALTHCHECK|SHELL)\b(.*)$',
+    re.IGNORECASE,
+)
+_DOCKER_INLINE_RE = re.compile(
+    r'(?P<string>"[^"\n]*"?|\'[^\'\n]*\'?)'
+    r'|(?P<flag>--[A-Za-z][A-Za-z0-9_-]*)'
+    r'|(?P<variable>\$\{[A-Za-z_][A-Za-z0-9_:-]*\}|\$[A-Za-z_][A-Za-z0-9_]*)'
+    r'|(?P<stage>\b(?:AS|as)\s+[A-Za-z_][A-Za-z0-9_.-]*)'
+    r'|(?P<keyword>\b(?:AS|NONE|CMD)\b)'
+    r'|(?P<number>\b\d[\d_]*(?:\.\d[\d_]*)?\b)',
+    re.IGNORECASE,
+)
+
+_JUST_COMMENT_RE = re.compile(r'^([ \t]*)(#.*)$')
+_JUST_ATTRIBUTE_RE = re.compile(r'^([ \t]*)(\[)([^\]]+)(\])(.*)$')
+_JUST_ASSIGN_RE = re.compile(r'^(export[ \t]+)?([A-Za-z_][A-Za-z0-9_-]*)([ \t]*:=)(.*)$')
+_JUST_DIRECTIVE_RE = re.compile(r'^(set|alias|import|mod|export)\b(.*)$')
+_JUST_RECIPE_RE = re.compile(r'^(@?)([A-Za-z_][A-Za-z0-9_-]*)([^:\n]*)(:)(?!=)(.*)$')
+_JUST_BODY_PREFIX_RE = re.compile(r'^([ \t]+)([@-]+)(.*)$')
+_JUST_INLINE_KEYWORDS = '|'.join(
+    re.escape(word)
+    for word in sorted(JUST_KEYWORDS | SHELL_KEYWORDS, key=lambda word: (-len(word), word))
+)
+_JUST_INLINE_RE = re.compile(
+    r'(?P<comment>#.*)'
+    r'|(?P<string>"""[\s\S]*|\'\'\'[\s\S]*|"[^"\n]*"?|\'[^\'\n]*\'?|`[^`\n]*`?)'
+    r'|(?P<interpolation>\{\{[^{}\n]*\}\})'
+    r'|(?P<variable>\$\{[A-Za-z_][A-Za-z0-9_:-]*\}|\$[A-Za-z_][A-Za-z0-9_]*)'
+    rf'|(?P<keyword>\b(?:{_JUST_INLINE_KEYWORDS})\b)'
+    r'|(?P<number>\b\d[\d_]*(?:\.\d[\d_]*)?\b)'
+)
+
+
+def _tokenize_docker_args(text: str, *, highlight_first_ident: bool = False) -> list[Token]:
+    if not text:
+        return []
+    tokens: list[Token] = []
+    pos = 0
+    if highlight_first_ident:
+        ident_match = re.match(r'^([ \t]+)([A-Za-z_][A-Za-z0-9_.-]*)', text)
+        if ident_match is not None:
+            tokens.append(Token(ident_match.group(1), PLAIN))
+            tokens.append(Token(ident_match.group(2), DEFINITION))
+            pos = ident_match.end()
+    for match in _DOCKER_INLINE_RE.finditer(text, pos):
+        if match.start() > pos:
+            tokens.append(Token(text[pos : match.start()], PLAIN))
+        kind = match.lastgroup
+        raw = match.group()
+        if kind == 'stage':
+            parts = raw.split(None, 1)
+            tokens.append(Token(parts[0], KEYWORD))
+            if len(parts) > 1:
+                sep_end = raw.index(parts[1], len(parts[0]))
+                tokens.append(Token(raw[len(parts[0]) : sep_end], PLAIN))
+                tokens.append(Token(parts[1], DEFINITION))
+        elif kind in {'flag', 'variable'}:
+            tokens.append(Token(raw, DEFINITION))
+        elif kind == 'keyword':
+            tokens.append(Token(raw, KEYWORD if raw.lower() in DOCKER_KEYWORDS else PLAIN))
+        elif kind in {'string', 'number'}:
+            tokens.append(Token(raw, kind))
+        else:
+            tokens.append(Token(raw, PLAIN))
+        pos = match.end()
+    if pos < len(text):
+        tokens.append(Token(text[pos:], PLAIN))
+    return tokens
+
+
+def _tokenize_docker_line(line: str) -> list[Token]:
+    if not line.strip():
+        return [Token(line)]
+    comment_match = _DOCKER_COMMENT_RE.match(line)
+    if comment_match is not None:
+        out: list[Token] = []
+        if comment_match.group(1):
+            out.append(Token(comment_match.group(1), PLAIN))
+        out.append(Token(comment_match.group(2), COMMENT))
+        return out
+    instr_match = _DOCKER_INSTRUCTION_RE.match(line)
+    if instr_match is not None:
+        out = []
+        if instr_match.group(1):
+            out.append(Token(instr_match.group(1), PLAIN))
+        instruction = instr_match.group(2)
+        out.append(Token(instruction, KEYWORD))
+        rest = instr_match.group(3)
+        if rest:
+            out.extend(
+                _tokenize_docker_args(
+                    rest, highlight_first_ident=instruction.upper() in {'ENV', 'ARG'}
+                )
+            )
+        return out
+    return _tokenize_docker_args(line)
+
+
+def _tokenize_just_inline(text: str) -> list[Token]:
+    if not text:
+        return []
+    tokens: list[Token] = []
+    pos = 0
+    for match in _JUST_INLINE_RE.finditer(text):
+        if match.start() > pos:
+            tokens.append(Token(text[pos : match.start()], PLAIN))
+        kind = match.lastgroup
+        raw = match.group()
+        if kind in {'interpolation', 'variable'}:
+            tokens.append(Token(raw, DEFINITION))
+        elif kind in {'comment', 'string', 'keyword', 'number'}:
+            tokens.append(Token(raw, kind))
+        else:
+            tokens.append(Token(raw, PLAIN))
+        pos = match.end()
+    if pos < len(text):
+        tokens.append(Token(text[pos:], PLAIN))
+    return tokens
+
+
+def _tokenize_just_line(line: str) -> list[Token]:
+    if not line.strip():
+        return [Token(line)]
+    comment_match = _JUST_COMMENT_RE.match(line)
+    if comment_match is not None:
+        out: list[Token] = []
+        if comment_match.group(1):
+            out.append(Token(comment_match.group(1), PLAIN))
+        out.append(Token(comment_match.group(2), COMMENT))
+        return out
+    attr_match = _JUST_ATTRIBUTE_RE.match(line)
+    if attr_match is not None:
+        out = []
+        if attr_match.group(1):
+            out.append(Token(attr_match.group(1), PLAIN))
+        out.append(Token(attr_match.group(2), COMMENT))
+        out.append(Token(attr_match.group(3), DEFINITION))
+        out.append(Token(attr_match.group(4), COMMENT))
+        if attr_match.group(5):
+            out.extend(_tokenize_just_inline(attr_match.group(5)))
+        return out
+    assign_match = _JUST_ASSIGN_RE.match(line)
+    if assign_match is not None:
+        out = []
+        if assign_match.group(1):
+            export_part = assign_match.group(1)
+            out.append(Token('export', KEYWORD))
+            if len(export_part) > len('export'):
+                out.append(Token(export_part[len('export') :], PLAIN))
+        out.append(Token(assign_match.group(2), DEFINITION))
+        out.append(Token(assign_match.group(3), KEYWORD))
+        if assign_match.group(4):
+            out.extend(_tokenize_just_inline(assign_match.group(4)))
+        return out
+    directive_match = _JUST_DIRECTIVE_RE.match(line)
+    if directive_match is not None:
+        out = [Token(directive_match.group(1), KEYWORD)]
+        if directive_match.group(2):
+            out.extend(_tokenize_just_inline(directive_match.group(2)))
+        return out
+    recipe_match = _JUST_RECIPE_RE.match(line)
+    if recipe_match is not None:
+        out = []
+        if recipe_match.group(1):
+            out.append(Token(recipe_match.group(1), KEYWORD))
+        out.append(Token(recipe_match.group(2), DEFINITION))
+        if recipe_match.group(3):
+            out.extend(_tokenize_just_inline(recipe_match.group(3)))
+        out.append(Token(recipe_match.group(4), KEYWORD))
+        if recipe_match.group(5):
+            out.extend(_tokenize_just_inline(recipe_match.group(5)))
+        return out
+    body_prefix = _JUST_BODY_PREFIX_RE.match(line)
+    if body_prefix is not None:
+        out = [Token(body_prefix.group(1), PLAIN), Token(body_prefix.group(2), KEYWORD)]
+        if body_prefix.group(3):
+            out.extend(_tokenize_just_inline(body_prefix.group(3)))
+        return out
+    return _tokenize_just_inline(line)
+
+
 def tokenize(line: str, language: str = DEFAULT_LANGUAGE) -> list[Token]:
     if language == 'markdown':
         return _tokenize_markdown_line(line)
+    if language == 'docker':
+        return _tokenize_docker_line(line)
+    if language == 'just':
+        return _tokenize_just_line(line)
     pattern = pattern_for_language(language)
     if pattern is None or not line.strip():
         return [Token(line)]

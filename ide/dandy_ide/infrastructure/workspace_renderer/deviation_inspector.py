@@ -2,7 +2,13 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.planning import Deviation, Plan, Task
-from dandy_ide.infrastructure.workspace_renderer.geometry import DeviationInspectorWidgets
+from dandy_ide.infrastructure.workspace_renderer.geometry import (
+    DeviationInspectorWidgets,
+    SelectableDocumentGeometry,
+    SelectableLineHit,
+    SelectableRunHit,
+)
+from dandy_ide.infrastructure.workspace_renderer.markdown import selection_span_for_item
 from dandy_ide.infrastructure.workspace_renderer.modal_window import (
     draw_modal_body_box,
     draw_modal_footer_nav,
@@ -66,12 +72,97 @@ def _draw_deviation_content(
 
     draw_modal_body_box(painter, shifted_body)
 
+    plain_parts: list[str] = []
+    line_spans: list[tuple[int, int]] = []
+    plain_cursor = 0
+    for line_index, line in enumerate(lines):
+        if line_index > 0:
+            separator = ' ' if (line and lines[line_index - 1]) else '\n'
+            plain_parts.append(separator)
+            plain_cursor += 1
+        start = plain_cursor
+        plain_parts.append(line)
+        plain_cursor += len(line)
+        line_spans.append((start, plain_cursor))
+    plain_text = ''.join(plain_parts)
+    item_order = {'inspector:body': 0}
+    selection_span = (
+        selection_span_for_item(
+            painter,
+            'deviation_inspector',
+            deviation.id,
+            'inspector:body',
+            len(plain_text),
+            item_order,
+        )
+        if offset_x == 0
+        else None
+    )
+    selectable_lines: list[SelectableLineHit] = []
+    previous_clip = painter.surface.get_clip()
+    body_clip = shifted_body.inflate(-body_pad, -body_pad)
+    effective_clip = body_clip.clip(previous_clip) if previous_clip is not None else body_clip
+    painter.surface.set_clip(effective_clip)
     y = shifted_body.top + body_pad
-    for line in lines[clamped_scroll : clamped_scroll + visible_lines]:
+    for line_offset, line in enumerate(lines[clamped_scroll : clamped_scroll + visible_lines]):
+        global_index = clamped_scroll + line_offset
+        span_start, span_end = line_spans[global_index]
+        line_left = shifted_body.left + body_pad
         if line:
+            if selection_span is not None:
+                overlap_start = max(selection_span[0], span_start)
+                overlap_end = min(selection_span[1], span_end)
+                if overlap_end > overlap_start:
+                    sel_x0 = line_left + painter._measure_text(
+                        font, line[: overlap_start - span_start]
+                    )
+                    sel_x1 = line_left + painter._measure_text(
+                        font, line[: overlap_end - span_start]
+                    )
+                    if sel_x1 > sel_x0:
+                        pygame.draw.rect(
+                            painter.surface,
+                            theme.text_selection,
+                            pygame.Rect(sel_x0, y, max(2, sel_x1 - sel_x0), line_height),
+                            border_radius=2,
+                        )
             surf = painter.glyphs(font, line, theme.text)
-            painter.surface.blit(surf, (shifted_body.left + body_pad, y))
+            painter.surface.blit(surf, (line_left, y))
+            if offset_x == 0:
+                run_rect = pygame.Rect(line_left, y, max(1, surf.get_width()), line_height)
+                clipped_run = run_rect.clip(effective_clip)
+                if clipped_run.width > 0 and clipped_run.height > 0:
+                    selectable_lines.append(
+                        SelectableLineHit(
+                            item_id='inspector:body',
+                            rect=clipped_run,
+                            runs=(
+                                SelectableRunHit(
+                                    text=line,
+                                    text_start=span_start,
+                                    text_end=span_end,
+                                    rect=run_rect,
+                                    text_left=line_left,
+                                    font_kind='regular',
+                                ),
+                            ),
+                            line_start=span_start,
+                            line_end=span_end,
+                        )
+                    )
         y += line_height
+    painter.surface.set_clip(previous_clip)
+
+    if offset_x == 0 and plain_text:
+        painter.register_selectable_document(
+            SelectableDocumentGeometry(
+                surface='deviation_inspector',
+                scope_id=deviation.id,
+                clip_rect=body_clip.copy(),
+                ordered_items=(('inspector:body', plain_text),),
+                lines=tuple(selectable_lines),
+            )
+        )
 
     draw_modal_scrollbar(
         painter,
@@ -95,7 +186,7 @@ def draw(
     context = ide.inspected_deviation_context()
     if context is None:
         return
-    _spec, plan, task, deviation, position, total = context
+    spec, plan, task, deviation, position, total = context
     theme = painter.theme
     status_color = theme.color('status_complete') if deviation.acknowledged else theme.warning
 
@@ -196,20 +287,35 @@ def draw(
     if clamped_scroll != ide.workspace.deviation_inspector_scroll:
         ide.workspace.deviation_inspector_scroll = clamped_scroll
 
+    plan_fix_rect = widgets['plan_fix']
     ack_rect = widgets['acknowledge']
+    planning_fix = ide.planning.is_planning_deviation_fix(deviation.id)
+    plan_fix_disabled = planning_fix or spec.archived
+    plan_fix_hovered = (
+        not plan_fix_disabled and mouse_pos is not None and plan_fix_rect.collidepoint(mouse_pos)
+    )
     ack_hovered = mouse_pos is not None and ack_rect.collidepoint(mouse_pos)
     draw_modal_footer_nav(
         painter,
         widgets['prev_button'],
         widgets['next_button'],
         total=total,
-        right_bound=ack_rect.left,
+        right_bound=plan_fix_rect.left,
         hint_text=(
-            '↑↓ scroll · ←→ step · u unack · Esc close'
+            '↑↓ scroll · ←→ step · u unack · Shift+P fix · Esc close'
             if deviation.acknowledged
-            else '↑↓ scroll · ←→ step · a ack · Esc close'
+            else '↑↓ scroll · ←→ step · a ack · Shift+P fix · Esc close'
         ),
         mouse_pos=mouse_pos,
+    )
+
+    draw_theme_button(
+        painter,
+        plan_fix_rect,
+        'Planning…' if planning_fix else 'Plan Fix',
+        solid=False,
+        disabled=plan_fix_disabled,
+        hovered=plan_fix_hovered,
     )
 
     draw_theme_button(

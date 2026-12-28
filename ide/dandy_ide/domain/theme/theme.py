@@ -10,18 +10,21 @@ class Theme:
     mode: str = DEFAULT_MODE
     overrides: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     _resolved: dict[str, tuple[int, int, int]] = field(init=False, repr=False, compare=False)
+    _is_light: bool = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         base_palette = PALETTES.get(self.mode, DARK_COLORS)
         resolved = {**base_palette, **self.overrides} if self.overrides else base_palette
         object.__setattr__(self, '_resolved', resolved)
+        bg_color = resolved.get('background', FALLBACK_COLOR)
+        object.__setattr__(self, '_is_light', relative_luminance(bg_color) > 0.5)
 
     def palette(self) -> dict[str, tuple[int, int, int]]:
         return PALETTES.get(self.mode, DARK_COLORS)
 
     @property
     def is_light(self) -> bool:
-        return relative_luminance(self.background) > 0.5
+        return self._is_light
 
     @property
     def display_name(self) -> str:
@@ -111,6 +114,10 @@ class Theme:
     @property
     def selected_row(self) -> tuple[int, int, int]:
         return self.color('selected_row')
+
+    @property
+    def text_selection(self) -> tuple[int, int, int]:
+        return self.color('text_selection')
 
     @property
     def cursor(self) -> tuple[int, int, int]:

@@ -9,6 +9,8 @@ from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_INLINE_PX, ICON_MICRO_PX
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     PanelWidgets,
+    SelectableDocumentGeometry,
+    SelectableLineHit,
     hovered_vertical_row_index,
 )
 from dandy_ide.infrastructure.workspace_renderer.icons import draw_spinner_icon
@@ -17,6 +19,7 @@ from dandy_ide.infrastructure.workspace_renderer.markdown import (
     MeasuredMarkdown,
     draw_markdown,
     measure_markdown,
+    selection_span_for_item,
 )
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
 from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
@@ -887,6 +890,36 @@ def draw(
             pad=0,
             font=painter.hint_font,
         )
+        plan_ordered_items: list[tuple[str, str]] = []
+        plan_state_md_cached = widgets.get('plan_state_markdown')
+        if not state_active and selected_plan.planned_state.strip():
+            state_plain = (
+                plan_state_md_cached.plain_text
+                if isinstance(plan_state_md_cached, MeasuredMarkdown)
+                else selected_plan.planned_state
+            )
+            plan_ordered_items.append(('plan:state', state_plain))
+        current_selected_task = selected_plan.selected_task
+        current_selected_task_id = (
+            current_selected_task.id if current_selected_task is not None else None
+        )
+        task_md_map_all = widgets.get('task_markdown', {})
+        for candidate_task in selected_plan.visible_tasks(include_archived=show_archived_tasks):
+            if candidate_task.id == current_selected_task_id and active_field == 'plan_edit_task':
+                continue
+            measured_candidate = task_md_map_all.get(candidate_task.id)
+            task_plain = (
+                measured_candidate.plain_text
+                if isinstance(measured_candidate, MeasuredMarkdown)
+                else candidate_task.instructions
+            )
+            if task_plain:
+                plan_ordered_items.append((f'plan:task:{candidate_task.id}', task_plain))
+        plan_item_order = {
+            item_id: order_index for order_index, (item_id, _text) in enumerate(plan_ordered_items)
+        }
+        plan_selectable_lines: list[SelectableLineHit] = []
+
         if state_active:
             painter.wrapped_field(
                 state_field,
@@ -913,6 +946,14 @@ def draw(
                     measured_state = measure_markdown(
                         painter, parse_markdown(selected_plan.planned_state), target_inner_width
                     )
+                state_span = selection_span_for_item(
+                    painter,
+                    'plan',
+                    selected_plan.id,
+                    'plan:state',
+                    len(measured_state.plain_text),
+                    plan_item_order,
+                )
                 draw_markdown(
                     painter,
                     measured_state,
@@ -926,6 +967,9 @@ def draw(
                     diagram_expand_buttons=diagram_expand_buttons,
                     mouse_pos=mouse_pos,
                     copy_scope='plan',
+                    selection_item_id='plan:state',
+                    selection_span=state_span,
+                    selection_collector=plan_selectable_lines,
                 )
             else:
                 painter.clipped(
@@ -1103,6 +1147,15 @@ def draw(
                     painter.surface.set_clip(line_clip)
                     try:
                         if isinstance(measured_task, MeasuredMarkdown):
+                            task_item_id = f'plan:task:{task.id}'
+                            task_span = selection_span_for_item(
+                                painter,
+                                'plan',
+                                selected_plan.id,
+                                task_item_id,
+                                len(measured_task.plain_text),
+                                plan_item_order,
+                            )
                             draw_markdown(
                                 painter,
                                 measured_task,
@@ -1116,6 +1169,9 @@ def draw(
                                 diagram_expand_buttons=diagram_expand_buttons,
                                 mouse_pos=mouse_pos,
                                 copy_scope='plan',
+                                selection_item_id=task_item_id,
+                                selection_span=task_span,
+                                selection_collector=plan_selectable_lines,
                             )
                         else:
                             for line_idx, line_text in enumerate(wrapped_lines):
@@ -1270,6 +1326,17 @@ def draw(
                         )
     finally:
         painter.surface.set_clip(previous_clip)
+
+    if plan_ordered_items:
+        painter.register_selectable_document(
+            SelectableDocumentGeometry(
+                surface='plan',
+                scope_id=selected_plan.id,
+                clip_rect=effective_clip.copy(),
+                ordered_items=tuple(plan_ordered_items),
+                lines=tuple(plan_selectable_lines),
+            )
+        )
 
     if has_detail_scrollbar:
         sb_rect = pygame.Rect(

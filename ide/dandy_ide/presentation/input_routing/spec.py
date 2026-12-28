@@ -12,6 +12,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     ClearField,
     CommitField,
     HandledClick,
+    PickImageAttachment,
     RemakeSpec,
     RoutingOutcome,
     StartCreateSpec,
@@ -86,6 +87,19 @@ def handle_click(
 
     if 'spec_name_field' in widgets and widgets['spec_name_field'].collidepoint(position):
         return ActivateField('spec_new_name', '')
+
+    for img_index, remove_rect in widgets.get('remove_spec_image_buttons', []):
+        if remove_rect.collidepoint(position):
+            service.remove_spec_pending_image(img_index)
+            return HandledClick()
+
+    for file_index, remove_rect in widgets.get('remove_spec_file_buttons', []):
+        if remove_rect.collidepoint(position):
+            service.remove_spec_pending_file(file_index)
+            return HandledClick()
+
+    if 'attach_spec_image' in widgets and widgets['attach_spec_image'].collidepoint(position):
+        return PickImageAttachment('spec')
 
     for mode_key in ('auto', 'quick', 'full'):
         widget_key = f'spec_mode_{mode_key}'

@@ -73,9 +73,6 @@ def bundled_keymap_defaults_path() -> Path:
 def _shipped_file(filename: str, base_directory: str | Path | None = None) -> Path:
     if base_directory is not None:
         return Path(base_directory) / filename
-    candidate = Path.cwd() / filename
-    if candidate.exists():
-        return candidate
     return BUNDLED_DEFAULTS_DIRECTORY / filename
 
 
@@ -136,7 +133,7 @@ def legacy_user_config_directory() -> Path:
 
 
 def _copy_if_missing(source: Path, destination: Path, *, mode: int | None = None) -> bool:
-    if not source.is_file() or destination.exists():
+    if source.is_symlink() or not source.is_file() or destination.exists():
         return False
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -152,14 +149,15 @@ def _copy_if_missing(source: Path, destination: Path, *, mode: int | None = None
 def migrate_legacy_ide_state(project_root: str | Path | None = None) -> list[Path]:
     """Non-destructively migrate legacy ``.dandy-ide/`` and ``~/.config/dandy-ide/`` files.
 
-    Copies legacy files into the unified ``.dandy/ide/`` and ``~/.config/dandy/``
-    locations only when the destination does not already exist, so existing v3
-    files are never overwritten. Returns the list of newly created destinations.
+    Copies legacy user files into ``~/.config/dandy/`` and legacy project workspace
+    files into ``<project>/.dandy/ide/`` only when the destination does not already
+    exist. Refuses symlinks and never promotes untrusted project configs into global
+    user configuration.
     """
     migrated: list[Path] = []
 
     legacy_user_dir = legacy_user_config_directory()
-    if legacy_user_dir.is_dir():
+    if legacy_user_dir.is_dir() and not legacy_user_dir.is_symlink():
         if _copy_if_missing(legacy_user_dir / USER_ENV_FILENAME, user_env_path(), mode=0o600):
             migrated.append(user_env_path())
         if _copy_if_missing(legacy_user_dir / RECENT_PROJECTS_FILENAME, recent_projects_path()):
@@ -167,27 +165,9 @@ def migrate_legacy_ide_state(project_root: str | Path | None = None) -> list[Pat
 
     if project_root is not None:
         legacy_project_dir = legacy_state_directory(project_root)
-        if legacy_project_dir.is_dir():
+        if legacy_project_dir.is_dir() and not legacy_project_dir.is_symlink():
             target_workspace = workspace_state_path(project_root)
             if _copy_if_missing(legacy_project_dir / WORKSPACE_FILENAME, target_workspace):
                 migrated.append(target_workspace)
-
-            for filename, target in (
-                (SETTINGS_VALUES_FILENAME, settings_values_path()),
-                (THEME_FILENAME, theme_path()),
-                (KEYMAP_FILENAME, keymap_path()),
-            ):
-                if _copy_if_missing(legacy_project_dir / filename, target):
-                    migrated.append(target)
-
-            legacy_icons = legacy_project_dir / ICONS_DIRECTORY_NAME
-            target_icons = icons_directory()
-            if legacy_icons.is_dir() and not target_icons.exists():
-                try:
-                    target_icons.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copytree(legacy_icons, target_icons)
-                    migrated.append(target_icons)
-                except OSError:
-                    pass
 
     return migrated

@@ -285,12 +285,15 @@ float hash21(vec2 p) {{
     return fract(p.x * p.y);
 }}
 
-float find_hit_ledge_y(float drop_sx, float col_id, float cycle, float layer_id, float max_y) {{
+float find_hit_ledge_y(float drop_sx, float col_id, float cycle, float layer_id, float stop_y, float max_y) {{
     for (int i = 0; i < MAX_LEDGES; i++) {{
         if (i >= u_ledge_count) {{
             break;
         }}
         vec4 ledge = u_ledges[i];
+        if (ledge.z >= stop_y) {{
+            break;
+        }}
         float hit_x = drop_sx + u_wind * ledge.z;
         if (hit_x >= ledge.x && hit_x <= ledge.y) {{
             float roll = hash21(vec2(col_id * 1.37 + float(i) * 19.13, cycle * 7.31 + layer_id * 3.17));
@@ -300,6 +303,20 @@ float find_hit_ledge_y(float drop_sx, float col_id, float cycle, float layer_id,
         }}
     }}
     return max_y;
+}}
+
+int find_first_splash_ledge(float min_ledge_y) {{
+    int low = 0;
+    int high = u_ledge_count;
+    for (int step_idx = 0; step_idx < 6; step_idx++) {{
+        int mid = (low + high) >> 1;
+        if (mid < u_ledge_count && u_ledges[mid].z < min_ledge_y) {{
+            low = mid + 1;
+        }} else {{
+            high = mid;
+        }}
+    }}
+    return low;
 }}
 
 void eval_rain_layer(
@@ -318,8 +335,15 @@ void eval_rain_layer(
     float span_y = u_resolution.y + 140.0 * scale;
     float sx = pixel.x - u_wind * pixel.y;
     float base_col = floor(sx / col_spacing);
+    float half_w = width_px * scale;
+    float max_dist_x = half_w + 1.5 * scale;
+    // measured: jitter keeps drop_sx inside [0.16, 0.84] of each column, so neighbor columns only need checking near edges.
+    float neighbor_margin = max_dist_x - 0.16 * col_spacing;
+    float local_sx = sx - base_col * col_spacing;
+    int dc_min = (local_sx < neighbor_margin) ? -1 : 0;
+    int dc_max = ((col_spacing - local_sx) < neighbor_margin) ? 1 : 0;
 
-    for (int dc = -1; dc <= 1; dc++) {{
+    for (int dc = dc_min; dc <= dc_max; dc++) {{
         float col = base_col + float(dc);
         float col_seed = hash21(vec2(col * 0.73 + layer_id * 31.7, layer_id * 11.3 + 4.1));
         if (col_seed > u_density) {{
@@ -336,8 +360,7 @@ void eval_rain_layer(
         float jitter = (hash21(vec2(col * 3.13, cycle * 5.71 + layer_id * 13.3)) - 0.5) * 0.68;
         float drop_sx = (col + 0.5 + jitter) * col_spacing;
         float dist_x = abs(sx - drop_sx);
-        float half_w = width_px * scale;
-        if (dist_x > half_w + 1.5 * scale) {{
+        if (dist_x > max_dist_x) {{
             continue;
         }}
 
@@ -352,7 +375,7 @@ void eval_rain_layer(
 
         float hit_y = span_y + 200.0;
         if (collides) {{
-            hit_y = find_hit_ledge_y(drop_sx, col, cycle, layer_id, hit_y);
+            hit_y = find_hit_ledge_y(drop_sx, col, cycle, layer_id, pixel.y, hit_y);
             if (pixel.y > hit_y) {{
                 continue;
             }}
@@ -375,6 +398,7 @@ void eval_ledge_splashes(
     float col_spacing,
     float speed_mult,
     float splash_mult,
+    int start_idx,
     inout float splash_alpha,
     inout float splash_bright
 ) {{
@@ -383,7 +407,7 @@ void eval_ledge_splashes(
     float reach_x = 18.0 * scale * u_splash_scale;
     float splash_dur = (0.24 + 0.08 * u_splash_scale);
 
-    for (int i = 0; i < MAX_LEDGES; i++) {{
+    for (int i = start_idx; i < MAX_LEDGES; i++) {{
         if (i >= u_ledge_count) {{
             break;
         }}
@@ -419,7 +443,7 @@ void eval_ledge_splashes(
             float jitter = (hash21(vec2(col * 3.13, cycle * 5.71 + layer_id * 13.3)) - 0.5) * 0.68;
             float drop_sx = (col + 0.5 + jitter) * col_spacing;
             float hit_x = drop_sx + u_wind * ledge.z;
-            if (hit_x < ledge.x || hit_x > ledge.y) {{
+            if (hit_x < ledge.x || hit_x > ledge.y || abs(pixel.x - hit_x) > reach_x) {{
                 continue;
             }}
 
@@ -429,7 +453,7 @@ void eval_ledge_splashes(
                 continue;
             }}
 
-            float actual_hit_y = find_hit_ledge_y(drop_sx, col, cycle, layer_id, span_y + 200.0);
+            float actual_hit_y = find_hit_ledge_y(drop_sx, col, cycle, layer_id, ledge.z + 0.5, span_y + 200.0);
             if (abs(actual_hit_y - ledge.z) > 0.5) {{
                 continue;
             }}
@@ -441,12 +465,15 @@ void eval_ledge_splashes(
             float ripple_rx = (1.6 + (6.8 * u_splash_scale) * pow(p, 0.65)) * scale;
             float ripple_ry = (1.4 + 0.6 * (1.0 - p)) * scale;
             vec2 rp = vec2((pixel.x - hit_x) / max(ripple_rx, 0.5), (pixel.y - ledge.z) / max(ripple_ry, 0.5));
-            float r_dist = length(rp);
-            float ripple_ring = (1.0 - smoothstep(0.55, 1.15, abs(r_dist - 0.78))) * smoothstep(0.0, 0.12, p);
-            float ripple_core = (1.0 - smoothstep(0.0, 1.0, r_dist)) * (1.0 - smoothstep(0.0, 0.45, p));
-            float r_val = (ripple_ring * 0.65 + ripple_core * 0.85) * fade * splash_mult;
-            splash_alpha = max(splash_alpha, r_val);
-            splash_bright = max(splash_bright, r_val * 0.9);
+            float r_dist2 = dot(rp, rp);
+            if (r_dist2 < 4.0) {{
+                float r_dist = sqrt(r_dist2);
+                float ripple_ring = (1.0 - smoothstep(0.55, 1.15, abs(r_dist - 0.78))) * smoothstep(0.0, 0.12, p);
+                float ripple_core = (1.0 - smoothstep(0.0, 1.0, r_dist)) * (1.0 - smoothstep(0.0, 0.45, p));
+                float r_val = (ripple_ring * 0.65 + ripple_core * 0.85) * fade * splash_mult;
+                splash_alpha = max(splash_alpha, r_val);
+                splash_bright = max(splash_bright, r_val * 0.9);
+            }}
 
             // 2. Three ballistic micro-droplets popping up and outward from the impact point
             float g = 320.0 * scale;
@@ -459,14 +486,20 @@ void eval_ledge_splashes(
             vec2 v2 = vec2( ((s3 - 0.5) * 26.0) * u_splash_scale * scale, (68.0 + 26.0 * s1) * u_splash_scale * scale);
 
             float drop_r = (1.45 - 0.45 * p) * scale;
+            float max_drop_r = drop_r + 0.75 * scale;
+            float max_drop_r2 = max_drop_r * max_drop_r;
+            float half_g_age2 = 0.5 * g * age * age;
             for (int d = 0; d < 3; d++) {{
                 vec2 vel = (d == 0) ? v0 : ((d == 1) ? v1 : v2);
                 float dx = hit_x + vel.x * age;
-                float dy = ledge.z - max(0.0, vel.y * age - 0.5 * g * age * age);
-                float dist = length(pixel - vec2(dx, dy));
-                float dot_val = (1.0 - smoothstep(drop_r * 0.25, drop_r + 0.75 * scale, dist)) * fade * splash_mult;
-                splash_alpha = max(splash_alpha, dot_val * 1.12);
-                splash_bright = max(splash_bright, dot_val * 1.25);
+                float dy = ledge.z - max(0.0, vel.y * age - half_g_age2);
+                vec2 dvec = pixel - vec2(dx, dy);
+                float dist2 = dot(dvec, dvec);
+                if (dist2 < max_drop_r2) {{
+                    float dot_val = (1.0 - smoothstep(drop_r * 0.25, max_drop_r, sqrt(dist2))) * fade * splash_mult;
+                    splash_alpha = max(splash_alpha, dot_val * 1.12);
+                    splash_bright = max(splash_bright, dot_val * 1.25);
+                }}
             }}
         }}
     }}
@@ -498,16 +531,20 @@ void main() {{
         streak_alpha, streak_bright
     );
 
-    // Ledge-impact splashes for colliding layers
+    // Ledge-impact splashes for colliding layers (single binary search shared by both layers)
     if (u_ledge_count > 0) {{
-        eval_ledge_splashes(
-            v_pos, scale, 1.0, 15.0 * scale, 1.00, 0.76,
-            splash_alpha, splash_bright
-        );
-        eval_ledge_splashes(
-            v_pos, scale, 2.0, 21.0 * scale, 1.24, 0.94,
-            splash_alpha, splash_bright
-        );
+        float splash_reach_y = 22.0 * scale * u_splash_scale;
+        int splash_start = find_first_splash_ledge(v_pos.y - 3.5 * scale);
+        if (splash_start < u_ledge_count && u_ledges[splash_start].z <= v_pos.y + splash_reach_y) {{
+            eval_ledge_splashes(
+                v_pos, scale, 1.0, 15.0 * scale, 1.00, 0.76, splash_start,
+                splash_alpha, splash_bright
+            );
+            eval_ledge_splashes(
+                v_pos, scale, 2.0, 21.0 * scale, 1.24, 0.94, splash_start,
+                splash_alpha, splash_bright
+            );
+        }}
     }}
 
     // Subtle wind-swept atmospheric mist and soft distant sheet-lightning sheen in Storm mode
@@ -517,7 +554,8 @@ void main() {{
         float band2 = sin((v_pos.x * 0.011 + v_pos.y * 0.007) / scale - u_time * 1.4) * 0.5 + 0.5;
         storm_mist = band * band2 * 0.036 * u_storm;
         float flash_cycle = fract(u_time * 0.13);
-        float flash_pulse = exp(-pow((flash_cycle - 0.18) * 28.0, 2.0)) * 0.045 * u_storm;
+        float flash_delta = (flash_cycle - 0.18) * 28.0;
+        float flash_pulse = exp(-(flash_delta * flash_delta)) * 0.045 * u_storm;
         storm_mist += flash_pulse;
     }}
 
@@ -577,6 +615,20 @@ def _find_hit_ledge_cpu(
     return None
 
 
+_CPU_RAIN_OVERLAY_SCRATCH: tuple[tuple[int, int], pygame.Surface] | None = None
+
+
+def _scratch_rain_overlay(size: tuple[int, int]) -> pygame.Surface:
+    global _CPU_RAIN_OVERLAY_SCRATCH  # noqa: PLW0603
+    if _CPU_RAIN_OVERLAY_SCRATCH is not None and _CPU_RAIN_OVERLAY_SCRATCH[0] == size:
+        surface = _CPU_RAIN_OVERLAY_SCRATCH[1]
+        surface.fill((0, 0, 0, 0))
+        return surface
+    surface = pygame.Surface(size, pygame.SRCALPHA)
+    _CPU_RAIN_OVERLAY_SCRATCH = (size, surface)
+    return surface
+
+
 def render_rain_effect_cpu(
     surface: pygame.Surface,
     *,
@@ -595,7 +647,7 @@ def render_rain_effect_cpu(
         return
 
     s = max(0.5, float(scale))
-    overlay = pygame.Surface((width, height), pygame.SRCALPHA)
+    overlay = _scratch_rain_overlay((width, height))
     span_y = float(height) + 140.0 * s
     wind = preset.wind
     splash_dur = 0.24 + 0.08 * preset.splash_scale

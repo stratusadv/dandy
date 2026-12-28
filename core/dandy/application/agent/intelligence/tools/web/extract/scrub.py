@@ -85,6 +85,12 @@ def matches_any(selectors: list[Selector], tag: str, attributes: dict[str, str |
     return any(selector.matches(tag, attributes) for selector in selectors)
 
 
+_HIDDEN_STYLE_PATTERN = re.compile(
+    r'(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\s*;|\s*$)|font-size\s*:\s*0(?:px|em|rem|%)?(?:\s*;|\s*$))',
+    re.IGNORECASE,
+)
+
+
 def is_chrome(tag: str, attributes: dict[str, str | None]) -> bool:
     """Say whether an element is page chrome by its tag, ARIA role, or name.
 
@@ -94,6 +100,13 @@ def is_chrome(tag: str, attributes: dict[str, str | None]) -> bool:
     behind on real documentation sites.
     """
     if tag in _CHROME_TAGS:
+        return True
+
+    if 'hidden' in attributes or (attributes.get('aria-hidden') or '').lower().strip() == 'true':
+        return True
+
+    style = attributes.get('style') or ''
+    if style and _HIDDEN_STYLE_PATTERN.search(style):
         return True
 
     if (attributes.get('role') or '').lower().strip() in _CHROME_ROLES:

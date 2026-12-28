@@ -3411,6 +3411,11 @@ def test_workspace_app_spec_discovery_context_edit_and_open_source_chat(tmp_path
         assert "source_chat_btn" in spec_widgets
 
         _post_click(spec_widgets["context_box"].center)
+        pygame.event.post(
+            pygame.event.Event(
+                pygame.MOUSEBUTTONUP, button=1, pos=spec_widgets["context_box"].center
+            )
+        )
         app.run_frame(0.016)
         assert app.active_field == "spec_edit_context"
         app.buffer = "Updated fix: also scale row height in layout_console.py."
@@ -3920,6 +3925,328 @@ def test_page_scroll_scales_to_sixty_percent_of_visible_viewport(
     _post_key(pygame.K_PAGEDOWN)
     workspace_app.run_frame(0.016)
     assert service.workspace.spec_detail_scroll == pytest.approx(expected_spec_jump, abs=2)
+
+
+def test_discover_and_new_spec_image_upload_picker_drop_and_paste(tmp_path) -> None:
+    import base64
+    from dandy_ide.infrastructure.clipboard import MemoryClipboard
+    from dandy_ide.infrastructure.file_picker import MemoryFilePicker
+    from dandy_ide.infrastructure.image_attachment_store import DiskImageAttachmentStore
+
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    picked_img = tmp_path / "picked.png"
+    picked_img.write_bytes(png_bytes)
+    dropped_img = tmp_path / "dropped.png"
+    dropped_img.write_bytes(png_bytes)
+
+    service = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=StubAgentRunner(),
+        bot_runner=StubBotRunner(),
+        attachment_store=DiskImageAttachmentStore(),
+    )
+    service.settings.animations = False
+    picker = MemoryFilePicker(paths=(str(picked_img),))
+    clipboard = MemoryClipboard(initial="", image_bytes=(png_bytes, ".png"))
+    app = WorkspaceApp(
+        fps=0, service=service, clipboard=clipboard, file_picker=picker
+    )
+    try:
+        # 1. Discover: click attach button -> picker stages image -> DROPFILE stages second -> remove first.
+        service.select_panel("discover")
+        app.run_frame(0.016)
+        discover_widgets = app._last_layout["widgets"]["discover"]
+        _post_click(discover_widgets["attach_image"].center)
+        app.run_frame(0.016)
+        assert len(service.discover.library.pending_images) == 1
+
+        pygame.event.post(pygame.event.Event(pygame.DROPFILE, file=str(dropped_img)))
+        app.run_frame(0.016)
+        assert len(service.discover.library.pending_images) == 2
+
+        remove_buttons = app._last_layout["widgets"]["discover"]["remove_pending_image_buttons"]
+        assert len(remove_buttons) == 2
+        _post_click(remove_buttons[0][1].center)
+        app.run_frame(0.016)
+        assert len(service.discover.library.pending_images) == 1
+
+        # 2. New Spec: click attach button -> Ctrl+V paste image -> submit creates Spec with both images.
+        service.select_panel("spec")
+        app.creating_spec = True
+        app.active_field = "spec_end_state"
+        app.buffer = "Implement visual polish"
+        app._spec_draft_end_state = app.buffer
+        app.run_frame(0.016)
+
+        spec_widgets = app._last_layout["widgets"]["spec"]
+        _post_click(spec_widgets["attach_spec_image"].center)
+        app.run_frame(0.016)
+        assert len(service.workspace.pending_spec_images) == 1
+
+        _post_key(pygame.K_v, mod=pygame.KMOD_CTRL)
+        app.run_frame(0.016)
+        assert len(service.workspace.pending_spec_images) == 2
+
+        _post_click(spec_widgets["submit_spec"].center)
+        app.run_frame(0.016)
+        assert len(service.workspace.pending_spec_images) == 0
+        assert len(service.planning.library.specifications[0].image_paths) == 2
+
+        # 3. Discover user bubble renders thumbnail preview card for real attached image and opens it on click.
+        big_img = tmp_path / "preview.png"
+        surf = pygame.Surface((160, 100), pygame.SRCALPHA)
+        surf.fill((80, 140, 220, 255))
+        pygame.image.save(surf, str(big_img))
+        service.select_panel("discover")
+        staged_preview = service.attach_discover_image(str(big_img))
+        assert staged_preview is not None
+        service.send_discover_message("Check this screenshot")
+        app.run_frame(0.016)
+        link_buttons = app._last_layout["widgets"]["discover"]["link_buttons"]
+        preview_entry = next(
+            (rect for link, rect in link_buttons if link.target == staged_preview), None
+        )
+        assert preview_entry is not None
+        assert preview_entry.height > 60
+        _post_click(preview_entry.center)
+        app.run_frame(0.016)
+        assert service.workspace.active_panel == "explore"
+    finally:
+        app.close()
+        pygame.quit()
+
+
+def test_large_paste_auto_attaches_and_single_line_fields_cap_pasted_text(tmp_path) -> None:
+    from dandy_ide.infrastructure.clipboard import MemoryClipboard
+    from dandy_ide.infrastructure.file_picker import MemoryFilePicker
+    from dandy_ide.infrastructure.image_attachment_store import DiskImageAttachmentStore
+    from dandy_ide.presentation.input_routing.text_entry import SINGLE_LINE_PASTE_MAX_CHARS
+
+    huge_paste = "\n".join(f"traceback line {i}: value={i * 13}" for i in range(80))
+    dropped_log = tmp_path / "server.log"
+    dropped_log.write_text("INFO startup complete\nERROR timeout\n", encoding="utf-8")
+
+    service = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=StubAgentRunner(),
+        bot_runner=StubBotRunner(),
+        attachment_store=DiskImageAttachmentStore(),
+    )
+    service.settings.animations = False
+    clipboard = MemoryClipboard(initial=huge_paste)
+    picked_notes = tmp_path / "notes.md"
+    picked_notes.write_text("# Notes\nCheck timeout retry behavior.\n", encoding="utf-8")
+    picker = MemoryFilePicker(paths=(str(picked_notes),))
+    app = WorkspaceApp(fps=0, service=service, clipboard=clipboard, file_picker=picker)
+    try:
+        # 0. Discover paperclip button opens file picker and stages non-image text files.
+        service.select_panel("discover")
+        app.run_frame(0.016)
+        discover_widgets = app._last_layout["widgets"]["discover"]
+        _post_click(discover_widgets["attach_image"].center)
+        app.run_frame(0.016)
+        assert len(service.discover.library.pending_files) == 1
+        assert service.discover.library.pending_files[0].endswith("__notes.md")
+        service.discover.library.clear_pending_files()
+
+        # 0b. New Spec Attach Files button also opens file picker and stages non-image text files.
+        service.select_panel("spec")
+        app.creating_spec = True
+        app.run_frame(0.016)
+        spec_widgets = app._last_layout["widgets"]["spec"]
+        _post_click(spec_widgets["attach_spec_image"].center)
+        app.run_frame(0.016)
+        assert len(service.workspace.pending_spec_files) == 1
+        assert "__notes" in service.workspace.pending_spec_files[0]
+        assert service.workspace.pending_spec_files[0].endswith(".md")
+        service.workspace.clear_pending_spec_files()
+        app.creating_spec = False
+
+        # 1. Discover: Ctrl+V large paste auto-attaches file chip without bloating input buffer.
+        service.select_panel("discover")
+        app.active_field = "discover_input"
+        app.buffer = ""
+        app.cursor = 0
+        app.run_frame(0.016)
+
+        _post_key(pygame.K_v, mod=pygame.KMOD_CTRL)
+        app.run_frame(0.016)
+        assert app.buffer == ""
+        assert len(service.discover.library.pending_files) == 1
+        pasted_rel = service.discover.library.pending_files[0]
+        assert pasted_rel.endswith("_80lines.txt")
+
+        # Drop a text log file -> stages second file chip, then remove the second via its × button.
+        pygame.event.post(pygame.event.Event(pygame.DROPFILE, file=str(dropped_log)))
+        app.run_frame(0.016)
+        assert len(service.discover.library.pending_files) == 2
+
+        remove_file_btns = app._last_layout["widgets"]["discover"]["remove_pending_file_buttons"]
+        assert len(remove_file_btns) == 2
+        _post_click(remove_file_btns[1][1].center)
+        app.run_frame(0.016)
+        assert service.discover.library.pending_files == [pasted_rel]
+
+        # Send with empty text (clicking Send) -> sends attached file and renders clickable file chip in bubble.
+        discover_widgets = app._last_layout["widgets"]["discover"]
+        _post_click(discover_widgets["send"].center)
+        app.run_frame(0.016)
+        assert service.discover.library.pending_files == []
+        selected_chat = service.discover.library.selected_chat
+        assert selected_chat is not None
+        assert selected_chat.messages[-1].file_paths == (pasted_rel,)
+
+        link_buttons = app._last_layout["widgets"]["discover"]["link_buttons"]
+        file_chip = next((rect for link, rect in link_buttons if link.target == pasted_rel), None)
+        assert file_chip is not None
+        _post_click(file_chip.center)
+        app.run_frame(0.016)
+        assert service.workspace.active_panel == "explore"
+
+        # 2. New Spec: Ctrl+V large paste auto-attaches to spec without bloating end-state box.
+        service.select_panel("spec")
+        app.creating_spec = True
+        app.active_field = "spec_end_state"
+        app.buffer = "Fix crash shown in pasted log"
+        app.cursor = len(app.buffer)
+        app._spec_draft_end_state = app.buffer
+        app.run_frame(0.016)
+
+        _post_key(pygame.K_v, mod=pygame.KMOD_CTRL)
+        app.run_frame(0.016)
+        assert app.buffer == "Fix crash shown in pasted log"
+        assert len(service.workspace.pending_spec_files) == 1
+
+        pygame.event.post(pygame.event.Event(pygame.DROPFILE, file=str(dropped_log)))
+        app.run_frame(0.016)
+        assert len(service.workspace.pending_spec_files) == 2
+
+        spec_rm_btns = app._last_layout["widgets"]["spec"]["remove_spec_file_buttons"]
+        assert len(spec_rm_btns) == 2
+        _post_click(spec_rm_btns[1][1].center)
+        app.run_frame(0.016)
+        assert len(service.workspace.pending_spec_files) == 1
+
+        spec_widgets = app._last_layout["widgets"]["spec"]
+        _post_click(spec_widgets["submit_spec"].center)
+        app.run_frame(0.016)
+        assert service.workspace.pending_spec_files == []
+        assert len(service.planning.library.specifications[0].file_paths) == 1
+
+        # 3. Single-line utility field (discover_search): huge paste is cleanly capped.
+        clipboard.set_text("z" * 10_000)
+        service.select_panel("discover")
+        app.active_field = "discover_search"
+        app.buffer = ""
+        app.cursor = 0
+        app.run_frame(0.016)
+        _post_key(pygame.K_v, mod=pygame.KMOD_CTRL)
+        app.run_frame(0.016)
+        assert len(app.buffer) == SINGLE_LINE_PASTE_MAX_CHARS
+    finally:
+        app.close()
+        pygame.quit()
+
+
+def test_deviation_inspector_plan_fix_button_and_shift_p_hotkey(tmp_path) -> None:
+    from dandy_ide.domain.agent import BotJobKind, BotResult, GeneratedPlanDraft
+
+    class FixBotRunner(StubBotRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self._results: dict[str, BotResult] = {}
+            self.counter = 0
+            self.mode = "fix"
+
+        def start_deviation_fix_plan(
+            self,
+            spec_end_state: str,
+            plan_name: str,
+            plan_planned_state: str,
+            task_instructions: str,
+            deviation_summary: str,
+            project_root: str,
+            *,
+            task_output: str = "",
+            zero_state: list[str] | None = None,
+            decisions: list[tuple[str, str]] | None = None,
+            spec_context: str = "",
+            image_paths: tuple[str, ...] = (),
+        ) -> str | None:
+            self.counter += 1
+            job_id = f"dev-fix-{self.counter}"
+            if self.mode == "fix":
+                self._results[job_id] = BotResult(
+                    success=True,
+                    kind=BotJobKind.DEVIATION_FIX_PLAN,
+                    plans=(
+                        GeneratedPlanDraft(
+                            name=f"Fix Deviation {self.counter}",
+                            planned_state="Deviation corrected cleanly",
+                            tasks=("Correct implementation", "Verify with tests"),
+                        ),
+                    ),
+                )
+            else:
+                self._results[job_id] = BotResult(
+                    success=False,
+                    kind=BotJobKind.DEVIATION_FIX_PLAN,
+                    error="Nothing to fix for this deviation",
+                )
+            return job_id
+
+        def poll(self, job_id: str) -> BotResult | None:
+            return self._results.pop(job_id, None)
+
+    bot = FixBotRunner()
+    service = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=StubAgentRunner(),
+        bot_runner=bot,
+    )
+    service.settings.animations = False
+    spec = service.create_spec("Clean audio envelopes", name="Audio Spec", mode="full")
+    spec.complete_zero_state(["Audio synthesizer lives in infrastructure/sound.py."])
+    service.add_criterion("Audio onset uses cosine-smoothed attack ramp", spec.id)
+    plan = service.create_plan("Envelope Tuning", "Zero click pops", spec_id=spec.id)
+    task = service.create_task("Adjust attack ramp", plan_id=plan.id)
+    dev = service.record_deviation("Used linear ramp instead of cosine ramp", task_id=task.id)
+    service.select_panel("plan")
+    service.inspect_deviation(dev.id)
+
+    app = WorkspaceApp(fps=0, service=service)
+    try:
+        app.run_frame(0.016)
+        inspector = app._last_layout["deviation_inspector"]
+        assert inspector is not None
+        assert "plan_fix" in inspector
+
+        # 1. Click Plan Fix button -> creates fix plan in the spec.
+        _post_click(inspector["plan_fix"].center)
+        app.run_frame(0.016)
+        assert len(spec.plans) == 2
+        assert spec.plans[-1].name == "Fix Deviation 1"
+
+        # 2. Press Shift+P hotkey when bot reports nothing to fix -> error notice, no new plan.
+        bot.mode = "nothing"
+        _post_key(pygame.K_p, mod=pygame.KMOD_SHIFT)
+        app.run_frame(0.016)
+        assert len(spec.plans) == 2
+        assert "Nothing to fix" in service.notice
+    finally:
+        app.close()
+        pygame.quit()
 
 
 

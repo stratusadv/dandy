@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from dandy.domain.tool.tool import BaseTool
 
 DEFAULT_DANGEROUS_TOOL_NAMES: frozenset[str] = frozenset(
-    {'run_command', 'run_tests', 'delete_file'}
+    {'activate_mcp_server', 'delete_file', 'run_command', 'run_tests'}
 )
 
 

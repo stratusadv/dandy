@@ -14,6 +14,7 @@ from dandy_ide.domain.discover import (
     DiscoverLibrary,
     DiscoverMessage,
     IdeLink,
+    deduplicate_ide_links,
     parse_ide_links,
 )
 from dandy_ide.domain.exceptions import EntityNotFoundUsageError
@@ -97,10 +98,22 @@ class DiscoverService:
         chat_id: str | None = None,
         # Dynamic seam: ide_snapshot is a JSON-serializable state snapshot dict.
         ide_snapshot: dict[str, Any] | None = None,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> DiscoverMessage | None:
         cleaned = text.strip()
-        if not cleaned:
+        cleaned_images = tuple(path.strip() for path in image_paths if path.strip())
+        cleaned_files = tuple(path.strip() for path in file_paths if path.strip())
+        if not cleaned and not cleaned_images and not cleaned_files:
             return None
+        if cleaned:
+            prompt_text = cleaned
+        elif cleaned_images and cleaned_files:
+            prompt_text = 'Please inspect the attached image(s) and file(s).'
+        elif cleaned_images:
+            prompt_text = 'Please inspect the attached image(s).'
+        else:
+            prompt_text = 'Please inspect the attached file(s).'
         if chat_id is not None:
             chat = self.library.find_chat(chat_id)
         else:
@@ -110,26 +123,65 @@ class DiscoverService:
         if chat.archived:
             chat.archived = False
         history = [(msg.role, msg.content) for msg in chat.messages[-12:]]
-        message = chat.add_user_message(cleaned)
+        message = chat.add_user_message(
+            cleaned, image_paths=cleaned_images, file_paths=cleaned_files
+        )
         self.library.selected_chat_id = chat.id
         self.library.enforce_auto_archive()
 
+        extra_kwargs: dict[str, Any] = {}
+        if cleaned_images:
+            extra_kwargs['image_paths'] = cleaned_images
+        if cleaned_files:
+            extra_kwargs['file_paths'] = cleaned_files
         job_id = self._bot.start_discover_reply(
-            cleaned, history, context, project_root, chat_id=chat.id, ide_snapshot=ide_snapshot
+            prompt_text,
+            history,
+            context,
+            project_root,
+            chat_id=chat.id,
+            ide_snapshot=ide_snapshot,
+            **extra_kwargs,
         )
         chat.running = True
         chat.thinking_elapsed = 0.0
         self._pending_jobs[job_id] = chat.id
         if self._console is not None:
+            if cleaned:
+                preview = cleaned[:80]
+            else:
+                parts: list[str] = []
+                if cleaned_images:
+                    parts.append(f'{len(cleaned_images)} image(s)')
+                if cleaned_files:
+                    parts.append(f'{len(cleaned_files)} file(s)')
+                preview = '[' + ', '.join(parts) + ']'
             self._console.append(
                 ConsoleEntry(
                     timestamp=current_timestamp(),
                     kind=ConsoleEntryKind.BOT,
                     source='Discover',
-                    message=f"Chat '{chat.title}': {cleaned[:80]}",
+                    message=f"Chat '{chat.title}': {preview}",
                 )
             )
         return message
+
+    def set_last_assistant_links(self, chat_id: str, links: tuple[IdeLink, ...]) -> None:
+        try:
+            chat = self.library.find_chat(chat_id)
+        except EntityNotFoundUsageError:
+            return
+        if not chat.messages:
+            return
+        last = chat.messages[-1]
+        if last.role != 'assistant':
+            return
+        chat.messages[-1] = DiscoverMessage(
+            role=last.role,
+            content=last.content,
+            timestamp=last.timestamp,
+            links=deduplicate_ide_links(links),
+        )
 
     def attach_links(self, chat_id: str, extra_links: list[IdeLink]) -> None:
         if not extra_links:
@@ -143,15 +195,9 @@ class DiscoverService:
         last = chat.messages[-1]
         if last.role != 'assistant':
             return
-        seen = {(link.kind, link.target) for link in last.links}
-        merged = list(last.links)
-        for link in extra_links:
-            key = (link.kind, link.target)
-            if key not in seen:
-                seen.add(key)
-                merged.append(link)
+        merged = deduplicate_ide_links((*last.links, *extra_links))
         chat.messages[-1] = DiscoverMessage(
-            role=last.role, content=last.content, timestamp=last.timestamp, links=tuple(merged)
+            role=last.role, content=last.content, timestamp=last.timestamp, links=merged
         )
 
     def poll(self, *, active_panel: str) -> list[DiscoverReplyOutcome]:

@@ -9,10 +9,13 @@ import pygame
 from dandy_ide.infrastructure.ambient_effects import (
     DEFAULT_SYNAPSE_ACCENT,
     SynapseBolt,
+    render_agent_climate_cpu,
     render_caustics_cpu,
     render_desk_moths_cpu,
     render_koi_pond_cpu,
     render_synapse_cpu,
+    resolve_agent_climate_activity,
+    resolve_console_rect,
     resolve_moth_focus_target,
 )
 from dandy_ide.infrastructure.rain_effect import (
@@ -68,6 +71,9 @@ class ShaderEffect:
     focus_rect: pygame.Rect | None = None
     synapse_bolts: tuple[SynapseBolt, ...] = ()
     accent_color: tuple[int, int, int] = DEFAULT_SYNAPSE_ACCENT
+    climate_temperature: float = 0.0
+    climate_flame_phase: float | None = None
+    console_rect: pygame.Rect | None = None
 
 
 def flame_quad_rect(effect: ShaderEffect) -> pygame.Rect:
@@ -477,6 +483,17 @@ def apply_shader_effects_cpu(surface: pygame.Surface, effects: Sequence[ShaderEf
                 light_mode=effect.light_mode,
                 ledges=effect.ledges,
             )
+        elif effect.kind == 'agent_climate':
+            render_agent_climate_cpu(
+                surface,
+                level=effect.level,
+                console_rect=effect.console_rect,
+                temperature=effect.climate_temperature,
+                time_seconds=effect.time,
+                flame_phase=effect.climate_flame_phase,
+                scale=effect.scale,
+                light_mode=effect.light_mode,
+            )
         elif effect.kind == 'desk_moths':
             render_desk_moths_cpu(
                 surface,
@@ -533,6 +550,8 @@ def collect_workspace_shader_effects(
     neon_focus_rect: pygame.Rect | None = None,
     synapse_bolts: Sequence[SynapseBolt] = (),
     synapse_focus: tuple[float, float] | None = None,
+    agent_climate_temperature: float | None = None,
+    agent_climate_flame_phase: float | None = None,
     time_seconds: float | None = None,
 ) -> tuple[ShaderEffect, ...]:
     """Collect active per-widget and full-window GPU/CPU shader effects for the current frame."""
@@ -543,6 +562,7 @@ def collect_workspace_shader_effects(
         or settings.koi_pond_active
         or settings.retro_neon_active
         or settings.rain_effect_active
+        or settings.agent_climate_active
         or settings.desk_moths_active
         or has_synapse
     ):
@@ -607,6 +627,27 @@ def collect_workspace_shader_effects(
                 ledges=ledges,
             )
         )
+    if settings.agent_climate_active:
+        console_rect = resolve_console_rect(rects)
+        if console_rect is not None:
+            resolved_temperature = (
+                float(agent_climate_temperature)
+                if agent_climate_temperature is not None
+                else (0.85 if resolve_agent_climate_activity(ide) > 0 else -0.85)
+            )
+            effects.append(
+                ShaderEffect(
+                    kind='agent_climate',
+                    rect=viewport_rect,
+                    level=settings.agent_climate,
+                    time=now,
+                    scale=scale,
+                    light_mode=is_light,
+                    climate_temperature=resolved_temperature,
+                    climate_flame_phase=agent_climate_flame_phase,
+                    console_rect=console_rect,
+                )
+            )
     if settings.desk_moths_active:
         target = (
             moth_target

@@ -5,6 +5,19 @@ from dandy.application.agent.intelligence.tools.paths import resolve_path, to_di
 from dandy.application.agent.intelligence.tools.tool_errors import tool_error
 from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
+from dandy.shared.cancellation import current_cancellation_token
+
+_SAFE_GIT_PREFIX: tuple[str, ...] = (
+    'git',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.pager=cat',
+    '-c',
+    'diff.external=',
+    '-c',
+    'core.hooksPath=/dev/null',
+)
 
 
 class GitDiffTool(BaseTool):
@@ -32,9 +45,9 @@ class GitDiffTool(BaseTool):
 
     @tool_error('running git diff')
     def handle(self, path: str = '') -> str:
-        git_args = ['git', 'diff']
+        git_args = [*_SAFE_GIT_PREFIX, 'diff', '--no-ext-diff', '--no-textconv']
 
         if path:
             git_args.extend(['--', to_display_path(resolve_path(path))])
 
-        return self.run_subprocess(command=git_args)
+        return self.run_subprocess(command=git_args, stop_signal=current_cancellation_token())

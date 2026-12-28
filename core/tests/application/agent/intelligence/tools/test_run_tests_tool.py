@@ -112,7 +112,8 @@ class TestRunTestsTool(TestCase):
         RunTestsTool().handle(target='tests/unit')
 
         command = mock_run.call_args.kwargs['command']
-        self.assertEqual(command, 'just test tests/unit')
+        self.assertEqual(command, ['just', 'test', 'tests/unit'])
+        self.assertFalse(mock_run.call_args.kwargs['use_shell'])
 
     @mock.patch('dandy.domain.tool.tool.run_subprocess')
     def test_setting_overrides_justfile(self, mock_run: mock.MagicMock) -> None:

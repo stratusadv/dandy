@@ -174,7 +174,7 @@ def handle_explore_keys(
                     if not is_repeat:
                         service.explorer_reset_image_zoom(fit=False)
                     return HandledClick()
-                if event.key == pygame.K_b:
+                if event.key == pygame.K_b and shift:
                     if not is_repeat:
                         service.explorer_cycle_image_backdrop()
                     return HandledClick()

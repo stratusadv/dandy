@@ -178,8 +178,13 @@ class SessionStore:
 
         for record_path in self.sessions_path.glob('*.json'):
             seen_paths.add(record_path)
+            if record_path.is_symlink():
+                continue
             try:
-                signature = _stat_signature(record_path.stat())
+                file_stat = record_path.stat()
+                if file_stat.st_size > 50 * 1024 * 1024:
+                    continue
+                signature = _stat_signature(file_stat)
                 cached = self._cached_record(record_path, signature)
                 if cached is not None:
                     records.append(cached.model_copy(deep=True))
@@ -290,7 +295,15 @@ class SessionStore:
 
     @staticmethod
     def _validate_name(name: str) -> None:
-        if not name or name in {'.', '..'} or '/' in name or '\\' in name:
+        if (
+            not name
+            or name in {'.', '..'}
+            or '/' in name
+            or '\\' in name
+            or '\x00' in name
+            or ':' in name
+            or any(ord(ch) < 32 for ch in name)
+        ):
             message = f'Invalid session name: "{name}"'
             raise AgentUsageError(message)
 

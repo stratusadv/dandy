@@ -23,6 +23,7 @@ from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import (
 from dandy_ide.infrastructure.intelligence.prompts.git_prompts import commit_message_prompt
 from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     classify_spec_prompt,
+    deviation_fix_plan_prompt,
     plan_tasks_prompt,
     plans_and_tasks_prompt,
     spec_questions_prompt,
@@ -67,6 +68,7 @@ __all__ = [
     'classify_spec_prompt',
     'coding_task_prompt',
     'commit_message_prompt',
+    'deviation_fix_plan_prompt',
     'discover_guidelines_prompt',
     'discover_title_prompt',
     'discover_turn_prompt',

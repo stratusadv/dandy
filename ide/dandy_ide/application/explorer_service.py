@@ -270,12 +270,15 @@ class ExplorerService:
         items = self._attach_modified_times(parse_porcelain_status(porcelain_output))
         changes = self.explorer.git_changes
         changes.ahead_behind = self._code_repository.ahead_behind()
-        repo_state_fn = getattr(self._code_repository, 'repo_state', None)
-        if callable(repo_state_fn):
-            changes.repo_state = repo_state_fn()
         list_stashes_fn = getattr(self._code_repository, 'list_stashes', None)
         if callable(list_stashes_fn):
             changes.stashes = parse_stash_list(list_stashes_fn())
+        repo_state_fn = getattr(self._code_repository, 'repo_state', None)
+        if callable(repo_state_fn):
+            try:
+                changes.repo_state = repo_state_fn(stash_count=len(changes.stashes))
+            except TypeError:
+                changes.repo_state = repo_state_fn()
         changes.set_ignored_paths(self._code_repository.ignored_paths())
         if include_index:
             self._refresh_indexed_files_sync(is_git_repo=True)
@@ -1057,7 +1060,9 @@ class ExplorerService:
             return (False, 'No file selected to rename', None)
         src_path = Path(source_str)
         src_resolved = src_path.resolve()
-        if self._is_protected_path(src_resolved, root_path):
+        if not self._is_path_inside_root(src_resolved, root_path) or self._is_protected_path(
+            src_resolved, root_path
+        ):
             self.explorer.clear_file_action()
             return (False, 'Cannot rename this protected path', None)
         if self._active_file_is_dirty_under(src_resolved):
@@ -1194,6 +1199,37 @@ class ExplorerService:
         self._refresh_indexed_files_sync(is_git_repo=self.explorer.git_changes.is_git_repo)
         label = f'{name}/' if is_dir else name
         return (True, f'Deleted {label}')
+
+    def has_readable_path(self, path: str) -> bool:
+        candidate = Path(path)
+        if candidate.is_file() or candidate.is_dir():
+            return True
+        if self._document_repository.path_exists(path):
+            return True
+        if is_image_path(path) and self._image_repository is not None:
+            try:
+                self._image_repository.inspect(path)
+            except (DocumentNotReadableExternalError, OSError):
+                return False
+            return True
+        try:
+            self._document_repository.load(path)
+        except (DocumentNotReadableExternalError, OSError):
+            return False
+        return True
+
+    def reveal_directory(self, path: str) -> bool:
+        resolved = str(Path(path).resolve())
+        if not Path(resolved).is_dir():
+            return False
+        self._ensure_ancestors_loaded(resolved)
+        node = self.explorer.find_node(resolved)
+        if node is not None and node.is_dir:
+            self.load_directory_children(resolved)
+            self.explorer.expanded.add(resolved)
+        self.explorer.select_path(resolved)
+        self.explorer.focus_area = 'tree'
+        return True
 
     def open_file(self, path: str, *, preserve_scroll: bool = False) -> bool:
         same_open_file = preserve_scroll and self.explorer.selected_file == path

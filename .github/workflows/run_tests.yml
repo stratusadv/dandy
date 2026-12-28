@@ -8,6 +8,9 @@ on:
 
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -128,6 +131,7 @@ jobs:
           twine check dist/*
 
   live-llm:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: hermetic
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -163,6 +167,7 @@ jobs:
   documentation-testing:
     needs: hermetic
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     env:
       PYTHONPATH: core

@@ -292,6 +292,58 @@ SQL_KEYWORDS = frozenset(
         'where',
     }
 )
+DOCKER_KEYWORDS = frozenset(
+    {
+        'add',
+        'arg',
+        'as',
+        'cmd',
+        'copy',
+        'entrypoint',
+        'env',
+        'expose',
+        'from',
+        'healthcheck',
+        'label',
+        'maintainer',
+        'none',
+        'onbuild',
+        'run',
+        'shell',
+        'stopsignal',
+        'user',
+        'volume',
+        'workdir',
+    }
+)
+JUST_KEYWORDS = frozenset(
+    {
+        'alias',
+        'allow-duplicate-recipes',
+        'allow-duplicate-variables',
+        'dotenv-filename',
+        'dotenv-load',
+        'dotenv-path',
+        'dotenv-required',
+        'else',
+        'export',
+        'fallback',
+        'false',
+        'if',
+        'ignore-comments',
+        'import',
+        'mod',
+        'positional-arguments',
+        'quiet',
+        'set',
+        'shell',
+        'tempdir',
+        'true',
+        'unstable',
+        'windows-shell',
+        'working-directory',
+    }
+)
 KEYWORDS_BY_LANGUAGE = {
     'python': PYTHON_KEYWORDS,
     'javascript': JAVASCRIPT_KEYWORDS,
@@ -299,11 +351,19 @@ KEYWORDS_BY_LANGUAGE = {
     'json': JSON_KEYWORDS,
     'shell': SHELL_KEYWORDS,
     'sql': SQL_KEYWORDS,
+    'docker': DOCKER_KEYWORDS,
+    'just': JUST_KEYWORDS,
     'config': frozenset(),
     'markdown': frozenset(),
     'html': frozenset(),
     'css': frozenset(),
     DEFAULT_LANGUAGE: frozenset(),
+}
+LANGUAGE_BY_FILENAME = {
+    'dockerfile': 'docker',
+    'containerfile': 'docker',
+    'justfile': 'just',
+    '.justfile': 'just',
 }
 LANGUAGE_BY_EXTENSION = {
     'py': 'python',
@@ -336,6 +396,10 @@ LANGUAGE_BY_EXTENSION = {
     'sh': 'shell',
     'bash': 'shell',
     'zsh': 'shell',
+    'dockerfile': 'docker',
+    'containerfile': 'docker',
+    'just': 'just',
+    'justfile': 'just',
     'c': 'clike',
     'h': 'clike',
     'cpp': 'clike',
@@ -353,6 +417,8 @@ COMMENT_PATTERNS = {
     'python': r'#.*',
     'shell': r'#.*',
     'config': r'#.*',
+    'docker': r'#.*',
+    'just': r'#.*',
     'javascript': r'//.*|/\*.*',
     'clike': r'//.*|/\*.*',
     'css': r'/\*.*',
@@ -396,6 +462,11 @@ LANGUAGE_ALIASES = {
     'shell': 'shell',
     'shellsession': 'shell',
     'console': 'shell',
+    'docker': 'docker',
+    'dockerfile': 'docker',
+    'containerfile': 'docker',
+    'just': 'just',
+    'justfile': 'just',
     'c': 'clike',
     'c++': 'clike',
     'cpp': 'clike',
@@ -420,7 +491,15 @@ LANGUAGE_ALIASES = {
 
 
 def language_for_path(path: str) -> str:
-    suffix = Path(path).suffix.lower().removeprefix('.')
+    file_path = Path(path)
+    filename = file_path.name.lower()
+    if filename in LANGUAGE_BY_FILENAME:
+        return LANGUAGE_BY_FILENAME[filename]
+    if filename.startswith(('dockerfile.', 'containerfile.')):
+        return 'docker'
+    if filename.startswith(('justfile.', '.justfile.')):
+        return 'just'
+    suffix = file_path.suffix.lower().removeprefix('.')
     return LANGUAGE_BY_EXTENSION.get(suffix, DEFAULT_LANGUAGE)
 
 

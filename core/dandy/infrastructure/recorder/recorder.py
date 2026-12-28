@@ -79,6 +79,12 @@ class Recorder(Singleton):
             return list(cls.flight_events)
 
     @classmethod
+    def clear_flight_events(cls) -> None:
+        """Clear the in-memory flight recorder buffer (e.g., on project switch)."""
+        with cls._lock:
+            cls.flight_events.clear()
+
+    @classmethod
     def add_event(cls, event: Event) -> None:
         with cls._lock:
             cls.flight_events.append(event)
@@ -184,6 +190,12 @@ class Recorder(Singleton):
                 recording = recording.model_copy(deep=True)
 
         if to_file:
+            if not getattr(settings, 'ALLOW_RECORDING_TO_FILE', False):
+                message = (
+                    'Writing recordings to disk is disabled '
+                    '(set ALLOW_RECORDING_TO_FILE = True in settings to enable).'
+                )
+                raise RecorderUsageError(message)
             cls.renderers[renderer](recording=recording).to_file(path)
         else:
             return cls.renderers[renderer](recording=recording).to_str()

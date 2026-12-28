@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import atexit
 import contextlib
 import importlib
 import queue
 import threading
 import time
 import uuid
+import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from dandy import AsyncFuture
+    from dandy.application.agent.intelligence.tools.browser.session import BrowserSession
     from dandy_ide.infrastructure.intelligence.bot_extractors import (
         extract_bot_result,
         parse_facts,
@@ -41,6 +44,16 @@ if TYPE_CHECKING:
 
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'AgentExternalError': ('dandy.application.agent.exceptions', 'AgentExternalError'),
+    'BrowserSession': (
+        'dandy.application.agent.intelligence.tools.browser.session',
+        'BrowserSession',
+    ),
+    'ATTACHMENT_KIND_IMAGE': ('dandy.application.agent.attachments.kinds', 'ATTACHMENT_KIND_IMAGE'),
+    'ATTACHMENT_KIND_PROJECT_FILE': (
+        'dandy.application.agent.attachments.kinds',
+        'ATTACHMENT_KIND_PROJECT_FILE',
+    ),
+    'TurnAttachment': ('dandy.application.agent.attachments.kinds', 'TurnAttachment'),
     'SessionStore': ('dandy.application.agent.session_store', 'SessionStore'),
     'extract_bot_result': (
         'dandy_ide.infrastructure.intelligence.bot_extractors',
@@ -60,6 +73,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         'dandy_ide.infrastructure.intelligence.bots',
         'CriteriaSuggestionBot',
     ),
+    'DeviationFixPlanBot': ('dandy_ide.infrastructure.intelligence.bots', 'DeviationFixPlanBot'),
     'DiscoverTitleBot': ('dandy_ide.infrastructure.intelligence.bots', 'DiscoverTitleBot'),
     'PlansAndTasksBot': ('dandy_ide.infrastructure.intelligence.bots', 'PlansAndTasksBot'),
     'PlanTasksBot': ('dandy_ide.infrastructure.intelligence.bots', 'PlanTasksBot'),
@@ -103,6 +117,14 @@ __all__ = [
 ]
 
 
+def _close_browser_session_if_alive(session_ref: weakref.ReferenceType[BrowserSession]) -> None:
+    session = session_ref()
+    if session is not None:
+        # Declared best-effort boundary (verified-live): process-exit browser cleanup must not raise.
+        with contextlib.suppress(Exception):
+            session.close()
+
+
 class DandyBotRunner:
     """Async adapter dispatching IDE bot & agent jobs to the intelligence package."""
 
@@ -112,6 +134,7 @@ class DandyBotRunner:
         self._lock = threading.Lock()
         self._futures: dict[str, tuple[BotJobKind, AsyncFuture[object]]] = {}
         self._active_agents: set[object] = set()
+        self._discover_browser_sessions: dict[str, BrowserSession] = {}
         self._channel_activities: dict[str, queue.Queue] = {
             'discover': queue.Queue(),
             'validator': queue.Queue(),
@@ -121,6 +144,16 @@ class DandyBotRunner:
         self._scout_generation: int = 0
         self._shutdown_token: CancellationToken = CancellationToken()
         self._scout_token: CancellationToken = self._shutdown_token.child()
+
+    def _acquire_discover_browser_session(self, session_name: str) -> BrowserSession:
+        with self._lock:
+            existing = self._discover_browser_sessions.get(session_name)
+            if existing is not None:
+                return existing
+            created: BrowserSession = _lazy('BrowserSession')()
+            self._discover_browser_sessions[session_name] = created
+        atexit.register(_close_browser_session_if_alive, weakref.ref(created))
+        return created
 
     def _register_active_agent(self, agent: object) -> None:
         with self._lock:
@@ -143,6 +176,8 @@ class DandyBotRunner:
             entries = list(self._futures.values())
             agents = list(self._active_agents)
             self._active_agents.clear()
+            browser_sessions = list(self._discover_browser_sessions.values())
+            self._discover_browser_sessions.clear()
         for _, future in entries:
             cancel_fn = getattr(future, 'cancel', None)
             if callable(cancel_fn):
@@ -151,6 +186,10 @@ class DandyBotRunner:
                     cancel_fn()
         for agent in agents:
             self._close_agent(agent)
+        for discover_session in browser_sessions:
+            # Declared best-effort boundary (verified-live): browser teardown errors during shutdown must not block close.
+            with contextlib.suppress(Exception):
+                discover_session.close()
         deadline = time.monotonic() + max(0.0, wait_timeout)
         while time.monotonic() < deadline:
             if not any(not future.done() for _, future in entries):
@@ -204,22 +243,92 @@ class DandyBotRunner:
             BotJobKind.COMMIT_MESSAGE, lambda: bot.process(diff_text=diff_text, context=context)
         )
 
+    @staticmethod
+    def _resolve_image_file_paths(
+        project_root: str | Path, image_paths: tuple[str, ...]
+    ) -> list[Path]:
+        if not image_paths:
+            return []
+        root = Path(project_root).resolve() if project_root else Path.cwd()
+        resolved_paths: list[Path] = []
+        for raw_path in image_paths:
+            cleaned = raw_path.strip()
+            if not cleaned:
+                continue
+            candidate = Path(cleaned)
+            target = (candidate if candidate.is_absolute() else root / candidate).resolve()
+            if target.is_relative_to(root) and target.is_file():
+                resolved_paths.append(target)
+        return resolved_paths
+
+    @classmethod
+    def _build_image_attachments(
+        cls, project_root: str | Path, image_paths: tuple[str, ...]
+    ) -> list[object]:
+        resolved = cls._resolve_image_file_paths(project_root, image_paths)
+        if not resolved:
+            return []
+        attachment_cls = _lazy('TurnAttachment')
+        image_kind = _lazy('ATTACHMENT_KIND_IMAGE')
+        return [
+            attachment_cls(source_path=path, kind=image_kind, delivery_path=path)
+            for path in resolved
+        ]
+
+    @classmethod
+    def _build_file_attachments(
+        cls, project_root: str | Path, file_paths: tuple[str, ...]
+    ) -> list[object]:
+        resolved = cls._resolve_image_file_paths(project_root, file_paths)
+        if not resolved:
+            return []
+        attachment_cls = _lazy('TurnAttachment')
+        file_kind = _lazy('ATTACHMENT_KIND_PROJECT_FILE')
+        return [
+            attachment_cls(source_path=path, kind=file_kind, delivery_path=path)
+            for path in resolved
+        ]
+
     def start_classify_spec(
-        self, end_state: str, project_root: str, *, spec_context: str = ''
+        self,
+        end_state: str,
+        project_root: str,
+        *,
+        spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str:
         snapshot = build_project_snapshot(project_root)
         bot = _lazy('SpecClassifierBot')(config_name=self.config_name)
+        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
         return self._submit_bot(
             BotJobKind.CLASSIFY_SPEC,
-            lambda: bot.process(snapshot=snapshot, end_state=end_state, spec_context=spec_context),
+            lambda: bot.process(
+                snapshot=snapshot,
+                end_state=end_state,
+                spec_context=spec_context,
+                image_file_paths=resolved_images or None,
+            ),
         )
 
-    def start_zero_state(self, end_state: str, project_root: str, *, spec_context: str = '') -> str:
+    def start_zero_state(
+        self,
+        end_state: str,
+        project_root: str,
+        *,
+        spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
+    ) -> str:
         snapshot = build_project_snapshot(project_root)
         bot = _lazy('ZeroStateBot')(config_name=self.config_name)
+        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
         return self._submit_bot(
             BotJobKind.ZERO_STATE,
-            lambda: bot.process(snapshot=snapshot, end_state=end_state, spec_context=spec_context),
+            lambda: bot.process(
+                snapshot=snapshot,
+                end_state=end_state,
+                spec_context=spec_context,
+                image_file_paths=resolved_images or None,
+            ),
         )
 
     def start_spec_questions(
@@ -231,9 +340,11 @@ class DandyBotRunner:
         *,
         spec_context: str = '',
         is_followup: bool = False,
+        image_paths: tuple[str, ...] = (),
     ) -> str:
         snapshot = build_project_snapshot(project_root)
         bot = _lazy('SpecQuestionsBot')(config_name=self.config_name)
+        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
         return self._submit_bot(
             BotJobKind.SPEC_QUESTIONS,
             lambda: bot.process(
@@ -243,6 +354,7 @@ class DandyBotRunner:
                 existing_questions=list(existing_questions),
                 spec_context=spec_context,
                 is_followup=is_followup,
+                image_file_paths=resolved_images or None,
             ),
         )
 
@@ -255,9 +367,11 @@ class DandyBotRunner:
         project_root: str,
         *,
         spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str:
         snapshot = build_project_snapshot(project_root)
         bot = _lazy('CriteriaSuggestionBot')(config_name=self.config_name)
+        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
         return self._submit_bot(
             BotJobKind.SUGGEST_CRITERIA,
             lambda: bot.process(
@@ -267,6 +381,7 @@ class DandyBotRunner:
                 decisions=list(decisions),
                 existing_criteria=list(existing_criteria),
                 spec_context=spec_context,
+                image_file_paths=resolved_images or None,
             ),
         )
 
@@ -279,9 +394,11 @@ class DandyBotRunner:
         *,
         decisions: list[tuple[str, str]] | None = None,
         spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str:
         snapshot = build_project_snapshot(project_root)
         bot = _lazy('PlansAndTasksBot')(config_name=self.config_name)
+        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
         return self._submit_bot(
             BotJobKind.PLANS_AND_TASKS,
             lambda: bot.process(
@@ -291,6 +408,7 @@ class DandyBotRunner:
                 zero_state=list(zero_state),
                 decisions=list(decisions) if decisions else None,
                 spec_context=spec_context,
+                image_file_paths=resolved_images or None,
             ),
         )
 
@@ -303,9 +421,11 @@ class DandyBotRunner:
         *,
         decisions: list[tuple[str, str]] | None = None,
         spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
     ) -> str:
         snapshot = build_project_snapshot(project_root)
         bot = _lazy('PlanTasksBot')(config_name=self.config_name)
+        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
         return self._submit_bot(
             BotJobKind.PLAN_TASKS,
             lambda: bot.process(
@@ -315,6 +435,42 @@ class DandyBotRunner:
                 planned_state=planned_state,
                 decisions=list(decisions) if decisions else None,
                 spec_context=spec_context,
+                image_file_paths=resolved_images or None,
+            ),
+        )
+
+    def start_deviation_fix_plan(
+        self,
+        spec_end_state: str,
+        plan_name: str,
+        plan_planned_state: str,
+        task_instructions: str,
+        deviation_summary: str,
+        project_root: str,
+        *,
+        task_output: str = '',
+        zero_state: list[str] | None = None,
+        decisions: list[tuple[str, str]] | None = None,
+        spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
+    ) -> str:
+        snapshot = build_project_snapshot(project_root)
+        bot = _lazy('DeviationFixPlanBot')(config_name=self.config_name)
+        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
+        return self._submit_bot(
+            BotJobKind.DEVIATION_FIX_PLAN,
+            lambda: bot.process(
+                snapshot=snapshot,
+                spec_end_state=spec_end_state,
+                plan_name=plan_name,
+                plan_planned_state=plan_planned_state,
+                task_instructions=task_instructions,
+                deviation_summary=deviation_summary,
+                task_output=task_output,
+                zero_state=list(zero_state) if zero_state else None,
+                decisions=list(decisions) if decisions else None,
+                spec_context=spec_context,
+                image_file_paths=resolved_images or None,
             ),
         )
 
@@ -340,6 +496,8 @@ class DandyBotRunner:
         *,
         chat_id: str | None = None,
         ide_snapshot: dict[str, object] | None = None,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> str:
         ensure_dandy_environment()
         resolved_root = Path(project_root).resolve() if project_root else Path.cwd()
@@ -356,6 +514,8 @@ class DandyBotRunner:
                 session_name,
                 ide_snapshot,
                 job_token,
+                tuple(image_paths),
+                tuple(file_paths),
             )
         with self._lock:
             self._futures[job_id] = (BotJobKind.DISCOVER, future)
@@ -370,6 +530,8 @@ class DandyBotRunner:
         session_name: str | None,
         ide_snapshot: dict[str, object] | None = None,
         job_token: CancellationToken | None = None,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> tuple[
         object,
         tuple[GeneratedSpecDraft, ...],
@@ -380,6 +542,11 @@ class DandyBotRunner:
         plan_sink: list[GeneratedPlanDraft] = []
         action_sink: list[DiscoverWorkspaceAction] = []
         token = job_token if job_token is not None else self._shutdown_token.child()
+        discover_browser_session = (
+            self._acquire_discover_browser_session(session_name)
+            if session_name is not None
+            else None
+        )
         with project_context_scope(project_root), cancellation_scope(token):
             agent = _lazy('IdeDiscoverAgent')(
                 project_root,
@@ -387,6 +554,7 @@ class DandyBotRunner:
                 plan_sink=plan_sink,
                 action_sink=action_sink,
                 ide_snapshot=ide_snapshot,
+                browser_session=discover_browser_session,
                 config_name=self.config_name,
             )
             self._register_active_agent(agent)
@@ -402,14 +570,33 @@ class DandyBotRunner:
                 except (agent_external_error, OSError):
                     loaded_session = False
 
+            effective_message = message
+            if image_paths:
+                attached_lines = '\n'.join(f'- {path}' for path in image_paths)
+                effective_message = f'{effective_message}\n\nAttached Images:\n{attached_lines}'
+            if file_paths:
+                attached_file_lines = '\n'.join(f'- {path}' for path in file_paths)
+                effective_message = f'{effective_message}\n\nAttached Files:\n{attached_file_lines}'
             prompt = _lazy('discover_turn_prompt')(
-                message=message, context=context, history=history, loaded_session=loaded_session
+                message=effective_message,
+                context=context,
+                history=history,
+                loaded_session=loaded_session,
             )
+            attachments = [
+                *self._build_image_attachments(project_root, image_paths),
+                *self._build_file_attachments(project_root, file_paths),
+            ]
             try:
                 reload_agents_md = getattr(agent, 'reload_agents_md', None)
                 if callable(reload_agents_md):
                     reload_agents_md()
-                output = agent.turn(prompt, progress_callback=self._activity_queue('discover').put)
+                turn_kwargs: dict[str, object] = {
+                    'progress_callback': self._activity_queue('discover').put
+                }
+                if attachments:
+                    turn_kwargs['attachments'] = attachments
+                output = agent.turn(prompt, **turn_kwargs)
             finally:
                 self._unregister_active_agent(agent)
                 if session_name is not None:
@@ -502,6 +689,8 @@ class DandyBotRunner:
         *,
         zero_state: list[str] | None = None,
         spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> str:
         ensure_dandy_environment()
         resolved_root = Path(project_root).resolve() if project_root else Path.cwd()
@@ -521,6 +710,8 @@ class DandyBotRunner:
                 generation,
                 spec_context,
                 job_token,
+                tuple(image_paths),
+                tuple(file_paths),
             )
         with self._lock:
             self._futures[job_id] = (BotJobKind.TASK_SCOUT, future)
@@ -537,6 +728,8 @@ class DandyBotRunner:
         generation: int,
         spec_context: str = '',
         job_token: CancellationToken | None = None,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
     ) -> tuple[object, str, tuple[tuple[str, int, int], ...], tuple[str, ...]]:
         if generation != self._scout_generation:
             return ('', '', (), ())
@@ -558,11 +751,20 @@ class DandyBotRunner:
                 zero_state=zero_state,
                 spec_context=spec_context,
             )
+            attachments = [
+                *self._build_image_attachments(project_root, image_paths),
+                *self._build_file_attachments(project_root, file_paths),
+            ]
             try:
                 reload_agents_md = getattr(agent, 'reload_agents_md', None)
                 if callable(reload_agents_md):
                     reload_agents_md()
-                output = agent.turn(prompt, progress_callback=self._activity_queue('scout').put)
+                scout_turn_kwargs: dict[str, object] = {
+                    'progress_callback': self._activity_queue('scout').put
+                }
+                if attachments:
+                    scout_turn_kwargs['attachments'] = attachments
+                output = agent.turn(prompt, **scout_turn_kwargs)
             finally:
                 self._unregister_active_agent(agent)
                 self._close_agent(agent)

@@ -4,6 +4,9 @@ from dandy_ide.domain.animation import SmoothScroll
 from dandy_ide.domain.events import FeedbackEvent, NotificationKind
 from dandy_ide.domain.exceptions import UnknownSettingUsageError
 from dandy_ide.domain.settings.defaults import (
+    AGENT_CLIMATE_CHOICES,
+    AGENT_CLIMATE_NAME,
+    AGENT_CLIMATE_OFF,
     AUTOMATIC_FRAME_RATE,
     AUTOMATIC_UI_SCALE,
     BLUEPRINT_CHOICES,
@@ -867,6 +870,22 @@ class WorkspaceSettings:
         return self.synapse != SYNAPSE_OFF
 
     @property
+    def agent_climate(self) -> str:
+        return self._get_choice_setting(
+            AGENT_CLIMATE_NAME, AGENT_CLIMATE_CHOICES, AGENT_CLIMATE_OFF
+        )
+
+    @agent_climate.setter
+    def agent_climate(self, value: str) -> None:
+        self._set_choice_setting(
+            AGENT_CLIMATE_NAME, value, AGENT_CLIMATE_CHOICES, AGENT_CLIMATE_OFF
+        )
+
+    @property
+    def agent_climate_active(self) -> bool:
+        return self.agent_climate != AGENT_CLIMATE_OFF
+
+    @property
     def has_animated_effects(self) -> bool:
         return (
             self.rain_effect_active
@@ -874,6 +893,7 @@ class WorkspaceSettings:
             or self.caustics_active
             or self.koi_pond_active
             or self.retro_neon_active
+            or self.agent_climate_active
             or self.tube_tv in (TUBE_TV_HEAVY, TUBE_TV_VINTAGE)
         )
 

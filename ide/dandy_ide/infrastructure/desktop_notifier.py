@@ -43,8 +43,17 @@ def _escape_applescript(text: str) -> str:
 
 
 def _escape_powershell_xml(text: str) -> str:
+    # Security boundary: PowerShell treats Unicode single quotes (U+2018..U+201B)
+    # as string delimiters inside single-quoted literals; normalize them before
+    # XML/PowerShell escaping so untrusted notification text cannot break out.
+    normalized = (
+        text.replace('\u2018', "'")
+        .replace('\u2019', "'")
+        .replace('\u201a', "'")
+        .replace('\u201b', "'")
+    )
     escaped = (
-        text.replace('&', '&amp;')
+        normalized.replace('&', '&amp;')
         .replace('<', '&lt;')
         .replace('>', '&gt;')
         .replace('"', '&quot;')

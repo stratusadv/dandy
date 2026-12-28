@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import sqlite3
 from typing import TYPE_CHECKING
 
@@ -139,10 +141,17 @@ CREATE TABLE IF NOT EXISTS agent_metrics (
 def connect_workspace_db(db_path: Path) -> sqlite3.Connection:
     """Open a WAL-mode SQLite connection configured for safe concurrent GUI + MCP access."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == 'posix':
+        with contextlib.suppress(OSError):
+            db_path.parent.chmod(0o700)
     connection = sqlite3.connect(
         str(db_path), timeout=BUSY_TIMEOUT_MS / 1000.0, isolation_level=None
     )
+    if os.name == 'posix':
+        with contextlib.suppress(OSError):
+            db_path.chmod(0o600)
     connection.row_factory = sqlite3.Row
+    connection.execute('PRAGMA trusted_schema=OFF;')
     connection.execute('PRAGMA journal_mode=WAL;')
     connection.execute('PRAGMA synchronous=NORMAL;')
     connection.execute('PRAGMA foreign_keys=ON;')

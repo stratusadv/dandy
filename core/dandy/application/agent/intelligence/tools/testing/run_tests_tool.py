@@ -1,10 +1,10 @@
-import shlex
 from pathlib import Path
 from typing import Any
 
 from dandy.application.agent.intelligence.tools.testing.discovery import resolve_test_command
 from dandy.application.agent.session import session
 from dandy.domain.tool.tool import BaseTool
+from dandy.shared.cancellation import current_cancellation_token
 from dandy.shared.settings import settings
 from dandy.shared.utils import truncate_output_keep_ends
 
@@ -31,9 +31,10 @@ class RunTestsTool(BaseTool):
 
     action_label = 'Running tests'
     can_mutate_state = True
+    can_affect_system = True
 
     timeout_seconds = 300
-    use_shell = True
+    use_shell = False
 
     def __init__(self, *, allow_custom_command: bool = True) -> None:
         self.allow_custom_command = allow_custom_command
@@ -64,11 +65,21 @@ class RunTestsTool(BaseTool):
                 'optional `target` instead.'
             )
 
+        if target.strip().startswith('-'):
+            return (
+                f'Error: target "{target}" must be a file, directory, or test identifier, '
+                'not an option flag.'
+            )
+
         if preset not in _KNOWN_PRESETS and not command:
             return f'Error: unknown preset "{preset}". Use one of {", ".join(_KNOWN_PRESETS)}.'
 
+        run_command: str | list[str]
+        run_use_shell: bool
+
         if command:
-            resolved_command = command
+            run_command = command
+            run_use_shell = True
         else:
             resolved = resolve_test_command(
                 project, preset=preset, configured=configured_test_commands()
@@ -87,12 +98,21 @@ class RunTestsTool(BaseTool):
                     'take a target argument. Run it without target or pass command.'
                 )
 
-            resolved_command = ' '.join(resolved.command)
+            if resolved.source == 'TEST_COMMANDS setting':
+                run_command = ' '.join(resolved.command)
+                run_use_shell = True
+            else:
+                argv = list(resolved.command)
+                if target:
+                    if 'pytest' in argv:
+                        argv.append('--')
+                    argv.append(target)
+                run_command = argv
+                run_use_shell = False
 
-            if target:
-                resolved_command = f'{resolved_command} {shlex.quote(target)}'
-
-        output = self.run_subprocess(command=resolved_command)
+        output = self.run_subprocess(
+            command=run_command, use_shell=run_use_shell, stop_signal=current_cancellation_token()
+        )
 
         return truncate_output_keep_ends(self._annotate(output))
 
