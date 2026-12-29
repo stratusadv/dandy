@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from dandy.application.coding.agents_md import read_agents_md
+
 IGNORED_DIRECTORY_NAMES: frozenset[str] = frozenset(
     {
         '.git',
@@ -18,7 +20,6 @@ IGNORED_DIRECTORY_NAMES: frozenset[str] = frozenset(
     }
 )
 CONTEXT_DOCUMENT_CANDIDATES: tuple[tuple[str, int], ...] = (
-    ('AGENTS.md', 2200),
     ('DESIGN.md', 1200),
     ('README.md', 900),
     ('pyproject.toml', 900),
@@ -91,6 +92,9 @@ def build_project_snapshot(project_root: str) -> str:
         f'Project directory: {project_root}',
         f'Project layout:\n{_format_directory_tree(root)}',
     ]
+    agents_md = read_agents_md(root / 'AGENTS.md')
+    if agents_md is not None:
+        sections.append(f'### AGENTS.md\n{agents_md}')
     for filename, limit in CONTEXT_DOCUMENT_CANDIDATES:
         excerpt = _read_bounded_excerpt(root / filename, limit)
         if excerpt is not None:

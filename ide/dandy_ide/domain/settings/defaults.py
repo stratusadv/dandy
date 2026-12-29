@@ -99,6 +99,10 @@ AGENT_CLIMATE_NAME = 'agent_climate'
 AGENT_CLIMATE_OFF = 'off'
 AGENT_CLIMATE_CHOICES = [AGENT_CLIMATE_OFF, 'subtle', 'normal', 'intense']
 
+DATA_GOBLIN_NAME = 'data_goblin'
+DATA_GOBLIN_OFF = 'off'
+DATA_GOBLIN_CHOICES = [DATA_GOBLIN_OFF, 'scout', 'hoarder', 'swarm']
+
 EFFECT_CHOICE_NAMES = (
     TUBE_TV_NAME,
     RAIN_EFFECT_NAME,
@@ -109,6 +113,7 @@ EFFECT_CHOICE_NAMES = (
     RETRO_NEON_NAME,
     SYNAPSE_NAME,
     AGENT_CLIMATE_NAME,
+    DATA_GOBLIN_NAME,
 )
 
 GROUP_KIND = 'group'
@@ -427,6 +432,12 @@ EFFECTS_GROUP = {
             'enum': AGENT_CLIMATE_CHOICES,
             'default': AGENT_CLIMATE_OFF,
             'title': 'Agent Climate',
+        },
+        DATA_GOBLIN_NAME: {
+            'type': 'string',
+            'enum': DATA_GOBLIN_CHOICES,
+            'default': DATA_GOBLIN_OFF,
+            'title': 'Data Goblin',
         },
     },
 }

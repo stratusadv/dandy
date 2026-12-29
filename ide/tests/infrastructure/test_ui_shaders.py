@@ -1086,3 +1086,188 @@ def test_agent_climate_glsl_shader_compiles_and_renders_ice_and_fire_when_gl_ava
         fbo.release()
     finally:
         ctx.release()
+
+
+def test_shared_focus_target_serves_desk_moths_synapse_and_data_goblin(tmp_path) -> None:
+    from dandy_ide.infrastructure.effects.ambient import (
+        resolve_ambient_focus,
+        resolve_ambient_focus_target,
+        resolve_moth_focus_target,
+        resolve_synapse_focus,
+    )
+
+    ide = _make_ide(tmp_path)
+    spec = ide.create_spec('Track shared focus target across effects', name='Shared Focus')
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    rects = layout((1280, 800), ide)
+
+    shared_point = resolve_ambient_focus_target(rects, ide)
+    assert shared_point is not None
+    assert resolve_moth_focus_target(rects, ide) == shared_point
+    assert resolve_synapse_focus(rects, ide) == resolve_ambient_focus(rects, ide)
+
+    ide.settings.desk_moths = 'single'
+    ide.settings.data_goblin = 'scout'
+    effects = collect_workspace_shader_effects(rects, ide, time_seconds=2.4)
+    by_kind = {effect.kind: effect for effect in effects}
+    assert set(by_kind) == {'desk_moths', 'data_goblin'}
+    assert by_kind['desk_moths'].mouse == shared_point
+    assert by_kind['data_goblin'].mouse == shared_point
+
+
+def test_data_goblin_tracker_wanders_drops_binary_trail_digs_and_follows_focus() -> None:
+    from dandy_ide.infrastructure.effects.ambient.data_goblin import DataGoblinTracker
+
+    tracker = DataGoblinTracker()
+    viewport = (1280, 800)
+    focus_a = (320.0, 260.0)
+    focus_b = (940.0, 520.0)
+
+    saw_trail = False
+    saw_digging = False
+    saw_dug_bits = False
+    bit_values: set[int] = set()
+    now = 0.0
+    snapshot = tracker.step(
+        focus_a, now=now, level='hoarder', viewport_size=viewport, focus_key=('a',), scale=1.0
+    )
+    assert len(snapshot.goblins) == 1
+
+    for _step in range(140):
+        now += 0.05
+        snapshot = tracker.step(
+            focus_a, now=now, level='hoarder', viewport_size=viewport, focus_key=('a',), scale=1.0
+        )
+        if any(not particle.dug for particle in snapshot.particles):
+            saw_trail = True
+        if any(goblin.digging for goblin in snapshot.goblins):
+            saw_digging = True
+        if any(particle.dug for particle in snapshot.particles):
+            saw_dug_bits = True
+        bit_values.update(particle.bit for particle in snapshot.particles)
+
+    assert saw_trail is True
+    assert saw_digging is True
+    assert saw_dug_bits is True
+    assert bit_values == {0, 1}
+
+    start_x = snapshot.goblins[0].x
+    for _step in range(60):
+        now += 0.05
+        snapshot = tracker.step(
+            focus_b, now=now, level='hoarder', viewport_size=viewport, focus_key=('b',), scale=1.0
+        )
+    assert snapshot.goblins[0].x > start_x + 200.0
+
+
+def test_data_goblin_collect_and_cpu_render_dark_and_light(tmp_path) -> None:
+    from dandy_ide.infrastructure.effects.ambient.data_goblin import (
+        data_goblin_bounds,
+        render_data_goblin_cpu,
+        simulate_data_goblin_preview,
+    )
+
+    ide = _make_ide(tmp_path)
+    ide.settings.data_goblin = 'swarm'
+    rects = layout((1280, 720), ide)
+    collected = collect_workspace_shader_effects(rects, ide, time_seconds=2.4)
+    assert [effect.kind for effect in collected] == ['data_goblin']
+    assert collected[0].data_goblin is not None
+    assert len(collected[0].data_goblin.goblins) == 3
+
+    snapshot = simulate_data_goblin_preview(
+        level='swarm',
+        target=(320.0, 180.0),
+        viewport_size=(640, 360),
+        scale=1.0,
+        duration_seconds=3.6,
+        steps=72,
+    )
+    bounds = data_goblin_bounds(snapshot, scale=1.0, resolution=(640, 360))
+    assert bounds is not None and bounds.width > 40 and bounds.height > 40
+
+    for light_mode in (False, True):
+        background = (248, 249, 251) if light_mode else (18, 20, 26)
+        surface = pygame.Surface((640, 360))
+        surface.fill(background)
+        render_data_goblin_cpu(
+            surface, level='swarm', snapshot=snapshot, scale=1.0, light_mode=light_mode
+        )
+        changed_pixels = sum(
+            1
+            for y_coord in range(0, 360, 2)
+            for x_coord in range(0, 640, 2)
+            if surface.get_at((x_coord, y_coord))[:3] != background
+        )
+        assert changed_pixels > 120
+
+
+def test_data_goblin_glsl_shader_compiles_and_renders_when_gl_available() -> None:
+    try:
+        import moderngl
+    except ImportError:
+        pytest.skip('moderngl not installed')
+    try:
+        ctx = moderngl.create_standalone_context(require=330)
+    except Exception:
+        pytest.skip('No standalone OpenGL 3.3 context available')
+
+    from dandy_ide.infrastructure.effects.ambient.data_goblin import (
+        DATA_GOBLIN_FRAGMENT_SHADER_SOURCE,
+        data_goblin_preset_for_level,
+        pack_data_goblin_uniforms,
+        simulate_data_goblin_preview,
+    )
+    from dandy_ide.infrastructure.effects.ambient.desk_moths import AMBIENT_VERTEX_SHADER_SOURCE
+
+    try:
+        fbo = ctx.simple_framebuffer((320, 200))
+        prog = ctx.program(
+            vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
+            fragment_shader=DATA_GOBLIN_FRAGMENT_SHADER_SOURCE,
+        )
+        vao = ctx.vertex_array(prog, [])
+        preset = data_goblin_preset_for_level('hoarder')
+        assert preset is not None
+        snapshot = simulate_data_goblin_preview(
+            level='hoarder',
+            target=(160.0, 100.0),
+            viewport_size=(320, 200),
+            scale=1.0,
+            duration_seconds=3.2,
+            steps=64,
+        )
+        (
+            goblin_count,
+            packed_goblins,
+            packed_goblin_meta,
+            particle_count,
+            packed_particles,
+            packed_particle_meta,
+        ) = pack_data_goblin_uniforms(snapshot)
+
+        fbo.use()
+        fbo.clear(0.0, 0.0, 0.0, 0.0)
+        prog['u_resolution'].value = (320.0, 200.0)
+        prog['u_time'].value = 2.4
+        prog['u_scale'].value = 1.0
+        prog['u_is_light'].value = 0
+        prog['u_intensity'].value = float(preset.intensity)
+        prog['u_goblin_count'].value = int(goblin_count)
+        prog['u_goblins'].write(packed_goblins)
+        prog['u_goblin_meta'].write(packed_goblin_meta)
+        prog['u_particle_count'].value = int(particle_count)
+        prog['u_particles'].write(packed_particles)
+        prog['u_particle_meta'].write(packed_particle_meta)
+        vao.render(moderngl.TRIANGLES, vertices=3)
+        raw = fbo.read(components=4)
+        lit_pixels = sum(1 for index in range(3, len(raw), 4) if raw[index] > 20)
+        assert lit_pixels > 150
+
+        vao.release()
+        prog.release()
+        fbo.release()
+    finally:
+        ctx.release()

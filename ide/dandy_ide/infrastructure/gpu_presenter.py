@@ -9,17 +9,21 @@ from dandy_ide.infrastructure.effects.ambient import (
     AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
     AMBIENT_VERTEX_SHADER_SOURCE,
     CAUSTICS_FRAGMENT_SHADER_SOURCE,
+    DATA_GOBLIN_FRAGMENT_SHADER_SOURCE,
     DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
     KOI_POND_FRAGMENT_SHADER_SOURCE,
     SYNAPSE_FRAGMENT_SHADER_SOURCE,
     agent_climate_bounds,
     agent_climate_preset_for_level,
     caustics_preset_for_level,
+    data_goblin_bounds,
+    data_goblin_preset_for_level,
     desk_moths_bounds,
     desk_moths_preset_for_level,
     expand_synapse_segments,
     koi_pond_bounds,
     koi_pond_preset_for_level,
+    pack_data_goblin_uniforms,
     pack_synapse_segments,
     synapse_preset_for_level,
     synapse_segments_bounds,
@@ -242,6 +246,7 @@ class OpenGlWindowPresenter:
         'retro_neon': (AMBIENT_VERTEX_SHADER_SOURCE, RETRO_NEON_FRAGMENT_SHADER_SOURCE),
         'synapse': (AMBIENT_VERTEX_SHADER_SOURCE, SYNAPSE_FRAGMENT_SHADER_SOURCE),
         'agent_climate': (AMBIENT_VERTEX_SHADER_SOURCE, AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE),
+        'data_goblin': (AMBIENT_VERTEX_SHADER_SOURCE, DATA_GOBLIN_FRAGMENT_SHADER_SOURCE),
     }
 
     def _get_effect_pipeline(self, key: str) -> tuple[object, object, dict[str, object]]:
@@ -670,6 +675,44 @@ class OpenGlWindowPresenter:
                 self._write_uniform(synapse_u, synapse_program, 'u_segments', packed_segs)
                 self._write_uniform(synapse_u, synapse_program, 'u_seg_meta', packed_meta)
                 synapse_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
+                continue
+            if effect.kind == 'data_goblin':
+                preset = data_goblin_preset_for_level(effect.level)
+                snapshot = effect.data_goblin
+                if preset is None or snapshot is None:
+                    continue
+                bounds = data_goblin_bounds(
+                    snapshot, scale=float(effect.scale), resolution=resolution
+                )
+                if bounds is None or not self._apply_scissor(
+                    bounds, scale_x=scale_x, scale_y=scale_y, win_w=win_w, win_h=win_h
+                ):
+                    continue
+                goblin_program, goblin_vao, goblin_u = self._get_effect_pipeline('data_goblin')
+                (
+                    goblin_count,
+                    packed_goblins,
+                    packed_goblin_meta,
+                    particle_count,
+                    packed_particles,
+                    packed_particle_meta,
+                ) = pack_data_goblin_uniforms(snapshot)
+                self._set_uniform(goblin_u, goblin_program, 'u_resolution', res)
+                self._set_uniform(goblin_u, goblin_program, 'u_time', float(effect.time))
+                self._set_uniform(goblin_u, goblin_program, 'u_scale', float(effect.scale))
+                self._set_uniform(
+                    goblin_u, goblin_program, 'u_is_light', 1 if effect.light_mode else 0
+                )
+                self._set_uniform(goblin_u, goblin_program, 'u_intensity', float(preset.intensity))
+                self._set_uniform(goblin_u, goblin_program, 'u_goblin_count', int(goblin_count))
+                self._write_uniform(goblin_u, goblin_program, 'u_goblins', packed_goblins)
+                self._write_uniform(goblin_u, goblin_program, 'u_goblin_meta', packed_goblin_meta)
+                self._set_uniform(goblin_u, goblin_program, 'u_particle_count', int(particle_count))
+                self._write_uniform(goblin_u, goblin_program, 'u_particles', packed_particles)
+                self._write_uniform(
+                    goblin_u, goblin_program, 'u_particle_meta', packed_particle_meta
+                )
+                goblin_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind != 'flame':
                 continue

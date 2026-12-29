@@ -207,16 +207,16 @@ def _draw_spec_row(
         meta_color = accent
     elif specification.has_unanswered_questions:
         q_count = specification.unanswered_question_count
-        prefix = 'Quick' if specification.is_quick else specification.status.label
-        meta_text = f'{prefix} · ? {q_count}Q'
+        quick_suffix = ' · Quick' if specification.is_quick else ''
+        meta_text = f'{specification.status.label} · ? {q_count}Q{quick_suffix}'
         meta_color = theme.color('status_attention')
     elif specification.unacknowledged_deviation_count > 0:
         dev_count = specification.unacknowledged_deviation_count
-        prefix = 'Quick' if specification.is_quick else specification.status.label
-        meta_text = f'{prefix} · {dev_count} dev'
+        quick_suffix = ' · Quick' if specification.is_quick else ''
+        meta_text = f'{specification.status.label} · {dev_count} dev{quick_suffix}'
         meta_color = theme.color('status_attention')
     elif specification.is_quick:
-        meta_text = f'Quick · {specification.status.label}'
+        meta_text = f'{specification.status.label} · Quick'
         meta_color = (
             status_color
             if specification.status.value

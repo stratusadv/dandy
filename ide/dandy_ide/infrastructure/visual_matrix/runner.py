@@ -62,6 +62,7 @@ def render_scenario(
         mouse_pos=ctx.mouse_pos,
         synapse_bolts=ctx.synapse_bolts,
         agent_climate_temperature=ctx.agent_climate_temperature,
+        data_goblin_snapshot=ctx.data_goblin_snapshot,
         time_seconds=2.4,
     )
     if effects:

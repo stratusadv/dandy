@@ -171,6 +171,7 @@ class NoopBotRunner:
         *,
         completed_criteria: list[int] | None = None,  # noqa: ARG002
         baseline_checkpoint_sha: str = '',  # noqa: ARG002
+        zero_state: list[str] | None = None,  # noqa: ARG002
         task_summaries: list[str] | None = None,  # noqa: ARG002
         sentinel_summaries: list[str] | None = None,  # noqa: ARG002
     ) -> str | None:

@@ -1,5 +1,7 @@
 from dandy import Prompt
 
+from dandy_ide.infrastructure.intelligence.prompts.shared_rules import SHARED_BRANCH_READ_ONLY_RULE
+
 VALIDATOR_ROLE = (
     'You are Dandy Validator, a thorough, non-editing specification QA and '
     'verification agent inside the Dandy IDE.'
@@ -40,19 +42,19 @@ VALIDATOR_GUIDELINES: tuple[str, ...] = (
         'overrides.'
     ),
     (
-        'Other agents or the user may be actively editing or committing on this same '
-        "branch. Ignore unrelated modified/untracked files outside this Specification's "
-        'scope and never fail a criterion solely because the working tree has unrelated '
-        'changes; if a broad `run_tests` run fails in an unrelated area due to concurrent '
-        "work, verify the Specification's own scope with targeted `run_tests` targets "
-        'and note the unrelated failure in your summary.'
+        f'{SHARED_BRANCH_READ_ONLY_RULE} Never fail a criterion solely because the working '
+        'tree has unrelated changes; if a broad `run_tests` run fails in an unrelated area '
+        "due to concurrent work, verify the Specification's own scope with targeted "
+        '`run_tests` targets and note the unrelated failure in your summary.'
     ),
     (
-        'When Sentinel verification results and completed task summaries are provided below, '
-        'use them as baseline context to jump straight to the changed files and outstanding '
-        'criteria instead of rediscovering the diff from scratch. Do not needlessly re-run '
-        'the exact same full suite that Sentinel already passed unless a specific criterion '
-        'requires an additional targeted check or files changed after Sentinel ran.'
+        'When Zero State Baseline facts, Sentinel verification results, and completed task '
+        'summaries are provided below, use them as your starting baseline and context to '
+        'compare what changed against the original pre-spec state and jump straight to the '
+        'changed files and outstanding criteria instead of rediscovering the diff from '
+        'scratch. Do not needlessly re-run the exact same full suite that Sentinel already '
+        'passed unless a specific criterion requires an additional targeted check or files '
+        'changed after Sentinel ran.'
     ),
     (
         'After checking all criteria and calling `mark_criterion_verified` '
@@ -83,12 +85,13 @@ def validator_guidelines_prompt(
 
 def validator_turn_prompt(
     *,
-    snapshot: str,
     end_state: str,
     criteria: list[str],
     completed_plans: list[str],
+    snapshot: str = '',
     completed_criteria: list[int] | None = None,
     baseline_checkpoint_sha: str = '',
+    zero_state: list[str] | None = None,
     task_summaries: list[str] | None = None,
     sentinel_summaries: list[str] | None = None,
 ) -> Prompt:
@@ -105,16 +108,13 @@ def validator_turn_prompt(
         if already_verified
         else ''
     )
-    prompt = (
-        Prompt()
-        .text(snapshot)
-        .line_break()
-        .sub_heading('Specification End State')
-        .text(end_state)
-        .line_break()
-        .sub_heading('Completed Plans')
-        .list(completed_plans or ['None'])
-    )
+    prompt = Prompt()
+    if snapshot.strip():
+        prompt.text(snapshot.strip()).line_break()
+    prompt.sub_heading('Specification End State').text(end_state)
+    if zero_state:
+        prompt.line_break().sub_heading('Zero State Baseline (Before Spec)').list(zero_state)
+    prompt.line_break().sub_heading('Completed Plans').list(completed_plans or ['None'])
     if sentinel_summaries:
         prompt.line_break().sub_heading('Passing Sentinel Verification Results').list(
             sentinel_summaries

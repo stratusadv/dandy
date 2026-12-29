@@ -18,6 +18,9 @@ from dandy_ide.domain.settings.defaults import (
     CHOICE_KIND,
     CODE_FONT_NAME,
     CODE_FONT_SIZE_NAME,
+    DATA_GOBLIN_CHOICES,
+    DATA_GOBLIN_NAME,
+    DATA_GOBLIN_OFF,
     DEFAULT_CODE_FONT_SIZE,
     DEFAULT_FONT_FAMILY,
     DEFAULT_INTERFACE_FONT_SIZE,
@@ -886,6 +889,18 @@ class WorkspaceSettings:
         return self.agent_climate != AGENT_CLIMATE_OFF
 
     @property
+    def data_goblin(self) -> str:
+        return self._get_choice_setting(DATA_GOBLIN_NAME, DATA_GOBLIN_CHOICES, DATA_GOBLIN_OFF)
+
+    @data_goblin.setter
+    def data_goblin(self, value: str) -> None:
+        self._set_choice_setting(DATA_GOBLIN_NAME, value, DATA_GOBLIN_CHOICES, DATA_GOBLIN_OFF)
+
+    @property
+    def data_goblin_active(self) -> bool:
+        return self.data_goblin != DATA_GOBLIN_OFF
+
+    @property
     def has_animated_effects(self) -> bool:
         return (
             self.rain_effect_active
@@ -894,6 +909,7 @@ class WorkspaceSettings:
             or self.koi_pond_active
             or self.retro_neon_active
             or self.agent_climate_active
+            or self.data_goblin_active
             or self.tube_tv in (TUBE_TV_HEAVY, TUBE_TV_VINTAGE)
         )
 

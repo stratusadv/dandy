@@ -49,7 +49,7 @@ def format_scout_brief(brief: TaskBrief | None, project_root: str) -> str:
     return '\n\n'.join(parts)
 
 
-def _execution_rules_block(*, is_final_plan_task: bool) -> str:
+def _execution_rules_block(*, is_final_plan_task: bool, warm_session: bool = False) -> str:
     if is_final_plan_task:
         verification_line = (
             '- Add or update tests covering the behavior you changed and run targeted tests '
@@ -62,13 +62,17 @@ def _execution_rules_block(*, is_final_plan_task: bool) -> str:
             'task immediately follows in this plan, and Sentinel runs plan-wide verification '
             'once all plan tasks finish).'
         )
-    return (
-        'Full Spec execution rules:\n'
-        '- Keep changes clean and proportional to the Current Task Instructions, reusing '
-        'files and discoveries already read in this session.\n'
-        f'{verification_line}\n'
-        f'{_DEVIATION_RULE_LINE}'
-    )
+    lines = [
+        'Full Spec execution rules:',
+        (
+            '- Keep changes clean and proportional to the Current Task Instructions, reusing '
+            'files and discoveries already read in this session.'
+        ),
+        verification_line,
+    ]
+    if not warm_session:
+        lines.append(_DEVIATION_RULE_LINE)
+    return '\n'.join(lines)
 
 
 def _build_quick_task_prompt(spec: Specification, plan: Plan, task: Task, project_root: str) -> str:
@@ -150,7 +154,9 @@ def _build_warm_delta_task_prompt(
             'Upcoming tasks in this Plan (do not implement these yet unless strictly required):\n'
             + '\n'.join(upcoming_lines)
         )
-    sections.append(_execution_rules_block(is_final_plan_task=is_final_plan_task))
+    sections.append(
+        _execution_rules_block(is_final_plan_task=is_final_plan_task, warm_session=True)
+    )
     return '\n\n'.join(sections)
 
 
@@ -251,7 +257,9 @@ def build_task_prompt(
             'Upcoming tasks in this Plan (do not implement these yet unless strictly required):\n'
             + '\n'.join(upcoming_lines)
         )
-    sections.append(_execution_rules_block(is_final_plan_task=is_final_plan_task))
+    sections.append(
+        _execution_rules_block(is_final_plan_task=is_final_plan_task, warm_session=False)
+    )
     return '\n\n'.join(sections)
 
 

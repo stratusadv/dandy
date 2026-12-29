@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from dandy_ide.domain.console import ConsoleEntryKind
 from dandy_ide.domain.events import FeedbackEvent, Notification, NotificationKind
 from dandy_ide.domain.exceptions import EntityNotFoundUsageError
-from dandy_ide.domain.planning import Plan, SpecKind, WorkStatus
+from dandy_ide.domain.planning import Plan, SpecKind, TaskBrief, WorkStatus
 
 if TYPE_CHECKING:
     from dandy_ide.application.planning_service import PlanningService, PollSummary
@@ -205,6 +205,17 @@ class SpecPrepCoordinator:
                 ):
                     spec.apply_generated_end_state(result.end_state)
                 spec.complete_zero_state(list(result.facts))
+                if spec.id not in planning._pending_spec_briefs and (
+                    result.scout_summary.strip() or result.scout_files
+                ):
+                    brief_text = result.scout_summary.strip() or '\n'.join(
+                        f'- {fact}' for fact in result.facts
+                    )
+                    planning._pending_spec_briefs[spec.id] = TaskBrief(
+                        summary=brief_text,
+                        file_stamps=tuple(result.scout_files),
+                        suggested_tests=tuple(result.scout_tests),
+                    )
                 if result.spec_name:
                     spec.apply_generated_name(result.spec_name, force=force_name)
                 added_questions = 0

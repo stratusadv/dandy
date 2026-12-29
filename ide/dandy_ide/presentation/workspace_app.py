@@ -26,11 +26,12 @@ from dandy_ide.infrastructure.clipboard import SystemClipboard
 from dandy_ide.infrastructure.file_picker import OsFilePicker
 from dandy_ide.infrastructure.effects.ambient import (
     AgentClimateTracker,
+    DataGoblinSnapshot,
+    DataGoblinTracker,
     SynapseBolt,
     SynapseTracker,
     resolve_agent_climate_activity,
-    resolve_moth_focus_target,
-    resolve_synapse_focus,
+    resolve_ambient_focus,
 )
 from dandy_ide.infrastructure.effects.crt_effect import CrtEffect
 from dandy_ide.infrastructure.gpu_presenter import WindowPresenter, create_window_presenter
@@ -332,6 +333,7 @@ class WorkspaceApp:
             self._last_neon_step_at: float | None = None
             self._synapse_tracker = SynapseTracker()
             self._agent_climate_tracker = AgentClimateTracker()
+            self._data_goblin_tracker = DataGoblinTracker()
             self._cursor_mode: str = 'arrow'
             self._is_maximized: bool = False
             self._is_fullscreen: bool = False
@@ -3358,15 +3360,12 @@ class WorkspaceApp:
 
         return running
 
-    def _step_moth_anchor(self) -> tuple[float, float] | None:
+    def _step_moth_anchor(self, target: tuple[float, float] | None) -> tuple[float, float] | None:
         if not self.service.settings.desk_moths_active:
             self._moth_anchor = None
             self._moth_anchor_vel = (0.0, 0.0)
             self._last_moth_step_at = None
             return None
-        target = resolve_moth_focus_target(
-            self._last_layout, self.service, active_field=self.active_field
-        )
         now = time.monotonic()
         if target is None:
             self._last_moth_step_at = now
@@ -3438,14 +3437,15 @@ class WorkspaceApp:
         )
 
     def _step_synapse_bolts(
-        self, now: float
+        self,
+        now: float,
+        *,
+        focus_key: tuple[object, ...] | None,
+        target: tuple[float, float] | None,
     ) -> tuple[tuple[SynapseBolt, ...], tuple[float, float] | None]:
         if not self.service.settings.synapse_active:
             self._synapse_tracker.reset()
             return ((), None)
-        focus_key, target = resolve_synapse_focus(
-            self._last_layout, self.service, active_field=self.active_field
-        )
         bolts = self._synapse_tracker.step(
             target,
             now=now,
@@ -3455,6 +3455,26 @@ class WorkspaceApp:
             animated=self.service.settings.animations,
         )
         return (bolts, target or self._synapse_tracker.last_anchor)
+
+    def _step_data_goblin(
+        self,
+        now: float,
+        *,
+        focus_key: tuple[object, ...] | None,
+        target: tuple[float, float] | None,
+    ) -> DataGoblinSnapshot | None:
+        if not self.service.settings.data_goblin_active:
+            self._data_goblin_tracker.reset()
+            return None
+        return self._data_goblin_tracker.step(
+            target,
+            now=now,
+            level=self.service.settings.data_goblin,
+            viewport_size=self.screen.get_size(),
+            focus_key=focus_key,
+            scale=self.service.settings.ui_scale,
+            animated=self.service.settings.animations,
+        )
 
     def _step_agent_climate(self, now: float) -> tuple[float, float]:
         if not self.service.settings.agent_climate_active:
@@ -3471,9 +3491,24 @@ class WorkspaceApp:
 
     def _active_shader_effects(self) -> tuple[ShaderEffect, ...]:
         now = shader_time_seconds()
-        moth_target = self._step_moth_anchor()
+        shared_focus_key: tuple[object, ...] | None = None
+        shared_focus_target: tuple[float, float] | None = None
+        if (
+            self.service.settings.desk_moths_active
+            or self.service.settings.synapse_active
+            or self.service.settings.data_goblin_active
+        ):
+            shared_focus_key, shared_focus_target = resolve_ambient_focus(
+                self._last_layout, self.service, active_field=self.active_field
+            )
+        moth_target = self._step_moth_anchor(shared_focus_target)
         neon_focus_rect = self._step_neon_focus_rect()
-        synapse_bolts, synapse_focus = self._step_synapse_bolts(now)
+        synapse_bolts, synapse_focus = self._step_synapse_bolts(
+            now, focus_key=shared_focus_key, target=shared_focus_target
+        )
+        data_goblin_snapshot = self._step_data_goblin(
+            now, focus_key=shared_focus_key, target=shared_focus_target
+        )
         agent_climate_temperature, agent_climate_flame_phase = self._step_agent_climate(now)
         return collect_workspace_shader_effects(
             self._last_layout,
@@ -3487,6 +3522,7 @@ class WorkspaceApp:
             synapse_focus=synapse_focus,
             agent_climate_temperature=agent_climate_temperature,
             agent_climate_flame_phase=agent_climate_flame_phase,
+            data_goblin_snapshot=data_goblin_snapshot,
             time_seconds=now,
         )
 

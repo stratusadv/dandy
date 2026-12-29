@@ -8,15 +8,18 @@ import pygame
 
 from dandy_ide.infrastructure.effects.ambient import (
     DEFAULT_SYNAPSE_ACCENT,
+    DataGoblinSnapshot,
     SynapseBolt,
     render_agent_climate_cpu,
     render_caustics_cpu,
+    render_data_goblin_cpu,
     render_desk_moths_cpu,
     render_koi_pond_cpu,
     render_synapse_cpu,
     resolve_agent_climate_activity,
+    resolve_ambient_focus_target,
     resolve_console_rect,
-    resolve_moth_focus_target,
+    simulate_data_goblin_preview,
 )
 from dandy_ide.infrastructure.effects.rain_effect import (
     RainLedge,
@@ -77,6 +80,7 @@ class ShaderEffect:
     climate_temperature: float = 0.0
     climate_flame_phase: float | None = None
     console_rect: pygame.Rect | None = None
+    data_goblin: DataGoblinSnapshot | None = None
 
 
 def flame_quad_rect(effect: ShaderEffect) -> pygame.Rect:
@@ -517,6 +521,14 @@ def apply_shader_effects_cpu(surface: pygame.Surface, effects: Sequence[ShaderEf
                 accent_color=effect.accent_color,
                 focus_pos=effect.mouse,
             )
+        elif effect.kind == 'data_goblin' and effect.data_goblin is not None:
+            render_data_goblin_cpu(
+                surface,
+                level=effect.level,
+                snapshot=effect.data_goblin,
+                scale=effect.scale,
+                light_mode=effect.light_mode,
+            )
 
 
 def _viewport_size_from_layout(rects: Mapping[str, object] | None) -> tuple[int, int]:
@@ -555,6 +567,7 @@ def collect_workspace_shader_effects(
     synapse_focus: tuple[float, float] | None = None,
     agent_climate_temperature: float | None = None,
     agent_climate_flame_phase: float | None = None,
+    data_goblin_snapshot: DataGoblinSnapshot | None = None,
     time_seconds: float | None = None,
 ) -> tuple[ShaderEffect, ...]:
     """Collect active per-widget and full-window GPU/CPU shader effects for the current frame."""
@@ -567,6 +580,7 @@ def collect_workspace_shader_effects(
         or settings.rain_effect_active
         or settings.agent_climate_active
         or settings.desk_moths_active
+        or settings.data_goblin_active
         or has_synapse
     ):
         return ()
@@ -651,12 +665,11 @@ def collect_workspace_shader_effects(
                     console_rect=console_rect,
                 )
             )
+    shared_focus: tuple[float, float] | None = None
+    if settings.desk_moths_active or settings.data_goblin_active or has_synapse:
+        shared_focus = resolve_ambient_focus_target(rects, ide, active_field=active_field)
     if settings.desk_moths_active:
-        target = (
-            moth_target
-            if moth_target is not None
-            else resolve_moth_focus_target(rects, ide, active_field=active_field)
-        )
+        target = moth_target if moth_target is not None else shared_focus
         effects.append(
             ShaderEffect(
                 kind='desk_moths',
@@ -668,12 +681,35 @@ def collect_workspace_shader_effects(
                 mouse=target,
             )
         )
-    if has_synapse:
-        resolved_synapse_focus = (
-            synapse_focus
-            if synapse_focus is not None
-            else resolve_moth_focus_target(rects, ide, active_field=active_field)
+    if settings.data_goblin_active:
+        resolved_snapshot = (
+            data_goblin_snapshot
+            if data_goblin_snapshot is not None
+            else simulate_data_goblin_preview(
+                level=settings.data_goblin,
+                target=(
+                    shared_focus
+                    if shared_focus is not None
+                    else (viewport_size[0] * 0.52, viewport_size[1] * 0.46)
+                ),
+                viewport_size=viewport_size,
+                scale=scale,
+            )
         )
+        effects.append(
+            ShaderEffect(
+                kind='data_goblin',
+                rect=viewport_rect,
+                level=settings.data_goblin,
+                time=now,
+                scale=scale,
+                light_mode=is_light,
+                mouse=shared_focus,
+                data_goblin=resolved_snapshot,
+            )
+        )
+    if has_synapse:
+        resolved_synapse_focus = synapse_focus if synapse_focus is not None else shared_focus
         effects.append(
             ShaderEffect(
                 kind='synapse',

@@ -196,6 +196,58 @@ def _extract_commit_message(kind: str, raw: object) -> BotResult:
 
 
 def _extract_zero_state(kind: str, raw: object) -> BotResult:
+    if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], dict):
+        agent_output, report_sink = raw
+        raw_facts = report_sink.get('facts')
+        facts = (
+            tuple(str(fact).strip() for fact in raw_facts if str(fact).strip())
+            if isinstance(raw_facts, (list, tuple))
+            else parse_facts(_raw_text(agent_output))
+        )
+        raw_spec_name = report_sink.get('spec_name', '')
+        spec_name = _clean_title(raw_spec_name) if isinstance(raw_spec_name, str) else ''
+        raw_end_state = report_sink.get('end_state', '')
+        end_state = raw_end_state.strip() if isinstance(raw_end_state, str) else ''
+        raw_questions = report_sink.get('questions')
+        questions = (
+            tuple(item for item in raw_questions if isinstance(item, GeneratedQuestionDraft))[:4]
+            if isinstance(raw_questions, (list, tuple))
+            else ()
+        )
+        raw_criteria = report_sink.get('criteria')
+        criteria = (
+            ()
+            if questions
+            else tuple(
+                dict.fromkeys(
+                    str(item).strip()
+                    for item in (raw_criteria if isinstance(raw_criteria, (list, tuple)) else ())
+                    if isinstance(item, str) and item.strip()
+                )
+            )[:6]
+        )
+        scout_summary = str(report_sink.get('scout_summary') or '').strip()
+        raw_stamps = report_sink.get('file_stamps')
+        scout_files = tuple(raw_stamps) if isinstance(raw_stamps, (list, tuple)) else ()
+        raw_tests = report_sink.get('suggested_tests')
+        scout_tests = (
+            tuple(str(item).strip() for item in raw_tests if str(item).strip())
+            if isinstance(raw_tests, (list, tuple))
+            else ()
+        )
+        return BotResult(
+            success=bool(facts),
+            kind=kind,
+            facts=facts,
+            criteria=criteria,
+            spec_name=spec_name,
+            end_state=end_state,
+            questions=questions,
+            scout_summary=scout_summary,
+            scout_files=scout_files,  # type: ignore[arg-type]
+            scout_tests=scout_tests,
+            error='' if facts else 'Empty zero-state response',
+        )
     if isinstance(raw, ZeroStateIntel):
         facts = tuple(fact.strip() for fact in raw.facts if fact.strip())
         spec_name = _clean_title(raw.spec_name)

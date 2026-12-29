@@ -1,5 +1,7 @@
 from dandy import Prompt
 
+from dandy_ide.infrastructure.intelligence.prompts.shared_rules import SHARED_BRANCH_READ_ONLY_RULE
+
 SCOUT_ROLE = (
     'You are Dandy Scout, a fast, strictly read-only reconnaissance assistant '
     'preparing a concise implementation briefing for an upcoming coding task.'
@@ -24,10 +26,7 @@ SCOUT_GUIDELINES: tuple[str, ...] = (
         'referencing real observed symbols and lines is ideal.'
     ),
     ('You are strictly read-only: never attempt to modify files or run shell commands.'),
-    (
-        'Another agent may be editing sibling files on this branch right now. '
-        'Focus only on locating the target files and interfaces for the upcoming task.'
-    ),
+    SHARED_BRANCH_READ_ONLY_RULE,
     ('Always finish by calling `submit_task_brief(summary, files, suggested_tests)`.'),
 )
 
@@ -43,21 +42,18 @@ def scout_guidelines_prompt(
 
 def scout_task_prompt(
     *,
-    snapshot: str,
     spec_end_state: str,
     plan_name: str,
     planned_state: str,
     task_instructions: str,
+    snapshot: str = '',
     zero_state: list[str] | None = None,
     spec_context: str = '',
 ) -> Prompt:
-    prompt = (
-        Prompt()
-        .text(snapshot)
-        .line_break()
-        .sub_heading('Specification End State')
-        .text(spec_end_state)
-    )
+    prompt = Prompt()
+    if snapshot.strip():
+        prompt.text(snapshot.strip()).line_break()
+    prompt.sub_heading('Specification End State').text(spec_end_state)
     if spec_context.strip():
         prompt.line_break().sub_heading('Discovery Context (Pre-Researched Notes)').text(
             spec_context.strip()

@@ -23,9 +23,12 @@ from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     classify_spec_prompt,
     plans_and_tasks_prompt,
     suggest_criteria_prompt,
-    zero_state_prompt,
 )
 from dandy_ide.infrastructure.intelligence.prompts.validator_prompts import validator_turn_prompt
+from dandy_ide.infrastructure.intelligence.prompts.zero_state_prompts import (
+    zero_state_guidelines_prompt,
+    zero_state_recon_prompt,
+)
 from dandy_ide.infrastructure.file_repository import FileDocumentRepository
 from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner, NoopCodeRepository
@@ -100,6 +103,7 @@ class _RecordingBot(NoopBotRunner):
         *,
         completed_criteria: list[int] | None = None,
         baseline_checkpoint_sha: str = '',
+        zero_state: list[str] | None = None,
         task_summaries: list[str] | None = None,
         sentinel_summaries: list[str] | None = None,
     ) -> str:
@@ -110,6 +114,7 @@ class _RecordingBot(NoopBotRunner):
                 'criteria': list(criteria),
                 'completed_plans': list(completed_plans),
                 'baseline_checkpoint_sha': baseline_checkpoint_sha,
+                'zero_state': list(zero_state or ()),
                 'task_summaries': list(task_summaries or ()),
                 'sentinel_summaries': list(sentinel_summaries or ()),
             }
@@ -165,7 +170,11 @@ class _RecordingSentinel:
 
 def test_prompts_enforce_minimalism_concise_end_state_and_deviation_rubric() -> None:
     classify_text = classify_spec_prompt(snapshot='repo', end_state='Add button').to_str()
-    zero_text = zero_state_prompt(snapshot='repo', end_state='Add button').to_str()
+    zero_text = (
+        zero_state_guidelines_prompt().to_str()
+        + '\n'
+        + zero_state_recon_prompt(end_state='Add button').to_str()
+    )
     criteria_text = suggest_criteria_prompt(
         snapshot='repo', end_state='Add button', zero_state=['UI'], decisions=[], existing_criteria=[]
     ).to_str()
@@ -178,6 +187,7 @@ def test_prompts_enforce_minimalism_concise_end_state_and_deviation_rubric() -> 
         end_state='Add button',
         criteria=['Button works'],
         completed_plans=['Core'],
+        zero_state=['panel.py currently renders no button'],
         task_summaries=['[Core] Add button -> Added button in panel.py'],
         sentinel_summaries=['Core: Passed (just smoke)'],
     ).to_str()
@@ -190,6 +200,8 @@ def test_prompts_enforce_minimalism_concise_end_state_and_deviation_rubric() -> 
     assert 'Sentinel' in plans_text
     assert 'Do NOT emit `DEVIATION:`' in coding_text
     assert 'concurrent edits' in coding_text
+    assert 'Zero State Baseline (Before Spec)' in validator_text
+    assert 'panel.py currently renders no button' in validator_text
     assert 'Passing Sentinel Verification Results' in validator_text
     assert 'Completed Task Summaries' in validator_text
     assert 'Completion Summary' in validator_text
@@ -313,6 +325,7 @@ def test_full_spec_warm_session_delta_prompts_validator_handoff_summary_and_timi
     assert agent.verify_flags == [False, True]
     assert 'Continuing Plan: Cache Core' in agent.prompts[1]
     assert 'Specification End State:' not in agent.prompts[1]
+    assert 'Do NOT emit `DEVIATION:`' not in agent.prompts[1]
 
     # Task 2 completes -> Sentinel verifies Plan 1.
     agent.pending['run-2'] = AgentResult(success=True, output='Added unit tests in test_cache.py.')
@@ -336,6 +349,7 @@ def test_full_spec_warm_session_delta_prompts_validator_handoff_summary_and_timi
     planning.poll(str(tmp_path))
     assert len(bot.validator_calls) == 1
     validator_call = bot.validator_calls[0]
+    assert validator_call['zero_state'] == ['No cache yet']
     assert validator_call['sentinel_summaries'] == [
         'Cache Core: Passed (pytest)',
         'Cache Integration: Passed (just smoke)',
@@ -546,3 +560,188 @@ def test_zero_state_fused_criteria_skips_redundant_suggest_criteria_call(tmp_pat
     assert spec.criteria == ['Users can sign in', 'Invalid passwords fail cleanly']
     assert bot.suggest_calls == 0
     assert '2 criteria' in (summary.notice or '')
+
+
+def test_zero_state_recon_agent_tools_guard_and_task_brief_seeding(tmp_path: Path) -> None:
+    from dandy_ide.domain.agent import GeneratedPlanDraft
+    from dandy_ide.infrastructure.intelligence.agents import IdeZeroStateAgent
+    from dandy_ide.infrastructure.intelligence.bot_extractors import extract_bot_result
+    from dandy_ide.infrastructure.intelligence.guards import ZeroStateWrapUpGuard
+    from dandy_ide.infrastructure.intelligence.tools.zero_state_tools import (
+        build_zero_state_report_tool,
+    )
+
+    sample_file = tmp_path / 'service.py'
+    sample_file.write_text('def run() -> int:\n    return 1\n', encoding='utf-8')
+
+    # Guard nudges on Scout-like schedule (6, 12, 18) and stops once submit_zero_state succeeds.
+    zs_guard = ZeroStateWrapUpGuard()
+    assert zs_guard.observe(
+        GuardEvent(
+            tool_name='read_file',
+            arguments={},
+            result_text='ok',
+            round_number=5,
+            history_token_count=100,
+            context_window=1000,
+        )
+    ).note is None
+    assert zs_guard.observe(
+        GuardEvent(
+            tool_name='read_file',
+            arguments={},
+            result_text='ok',
+            round_number=6,
+            history_token_count=100,
+            context_window=1000,
+        )
+    ).note is not None
+    zs_guard.observe(
+        GuardEvent(
+            tool_name='submit_zero_state',
+            arguments={},
+            result_text='Zero state recorded (1 fact(s), 2 criteria, 1 file(s) mapped).',
+            round_number=7,
+            history_token_count=100,
+            context_window=1000,
+        )
+    )
+    assert zs_guard.observe(
+        GuardEvent(
+            tool_name='read_file',
+            arguments={},
+            result_text='ok',
+            round_number=12,
+            history_token_count=100,
+            context_window=1000,
+        )
+    ).note is None
+
+    # Agent is strictly read-only + submit_zero_state, uncapped tool rounds.
+    sink: dict[str, object] = {}
+    agent = IdeZeroStateAgent(tmp_path, report_sink=sink)
+    try:
+        tool_names = {getattr(tool, 'name', '') for tool in agent.tools}
+        assert 'read_file' in tool_names
+        assert 'search_files' in tool_names
+        assert 'submit_zero_state' in tool_names
+        assert 'edit_file' not in tool_names
+        assert 'write_file' not in tool_names
+        assert 'run_command' not in tool_names
+        assert agent.max_tool_rounds is None
+    finally:
+        agent.close()
+
+    # Tool populates report_sink with stamped files and extracts cleanly into BotResult.
+    report_tool_cls = build_zero_state_report_tool(tmp_path, sink)
+    response = report_tool_cls().handle(
+        facts=['service.py exposes run() returning 1'],
+        spec_name='Update Service Return',
+        end_state='service.py run() returns 2 with unit test coverage.',
+        questions=[],
+        criteria=['service.py run() returns 2', 'Unit tests verify run() == 2'],
+        files=['service.py'],
+        suggested_tests=['tests/test_service.py'],
+        brief_summary='- service.py:1-2 defines run()',
+    )
+    assert '1 file(s) mapped' in response
+    extracted = extract_bot_result('zero_state', ('Done', sink))
+    assert extracted.success is True
+    assert extracted.facts == ('service.py exposes run() returning 1',)
+    assert extracted.criteria == ('service.py run() returns 2', 'Unit tests verify run() == 2')
+    assert len(extracted.scout_files) == 1
+    assert extracted.scout_files[0][0] == 'service.py'
+    assert extracted.scout_tests == ('tests/test_service.py',)
+
+    # PlanningService seeds TaskBrief from ZeroState recon and attaches it to Task 1 of generated plan.
+    class _ZeroAndPlansBot(_RecordingBot):
+        def start_zero_state(
+            self,
+            end_state: str,
+            project_root: str,
+            *,
+            spec_context: str = '',
+            image_paths: tuple[str, ...] = (),
+        ) -> str:
+            self.pending['zs-1'] = None
+            return 'zs-1'
+
+        def start_plans_and_tasks(
+            self,
+            end_state: str,
+            criteria: list[str],
+            zero_state: list[str],
+            project_root: str,
+            *,
+            decisions: list[tuple[str, str]] | None = None,
+            spec_context: str = '',
+            image_paths: tuple[str, ...] = (),
+        ) -> str:
+            self.pending['plans-1'] = None
+            return 'plans-1'
+
+    bot = _ZeroAndPlansBot()
+    rec_agent = _RecordingAgent()
+    planning = PlanningService(agent_runner=rec_agent, bot_runner=bot, console=AgentConsole())
+    spec = planning.create_spec('Change service return value', project_root=str(tmp_path), mode='full')
+    bot.pending['zs-1'] = extracted
+    planning.poll(str(tmp_path))
+
+    planning.generate_plans_and_tasks(str(tmp_path), spec.id)
+    bot.pending['plans-1'] = BotResult(
+        success=True,
+        kind='plans_and_tasks',
+        plans=(
+            GeneratedPlanDraft(
+                name='Service Update',
+                planned_state='service.py returns 2',
+                tasks=('Update run() in service.py and add test',),
+            ),
+        ),
+    )
+    planning.poll(str(tmp_path))
+
+    first_task = spec.active_plans[0].active_tasks[0]
+    assert first_task.brief is not None
+    assert 'service.py:1-2' in first_task.brief.summary
+    assert first_task.brief.suggested_tests == ('tests/test_service.py',)
+
+    planning.run_plan(str(tmp_path), spec.active_plans[0].id)
+    assert 'Scout Briefing (Pre-Researched Read-Only Context):' in rec_agent.prompts[0]
+    assert 'service.py:1-2' in rec_agent.prompts[0]
+
+
+def test_project_snapshot_reuses_32kb_agents_md_loader_and_readonly_agents_avoid_duplicate_snapshot(
+    tmp_path: Path,
+) -> None:
+    from dandy.application.coding.agents_md import MAX_AGENTS_MD_BYTES
+    from dandy_ide.infrastructure.intelligence.prompts.scout_prompts import scout_task_prompt
+    from dandy_ide.infrastructure.project_context import build_project_snapshot
+
+    long_agents_md = ('# Guide\n' + ('section detail ' * 300) + '\nTAIL_MARKER_VISIBLE\n')
+    assert len(long_agents_md) > 2200
+    assert len(long_agents_md.encode('utf-8')) < MAX_AGENTS_MD_BYTES
+    (tmp_path / 'AGENTS.md').write_text(long_agents_md, encoding='utf-8')
+
+    snapshot = build_project_snapshot(str(tmp_path))
+    assert 'TAIL_MARKER_VISIBLE' in snapshot
+
+    # Read-only agent turn prompts no longer duplicate AGENTS.md or directory tree when snapshot is omitted.
+    assert '### AGENTS.md' not in zero_state_recon_prompt(end_state='Fix bug').to_str()
+    assert (
+        '### AGENTS.md'
+        not in scout_task_prompt(
+            spec_end_state='Fix bug',
+            plan_name='Plan 1',
+            planned_state='Fixed',
+            task_instructions='Fix it',
+        ).to_str()
+    )
+    assert (
+        '### AGENTS.md'
+        not in validator_turn_prompt(
+            end_state='Fix bug',
+            criteria=['Fixed'],
+            completed_plans=['Plan 1'],
+        ).to_str()
+    )

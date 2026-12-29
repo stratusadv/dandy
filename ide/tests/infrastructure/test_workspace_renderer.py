@@ -2103,3 +2103,71 @@ def test_format_timestamp_converts_utc_iso_to_system_local_timezone(
         finally:
             monkeypatch.delenv('TZ', raising=False)
             time_module.tzset()
+
+
+def test_quick_spec_list_row_displays_status_left_and_quick_right(tmp_path: Path) -> None:
+    from dandy_ide.domain.planning import SpecQuestion, WorkStatus
+    from dandy_ide.infrastructure.workspace_renderer.spec import _draw_spec_row
+
+    pygame.font.init()
+    try:
+        ide = _build_ide(tmp_path)
+        surface = pygame.Surface((400, 120))
+        renderer = WorkspaceRenderer(surface)
+        renderer.painter.theme = ide.theme
+
+        captured_texts: list[str] = []
+        original_clipped = renderer.painter.clipped
+
+        def _spy_clipped(text: str, *args, **kwargs):
+            captured_texts.append(text)
+            return original_clipped(text, *args, **kwargs)
+
+        renderer.painter.clipped = _spy_clipped  # type: ignore[method-assign]
+        row_rect = pygame.Rect(0, 0, 260, 44)
+
+        spec = ide.planning.create_spec('Fix button color', ide.project.root, mode='quick')
+        spec.status = WorkStatus.COMPLETE
+        _draw_spec_row(
+            renderer.painter,
+            row_rect,
+            spec,
+            selected=False,
+            focused=False,
+            hovered=False,
+            accent=ide.theme.accent,
+        )
+        assert 'Complete · Quick' in captured_texts
+
+        captured_texts.clear()
+        spec.status = WorkStatus.PLANNING
+        spec.questions.append(SpecQuestion.create('Which shade of blue?'))
+        _draw_spec_row(
+            renderer.painter,
+            row_rect,
+            spec,
+            selected=False,
+            focused=False,
+            hovered=False,
+            accent=ide.theme.accent,
+        )
+        assert 'Planning · ? 1Q · Quick' in captured_texts
+
+        captured_texts.clear()
+        spec.questions.clear()
+        spec.status = WorkStatus.ATTENTION
+        plan = ide.create_plan('Quick Plan', 'Updated color', spec_id=spec.id)
+        task = ide.create_task('Update color token', plan_id=plan.id)
+        ide.record_deviation('Used darker contrast token', task_id=task.id)
+        _draw_spec_row(
+            renderer.painter,
+            row_rect,
+            spec,
+            selected=False,
+            focused=False,
+            hovered=False,
+            accent=ide.theme.accent,
+        )
+        assert 'Attention · 1 dev · Quick' in captured_texts
+    finally:
+        pygame.quit()

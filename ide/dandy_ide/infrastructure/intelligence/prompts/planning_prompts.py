@@ -1,6 +1,11 @@
 from dandy import Prompt
 
 from dandy_ide.domain.planning.classification import QUICK_SPEC_CRITERIA
+from dandy_ide.infrastructure.intelligence.prompts.shared_rules import (
+    CRITERIA_COUNT_RULE,
+    END_STATE_CONCISENESS_RULE,
+    QUESTIONING_BAR_RULE,
+)
 
 
 def _append_decisions(prompt: Prompt, decisions: list[tuple[str, str]] | None) -> Prompt:
@@ -48,84 +53,17 @@ def classify_spec_prompt(*, snapshot: str, end_state: str, spec_context: str = '
                     '(no quotes, Markdown, or trailing period).'
                 ),
                 (
-                    "`end_state`: convert the user's input into a brief, declarative desired end "
-                    'state describing what should be true once complete. Keep simple specs to '
-                    '1-2 crisp sentences (under ~50 words) and multi-part specs to at most 3-4 '
-                    'short sentences or tight bullets. If the user input is already clear, keep '
-                    'its phrasing closely intact. Preserve concrete requirements without padding, '
-                    'restating obvious consequences, or inventing boilerplate guarantees '
-                    '("without regressions", "maintaining consistency", "full test coverage") '
-                    'unless the user asked for them.'
+                    f"`end_state`: convert the user's input into a desired end state. "
+                    f'{END_STATE_CONCISENESS_RULE}'
                 ),
                 (
                     '`reason`: a single short sentence (under 18 words) explaining why this '
                     'is Quick or Full.'
                 ),
                 (
-                    '`questions`: ONLY if `is_quick` is `true` AND there is a genuine, concrete '
-                    'product/behavioral ambiguity that is IMPOSSIBLE to discover from the codebase, '
-                    'conventions, or Discovery Context (e.g. a real UX/scope/contract choice where '
-                    'two reasonable engineers would build meaningfully different behavior), include '
-                    '1-2 short clarifying questions (each with `question`, brief `context`, and 2-4 '
-                    'concise `options` with the recommended choice first). Never ask about '
-                    'implementation details, file placement, naming, or anything inferable from '
-                    'existing code. If the request is already clear or `is_quick` is `false`, '
-                    'return an empty list `[]`.'
-                ),
-            ]
-        )
-    )
-
-
-def zero_state_prompt(*, snapshot: str, end_state: str, spec_context: str = '') -> Prompt:
-    prompt = (
-        Prompt()
-        .text(snapshot)
-        .line_break()
-        .sub_heading('User Input / Specification Description')
-        .text(end_state)
-    )
-    _append_spec_context(prompt, spec_context)
-    return (
-        prompt.line_break()
-        .sub_heading('Required Fields')
-        .list(
-            [
-                (
-                    '`spec_name`: a concise 3-7 word plain-text title summarizing this specification '
-                    '(no quotes, Markdown, or trailing period).'
-                ),
-                (
-                    "`end_state`: convert the user's input into a brief, declarative desired end "
-                    'state describing what should be true once complete. Keep simple specs to '
-                    '1-2 crisp sentences (under ~50 words) and multi-part specs to at most 3-4 '
-                    'short sentences or tight bullets. If the input is already concise and clear, '
-                    'keep it nearly verbatim. Preserve concrete requirements without expanding '
-                    'into a paragraph or inventing boilerplate guarantees ("without regressions", '
-                    '"clean architecture", "full coverage") unless the user asked for them.'
-                ),
-                (
-                    '`facts`: 4-6 concise, concrete facts describing the current zero state of this '
-                    'project specifically relevant to the desired end state. Ground every fact in the '
-                    'actual files, architecture, and tooling shown above (incorporating verified '
-                    'findings from Discovery Context when present) — do not invent files or config.'
-                ),
-                (
-                    '`questions`: 0-4 clarifying questions ONLY for genuine user-owned decisions '
-                    '(UX behavior, business rules, scope boundaries, external contracts, or '
-                    'irreversible trade-offs) that are IMPOSSIBLE to discover from the codebase, '
-                    'existing patterns, or Discovery Context. Never ask about implementation '
-                    'details, file placement, naming, tests, or defaults that can follow codebase '
-                    'conventions. Each question has `question`, a concise 1-2 sentence `context` '
-                    'explaining why it matters in this codebase, and 2-4 short `options` (put the '
-                    'recommended choice first). Default to `[]` whenever the intent is clear — '
-                    'never ask filler questions.'
-                ),
-                (
-                    '`criteria`: when `questions` is empty `[]`, include 2-6 concise, concrete, '
-                    'testable completion criteria covering the desired end state (each a single '
-                    'verifiable statement with no filler padding). When `questions` is non-empty, '
-                    'return `[]` because user answers may change the criteria.'
+                    '`questions`: ONLY if `is_quick` is `true`, include 1-2 short clarifying '
+                    f'questions when strictly necessary. {QUESTIONING_BAR_RULE} If `is_quick` '
+                    'is `false`, return `[]`.'
                 ),
             ]
         )
@@ -177,31 +115,13 @@ def spec_questions_prompt(
         .sub_heading('Strict Questioning Bar (Default to [])')
         .list(
             [
-                (
-                    'Default to `[]`. Returning an empty list is the expected, preferred outcome '
-                    'whenever an engineer can implement cleanly using the codebase, conventions, '
-                    'and decisions already recorded.'
-                ),
-                (
-                    'ONLY ask a question when the answer is truly IMPOSSIBLE to discover from '
-                    'the codebase or infer from existing patterns AND two reasonable engineers '
-                    'would build meaningfully different user-facing behavior, business rules, '
-                    'external contracts, or scope boundaries.'
-                ),
-                (
-                    'NEVER ask about implementation details, file placement, naming, internal '
-                    'data structures, test coverage, or minor styling/defaults that can follow '
-                    'existing repo conventions.'
-                ),
+                QUESTIONING_BAR_RULE,
                 (
                     'NEVER repeat, rephrase, second-guess, or drill into minor details of a '
                     'question already asked or a choice already settled in Discovery Context '
                     'or Existing Questions & Decisions.'
                 ),
-                (
-                    'For any genuinely required question (0-4 max), include `question`, concise '
-                    'codebase `context`, and 2-4 short `options` with the recommended choice first.'
-                ),
+                'Return at most 4 genuinely required questions.',
             ]
         )
     )
@@ -228,10 +148,8 @@ def suggest_criteria_prompt(
         .list(existing_criteria or ['None'])
         .line_break()
         .text(
-            'Suggest 2-6 concise, concrete, testable completion criteria that cover '
-            'the End State, Discovery Context, and every user decision above (never pad with '
-            'filler criteria). Do not duplicate existing criteria. Each criterion should be a '
-            'single clear verifiable statement.'
+            f'Suggest {CRITERIA_COUNT_RULE} Incorporate the End State, Discovery Context, and '
+            'every user decision above without duplicating existing criteria.'
         )
     )
 

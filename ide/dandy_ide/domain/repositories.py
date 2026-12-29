@@ -328,6 +328,7 @@ class BotRunner(Protocol):
         *,
         completed_criteria: list[int] | None = None,
         baseline_checkpoint_sha: str = '',
+        zero_state: list[str] | None = None,
         task_summaries: list[str] | None = None,
         sentinel_summaries: list[str] | None = None,
     ) -> str | None: ...

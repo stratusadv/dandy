@@ -68,6 +68,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'IdeDiscoverAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeDiscoverAgent'),
     'IdeScoutAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeScoutAgent'),
     'IdeValidatorAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeValidatorAgent'),
+    'IdeZeroStateAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeZeroStateAgent'),
     'CommitMessageBot': ('dandy_ide.infrastructure.intelligence.bots', 'CommitMessageBot'),
     'CriteriaSuggestionBot': (
         'dandy_ide.infrastructure.intelligence.bots',
@@ -79,7 +80,6 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'PlanTasksBot': ('dandy_ide.infrastructure.intelligence.bots', 'PlanTasksBot'),
     'SpecClassifierBot': ('dandy_ide.infrastructure.intelligence.bots', 'SpecClassifierBot'),
     'SpecQuestionsBot': ('dandy_ide.infrastructure.intelligence.bots', 'SpecQuestionsBot'),
-    'ZeroStateBot': ('dandy_ide.infrastructure.intelligence.bots', 'ZeroStateBot'),
     'discover_turn_prompt': (
         'dandy_ide.infrastructure.intelligence.prompts',
         'discover_turn_prompt',
@@ -88,6 +88,10 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'validator_turn_prompt': (
         'dandy_ide.infrastructure.intelligence.prompts',
         'validator_turn_prompt',
+    ),
+    'zero_state_recon_prompt': (
+        'dandy_ide.infrastructure.intelligence.prompts',
+        'zero_state_recon_prompt',
     ),
 }
 
@@ -139,6 +143,7 @@ class DandyBotRunner:
             'discover': queue.Queue(),
             'validator': queue.Queue(),
             'scout': queue.Queue(),
+            'zero_state': queue.Queue(),
         }
         self._activity: queue.Queue = self._channel_activities['discover']
         self._scout_generation: int = 0
@@ -318,18 +323,56 @@ class DandyBotRunner:
         spec_context: str = '',
         image_paths: tuple[str, ...] = (),
     ) -> str:
-        snapshot = build_project_snapshot(project_root)
-        bot = _lazy('ZeroStateBot')(config_name=self.config_name)
-        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
-        return self._submit_bot(
-            BotJobKind.ZERO_STATE,
-            lambda: bot.process(
-                snapshot=snapshot,
-                end_state=end_state,
-                spec_context=spec_context,
-                image_file_paths=resolved_images or None,
-            ),
-        )
+        ensure_dandy_environment()
+        resolved_root = Path(project_root).resolve() if project_root else Path.cwd()
+        job_id = uuid.uuid4().hex
+        job_token = self._shutdown_token.child()
+        with project_context_scope(resolved_root), cancellation_scope(job_token):
+            future = dandy.process_to_future(
+                self._run_zero_state,
+                resolved_root,
+                end_state,
+                spec_context,
+                tuple(image_paths),
+                job_token,
+            )
+        with self._lock:
+            self._futures[job_id] = (BotJobKind.ZERO_STATE, future)
+        return job_id
+
+    def _run_zero_state(
+        self,
+        project_root: Path,
+        end_state: str,
+        spec_context: str = '',
+        image_paths: tuple[str, ...] = (),
+        job_token: CancellationToken | None = None,
+    ) -> tuple[object, dict[str, object]]:
+        report_sink: dict[str, object] = {}
+        token = job_token if job_token is not None else self._shutdown_token.child()
+        with project_context_scope(project_root), cancellation_scope(token):
+            agent = _lazy('IdeZeroStateAgent')(
+                project_root, report_sink=report_sink, config_name=self.config_name
+            )
+            self._register_active_agent(agent)
+            prompt = _lazy('zero_state_recon_prompt')(
+                end_state=end_state, spec_context=spec_context
+            )
+            attachments = self._build_image_attachments(project_root, image_paths)
+            try:
+                reload_agents_md = getattr(agent, 'reload_agents_md', None)
+                if callable(reload_agents_md):
+                    reload_agents_md()
+                turn_kwargs: dict[str, object] = {
+                    'progress_callback': self._activity_queue('zero_state').put
+                }
+                if attachments:
+                    turn_kwargs['attachments'] = attachments
+                output = agent.turn(prompt, **turn_kwargs)
+            finally:
+                self._unregister_active_agent(agent)
+                self._close_agent(agent)
+        return (output, report_sink)
 
     def start_spec_questions(
         self,
@@ -617,6 +660,7 @@ class DandyBotRunner:
         *,
         completed_criteria: list[int] | None = None,
         baseline_checkpoint_sha: str = '',
+        zero_state: list[str] | None = None,
         task_summaries: list[str] | None = None,
         sentinel_summaries: list[str] | None = None,
     ) -> str:
@@ -633,6 +677,7 @@ class DandyBotRunner:
                 list(completed_plans),
                 list(completed_criteria or ()),
                 baseline_checkpoint_sha,
+                list(zero_state or ()),
                 list(task_summaries or ()),
                 list(sentinel_summaries or ()),
                 job_token,
@@ -649,6 +694,7 @@ class DandyBotRunner:
         completed_plans: list[str],
         completed_criteria: list[int] | None = None,
         baseline_checkpoint_sha: str = '',
+        zero_state: list[str] | None = None,
         task_summaries: list[str] | None = None,
         sentinel_summaries: list[str] | None = None,
         job_token: CancellationToken | None = None,
@@ -668,12 +714,12 @@ class DandyBotRunner:
             )
             self._register_active_agent(agent)
             prompt = _lazy('validator_turn_prompt')(
-                snapshot=build_project_snapshot(str(project_root)),
                 end_state=end_state,
                 criteria=criteria,
                 completed_plans=completed_plans,
                 completed_criteria=completed_criteria,
                 baseline_checkpoint_sha=baseline_checkpoint_sha,
+                zero_state=zero_state,
                 task_summaries=task_summaries,
                 sentinel_summaries=sentinel_summaries,
             )
@@ -751,7 +797,6 @@ class DandyBotRunner:
             )
             self._register_active_agent(agent)
             prompt = _lazy('scout_task_prompt')(
-                snapshot=build_project_snapshot(str(project_root)),
                 spec_end_state=spec_end_state,
                 plan_name=plan_name,
                 planned_state=planned_state,

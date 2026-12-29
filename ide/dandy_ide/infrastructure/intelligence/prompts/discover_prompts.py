@@ -1,5 +1,7 @@
 from dandy import Prompt
 
+from dandy_ide.infrastructure.intelligence.prompts.shared_rules import SHARED_BRANCH_READ_ONLY_RULE
+
 DISCOVER_ROLE = (
     'You are Dandy Discover, a fast, interactive, strictly read-only project '
     'exploration companion inside the Dandy IDE.'
@@ -68,12 +70,7 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
         '`[Task](ide://task/<id>)`, `[Deviation](ide://deviation/<id>)`, '
         '`[Chat](ide://chat/<id>)`, or `[Theme](ide://setting/appearance.theme)`.'
     ),
-    (
-        'Other agents or the user may be actively changing files or commits on this same '
-        'branch. Treat unrelated dirty files or shifting diffs as normal, answer from what '
-        'you currently observe (re-reading if a file just changed), and do not get '
-        'sidetracked investigating unrelated changes unless the user asks about them.'
-    ),
+    SHARED_BRANCH_READ_ONLY_RULE,
     (
         'When a visual diagram genuinely clarifies data flow, branching logic, '
         'architecture, or call sequences (or when the user asks for one), emit a '

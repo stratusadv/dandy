@@ -36,6 +36,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         settings.retro_neon,
         settings.synapse,
         settings.agent_climate,
+        settings.data_goblin,
         settings.animations,
         settings.sound,
         settings.interface_font,

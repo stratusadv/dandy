@@ -5604,6 +5604,79 @@ def _s280_plan_timing_drawer_dark(root: Path) -> RenderContext:
     return RenderContext(ide=ide)
 
 
+def _s281_data_goblin_hoarder_digging_dark(root: Path) -> RenderContext:
+    from dandy_ide.infrastructure.effects.ambient.data_goblin import (
+        BinaryParticle,
+        DataGoblinSnapshot,
+        GoblinSprite,
+    )
+
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.data_goblin = 'hoarder'
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    snapshot = DataGoblinSnapshot(
+        goblins=(
+            GoblinSprite(
+                x=880.0, y=320.0, facing=1.0, digging=True, phase=1.1, size=1.08, tint_index=0
+            ),
+        ),
+        particles=(
+            BinaryParticle(
+                x=742.0, y=346.0, bit=1, age=1.6, lifetime=2.6, dug=False, size=0.92, seed=0.4
+            ),
+            BinaryParticle(
+                x=766.0, y=338.0, bit=0, age=1.3, lifetime=2.6, dug=False, size=0.96, seed=1.1
+            ),
+            BinaryParticle(
+                x=792.0, y=332.0, bit=1, age=1.0, lifetime=2.6, dug=False, size=0.94, seed=1.9
+            ),
+            BinaryParticle(
+                x=818.0, y=328.0, bit=0, age=0.7, lifetime=2.6, dug=False, size=0.98, seed=2.4
+            ),
+            BinaryParticle(
+                x=846.0, y=326.0, bit=1, age=0.4, lifetime=2.6, dug=False, size=1.00, seed=3.1
+            ),
+            BinaryParticle(
+                x=896.0, y=296.0, bit=0, age=0.18, lifetime=1.4, dug=True, size=1.16, seed=0.8
+            ),
+            BinaryParticle(
+                x=912.0, y=284.0, bit=1, age=0.32, lifetime=1.4, dug=True, size=1.18, seed=1.7
+            ),
+            BinaryParticle(
+                x=876.0, y=286.0, bit=1, age=0.26, lifetime=1.4, dug=True, size=1.12, seed=2.5
+            ),
+            BinaryParticle(
+                x=926.0, y=306.0, bit=0, age=0.52, lifetime=1.4, dug=True, size=1.10, seed=3.6
+            ),
+            BinaryParticle(
+                x=864.0, y=302.0, bit=0, age=0.46, lifetime=1.4, dug=True, size=1.06, seed=4.2
+            ),
+        ),
+    )
+    return RenderContext(ide=ide, data_goblin_snapshot=snapshot)
+
+
+def _s282_data_goblin_swarm_light(root: Path) -> RenderContext:
+    from dandy_ide.infrastructure.effects.ambient.data_goblin import simulate_data_goblin_preview
+
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.data_goblin = 'swarm'
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    snapshot = simulate_data_goblin_preview(
+        level='swarm',
+        target=(620.0, 290.0),
+        viewport_size=(1440, 900),
+        scale=1.0,
+        duration_seconds=3.8,
+        steps=76,
+    )
+    return RenderContext(ide=ide, data_goblin_snapshot=snapshot)
+
+
 SCENARIOS: tuple[VisualScenario, ...] = (
     VisualScenario(
         '01_explore_tree_focus', 'Explore with Tree focused and row hover', _s01_explore_tree_focus
@@ -7001,5 +7074,15 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '280_plan_timing_drawer_dark',
         'Dark theme completed Plan FULL showing muted duration pills on Plan header, list rows, and Task rows plus expanded Timing breakdown',
         _s280_plan_timing_drawer_dark,
+    ),
+    VisualScenario(
+        '281_data_goblin_hoarder_digging_dark',
+        'Dark theme Data Goblin hoarder leaving a binary 0/1 trail and digging up a fountain of glowing binary bits near the focused Plan task',
+        _s281_data_goblin_hoarder_digging_dark,
+    ),
+    VisualScenario(
+        '282_data_goblin_swarm_light',
+        'Light theme Data Goblin swarm showing three goblins wandering with binary breadcrumb trails and digging bursts around the focused Spec',
+        _s282_data_goblin_swarm_light,
     ),
 )

@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from dandy_ide.domain.workspace import PANEL_IDS
-from dandy_ide.infrastructure.effects.ambient.desk_moths import resolve_moth_focus_target
+from dandy_ide.infrastructure.effects.ambient.focus_target import resolve_ambient_focus
+
+resolve_synapse_focus = resolve_ambient_focus
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
-    from dandy_ide.application.ide_service import IdeService
+    from collections.abc import Sequence
 
 MAX_SYNAPSE_BOLTS = 8
 MAX_SYNAPSE_SEGMENTS = 24
@@ -133,142 +133,6 @@ class SynapseTracker:
         self._bolts = [
             bolt for bolt in self._bolts if 0.0 <= (now - bolt.born_at) < max(0.05, bolt.duration)
         ]
-
-
-def _semantic_focus_key(
-    rects: Mapping[str, object] | None, ide: IdeService, *, active_field: str | None = None
-) -> tuple[object, ...]:
-    """Build a stable semantic identity for the currently focused UI element."""
-    if rects:
-        if isinstance(rects.get('palette'), dict):
-            selected_item = ide.palette.palette.selected_item()
-            return ('palette', selected_item.id if selected_item is not None else None)
-        if isinstance(rects.get('repo_search'), dict):
-            return ('repo_search', ide.explorer.explorer.repo_search.selected_index)
-        if isinstance(rects.get('question_inspector'), dict):
-            return ('question_inspector', ide.workspace.inspected_question_id)
-        if isinstance(rects.get('deviation_inspector'), dict):
-            return ('deviation_inspector', ide.workspace.inspected_deviation_id)
-        settings_modal = rects.get('settings')
-        if isinstance(settings_modal, dict):
-            return ('settings', settings_modal.get('active_top_category'))
-        if isinstance(rects.get('keymap'), dict):
-            return ('keymap', True)
-
-    active_panel = ide.workspace.active_panel
-    if active_panel == 'explore':
-        explorer = ide.explorer.explorer
-        if active_field:
-            return ('explore', 'field', active_field)
-        if explorer.is_history_mode:
-            return ('explore', 'history', explorer.git_changes.selected_commit_sha)
-        if explorer.is_changes_mode:
-            return ('explore', 'changes', explorer.git_changes.selected_key)
-        if explorer.focus_area == 'viewer':
-            return ('explore', 'viewer', explorer.selected_file)
-        return ('explore', 'tree', explorer.selected_path)
-    if active_panel == 'discover':
-        library = ide.discover.library
-        if active_field:
-            return ('discover', 'field', active_field)
-        sel_chat = library.selected_chat
-        return ('discover', library.focus_area, sel_chat.id if sel_chat is not None else None)
-    if active_panel == 'spec':
-        if active_field:
-            return ('spec', 'field', active_field)
-        sel_spec = ide.planning.library.selected_spec
-        return (
-            'spec',
-            ide.workspace.spec_focus_area,
-            sel_spec.id if sel_spec is not None else None,
-        )
-    if active_panel == 'plan':
-        if active_field:
-            return ('plan', 'field', active_field)
-        sel_plan = ide.planning.library.selected_plan
-        sel_task = sel_plan.selected_task_id if sel_plan is not None else None
-        return (
-            'plan',
-            ide.workspace.plan_focus_area,
-            sel_plan.id if sel_plan is not None else None,
-            sel_task if ide.workspace.plan_focus_area == 'tasks' else None,
-        )
-    return (active_panel, active_field)
-
-
-def _project_into_settled_panel(
-    point: tuple[float, float], rects: Mapping[str, object], ide: IdeService
-) -> tuple[float, float]:
-    """Project a sliding panel point into the panel's final resting horizontal slot."""
-    if not ide.workspace.is_panel_transitioning:
-        return point
-    for modal_key in (
-        'palette',
-        'repo_search',
-        'question_inspector',
-        'deviation_inspector',
-        'settings',
-        'keymap',
-    ):
-        if isinstance(rects.get(modal_key), dict):
-            return point
-
-    panels = rects.get('panels')
-    if not isinstance(panels, dict):
-        return point
-    active_panel = ide.workspace.active_panel
-    current_rect = panels.get(active_panel)
-    if not isinstance(current_rect, pygame.Rect) or current_rect.width <= 0:
-        return point
-
-    top_bar = rects.get('top_bar')
-    total_width = (
-        int(top_bar.right)
-        if isinstance(top_bar, pygame.Rect) and top_bar.right > 0
-        else max((r.right for r in panels.values() if isinstance(r, pygame.Rect)), default=0)
-    )
-    if total_width <= 0:
-        return point
-
-    target_widths = ide.workspace.target_widths(total_width)
-    target_left = 0
-    for panel_id in PANEL_IDS:
-        if panel_id == active_panel:
-            break
-        target_left += target_widths[panel_id]
-    target_w = max(1, target_widths.get(active_panel, current_rect.width))
-
-    rel_x = point[0] - float(current_rect.left)
-    is_panel_center = abs(point[0] - float(current_rect.centerx)) <= 1.5
-    in_detail_pane = (
-        (active_panel == 'explore' and ide.explorer.explorer.focus_area == 'viewer')
-        or (active_panel == 'discover' and ide.discover.library.focus_area == 'chat')
-        or (active_panel == 'spec' and ide.workspace.spec_focus_area == 'detail')
-        or (active_panel == 'plan' and ide.workspace.plan_focus_area == 'tasks')
-    )
-    if is_panel_center or in_detail_pane:
-        ratio = max(0.0, min(1.0, rel_x / max(1.0, float(current_rect.width))))
-        projected_x = float(target_left) + ratio * float(target_w)
-    else:
-        projected_x = float(target_left) + rel_x
-    pad = min(16.0, target_w * 0.25)
-    settled_x = max(float(target_left) + pad, min(float(target_left + target_w) - pad, projected_x))
-    return (settled_x, point[1])
-
-
-def resolve_synapse_focus(
-    rects: Mapping[str, object] | None, ide: IdeService, *, active_field: str | None = None
-) -> tuple[tuple[object, ...] | None, tuple[float, float] | None]:
-    """Resolve the semantic focus key and settled screen target for Synapse jumps."""
-    if not rects:
-        return (None, None)
-
-    point = resolve_moth_focus_target(rects, ide, active_field=active_field)
-    if point is None:
-        return (None, None)
-    key = _semantic_focus_key(rects, ide, active_field=active_field)
-    settled_point = _project_into_settled_panel(point, rects, ide)
-    return (key, settled_point)
 
 
 def route_synapse_polyline(

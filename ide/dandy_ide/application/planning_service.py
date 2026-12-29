@@ -990,6 +990,8 @@ class PlanningService:
             'completed_criteria': list(spec.completed_criteria),
             'baseline_checkpoint_sha': baseline_sha,
         }
+        if self._accepts_kwarg(self._bot.start_validate_criteria, 'zero_state'):
+            validate_kwargs['zero_state'] = list(spec.zero_state)
         if self._accepts_kwarg(self._bot.start_validate_criteria, 'task_summaries'):
             validate_kwargs['task_summaries'] = task_summaries
         if self._accepts_kwarg(self._bot.start_validate_criteria, 'sentinel_summaries'):
@@ -1664,7 +1666,7 @@ class PlanningService:
     def _drain_bot_crew_activity(self) -> None:
         if self._console is None:
             return
-        for channel in ('scout', 'validator'):
+        for channel in ('zero_state', 'scout', 'validator'):
             for beat in self._bot.drain_activity(channel=channel):
                 self._console.append(console_entry_from_beat(beat, session_key=channel))
         if self._sentinel is not None:
@@ -2095,11 +2097,15 @@ class PlanningService:
         self._maybe_start_scout_ahead(spec, plan, task.id, project_root)
 
     def _apply_generated_plans(self, spec: Specification, result: BotResult) -> None:
+        seeded_brief = self.consume_pending_spec_brief(spec.id)
         for draft in result.plans:
             plan = spec.add_plan(draft.name, draft.planned_state)
             for instructions in draft.tasks:
                 if instructions.strip():
-                    plan.add_task(instructions)
+                    task = plan.add_task(instructions)
+                    if seeded_brief is not None and task.brief is None:
+                        task.brief = seeded_brief
+                        seeded_brief = None
         if spec.active_plans:
             spec.selected_plan_id = spec.active_plans[0].id
 

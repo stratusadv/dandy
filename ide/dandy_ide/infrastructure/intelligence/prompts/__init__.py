@@ -28,7 +28,6 @@ from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     plans_and_tasks_prompt,
     spec_questions_prompt,
     suggest_criteria_prompt,
-    zero_state_prompt,
 )
 from dandy_ide.infrastructure.intelligence.prompts.scout_prompts import (
     SCOUT_GUIDELINES,
@@ -43,6 +42,13 @@ from dandy_ide.infrastructure.intelligence.prompts.validator_prompts import (
     VALIDATOR_TASK,
     validator_guidelines_prompt,
     validator_turn_prompt,
+)
+from dandy_ide.infrastructure.intelligence.prompts.zero_state_prompts import (
+    ZERO_STATE_GUIDELINES,
+    ZERO_STATE_ROLE,
+    ZERO_STATE_TASK,
+    zero_state_guidelines_prompt,
+    zero_state_recon_prompt,
 )
 
 __all__ = [
@@ -65,6 +71,9 @@ __all__ = [
     'VALIDATOR_GUIDELINES',
     'VALIDATOR_ROLE',
     'VALIDATOR_TASK',
+    'ZERO_STATE_GUIDELINES',
+    'ZERO_STATE_ROLE',
+    'ZERO_STATE_TASK',
     'classify_spec_prompt',
     'coding_task_prompt',
     'commit_message_prompt',
@@ -81,5 +90,6 @@ __all__ = [
     'suggest_criteria_prompt',
     'validator_guidelines_prompt',
     'validator_turn_prompt',
-    'zero_state_prompt',
+    'zero_state_guidelines_prompt',
+    'zero_state_recon_prompt',
 ]

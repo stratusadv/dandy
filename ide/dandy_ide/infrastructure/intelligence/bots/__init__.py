@@ -8,10 +8,10 @@ from dandy_ide.infrastructure.intelligence.bots.planning_bots import (
     PlanTasksBot,
     SpecClassifierBot,
     SpecQuestionsBot,
-    ZeroStateBot,
 )
 from dandy_ide.infrastructure.intelligence.bots.scout_bot import IdeScoutBot
 from dandy_ide.infrastructure.intelligence.bots.validator_bot import IdeValidatorBot
+from dandy_ide.infrastructure.intelligence.bots.zero_state_bot import IdeZeroStateBot
 
 __all__ = [
     'CommitMessageBot',
@@ -22,9 +22,9 @@ __all__ = [
     'IdeDiscoverBot',
     'IdeScoutBot',
     'IdeValidatorBot',
+    'IdeZeroStateBot',
     'PlanTasksBot',
     'PlansAndTasksBot',
     'SpecClassifierBot',
     'SpecQuestionsBot',
-    'ZeroStateBot',
 ]

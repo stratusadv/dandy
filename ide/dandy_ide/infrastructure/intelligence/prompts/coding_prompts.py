@@ -2,6 +2,10 @@ from dandy import Prompt
 from dandy.application.coding.intelligence.prompts.coding_prompts import (
     coding_guidelines_prompt as dandy_coding_guidelines_prompt,
 )
+from dandy_ide.infrastructure.intelligence.prompts.shared_rules import (
+    DEVIATION_DO_NOT_RULE,
+    DEVIATION_DO_RULE,
+)
 
 EXECUTION_MODE_FULL = 'full'
 EXECUTION_MODE_QUICK = 'quick'
@@ -39,23 +43,8 @@ IDE_GUIDELINES: tuple[str, ...] = (
         'turns already contain completed tasks and codebase discoveries from this Spec — '
         'build on them instead of repeating finished exploration or edits.'
     ),
-    (
-        'Reserve `DEVIATION: <concise summary>` lines strictly for blocking or human-decision '
-        'issues: (a) an unmet or skipped requirement from the task/spec, (b) a meaningful '
-        'behavioral, UX, API, or contract departure from the spec or user decisions, '
-        '(c) an unresolvable conflict on the exact same lines/contract, (d) a missing external '
-        'dependency or credential blocking completion, or (e) a workaround/hack left behind '
-        'that needs human review.'
-    ),
-    (
-        'Do NOT emit `DEVIATION:` for normal IDE workflow events: concurrent edits or '
-        'untracked/modified unrelated files from other agents or the user, work already '
-        'partially or fully done by an earlier task or concurrent agent, routine '
-        'implementation adjustments (line numbers, helper/import names, minor local structure) '
-        'that still satisfy the spec cleanly, self-resolved tool/test retries during the turn, '
-        'or unrelated test failures outside this task scope (mention those briefly in normal '
-        'summary prose instead).'
-    ),
+    DEVIATION_DO_RULE,
+    DEVIATION_DO_NOT_RULE,
     (
         'Complete the task cleanly without asking follow-up questions; make reasonable engineering '
         'decisions grounded in the codebase, run verification checks, and report exact outcomes.'
@@ -152,10 +141,7 @@ def ide_coding_guidelines_prompt(
     audio: bool = False,
 ) -> Prompt:
     guidelines = dandy_coding_guidelines_prompt(
-        interactive=interactive,
-        vision=vision,
-        audio=audio,
-        include_smoke_test=execution_mode != EXECUTION_MODE_QUICK,
+        interactive=interactive, vision=vision, audio=audio, include_smoke_test=False
     )
     guidelines.sub_heading('Dandy IDE Workflow').list(list(IDE_GUIDELINES))
     if execution_mode == EXECUTION_MODE_QUICK:

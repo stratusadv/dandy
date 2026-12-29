@@ -47,6 +47,7 @@ def test_defaults_from_schema():
         "effects.retro_neon",
         "effects.synapse",
         "effects.agent_climate",
+        "effects.data_goblin",
         "typography.interface_font",
         "typography.code_font",
         "typography.interface_font_size",
@@ -427,6 +428,7 @@ def test_values_are_saved_in_the_schema_shape():
             "retro_neon": "off",
             "synapse": "off",
             "agent_climate": "off",
+            "data_goblin": "off",
         },
         "typography": {
             "interface_font": "Iosevka Mono",
@@ -796,4 +798,24 @@ def test_agent_climate_setting_choices_active_flag_and_animated_state() -> None:
     settings.agent_climate = "unknown"
     assert settings.agent_climate == "off"
     assert settings.agent_climate_active is False
+    assert settings.has_animated_effects is False
+
+
+def test_data_goblin_setting_choices_active_flag_and_animated_state() -> None:
+    settings = WorkspaceSettings()
+    assert settings.label("effects.data_goblin") == "Data Goblin"
+    assert settings.data_goblin == "off"
+    assert settings.data_goblin_active is False
+    assert settings.has_animated_effects is False
+
+    for choice in ("scout", "hoarder", "swarm"):
+        settings.data_goblin = choice
+        assert settings.data_goblin == choice
+        assert settings.data_goblin_active is True
+        assert settings.has_animated_effects is True
+        assert settings.display("effects.data_goblin") == choice.capitalize()
+
+    settings.data_goblin = "unknown"
+    assert settings.data_goblin == "off"
+    assert settings.data_goblin_active is False
     assert settings.has_animated_effects is False

@@ -51,6 +51,50 @@ class ScoutWrapUpGuard(Guard):
         return GuardOutcome()
 
 
+class ZeroStateWrapUpGuard(Guard):
+    """Softly nudges ``IdeZeroStateAgent`` to submit its zero-state analysis after milestone rounds.
+
+    Never raises a hard iteration error so complex specs can inspect deeper when
+    needed; instead injects a gentle wrap-up reminder on milestone rounds until
+    ``submit_zero_state`` has been called.
+    """
+
+    name = 'zero-state wrap-up'
+
+    def __init__(self, nudge_rounds: tuple[int, ...] = (6, 12, 18)) -> None:
+        super().__init__()
+        self._nudge_rounds: frozenset[int] = frozenset(nudge_rounds)
+        self._nudged_rounds: set[int] = set()
+        self._submitted: bool = False
+
+    def reset(self) -> None:
+        super().reset()
+        self._nudged_rounds.clear()
+        self._submitted = False
+
+    def observe(self, event: GuardEvent) -> GuardOutcome:
+        if event.tool_name == 'submit_zero_state':
+            if not event.result_text.startswith('Error:'):
+                self._submitted = True
+            return GuardOutcome()
+        if (
+            not self._submitted
+            and event.round_number in self._nudge_rounds
+            and event.round_number not in self._nudged_rounds
+        ):
+            self._nudged_rounds.add(event.round_number)
+            return GuardOutcome(
+                note=(
+                    f'\n\n[Note: you have completed {event.round_number} reconnaissance rounds. '
+                    'If you have observed the key files, symbols, and existing behavior for '
+                    'this specification, call `submit_zero_state` now with your verified facts, '
+                    'concise end state, criteria, and mapped files. Otherwise focus only on '
+                    'what is still unknown.]'
+                )
+            )
+        return GuardOutcome()
+
+
 class ValidatorWrapUpGuard(Guard):
     """Softly nudges ``IdeValidatorAgent`` to wrap up verification after milestone rounds.
 

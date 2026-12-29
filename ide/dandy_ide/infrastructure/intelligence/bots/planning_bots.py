@@ -9,7 +9,6 @@ from dandy_ide.infrastructure.intelligence.intel.planning import (
     PlanTasksIntel,
     SpecClassificationIntel,
     SpecQuestionsIntel,
-    ZeroStateIntel,
 )
 from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     classify_spec_prompt,
@@ -18,7 +17,6 @@ from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     plans_and_tasks_prompt,
     spec_questions_prompt,
     suggest_criteria_prompt,
-    zero_state_prompt,
 )
 
 
@@ -60,32 +58,6 @@ class SpecClassifierBot(_ConfiguredStructuredBot):
                 snapshot=snapshot, end_state=end_state, spec_context=spec_context
             ),
             intel_class=SpecClassificationIntel,
-            image_file_paths=image_file_paths or None,
-        )
-
-
-class ZeroStateBot(_ConfiguredStructuredBot):
-    cli_task = 'THINKING'
-    intel_class = ZeroStateIntel
-    role = 'Senior Software Architect & Project Analyst'
-    task = (
-        'Shape free-form user input into a clear desired end state, concise spec '
-        'name, and concrete zero-state facts grounded in the project snapshot.'
-    )
-
-    def process(
-        self,
-        *,
-        snapshot: str,
-        end_state: str,
-        spec_context: str = '',
-        image_file_paths: list[Path] | None = None,
-    ) -> ZeroStateIntel:
-        return self.llm.prompt_to_intel(
-            prompt=zero_state_prompt(
-                snapshot=snapshot, end_state=end_state, spec_context=spec_context
-            ),
-            intel_class=ZeroStateIntel,
             image_file_paths=image_file_paths or None,
         )
 

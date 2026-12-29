@@ -20,11 +20,11 @@ from dandy_ide.infrastructure.intelligence.bots import (
     IdeDiscoverBot,
     IdeScoutBot,
     IdeValidatorBot,
+    IdeZeroStateBot,
     PlansAndTasksBot,
     PlanTasksBot,
     SpecClassifierBot,
     SpecQuestionsBot,
-    ZeroStateBot,
 )
 from dandy_ide.infrastructure.intelligence.prompts import (
     AGENT_TASK,
@@ -38,7 +38,7 @@ from dandy_ide.infrastructure.intelligence.prompts import (
     plans_and_tasks_prompt,
     spec_questions_prompt,
     suggest_criteria_prompt,
-    zero_state_prompt,
+    zero_state_recon_prompt,
 )
 from dandy_ide.infrastructure.intelligence.tools.scope import (
     build_ide_tool_policy,
@@ -511,7 +511,6 @@ def test_intelligence_bots_and_prompts_follow_dandy_standard():
     structured_bots = [
         CommitMessageBot(),
         SpecClassifierBot(),
-        ZeroStateBot(),
         SpecQuestionsBot(),
         CriteriaSuggestionBot(),
         PlansAndTasksBot(),
@@ -530,6 +529,7 @@ def test_intelligence_bots_and_prompts_follow_dandy_standard():
         IdeDiscoverBot(),
         IdeScoutBot(),
         IdeValidatorBot(),
+        IdeZeroStateBot(),
     ]
     for bot in agent_bots:
         assert isinstance(bot, Bot)
@@ -538,7 +538,7 @@ def test_intelligence_bots_and_prompts_follow_dandy_standard():
     sample_prompts = [
         commit_message_prompt(diff_text="+x = 1", context="main"),
         classify_spec_prompt(snapshot="repo", end_state="Rename button"),
-        zero_state_prompt(snapshot="repo", end_state="Add search"),
+        zero_state_recon_prompt(end_state="Add search"),
         spec_questions_prompt(
             snapshot="repo",
             end_state="Add search",
@@ -873,7 +873,8 @@ def test_ide_coding_agent_distinguishes_quick_vs_full_spec_instructions(tmp_path
             assert "Full Spec Execution" in full_guidelines_text
             assert "Quick Spec Execution" not in full_guidelines_text
             assert "clean, disciplined, and proportional" in full_guidelines_text
-            assert "Smoke test whenever it is accessible" in full_guidelines_text
+            assert "Smoke test whenever it is accessible" not in full_guidelines_text
+            assert "Sentinel" in full_guidelines_text
         finally:
             quick_agent.close()
             full_agent.close()
