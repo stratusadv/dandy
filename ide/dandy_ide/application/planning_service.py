@@ -1,6 +1,14 @@
 from dataclasses import dataclass, field
+import inspect
 from pathlib import Path
 
+from dandy_ide.application.planning_prep import SpecPrepCoordinator
+from dandy_ide.application.planning_task_prompt import (
+    build_task_prompt,
+    collect_validator_context,
+    extract_quick_spec_completion_summary,
+    format_scout_brief,
+)
 from dandy_ide.domain.agent import ActivityBeat, BotResult
 from dandy_ide.domain.console import (
     AgentConsole,
@@ -67,21 +75,24 @@ class PlanningService:
         self._sentinel = sentinel_runner
         self._console = console
         self._head_sha_provider = head_sha_provider
-        self._classification_jobs: dict[str, str] = {}
-        self._classification_raw_input: dict[str, str] = {}
-        self._zero_state_jobs: dict[str, str] = {}
-        self._zero_state_force_name: set[str] = set()
-        self._zero_state_refine_end_state: dict[str, str] = {}
-        self._question_jobs: dict[str, str] = {}
-        self._followup_question_jobs: set[str] = set()
-        self._criteria_suggest_jobs: dict[str, str] = {}
-        self._plans_gen_jobs: dict[str, str] = {}
-        self._tasks_gen_jobs: dict[str, tuple[str, str]] = {}
-        self._deviation_fix_jobs: dict[str, tuple[str, str, str, str]] = {}
+        self._prep = SpecPrepCoordinator(self)
+        self._classification_jobs = self._prep.classification_jobs
+        self._classification_raw_input = self._prep.classification_raw_input
+        self._zero_state_jobs = self._prep.zero_state_jobs
+        self._zero_state_force_name = self._prep.zero_state_force_name
+        self._zero_state_refine_end_state = self._prep.zero_state_refine_end_state
+        self._question_jobs = self._prep.question_jobs
+        self._followup_question_jobs = self._prep.followup_question_jobs
+        self._criteria_suggest_jobs = self._prep.criteria_suggest_jobs
+        self._plans_gen_jobs = self._prep.plans_gen_jobs
+        self._tasks_gen_jobs = self._prep.tasks_gen_jobs
+        self._deviation_fix_jobs = self._prep.deviation_fix_jobs
         self._criteria_validation_jobs: dict[str, str] = {}
         self._scout_jobs: dict[str, tuple[str, str, str, str]] = {}
         self._sentinel_jobs: dict[str, tuple[str, str]] = {}
         self._pending_spec_briefs: dict[str, TaskBrief] = {}
+        self._warm_spec_sessions: set[str] = set()
+        self._warm_spec_last_plan: dict[str, str] = {}
         self._active_task: tuple[str, str, str, str] | None = None
         self._last_halted_plan_id: str | None = None
         self._task_queue: list[tuple[str, str, str]] = []
@@ -114,13 +125,7 @@ class PlanningService:
     @property
     def active_worker_count(self) -> int:
         count = (
-            len(self._classification_jobs)
-            + len(self._zero_state_jobs)
-            + len(self._question_jobs)
-            + len(self._criteria_suggest_jobs)
-            + len(self._plans_gen_jobs)
-            + len(self._tasks_gen_jobs)
-            + len(self._deviation_fix_jobs)
+            self._prep.active_job_count
             + len(self._criteria_validation_jobs)
             + len(self._scout_jobs)
             + len(self._sentinel_jobs)
@@ -193,42 +198,19 @@ class PlanningService:
         return (plan.name, task.instructions, f'plan-{plan.id}')
 
     def _drop_zero_state_jobs_for(self, spec_id: str) -> None:
-        stale_ids = [
-            job_id for job_id, owner_id in self._zero_state_jobs.items() if owner_id == spec_id
-        ]
-        for job_id in stale_ids:
-            del self._zero_state_jobs[job_id]
-            self._zero_state_force_name.discard(job_id)
-            self._zero_state_refine_end_state.pop(job_id, None)
+        self._prep.drop_zero_state_jobs_for(spec_id)
 
     def _drop_question_jobs_for(self, spec_id: str) -> None:
-        stale_ids = [
-            job_id for job_id, owner_id in self._question_jobs.items() if owner_id == spec_id
-        ]
-        for job_id in stale_ids:
-            del self._question_jobs[job_id]
-            self._followup_question_jobs.discard(job_id)
+        self._prep.drop_question_jobs_for(spec_id)
 
     def _drop_spec_jobs(self, spec_id: str) -> None:
-        self._drop_zero_state_jobs_for(spec_id)
-        self._drop_question_jobs_for(spec_id)
+        self._prep.drop_spec_jobs(spec_id)
         for job_id in [
             candidate
-            for candidate, (owner_spec_id, _p, _t, _d) in self._deviation_fix_jobs.items()
-            if owner_spec_id == spec_id
+            for candidate, owner_id in self._criteria_validation_jobs.items()
+            if owner_id == spec_id
         ]:
-            del self._deviation_fix_jobs[job_id]
-        for mapping in (
-            self._classification_jobs,
-            self._criteria_suggest_jobs,
-            self._plans_gen_jobs,
-            self._criteria_validation_jobs,
-        ):
-            for job_id in [
-                candidate for candidate, owner_id in mapping.items() if owner_id == spec_id
-            ]:
-                del mapping[job_id]
-                self._classification_raw_input.pop(job_id, None)
+            del self._criteria_validation_jobs[job_id]
 
     @staticmethod
     def build_seeded_task_brief(
@@ -567,6 +549,8 @@ class PlanningService:
 
     def remove_spec(self, spec_id: str) -> None:
         self._drop_spec_jobs(spec_id)
+        self._warm_spec_sessions.discard(spec_id)
+        self._warm_spec_last_plan.pop(spec_id, None)
         self.library.remove_spec(spec_id)
 
     def add_criterion(self, text: str, spec_id: str | None = None) -> str:
@@ -844,24 +828,46 @@ class PlanningService:
         spec, plan = self.library.locate_plan(plan_id)
         spec.remove_plan(plan.id)
 
+    def _should_skip_approval_countdown(self, spec: Specification, plan: Plan) -> bool:
+        if self._active_task is not None:
+            return True
+        return any(
+            other.id != plan.id
+            and (
+                other.status in (WorkStatus.APPROVED, WorkStatus.IN_PROGRESS, WorkStatus.COMPLETE)
+                or other.verifying
+            )
+            for other in spec.active_plans
+        )
+
     def set_plan_status(
         self, status: WorkStatus, plan_id: str | None = None, *, project_root: str = ''
     ) -> Plan:
         spec, plan = self._resolve_plan(plan_id)
         plan.set_status(status)
         if status == WorkStatus.APPROVED and not plan.archived:
-            plan.approval_countdown = PLAN_APPROVAL_DELAY_SECONDS
-            self._log_console(
-                ConsoleEntryKind.SYSTEM,
-                plan.name,
-                f'Approved — auto-starting in {int(PLAN_APPROVAL_DELAY_SECONDS)}s',
-                plan_id=plan.id,
-            )
+            if self._should_skip_approval_countdown(spec, plan):
+                plan.approval_countdown = 0.0
+                self._log_console(
+                    ConsoleEntryKind.SYSTEM,
+                    plan.name,
+                    'Approved — queued to start immediately after active work',
+                    plan_id=plan.id,
+                )
+            else:
+                plan.approval_countdown = PLAN_APPROVAL_DELAY_SECONDS
+                self._log_console(
+                    ConsoleEntryKind.SYSTEM,
+                    plan.name,
+                    f'Approved — auto-starting in {int(PLAN_APPROVAL_DELAY_SECONDS)}s',
+                    plan_id=plan.id,
+                )
             if project_root:
                 self._maybe_start_scout_for_plan(spec, plan, project_root)
         else:
             plan.approval_countdown = 0.0
         if status == WorkStatus.COMPLETE:
+            plan.timing.mark_completed()
             self._finish_or_validate_spec(spec, project_root)
         return plan
 
@@ -934,6 +940,8 @@ class PlanningService:
             and spec.unacknowledged_deviation_count == 0
         ):
             spec.status = WorkStatus.COMPLETE
+            spec.completion_summary = extract_quick_spec_completion_summary(spec)
+            spec.timing.mark_completed()
             self._log_console(
                 ConsoleEntryKind.TASK, spec.title, f"Quick spec '{spec.title}' complete"
             )
@@ -949,7 +957,27 @@ class PlanningService:
                 summary.notice = f"Quick spec '{spec.title}' complete"
             return
         if project_root:
-            self.start_criteria_validation(spec, project_root)
+            job_id = self.start_criteria_validation(spec, project_root)
+            if job_id is None and not any(
+                other.status == WorkStatus.IN_PROGRESS or other.verifying
+                for other in spec.active_plans
+            ):
+                spec.timing.pause()
+        elif not any(
+            other.status == WorkStatus.IN_PROGRESS or other.verifying for other in spec.active_plans
+        ):
+            spec.timing.pause()
+
+    @staticmethod
+    def _accepts_kwarg(target_callable: object, kwarg_name: str) -> bool:
+        try:
+            signature = inspect.signature(target_callable)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return False
+        for param in signature.parameters.values():
+            if param.kind == inspect.Parameter.VAR_KEYWORD or param.name == kwarg_name:
+                return True
+        return False
 
     def start_criteria_validation(self, spec: Specification, project_root: str) -> str | None:
         if not spec.can_validate_criteria:
@@ -957,18 +985,27 @@ class PlanningService:
         baseline_sha = next(
             (plan.checkpoint_sha for plan in spec.active_plans if plan.checkpoint_sha.strip()), ''
         )
+        task_summaries, sentinel_summaries = collect_validator_context(spec)
+        validate_kwargs: dict[str, object] = {
+            'completed_criteria': list(spec.completed_criteria),
+            'baseline_checkpoint_sha': baseline_sha,
+        }
+        if self._accepts_kwarg(self._bot.start_validate_criteria, 'task_summaries'):
+            validate_kwargs['task_summaries'] = task_summaries
+        if self._accepts_kwarg(self._bot.start_validate_criteria, 'sentinel_summaries'):
+            validate_kwargs['sentinel_summaries'] = sentinel_summaries
         job_id = self._bot.start_validate_criteria(
             spec.end_state,
             list(spec.criteria),
             [plan.name for plan in spec.active_plans],
             project_root,
-            completed_criteria=list(spec.completed_criteria),
-            baseline_checkpoint_sha=baseline_sha,
+            **validate_kwargs,  # type: ignore[arg-type]
         )
         if job_id is None:
             return None
         spec.validating_criteria = True
         spec.status = WorkStatus.IN_PROGRESS
+        spec.timing.mark_started()
         self._criteria_validation_jobs[job_id] = spec.id
         remaining = len(spec.criteria) - len(spec.completed_criteria)
         self._log_console(
@@ -1271,12 +1308,17 @@ class PlanningService:
                 plan_name = plan.name
                 task.status = WorkStatus.HALTED
                 task.run_id = None
+                task.timing.pause()
                 plan.status = WorkStatus.HALTED
+                plan.timing.pause()
                 self._last_halted_plan_id = plan.id
                 if spec.status == WorkStatus.IN_PROGRESS and not any(
                     other.status == WorkStatus.IN_PROGRESS for other in spec.active_plans
                 ):
                     spec.status = WorkStatus.HALTED
+                spec.timing.pause()
+                self._warm_spec_sessions.discard(spec_id)
+                self._warm_spec_last_plan.pop(spec_id, None)
             except EntityNotFoundUsageError:
                 pass
             self._active_task = None
@@ -1308,8 +1350,11 @@ class PlanningService:
                 self._sentinel.cancel()
             for spec_id, plan_id in self._sentinel_jobs.values():
                 try:
-                    plan = self.library.find_spec(spec_id).find_plan(plan_id)
+                    spec = self.library.find_spec(spec_id)
+                    plan = spec.find_plan(plan_id)
                     plan.verifying = False
+                    plan.timing.pause()
+                    spec.timing.pause()
                     if plan.status == WorkStatus.IN_PROGRESS:
                         plan.status = WorkStatus.HALTED
                 except EntityNotFoundUsageError:
@@ -1332,21 +1377,13 @@ class PlanningService:
     def reset(self) -> None:
         self.halt_agent()
         self._last_halted_plan_id = None
-        self._classification_jobs.clear()
-        self._classification_raw_input.clear()
-        self._zero_state_jobs.clear()
-        self._zero_state_force_name.clear()
-        self._zero_state_refine_end_state.clear()
-        self._question_jobs.clear()
-        self._followup_question_jobs.clear()
-        self._criteria_suggest_jobs.clear()
-        self._plans_gen_jobs.clear()
-        self._tasks_gen_jobs.clear()
-        self._deviation_fix_jobs.clear()
+        self._prep.clear()
         self._criteria_validation_jobs.clear()
         self._scout_jobs.clear()
         self._sentinel_jobs.clear()
         self._pending_spec_briefs.clear()
+        self._warm_spec_sessions.clear()
+        self._warm_spec_last_plan.clear()
         self._task_queue.clear()
         self.activity.clear()
         self.library = SpecificationLibrary()
@@ -1354,401 +1391,12 @@ class PlanningService:
     def poll(self, project_root: str) -> PollSummary:
         summary = PollSummary()
         self._drain_bot_crew_activity()
-        self._poll_classification_jobs(summary, project_root)
-        self._poll_zero_state_jobs(summary, project_root)
-        self._poll_question_jobs(summary, project_root)
-        self._poll_criteria_suggest_jobs(summary)
-        self._poll_plans_gen_jobs(summary)
-        self._poll_tasks_gen_jobs(summary)
-        self._poll_deviation_fix_jobs(summary)
+        self._prep.poll_all(summary, project_root)
         self._poll_criteria_validation_jobs(summary)
         self._poll_scout_jobs(summary)
         self._poll_sentinel_jobs(project_root, summary)
         self._poll_agent(project_root, summary)
         return summary
-
-    def _poll_classification_jobs(self, summary: PollSummary, project_root: str) -> None:
-        for job_id, spec_id in list(self._classification_jobs.items()):
-            result = self._bot.poll(job_id)
-            if result is None:
-                continue
-            del self._classification_jobs[job_id]
-            original_input = self._classification_raw_input.pop(job_id, None)
-            summary.changed = True
-            summary.turns_recorded += 1
-            try:
-                spec = self.library.find_spec(spec_id)
-            except EntityNotFoundUsageError:
-                continue
-            spec.classifying = False
-            if result.success and result.spec_name:
-                spec.apply_generated_name(result.spec_name, force=False)
-            converted_end_state = False
-            if (
-                result.success
-                and result.end_state
-                and original_input is not None
-                and spec.end_state == original_input
-            ):
-                spec.apply_generated_end_state(result.end_state)
-                converted_end_state = True
-            if result.success and result.is_quick is True:
-                spec.classification_reason = result.classification_reason
-                if result.questions:
-                    spec.kind = SpecKind.QUICK
-                    spec.pending_quick_approval = True
-                    for draft in result.questions:
-                        spec.add_question(
-                            draft.question, context=draft.context, options=draft.options
-                        )
-                    self._reconcile_spec_attention(spec)
-                    q_count = spec.unanswered_question_count
-                    summary.events.append(FeedbackEvent.DEVIATION)
-                    summary.notice = (
-                        f"Quick spec '{spec.title}' has {q_count} question"
-                        f'{"s" if q_count != 1 else ""} — press q to answer'
-                    )
-                    self._log_console(
-                        ConsoleEntryKind.BOT,
-                        'Questions',
-                        f"Holding quick spec '{spec.title}' for {q_count} clarifying question"
-                        f'{"s" if q_count != 1 else ""}',
-                    )
-                else:
-                    self._activate_quick_spec(spec, summary=summary)
-            else:
-                spec.kind = SpecKind.FULL
-                reason = result.classification_reason if result.success else ''
-                spec.classification_reason = reason
-                if spec.zero_state_ready and spec.zero_state:
-                    self._log_console(
-                        ConsoleEntryKind.BOT,
-                        'Triage',
-                        f"Classified '{spec.title}' as Full — using {len(spec.zero_state)} pre-verified fact(s) from Discover",
-                    )
-                else:
-                    detail = (
-                        f"Classified '{spec.title}' as Full ({reason}) — gathering zero state"
-                        if reason
-                        else f"Defaulting '{spec.title}' to Full spec — gathering zero state"
-                    )
-                    self._start_zero_state_job(
-                        spec,
-                        project_root,
-                        force_name=False,
-                        refine_end_state=not converted_end_state,
-                        console_message=detail,
-                    )
-
-    def _poll_zero_state_jobs(self, summary: PollSummary, project_root: str) -> None:
-        for job_id, spec_id in list(self._zero_state_jobs.items()):
-            result = self._bot.poll(job_id)
-            if result is None:
-                continue
-            del self._zero_state_jobs[job_id]
-            force_name = job_id in self._zero_state_force_name
-            self._zero_state_force_name.discard(job_id)
-            original_input = self._zero_state_refine_end_state.pop(job_id, None)
-            summary.changed = True
-            summary.turns_recorded += 1
-            try:
-                spec = self.library.find_spec(spec_id)
-            except EntityNotFoundUsageError:
-                continue
-            if result.success and result.facts:
-                if (
-                    result.end_state
-                    and original_input is not None
-                    and spec.end_state == original_input
-                ):
-                    spec.apply_generated_end_state(result.end_state)
-                spec.complete_zero_state(list(result.facts))
-                if result.spec_name:
-                    spec.apply_generated_name(result.spec_name, force=force_name)
-                added_questions = 0
-                for draft in result.questions:
-                    before = len(spec.questions)
-                    spec.add_question(draft.question, context=draft.context, options=draft.options)
-                    if len(spec.questions) > before:
-                        added_questions += 1
-                summary.events.append(
-                    FeedbackEvent.DEVIATION if added_questions > 0 else FeedbackEvent.COMPLETE
-                )
-                if added_questions > 0:
-                    self._reconcile_spec_attention(spec)
-                    q_count = spec.unanswered_question_count
-                    summary.notifications.append(
-                        Notification(
-                            kind=NotificationKind.QUESTIONS_READY,
-                            title='Questions Ready',
-                            body=(
-                                f'{q_count} clarifying question'
-                                f"{'s' if q_count != 1 else ''} waiting on '{spec.title}'"
-                            ),
-                        )
-                    )
-                    summary.notice = (
-                        f'Zero state ready ({len(spec.zero_state)} facts · '
-                        f'{q_count} question{"s" if q_count != 1 else ""} — press q)'
-                    )
-                    self._log_console(
-                        ConsoleEntryKind.BOT,
-                        'Questions',
-                        f'Raised {added_questions} clarifying question'
-                        f"{'s' if added_questions != 1 else ''} for '{spec.title}'",
-                    )
-                else:
-                    criteria_suggested = False
-                    if (
-                        spec.can_suggest_criteria
-                        and not spec.criteria
-                        and not spec.has_unanswered_questions
-                    ):
-                        criteria_suggested = (
-                            self._start_suggest_criteria_job(spec, project_root) is not None
-                        )
-                    if criteria_suggested:
-                        summary.notice = (
-                            f'Zero state ready ({len(spec.zero_state)} facts)'
-                            ' — suggesting completion criteria...'
-                        )
-                    else:
-                        summary.notice = f'Zero state ready ({len(spec.zero_state)} facts)'
-                self._log_console(
-                    ConsoleEntryKind.BOT,
-                    'Zero State',
-                    f"Ready for '{spec.title}' ({len(spec.zero_state)} facts)",
-                )
-            else:
-                spec.zero_state_working = False
-                summary.events.append(FeedbackEvent.ERROR)
-                error_text = result.error or 'Failed to gather zero state'
-                summary.notice = error_text
-                self._log_console(ConsoleEntryKind.ERROR, 'Zero State', error_text)
-
-    def _poll_question_jobs(self, summary: PollSummary, project_root: str) -> None:
-        for job_id, spec_id in list(self._question_jobs.items()):
-            result = self._bot.poll(job_id)
-            if result is None:
-                continue
-            del self._question_jobs[job_id]
-            is_followup = job_id in self._followup_question_jobs
-            self._followup_question_jobs.discard(job_id)
-            summary.changed = True
-            summary.turns_recorded += 1
-            try:
-                spec = self.library.find_spec(spec_id)
-            except EntityNotFoundUsageError:
-                continue
-            spec.asking_questions = False
-            if result.success:
-                added = 0
-                for draft in result.questions:
-                    before = len(spec.questions)
-                    spec.add_question(draft.question, context=draft.context, options=draft.options)
-                    if len(spec.questions) > before:
-                        added += 1
-                if added > 0:
-                    self._reconcile_spec_attention(spec)
-                    summary.events.append(FeedbackEvent.DEVIATION)
-                    kind_label = 'follow-up' if is_followup else 'clarifying'
-                    summary.notifications.append(
-                        Notification(
-                            kind=NotificationKind.QUESTIONS_READY,
-                            title='Questions Ready',
-                            body=(
-                                f'{added} {kind_label} question{"s" if added != 1 else ""} '
-                                f"waiting on '{spec.title}'"
-                            ),
-                        )
-                    )
-                    summary.notice = (
-                        f'{added} {kind_label} question{"s" if added != 1 else ""} '
-                        f'{"raised" if is_followup else "added"} — press q to answer'
-                    )
-                    self._log_console(
-                        ConsoleEntryKind.BOT,
-                        'Questions',
-                        f"Added {added} {kind_label} question{'s' if added != 1 else ''} for '{spec.title}'",
-                    )
-                elif is_followup and not spec.has_unanswered_questions and not spec.archived:
-                    quick_activated, criteria_suggested = self._finalize_answered_spec(
-                        spec, project_root
-                    )
-                    summary.events.append(FeedbackEvent.COMPLETE)
-                    if quick_activated:
-                        summary.notice = f"Answers clear — quick spec '{spec.title}' auto-approved"
-                    elif criteria_suggested:
-                        summary.notice = 'Answers clear — suggesting completion criteria...'
-                    else:
-                        summary.notice = 'All spec questions answered — review then press Shift+G'
-                    self._log_console(
-                        ConsoleEntryKind.BOT,
-                        'Questions',
-                        f"Answers clear for '{spec.title}' — no follow-up questions",
-                    )
-                else:
-                    summary.events.append(FeedbackEvent.COMPLETE)
-                    summary.notice = 'Spec looks clear — no new questions'
-                    self._log_console(
-                        ConsoleEntryKind.BOT,
-                        'Questions',
-                        f"No remaining ambiguities found for '{spec.title}'",
-                    )
-            else:
-                summary.events.append(FeedbackEvent.ERROR)
-                error_text = result.error or 'Failed to generate clarifying questions'
-                self._log_console(ConsoleEntryKind.ERROR, 'Questions', error_text)
-                if is_followup and not spec.has_unanswered_questions and not spec.archived:
-                    self._finalize_answered_spec(spec, project_root)
-                    summary.notice = f'{error_text} — continuing with recorded answers'
-                else:
-                    summary.notice = error_text
-
-    def _poll_criteria_suggest_jobs(self, summary: PollSummary) -> None:
-        for job_id, spec_id in list(self._criteria_suggest_jobs.items()):
-            result = self._bot.poll(job_id)
-            if result is None:
-                continue
-            del self._criteria_suggest_jobs[job_id]
-            summary.changed = True
-            summary.turns_recorded += 1
-            try:
-                spec = self.library.find_spec(spec_id)
-            except EntityNotFoundUsageError:
-                continue
-            spec.suggesting_criteria = False
-            if result.success and result.criteria:
-                existing_lower = {c.strip().casefold() for c in spec.criteria}
-                added = 0
-                for criterion in result.criteria:
-                    cleaned = criterion.strip()
-                    if cleaned and cleaned.casefold() not in existing_lower:
-                        spec.add_criterion(cleaned)
-                        existing_lower.add(cleaned.casefold())
-                        added += 1
-                if added > 0:
-                    summary.events.append(FeedbackEvent.COMPLETE)
-                    summary.notice = (
-                        f'Suggested {added} completion criteri'
-                        f'{"on" if added == 1 else "a"} — review then press Shift+G'
-                    )
-                    self._log_console(
-                        ConsoleEntryKind.BOT,
-                        'Criteria',
-                        f'Suggested {added} completion criteri'
-                        f"{'on' if added == 1 else 'a'} for '{spec.title}'",
-                    )
-            elif not result.success and result.error:
-                self._log_console(ConsoleEntryKind.ERROR, 'Criteria', result.error)
-
-    def _poll_plans_gen_jobs(self, summary: PollSummary) -> None:
-        for job_id, spec_id in list(self._plans_gen_jobs.items()):
-            result = self._bot.poll(job_id)
-            if result is None:
-                continue
-            del self._plans_gen_jobs[job_id]
-            summary.changed = True
-            summary.turns_recorded += 1
-            try:
-                spec = self.library.find_spec(spec_id)
-            except EntityNotFoundUsageError:
-                continue
-            spec.generating_plans = False
-            if result.success and result.plans:
-                self._apply_generated_plans(spec, result)
-                summary.events.append(FeedbackEvent.COMPLETE)
-                summary.notice = f'Generated {len(result.plans)} plan(s) and tasks'
-                self._log_console(
-                    ConsoleEntryKind.BOT,
-                    'Planner',
-                    f"Generated {len(result.plans)} plan(s) for '{spec.title}'",
-                )
-            else:
-                summary.events.append(FeedbackEvent.ERROR)
-                error_text = result.error or 'Failed to generate plans'
-                summary.notice = error_text
-                self._log_console(ConsoleEntryKind.ERROR, 'Planner', error_text)
-
-    def _poll_tasks_gen_jobs(self, summary: PollSummary) -> None:
-        for job_id, (spec_id, plan_id) in list(self._tasks_gen_jobs.items()):
-            result = self._bot.poll(job_id)
-            if result is None:
-                continue
-            del self._tasks_gen_jobs[job_id]
-            summary.changed = True
-            summary.turns_recorded += 1
-            try:
-                spec = self.library.find_spec(spec_id)
-                plan = spec.find_plan(plan_id)
-            except EntityNotFoundUsageError:
-                continue
-            plan.generating_tasks = False
-            if result.success and result.tasks:
-                for instructions in result.tasks:
-                    if instructions.strip():
-                        plan.add_task(instructions)
-                summary.events.append(FeedbackEvent.COMPLETE)
-                summary.notice = f'Generated {len(result.tasks)} task(s) for {plan.name}'
-                self._log_console(
-                    ConsoleEntryKind.BOT,
-                    'Planner',
-                    f"Generated {len(result.tasks)} task(s) for '{plan.name}'",
-                    plan_id=plan.id,
-                )
-            else:
-                summary.events.append(FeedbackEvent.ERROR)
-                error_text = result.error or 'Failed to generate tasks'
-                summary.notice = error_text
-                self._log_console(ConsoleEntryKind.ERROR, 'Planner', error_text, plan_id=plan.id)
-
-    def _poll_deviation_fix_jobs(self, summary: PollSummary) -> None:
-        for job_id, (spec_id, plan_id, task_id, _deviation_id) in list(
-            self._deviation_fix_jobs.items()
-        ):
-            result = self._bot.poll(job_id)
-            if result is None:
-                continue
-            del self._deviation_fix_jobs[job_id]
-            summary.changed = True
-            summary.turns_recorded += 1
-            try:
-                spec = self.library.find_spec(spec_id)
-            except EntityNotFoundUsageError:
-                continue
-            if result.success and result.plans:
-                created_plans: list[Plan] = []
-                for draft in result.plans:
-                    new_plan = spec.add_plan(draft.name, draft.planned_state)
-                    for instructions in draft.tasks:
-                        if instructions.strip():
-                            new_plan.add_task(instructions)
-                    created_plans.append(new_plan)
-                if created_plans:
-                    spec.selected_plan_id = created_plans[0].id
-                    if not any(plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans):
-                        spec.status = WorkStatus.REVIEWING
-                    summary.events.append(FeedbackEvent.CREATE)
-                    summary.notice = f"Created fix plan '{created_plans[0].name}' in '{spec.title}'"
-                    self._log_console(
-                        ConsoleEntryKind.BOT,
-                        'Planner',
-                        f"Created deviation fix plan '{created_plans[0].name}' in '{spec.title}'",
-                        plan_id=created_plans[0].id,
-                        task_id=task_id,
-                    )
-            else:
-                error_text = result.error or 'Nothing to fix for this deviation'
-                summary.events.append(FeedbackEvent.ERROR)
-                summary.notifications.append(
-                    Notification(
-                        kind=NotificationKind.ERROR, title='Deviation Fix Error', body=error_text
-                    )
-                )
-                summary.notice = error_text
-                self._log_console(
-                    ConsoleEntryKind.ERROR, 'Planner', error_text, plan_id=plan_id, task_id=task_id
-                )
 
     def _poll_agent(self, project_root: str, summary: PollSummary) -> None:
         active_plan_id = self._active_task[1] if self._active_task is not None else None
@@ -1822,7 +1470,12 @@ class PlanningService:
 
         if result.stopped:
             task.status = WorkStatus.HALTED
+            task.timing.pause()
             plan.status = WorkStatus.HALTED
+            plan.timing.pause()
+            spec.timing.pause()
+            self._warm_spec_sessions.discard(spec.id)
+            self._warm_spec_last_plan.pop(spec.id, None)
             self._last_halted_plan_id = plan.id
             if spec.status == WorkStatus.IN_PROGRESS and not any(
                 other.status == WorkStatus.IN_PROGRESS for other in spec.active_plans
@@ -1850,6 +1503,7 @@ class PlanningService:
             )
         elif result.success:
             task.status = WorkStatus.COMPLETE
+            task.timing.mark_completed()
             summary.events.append(FeedbackEvent.COMPLETE)
             output_first_line = (result.output.strip().splitlines() or ['Task complete'])[0]
             self._log_console(
@@ -1863,7 +1517,12 @@ class PlanningService:
             self._update_plan_after_task(spec, plan, project_root, summary)
         else:
             task.status = WorkStatus.ERRORED
+            task.timing.pause()
             plan.status = WorkStatus.ERRORED
+            plan.timing.pause()
+            spec.timing.pause()
+            self._warm_spec_sessions.discard(spec.id)
+            self._warm_spec_last_plan.pop(spec.id, None)
             summary.events.append(FeedbackEvent.ERROR)
             first_line = (result.output.strip().splitlines() or ['Agent run failed'])[0]
             summary.notifications.append(
@@ -1928,6 +1587,9 @@ class PlanningService:
                 for criterion_index in result.validated_criteria:
                     spec.mark_criterion_complete(criterion_index, True)
                 if result.plans:
+                    spec.completion_summary = ''
+                    spec.timing.reset_completion()
+                    spec.timing.pause()
                     for draft in result.plans:
                         new_plan = spec.add_plan(draft.name, draft.planned_state)
                         for instructions in draft.tasks:
@@ -1944,6 +1606,8 @@ class PlanningService:
                     )
                 elif spec.all_criteria_complete:
                     spec.status = WorkStatus.COMPLETE
+                    spec.completion_summary = result.reply.strip()
+                    spec.timing.mark_completed()
                     summary.events.append(FeedbackEvent.SPEC_COMPLETE)
                     summary.notifications.append(
                         Notification(
@@ -1959,6 +1623,7 @@ class PlanningService:
                         f"All criteria validated for '{spec.title}'",
                     )
                 else:
+                    spec.timing.pause()
                     verified_count = len(spec.completed_criteria)
                     total_count = len(spec.criteria)
                     if not any(plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans):
@@ -1977,6 +1642,7 @@ class PlanningService:
                 if result.reply:
                     self._log_console(ConsoleEntryKind.BOT, 'Validator', result.reply)
             else:
+                spec.timing.pause()
                 if not any(plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans):
                     spec.status = WorkStatus.ATTENTION
                 summary.events.append(FeedbackEvent.ERROR)
@@ -2073,15 +1739,11 @@ class PlanningService:
 
     def _maybe_start_scout_ahead(
         self,
-        current_spec: Specification,
+        current_spec: Specification,  # noqa: ARG002
         current_plan: Plan,
-        current_task_id: str,
+        current_task_id: str,  # noqa: ARG002
         project_root: str,
     ) -> None:
-        if self._maybe_start_scout_for_plan(
-            current_spec, current_plan, project_root, exclude_task_id=current_task_id
-        ):
-            return
         for spec in self.library.active_specs:
             if spec.is_quick:
                 continue
@@ -2150,6 +1812,8 @@ class PlanningService:
                 continue
             plan.verifying = False
             if result.cancelled or spec.archived or plan.archived:
+                plan.timing.pause()
+                spec.timing.pause()
                 continue
             if result.success:
                 plan.sentinel_summary = result.summary
@@ -2209,6 +1873,8 @@ class PlanningService:
                 if target_task is not None:
                     target_task.record_deviation(deviation_text)
                 plan.status = WorkStatus.ATTENTION
+                plan.timing.pause()
+                spec.timing.pause()
                 self._reconcile_spec_attention(spec)
                 summary.events.append(FeedbackEvent.DEVIATION)
                 summary.notifications.append(
@@ -2236,6 +1902,8 @@ class PlanningService:
     ) -> None:
         if plan.has_unacknowledged_deviations:
             plan.status = WorkStatus.ATTENTION
+            plan.timing.pause()
+            spec.timing.pause()
             self._reconcile_spec_attention(spec)
             count = len(plan.unacknowledged_deviations)
             summary.notice = (
@@ -2257,6 +1925,7 @@ class PlanningService:
             )
         else:
             plan.status = WorkStatus.COMPLETE
+            plan.timing.mark_completed()
             summary.notice = f"Plan '{plan.name}' complete"
             summary.notifications.append(
                 Notification(
@@ -2331,14 +2000,18 @@ class PlanningService:
         execution_mode: str,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        verify_on_finish: bool = True,
     ) -> str:
+        extra_kwargs = self._attachment_kwargs(image_paths, file_paths)
+        if self._accepts_kwarg(self._agent.start, 'verify_on_finish'):
+            extra_kwargs['verify_on_finish'] = verify_on_finish  # type: ignore[assignment]
         return self._agent.start(
             prompt,
             working_directory=working_directory,
             yolo=yolo,
             session_key=session_key,
             execution_mode=execution_mode,
-            **self._attachment_kwargs(image_paths, file_paths),
+            **extra_kwargs,  # type: ignore[arg-type]
         )
 
     def _cancel_obsolete_scout_for_task(self, task_id: str) -> None:
@@ -2359,20 +2032,44 @@ class PlanningService:
             sha = self._head_sha_provider()
             if isinstance(sha, str) and sha.strip():
                 plan.checkpoint_sha = sha.strip()
-        session_key = f'plan-{plan.id}'
+        agent_session_key = f'spec-{spec.id}'
+        console_session_key = f'plan-{plan.id}'
         execution_mode = 'quick' if spec.is_quick else 'full'
-        prompt = self._build_task_prompt(spec, plan, task, project_root)
+        warm_session = not spec.is_quick and spec.id in self._warm_spec_sessions
+        plan_changed_in_session = warm_session and self._warm_spec_last_plan.get(spec.id) != plan.id
+        remaining_other_tasks = [
+            sibling
+            for sibling in plan.active_tasks
+            if sibling.id != task.id and sibling.status != WorkStatus.COMPLETE
+        ]
+        is_final_plan_task = spec.is_quick or not remaining_other_tasks
+        prompt = self._build_task_prompt(
+            spec,
+            plan,
+            task,
+            project_root,
+            warm_session=warm_session,
+            plan_changed_in_session=plan_changed_in_session,
+            is_final_plan_task=is_final_plan_task,
+        )
         if plan.steering_notes:
             plan.drain_steering_notes()
         run_id = self._start_agent_run(
             prompt,
             working_directory=project_root,
             yolo=True,
-            session_key=session_key,
+            session_key=agent_session_key,
             execution_mode=execution_mode,
             image_paths=tuple(spec.image_paths),
             file_paths=tuple(spec.file_paths),
+            verify_on_finish=is_final_plan_task,
         )
+        if not spec.is_quick:
+            self._warm_spec_sessions.add(spec.id)
+            self._warm_spec_last_plan[spec.id] = plan.id
+        spec.timing.mark_started()
+        plan.timing.mark_started()
+        task.timing.mark_started()
         task.run_id = run_id
         task.scouting = False
         task.status = WorkStatus.IN_PROGRESS
@@ -2393,7 +2090,7 @@ class PlanningService:
             f'Started: {task.instructions}',
             plan_id=plan.id,
             task_id=task.id,
-            session_key=session_key,
+            session_key=console_session_key,
         )
         self._maybe_start_scout_ahead(spec, plan, task.id, project_root)
 
@@ -2407,170 +2104,29 @@ class PlanningService:
             spec.selected_plan_id = spec.active_plans[0].id
 
     @staticmethod
-    def _build_task_prompt(spec: Specification, plan: Plan, task: Task, project_root: str) -> str:
-        if spec.is_quick:
-            sections = [
-                f'Project directory: {project_root}\nOperate strictly inside this project directory.',
-                f'Quick Spec: {spec.title}',
-                f'Current Task Instructions:\n{task.instructions}',
-            ]
-            if spec.context.strip():
-                sections.append(
-                    f'Discovery Context (Agreed Approach & Findings):\n{spec.context.strip()}'
-                )
-            if spec.image_paths:
-                img_lines = '\n'.join(f'- {path}' for path in spec.image_paths)
-                sections.append(
-                    f'Attached Reference Images (inspect with `view_image` if needed):\n{img_lines}'
-                )
-            if spec.file_paths:
-                file_lines = '\n'.join(f'- {path}' for path in spec.file_paths)
-                sections.append(
-                    f'Attached Reference Files (read with file tools if needed):\n{file_lines}'
-                )
-            brief_block = PlanningService._format_scout_brief(task.brief, project_root)
-            if brief_block:
-                sections.append(brief_block)
-            if spec.decisions_summary:
-                decision_lines = '\n'.join(
-                    f'- Q: {question}\n  A: {answer}' for question, answer in spec.decisions_summary
-                )
-                sections.append(f'Spec Decisions (User Clarifications):\n{decision_lines}')
-            if plan.steering_notes:
-                guidance_lines = '\n'.join(f'- {note}' for note in plan.steering_notes)
-                sections.append(f'User Steering Guidance:\n{guidance_lines}')
-            sections.append(
-                'Quick Spec execution rules:\n'
-                '- Make the smallest, most direct edit that satisfies the request. '
-                'Do not refactor sibling modules, rename shared constants, or clean up unrelated code.\n'
-                '- Keep research brief: locate the exact target file(s), make the edit, and verify.\n'
-                '- Run only the relevant test(s) covering the code you changed. '
-                'Skip full-suite runs and extra repository-wide verification steps unless strictly necessary for this change.\n'
-                '- Report anything unexpected or unplanned on a line beginning with `DEVIATION:`.'
-            )
-            return '\n\n'.join(sections)
-
-        criteria_lines = '\n'.join(f'- {criterion}' for criterion in spec.criteria) or '- None'
-        zero_state_lines = '\n'.join(f'- {fact}' for fact in spec.zero_state) or '- None'
-        completed_lines: list[str] = []
-        upcoming_lines: list[str] = []
-        seen_current = False
-        for sibling in plan.active_tasks:
-            if sibling.id == task.id:
-                seen_current = True
-                continue
-            if sibling.status == WorkStatus.COMPLETE:
-                completed_lines.append(f'- [done] {sibling.instructions}')
-                completed_lines.extend(
-                    f'  - DEVIATION: {deviation.summary}' for deviation in sibling.deviations
-                )
-            elif seen_current:
-                upcoming_lines.append(f'- [later] {sibling.instructions}')
-
-        prior_plan_lines: list[str] = []
-        for sibling_plan in spec.active_plans:
-            if sibling_plan.id == plan.id:
-                break
-            if sibling_plan.status == WorkStatus.COMPLETE:
-                done_tasks = [
-                    sibling_task.instructions
-                    for sibling_task in sibling_plan.active_tasks
-                    if sibling_task.status == WorkStatus.COMPLETE
-                ]
-                task_summary = (
-                    '; '.join(done_tasks[:5])
-                    + (f' (+{len(done_tasks) - 5} more)' if len(done_tasks) > 5 else '')
-                    if done_tasks
-                    else sibling_plan.planned_state
-                )
-                prior_plan_lines.append(f'- {sibling_plan.name}: {task_summary}')
-
-        sections = [
-            f'Project directory: {project_root}\nOperate strictly inside this project directory.',
-            f'Specification End State:\n{spec.end_state}',
-        ]
-        if spec.context.strip():
-            sections.append(
-                f'Discovery Context (Agreed Approach & Findings):\n{spec.context.strip()}'
-            )
-        if spec.image_paths:
-            img_lines = '\n'.join(f'- {path}' for path in spec.image_paths)
-            sections.append(
-                f'Attached Reference Images (inspect with `view_image` if needed):\n{img_lines}'
-            )
-        if spec.file_paths:
-            file_lines = '\n'.join(f'- {path}' for path in spec.file_paths)
-            sections.append(
-                f'Attached Reference Files (read with file tools if needed):\n{file_lines}'
-            )
-        sections.extend(
-            [f'Acceptance Criteria:\n{criteria_lines}', f'Zero State Facts:\n{zero_state_lines}']
+    def _build_task_prompt(
+        spec: Specification,
+        plan: Plan,
+        task: Task,
+        project_root: str,
+        *,
+        warm_session: bool = False,
+        plan_changed_in_session: bool = False,
+        is_final_plan_task: bool = True,
+    ) -> str:
+        return build_task_prompt(
+            spec,
+            plan,
+            task,
+            project_root,
+            warm_session=warm_session,
+            plan_changed_in_session=plan_changed_in_session,
+            is_final_plan_task=is_final_plan_task,
         )
-        if spec.decisions_summary:
-            decision_lines = '\n'.join(
-                f'- Q: {question}\n  A: {answer}' for question, answer in spec.decisions_summary
-            )
-            sections.append(f'Spec Decisions (User Clarifications):\n{decision_lines}')
-        if prior_plan_lines:
-            sections.append(
-                'Earlier Completed Plans in this Specification:\n' + '\n'.join(prior_plan_lines)
-            )
-        sections.append(f'Plan: {plan.name}\nPlanned State: {plan.planned_state}')
-        if completed_lines:
-            sections.append('Already completed in this Plan:\n' + '\n'.join(completed_lines))
-        sections.append(f'Current Task Instructions:\n{task.instructions}')
-        brief_block = PlanningService._format_scout_brief(task.brief, project_root)
-        if brief_block:
-            sections.append(brief_block)
-        if plan.steering_notes:
-            guidance_lines = '\n'.join(f'- {note}' for note in plan.steering_notes)
-            sections.append(f'User Steering Guidance:\n{guidance_lines}')
-        if upcoming_lines:
-            sections.append(
-                'Upcoming tasks in this Plan (do not implement these yet unless strictly required):\n'
-                + '\n'.join(upcoming_lines)
-            )
-        sections.append(
-            'Full Spec execution rules:\n'
-            '- Be thorough: inspect surrounding code, callers, tests, and project conventions '
-            'before editing so the implementation fits cleanly into the architecture.\n'
-            '- Focus strictly on completing the Current Task Instructions above while handling '
-            'edge cases, error paths, and ripple effects in dependent modules/tests.\n'
-            '- Add or update tests covering the new behavior and edge cases, and run thorough '
-            'verification checks (targeted tests plus broader suite/smoke checks as appropriate).\n'
-            '- If you encounter anything unexpected or unplanned while completing this task, '
-            'report it on a line beginning with `DEVIATION:` so it is recorded on this task.'
-        )
-        return '\n\n'.join(sections)
 
     @staticmethod
     def _format_scout_brief(brief: TaskBrief | None, project_root: str) -> str:
-        if brief is None or not brief.summary.strip():
-            return ''
-        root = Path(project_root).resolve() if project_root else None
-        stale_files: list[str] = []
-        if root is not None:
-            for rel_path, saved_mtime_ns, saved_size in brief.file_stamps:
-                candidate = root / rel_path
-                try:
-                    stat = candidate.stat()
-                except OSError:
-                    stale_files.append(rel_path)
-                    continue
-                if int(stat.st_mtime_ns) != saved_mtime_ns or int(stat.st_size) != saved_size:
-                    stale_files.append(rel_path)
-        parts = ['Scout Briefing (Pre-Researched Read-Only Context):\n' + brief.summary.strip()]
-        if brief.suggested_tests:
-            parts.append(
-                'Suggested targeted tests:\n'
-                + '\n'.join(f'- {test_path}' for test_path in brief.suggested_tests)
-            )
-        if stale_files:
-            parts.append(
-                'Note — these scouted files changed during the prior task; re-read before editing:\n'
-                + '\n'.join(f'- {path}' for path in stale_files)
-            )
-        return '\n\n'.join(parts)
+        return format_scout_brief(brief, project_root)
 
     def resolve_spec(self, spec_id: str | None = None) -> Specification:
         return self._resolve_spec(spec_id)

@@ -470,19 +470,38 @@ def draw_branch_dropdown(
     header_h = painter.scaled_pixels(20)
     header_rect = pygame.Rect(inner_x, rect.top + pad, inner_w, header_h)
 
+    refresh_rect = widgets['refresh']
+    refresh_disabled = changes.git_busy
+    refresh_hovered = (
+        not refresh_disabled and mouse_pos is not None and refresh_rect.collidepoint(mouse_pos)
+    )
+    if refresh_hovered:
+        painter.box(
+            refresh_rect, border=theme.accent, fill=theme.surface, radius=painter.scaled_pixels(4)
+        )
+    painter.icon(
+        'ui/refresh',
+        refresh_rect.center,
+        painter.scaled_pixels(12),
+        theme.muted
+        if refresh_disabled
+        else (theme.icon_active if refresh_hovered else theme.icon_muted),
+    )
+
     ab_text = changes.ahead_behind.badge_text
     busy_text = changes.git_busy_label if changes.git_busy else ''
     right_badge = busy_text or ab_text
-    right_limit = header_rect.right
+    right_limit = refresh_rect.left - painter.scaled_pixels(4)
     if right_badge:
         badge_surf = painter.glyphs(
             painter.hint_font, right_badge, theme.accent if busy_text else theme.muted
         )
-        badge_x = header_rect.right - badge_surf.get_width()
-        painter.surface.blit(
-            badge_surf, (badge_x, header_rect.centery - badge_surf.get_height() // 2)
-        )
-        right_limit = badge_x - painter.scaled_pixels(6)
+        badge_x = right_limit - badge_surf.get_width()
+        if badge_x > header_rect.left + painter.scaled_pixels(60):
+            painter.surface.blit(
+                badge_surf, (badge_x, header_rect.centery - badge_surf.get_height() // 2)
+            )
+            right_limit = badge_x - painter.scaled_pixels(6)
 
     if ide.project.git_branch:
         br_copy_sz = max(14, min(header_h, painter.scaled_pixels(18)))

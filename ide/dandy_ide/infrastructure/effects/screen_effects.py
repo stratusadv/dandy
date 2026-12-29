@@ -3,7 +3,7 @@ import math
 
 import pygame
 
-from dandy_ide.infrastructure.crt_effect import (
+from dandy_ide.infrastructure.effects.crt_effect import (
     SCANLINE_PERIOD,
     VIGNETTE_CURVE,
     VIGNETTE_SPAN,

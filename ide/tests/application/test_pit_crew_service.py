@@ -208,6 +208,8 @@ def test_scout_prebriefs_upcoming_task_and_flags_stale_files(tmp_path: Path) -> 
     plan = spec.add_plan("Core Plan", "Implement core feature")
     t1 = plan.add_task("Add domain model")
     t2 = plan.add_task("Wire into app.py")
+    plan2 = spec.add_plan("Follow-up Plan", "Integrate UI")
+    t3 = plan2.add_task("Render changes from app.py")
 
     planning.set_plan_status(WorkStatus.APPROVED, plan.id, project_root=str(tmp_path))
     assert t1.scouting is True
@@ -227,11 +229,8 @@ def test_scout_prebriefs_upcoming_task_and_flags_stale_files(tmp_path: Path) -> 
     assert t1.scouting is False
     assert t1.brief is not None
 
-    planning.run_plan(str(tmp_path), plan.id)
-    assert "Scout Briefing (Pre-Researched Read-Only Context)" in agent.prompts[0]
-    assert "tests/test_app.py" in agent.prompts[0]
-    assert "re-read before editing" not in agent.prompts[0]
-    assert t2.scouting is True
+    planning.set_plan_status(WorkStatus.APPROVED, plan2.id, project_root=str(tmp_path))
+    assert t3.scouting is True
     scout_job_2 = [jid for jid in bot.pending if jid != scout_job_1][0]
     bot.finish(
         scout_job_2,
@@ -243,15 +242,27 @@ def test_scout_prebriefs_upcoming_task_and_flags_stale_files(tmp_path: Path) -> 
         ),
     )
     planning.poll(str(tmp_path))
-    assert t2.brief is not None
+    assert t3.brief is not None
+
+    planning.run_plan(str(tmp_path), plan.id)
+    assert "Scout Briefing (Pre-Researched Read-Only Context)" in agent.prompts[0]
+    assert "tests/test_app.py" in agent.prompts[0]
+    assert "re-read before editing" not in agent.prompts[0]
+    assert t2.scouting is False
 
     time.sleep(0.01)
     target.write_text("x = 2\ny = 3\n", encoding="utf-8")
     agent.finish(t1.run_id or "run-1", success=True)
     planning.poll(str(tmp_path))
-    assert len(agent.prompts) == 2
-    assert "app.py" in agent.prompts[1]
-    assert "re-read before editing" in agent.prompts[1]
+    agent.finish(t2.run_id or "run-2", success=True)
+    planning.poll(str(tmp_path))
+    sentinel_job = next(iter(sentinel.pending))
+    sentinel.finish(sentinel_job, SentinelResult(success=True, summary="Passed"))
+    planning.poll(str(tmp_path))
+
+    planning.run_plan(str(tmp_path), plan2.id)
+    assert "app.py" in agent.prompts[-1]
+    assert "re-read before editing" in agent.prompts[-1]
 
 
 def test_sentinel_verifies_in_snapshot_while_builder_moves_to_next_plan_and_auto_fixes(

@@ -576,7 +576,8 @@ def test_intelligence_bots_and_prompts_follow_dandy_standard():
 
     plans_text = sample_prompts[5].to_str()
     plan_tasks_text = sample_prompts[6].to_str()
-    assert "separation of concerns" in plans_text.lower()
+    assert "minimalism" in plans_text.lower()
+    assert "single focused plan" in plans_text.lower()
     assert "2-4" not in plans_text
     assert "2-5" not in plan_tasks_text
 
@@ -871,7 +872,7 @@ def test_ide_coding_agent_distinguishes_quick_vs_full_spec_instructions(tmp_path
             assert "Smoke test whenever it is accessible" not in quick_guidelines_text
             assert "Full Spec Execution" in full_guidelines_text
             assert "Quick Spec Execution" not in full_guidelines_text
-            assert "be thorough and disciplined" in full_guidelines_text
+            assert "clean, disciplined, and proportional" in full_guidelines_text
             assert "Smoke test whenever it is accessible" in full_guidelines_text
         finally:
             quick_agent.close()

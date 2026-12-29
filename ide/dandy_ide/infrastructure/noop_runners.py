@@ -18,6 +18,7 @@ class NoopAgentRunner:
         execution_mode: str = 'full',  # noqa: ARG002
         image_paths: tuple[str, ...] = (),  # noqa: ARG002
         file_paths: tuple[str, ...] = (),  # noqa: ARG002
+        verify_on_finish: bool = True,  # noqa: ARG002
     ) -> str:
         return f'{self._prefix}-agent'
 
@@ -170,6 +171,8 @@ class NoopBotRunner:
         *,
         completed_criteria: list[int] | None = None,  # noqa: ARG002
         baseline_checkpoint_sha: str = '',  # noqa: ARG002
+        task_summaries: list[str] | None = None,  # noqa: ARG002
+        sentinel_summaries: list[str] | None = None,  # noqa: ARG002
     ) -> str | None:
         return None
 

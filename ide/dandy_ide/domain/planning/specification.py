@@ -6,6 +6,7 @@ from dandy_ide.domain.planning.classification import SpecKind, parse_spec_kind
 from dandy_ide.domain.planning.plan import Plan
 from dandy_ide.domain.planning.question import SpecQuestion
 from dandy_ide.domain.planning.status import WorkStatus, is_legacy_archived_status, parse_status
+from dandy_ide.domain.planning.timing import WorkTiming
 from dandy_ide.domain.serialization import JsonObject
 
 
@@ -38,6 +39,8 @@ class Specification:
     image_paths: list[str] = field(default_factory=list)
     file_paths: list[str] = field(default_factory=list)
     plan_search_query: str = ''
+    completion_summary: str = ''
+    timing: WorkTiming = field(default_factory=WorkTiming)
 
     @classmethod
     def create(
@@ -82,6 +85,7 @@ class Specification:
             source_chat_id=cleaned_chat_id,
             image_paths=cleaned_images,
             file_paths=cleaned_files,
+            timing=WorkTiming.created_now(),
         )
 
     @property
@@ -462,6 +466,12 @@ class Specification:
             'source_chat_id': self.source_chat_id,
             **({'image_paths': list(self.image_paths)} if self.image_paths else {}),
             **({'file_paths': list(self.file_paths)} if self.file_paths else {}),
+            **(
+                {'completion_summary': self.completion_summary}
+                if self.completion_summary.strip()
+                else {}
+            ),
+            **({'timing': self.timing.to_dict()} if self.timing.has_data else {}),
         }
 
     @classmethod
@@ -530,6 +540,11 @@ class Specification:
             for item in (raw_files if isinstance(raw_files, list) else [])
             if isinstance(item, str) and item.strip()
         ]
+        raw_completion_summary = data.get('completion_summary')
+        parsed_completion_summary = (
+            raw_completion_summary.strip() if isinstance(raw_completion_summary, str) else ''
+        )
+        parsed_timing = WorkTiming.from_dict(data.get('timing'))
         spec = cls(
             id=str(data.get('id') or uuid.uuid4().hex[:12]),
             end_state=str(data.get('end_state') or ''),
@@ -551,6 +566,8 @@ class Specification:
             source_chat_id=parsed_source_chat,
             image_paths=parsed_images,
             file_paths=parsed_files,
+            completion_summary=parsed_completion_summary,
+            timing=parsed_timing,
         )
         if spec.selected_plan_id and not any(p.id == spec.selected_plan_id for p in spec.plans):
             active = spec.active_plans

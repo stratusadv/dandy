@@ -5,8 +5,8 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.infrastructure.scale import DEFAULT_WINDOW_SIZE
-from dandy_ide.infrastructure.screen_effects import TubeTvCpuEffect, apply_blueprint_cpu
-from dandy_ide.infrastructure.ui_shaders import (
+from dandy_ide.infrastructure.effects.screen_effects import TubeTvCpuEffect, apply_blueprint_cpu
+from dandy_ide.infrastructure.effects.ui_shaders import (
     apply_shader_effects_cpu,
     collect_workspace_shader_effects,
 )

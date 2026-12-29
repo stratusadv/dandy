@@ -36,6 +36,7 @@ def layout(
     active_field: str | None = None,
     painter: 'Painter | None' = None,
     buffer: str = '',
+    discover_draft: str = '',
 ) -> SceneLayout:
     width, height = size
     metrics = metrics_for_scale(ide.settings.ui_scale)
@@ -169,7 +170,7 @@ def layout(
                 metrics,
                 show_archived=ide.workspace.show_archived_chats,
                 target_panel_width=usable_target_width,
-                discover_buffer=buffer if active_field == 'discover_input' else '',
+                discover_buffer=buffer if active_field == 'discover_input' else discover_draft,
                 painter=painter,
             )
         elif panel_id == 'spec':
@@ -187,6 +188,8 @@ def layout(
                 active_field=active_field,
                 painter=painter,
                 diagram_source_keys=ide.discover.library.diagram_source_keys,
+                completion_summary_expanded=ide.workspace.spec_completion_summary_expanded,
+                timing_expanded=ide.workspace.spec_timing_expanded,
             )
         elif panel_id == 'plan':
             widgets[panel_id] = plan_widgets(
@@ -207,6 +210,7 @@ def layout(
                 pending_rollback_plan_id=ide.workspace.pending_plan_rollback_id,
                 painter=painter,
                 diagram_source_keys=ide.discover.library.diagram_source_keys,
+                timing_expanded=ide.workspace.plan_timing_expanded,
             )
         cursor_x += panel_width
 

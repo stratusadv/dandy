@@ -199,6 +199,7 @@ def draw(
     mouse_pos: tuple[int, int] | None = None,
     show_archived: bool = False,
     project_root: str = '',
+    discover_draft: str = '',
 ) -> None:
     view_state: PanelViewState = widgets['view_state']
     theme = painter.theme
@@ -1029,19 +1030,20 @@ def draw(
     input_active = active_field == 'discover_input'
     input_rect: pygame.Rect = widgets['input']
     input_line_count = int(widgets.get('input_line_count', 1))
-    use_multiline = input_active and (input_line_count > 1 or '\n' in buffer)
+    display_text = buffer if input_active else discover_draft
+    use_multiline = bool(display_text) and (input_line_count > 1 or '\n' in display_text)
     if use_multiline:
         painter.wrapped_field(
             input_rect,
-            buffer,
-            active=True,
+            display_text,
+            active=input_active,
             placeholder='Ask about the project or attach/drop/paste files...',
-            cursor=cursor,
+            cursor=cursor if input_active else None,
         )
     else:
         painter.field(
             input_rect,
-            buffer if input_active else '',
+            display_text,
             active=input_active,
             placeholder='Ask about the project or attach/drop/paste files...',
             cursor=cursor if input_active else None,

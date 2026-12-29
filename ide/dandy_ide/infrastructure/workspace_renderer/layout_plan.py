@@ -18,6 +18,11 @@ from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
     measured_markdown_lines,
 )
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
+from dandy_ide.infrastructure.workspace_renderer.planning_timing_ui import (
+    build_plan_timing_rows,
+    format_timing_pill_label,
+    measure_timing_box_height,
+)
 
 if TYPE_CHECKING:
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
@@ -204,6 +209,7 @@ def widgets(
     pending_rollback_plan_id: str | None = None,
     painter: 'Painter | None' = None,
     diagram_source_keys: AbstractSet[str] | None = None,
+    timing_expanded: bool = False,
 ) -> PanelWidgets:
     padding = metrics.padding
     gap = metrics.gap
@@ -435,6 +441,22 @@ def widgets(
         )
         right_cursor = out['status_btn'].left - ctrl_gap
 
+    duration_label = format_timing_pill_label(selected_plan.timing)
+    if duration_label:
+        duration_w = max(
+            metrics.scaled_pixels(46),
+            (
+                painter._measure_text(painter.hint_font, duration_label) + metrics.scaled_pixels(16)
+                if painter is not None
+                else len(duration_label) * metrics.scaled_pixels(7) + metrics.scaled_pixels(14)
+            ),
+        )
+        if right_cursor - duration_w >= title_left + title_min_width:
+            out['duration_pill'] = pygame.Rect(
+                right_cursor - duration_w, detail_header.centery - pill_h // 2, duration_w, pill_h
+            )
+            right_cursor = out['duration_pill'].left - ctrl_gap
+
     out['edit_plan_name'] = pygame.Rect(
         title_left, ctrl_y, max(36, right_cursor - title_left), ctrl_h
     )
@@ -442,6 +464,14 @@ def widgets(
     section_gap = metrics.scaled_pixels(12)
     section_header_height = metrics.section_header_height
     section_label_gap = metrics.section_label_gap
+    has_timing_section = selected_plan.timing.has_data
+    timing_rows = build_plan_timing_rows(selected_plan) if has_timing_section else []
+    timing_box_h = measure_timing_box_height(metrics, len(timing_rows)) if timing_expanded else 0
+    timing_section_h = 0
+    if has_timing_section:
+        timing_section_h = section_gap + section_header_height
+        if timing_expanded:
+            timing_section_h += section_label_gap + timing_box_h
     viewport_pad_y = max(0, section_gap - 1)
     scrollbar_lane = metrics.scaled_pixels(10)
 
@@ -646,6 +676,7 @@ def widgets(
             + section_header_height
             + section_label_gap
             + tasks_box_h
+            + timing_section_h
             + viewport_pad_y
         )
         return state_md, state_h, measured_tasks, tasks_box_h, total_h
@@ -656,6 +687,9 @@ def widgets(
         selected_plan.planned_state,
         active_field == 'plan_edit_state',
         selected_task_id if active_field == 'plan_edit_task' else None,
+        has_timing_section,
+        timing_expanded,
+        tuple(timing_rows),
         tuple((task.id, task.instructions, bool(task.deviations)) for task in visible_tasks),
         metrics.scale,
         diagram_cache_key,
@@ -823,6 +857,19 @@ def widgets(
     out['task_markdown'] = task_markdown
     out['task_deviation_banners'] = task_deviation_banners
     out['task_deviation_acks'] = task_deviation_acks
+    out['timing_rows'] = timing_rows
+    if has_timing_section:
+        timing_content_y = tasks_top_offset + tasks_box_h
+        out['divider_timing_y'] = origin_y + timing_content_y + section_gap // 2
+        timing_content_y += section_gap
+        out['timing_header'] = pygame.Rect(
+            inner_x, origin_y + timing_content_y, content_width, section_header_height
+        )
+        if timing_expanded:
+            timing_box_y = timing_content_y + section_header_height + section_label_gap
+            out['timing_box'] = pygame.Rect(
+                inner_x, origin_y + timing_box_y, content_width, timing_box_h
+            )
     out['tasks_total'] = detail_total
     out['tasks_capacity'] = detail_viewport.height
     out['tasks_scroll'] = clamped_detail_scroll

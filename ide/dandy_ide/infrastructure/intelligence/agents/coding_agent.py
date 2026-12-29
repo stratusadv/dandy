@@ -35,9 +35,10 @@ class IdeCodingAgent(CodingAgent):
         )
         tools = build_coding_tools(vision_enabled=vision_enabled, audio_enabled=audio_enabled)
         skills = load_project_skills(project_root)
+        self._edit_verification_guard = EditVerificationGuard()
         super().__init__(
             skills=skills,
-            guards=[*default_guards(), EditVerificationGuard()],
+            guards=[*default_guards(), self._edit_verification_guard],
             project_base_path=project_root,
             bot=bot,
             tools=tools,
@@ -45,3 +46,6 @@ class IdeCodingAgent(CodingAgent):
             tool_policy=build_ide_tool_policy(project_root, yolo=yolo),
             register_mcp=True,
         )
+
+    def set_edit_verification_enabled(self, enabled: bool) -> None:
+        self._edit_verification_guard.set_enabled(enabled)

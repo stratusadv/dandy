@@ -617,6 +617,8 @@ class DandyBotRunner:
         *,
         completed_criteria: list[int] | None = None,
         baseline_checkpoint_sha: str = '',
+        task_summaries: list[str] | None = None,
+        sentinel_summaries: list[str] | None = None,
     ) -> str:
         ensure_dandy_environment()
         resolved_root = Path(project_root).resolve() if project_root else Path.cwd()
@@ -631,6 +633,8 @@ class DandyBotRunner:
                 list(completed_plans),
                 list(completed_criteria or ()),
                 baseline_checkpoint_sha,
+                list(task_summaries or ()),
+                list(sentinel_summaries or ()),
                 job_token,
             )
         with self._lock:
@@ -645,6 +649,8 @@ class DandyBotRunner:
         completed_plans: list[str],
         completed_criteria: list[int] | None = None,
         baseline_checkpoint_sha: str = '',
+        task_summaries: list[str] | None = None,
+        sentinel_summaries: list[str] | None = None,
         job_token: CancellationToken | None = None,
     ) -> tuple[object, tuple[int, ...], tuple[GeneratedPlanDraft, ...]]:
         verified_sink: list[int] = []
@@ -668,6 +674,8 @@ class DandyBotRunner:
                 completed_plans=completed_plans,
                 completed_criteria=completed_criteria,
                 baseline_checkpoint_sha=baseline_checkpoint_sha,
+                task_summaries=task_summaries,
+                sentinel_summaries=sentinel_summaries,
             )
             try:
                 reload_agents_md = getattr(agent, 'reload_agents_md', None)

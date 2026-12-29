@@ -5,7 +5,7 @@ from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.agent import ActivityBeat, AgentResult, BotResult
 from dandy_ide.domain.explorer import FileNode
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.ui_shaders import (
+from dandy_ide.infrastructure.effects.ui_shaders import (
     FLAME_FRAGMENT_SHADER_SOURCE,
     FLAME_VERTEX_SHADER_SOURCE,
     ShaderEffect,
@@ -189,7 +189,7 @@ def test_rain_effect_includes_discover_user_message_bubble_ledges(tmp_path) -> N
 
 
 def test_rain_glsl_shader_compiles_and_renders_with_ledges() -> None:
-    from dandy_ide.infrastructure.rain_effect import (
+    from dandy_ide.infrastructure.effects.rain_effect import (
         RAIN_FRAGMENT_SHADER_SOURCE,
         RAIN_VERTEX_SHADER_SOURCE,
         pack_rain_ledges,
@@ -252,7 +252,7 @@ def test_rain_glsl_shader_compiles_and_renders_with_ledges() -> None:
 
 
 def test_new_creative_effects_render_on_cpu_and_collect_cleanly(tmp_path) -> None:
-    from dandy_ide.infrastructure.screen_effects import TubeTvCpuEffect, apply_blueprint_cpu
+    from dandy_ide.infrastructure.effects.screen_effects import TubeTvCpuEffect, apply_blueprint_cpu
 
     ide = _make_ide(tmp_path)
     ide.select_panel('spec')
@@ -293,7 +293,7 @@ def test_new_creative_effects_render_on_cpu_and_collect_cleanly(tmp_path) -> Non
 
 
 def test_map_tube_tv_pointer_tracks_curved_screen_coordinates() -> None:
-    from dandy_ide.infrastructure.screen_effects import map_tube_tv_pointer
+    from dandy_ide.infrastructure.effects.screen_effects import map_tube_tv_pointer
 
     size = (1280, 800)
     assert map_tube_tv_pointer((40, 20), size, 'off') == (40, 20)
@@ -307,7 +307,7 @@ def test_map_tube_tv_pointer_tracks_curved_screen_coordinates() -> None:
 
 
 def test_desk_moths_follow_keyboard_selected_list_items(tmp_path) -> None:
-    from dandy_ide.infrastructure.ambient_effects import resolve_moth_focus_target
+    from dandy_ide.infrastructure.effects.ambient import resolve_moth_focus_target
 
     ide = _make_ide(tmp_path)
     spec_a = ide.create_spec('First spec', name='Spec Alpha')
@@ -345,13 +345,13 @@ def test_desk_moths_follow_keyboard_selected_list_items(tmp_path) -> None:
 
 
 def test_all_new_effect_glsl_shaders_compile_and_render() -> None:
-    from dandy_ide.infrastructure.ambient_effects import (
+    from dandy_ide.infrastructure.effects.ambient import (
         AMBIENT_VERTEX_SHADER_SOURCE,
         CAUSTICS_FRAGMENT_SHADER_SOURCE,
         DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
         KOI_POND_FRAGMENT_SHADER_SOURCE,
     )
-    from dandy_ide.infrastructure.screen_effects import (
+    from dandy_ide.infrastructure.effects.screen_effects import (
         SCREEN_FRAGMENT_SHADER_SOURCE,
         SCREEN_VERTEX_SHADER_SOURCE,
     )
@@ -414,7 +414,7 @@ def test_all_new_effect_glsl_shaders_compile_and_render() -> None:
         v_koi.render(moderngl.TRIANGLES, vertices=3)
         assert any(b > 0 for b in fbo.read(components=4))
 
-        from dandy_ide.infrastructure.retro_neon import (
+        from dandy_ide.infrastructure.effects.retro_neon import (
             RETRO_NEON_FRAGMENT_SHADER_SOURCE,
             render_retro_neon_cpu,
         )
@@ -529,7 +529,7 @@ def test_all_new_effect_glsl_shaders_compile_and_render() -> None:
 def test_shader_time_seconds_preserves_float32_precision_after_long_uptime(monkeypatch) -> None:
     import struct
 
-    from dandy_ide.infrastructure import ui_shaders
+    from dandy_ide.infrastructure.effects import ui_shaders
 
     # Simulate a Linux host with 10 days of monotonic uptime: raw monotonic() loses
     # ~125ms float32 precision, whereas origin-relative shader_time_seconds() stays exact.
@@ -544,7 +544,7 @@ def test_shader_time_seconds_preserves_float32_precision_after_long_uptime(monke
 
 
 def test_desk_moths_resolve_focus_targets_and_smooth_edge_orbits(tmp_path) -> None:
-    from dandy_ide.infrastructure.ambient_effects.desk_moths import (
+    from dandy_ide.infrastructure.effects.ambient.desk_moths import (
         _moth_position_cpu,
         resolve_moth_focus_target,
     )
@@ -607,7 +607,7 @@ def test_desk_moths_resolve_focus_targets_and_smooth_edge_orbits(tmp_path) -> No
 
 
 def test_retro_neon_resolves_current_modal_and_dropdown_keys(tmp_path) -> None:
-    from dandy_ide.infrastructure.retro_neon import resolve_retro_neon_focus_rect
+    from dandy_ide.infrastructure.effects.retro_neon import resolve_retro_neon_focus_rect
 
     ide = _make_ide(tmp_path)
     for key in (
@@ -629,8 +629,8 @@ def test_retro_neon_resolves_current_modal_and_dropdown_keys(tmp_path) -> None:
 def test_rain_ledges_include_current_spec_plan_widgets_and_cache_unchanged_layout(
     tmp_path, monkeypatch
 ) -> None:
-    from dandy_ide.infrastructure import ui_shaders
-    from dandy_ide.infrastructure.rain_effect import extract_rain_ledges
+    from dandy_ide.infrastructure.effects import ui_shaders
+    from dandy_ide.infrastructure.effects.rain_effect import extract_rain_ledges
 
     ide = _make_ide(tmp_path)
     ide.settings.rain_effect = 'normal'
@@ -675,7 +675,7 @@ def test_rain_ledges_include_current_spec_plan_widgets_and_cache_unchanged_layou
 
 
 def test_synapse_tracker_routing_packing_theme_palette_and_cpu_render(tmp_path) -> None:
-    from dandy_ide.infrastructure.ambient_effects.synapse import (
+    from dandy_ide.infrastructure.effects.ambient.synapse import (
         MAX_SYNAPSE_SEGMENTS,
         SynapseBolt,
         SynapseTracker,
@@ -686,7 +686,7 @@ def test_synapse_tracker_routing_packing_theme_palette_and_cpu_render(tmp_path) 
         synapse_preset_for_level,
         synapse_theme_palette,
     )
-    from dandy_ide.infrastructure.ui_shaders import collect_workspace_shader_effects
+    from dandy_ide.infrastructure.effects.ui_shaders import collect_workspace_shader_effects
 
     tracker = SynapseTracker()
     assert tracker.step((120.0, 200.0), now=1.0, level='pulse') == ()
@@ -770,7 +770,7 @@ def test_synapse_tracker_routing_packing_theme_palette_and_cpu_render(tmp_path) 
 def test_synapse_panel_slide_fires_single_bolt_to_settled_position_without_chasing(
     tmp_path,
 ) -> None:
-    from dandy_ide.infrastructure.ambient_effects.synapse import (
+    from dandy_ide.infrastructure.effects.ambient.synapse import (
         SynapseTracker,
         resolve_synapse_focus,
     )
@@ -829,7 +829,7 @@ def test_synapse_glsl_shader_compiles_and_renders_when_gl_available() -> None:
     except Exception:
         pytest.skip('No standalone OpenGL 3.3 context available')
 
-    from dandy_ide.infrastructure.ambient_effects.synapse import (
+    from dandy_ide.infrastructure.effects.ambient.synapse import (
         SYNAPSE_FRAGMENT_SHADER_SOURCE,
         SynapseBolt,
         expand_synapse_segments,
@@ -837,7 +837,7 @@ def test_synapse_glsl_shader_compiles_and_renders_when_gl_available() -> None:
         synapse_preset_for_level,
         synapse_theme_palette,
     )
-    from dandy_ide.infrastructure.ambient_effects.desk_moths import AMBIENT_VERTEX_SHADER_SOURCE
+    from dandy_ide.infrastructure.effects.ambient.desk_moths import AMBIENT_VERTEX_SHADER_SOURCE
 
     try:
         fbo = ctx.simple_framebuffer((160, 120))
@@ -882,7 +882,7 @@ def test_synapse_glsl_shader_compiles_and_renders_when_gl_available() -> None:
 
 
 def test_agent_climate_tracker_freezes_when_idle_thaws_warms_and_blazes_when_active() -> None:
-    from dandy_ide.infrastructure.ambient_effects.agent_climate import (
+    from dandy_ide.infrastructure.effects.ambient.agent_climate import (
         IGNITION_TEMPERATURE,
         AgentClimateTracker,
     )
@@ -936,7 +936,7 @@ def test_agent_climate_tracker_freezes_when_idle_thaws_warms_and_blazes_when_act
 
 
 def test_agent_climate_flame_phase_is_monotonic_during_growth_and_shrink_at_high_uptime() -> None:
-    from dandy_ide.infrastructure.ambient_effects.agent_climate import (
+    from dandy_ide.infrastructure.effects.ambient.agent_climate import (
         AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
         AgentClimateTracker,
     )
@@ -969,8 +969,8 @@ def test_agent_climate_flame_phase_is_monotonic_during_growth_and_shrink_at_high
 
 
 def test_agent_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp_path) -> None:
-    from dandy_ide.infrastructure.ambient_effects.agent_climate import render_agent_climate_cpu
-    from dandy_ide.infrastructure.ui_shaders import collect_workspace_shader_effects
+    from dandy_ide.infrastructure.effects.ambient.agent_climate import render_agent_climate_cpu
+    from dandy_ide.infrastructure.effects.ui_shaders import collect_workspace_shader_effects
     from dandy_ide.infrastructure.workspace_renderer import layout
 
     ide = _make_ide(tmp_path)
@@ -1047,11 +1047,11 @@ def test_agent_climate_glsl_shader_compiles_and_renders_ice_and_fire_when_gl_ava
     except Exception:
         pytest.skip('No standalone OpenGL 3.3 context available')
 
-    from dandy_ide.infrastructure.ambient_effects.agent_climate import (
+    from dandy_ide.infrastructure.effects.ambient.agent_climate import (
         AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
         agent_climate_preset_for_level,
     )
-    from dandy_ide.infrastructure.ambient_effects.desk_moths import AMBIENT_VERTEX_SHADER_SOURCE
+    from dandy_ide.infrastructure.effects.ambient.desk_moths import AMBIENT_VERTEX_SHADER_SOURCE
 
     try:
         fbo = ctx.simple_framebuffer((240, 180))

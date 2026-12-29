@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pygame
 
 from dandy_ide.domain.workspace import PANEL_IDS
-from dandy_ide.infrastructure.ambient_effects.desk_moths import resolve_moth_focus_target
+from dandy_ide.infrastructure.effects.ambient.desk_moths import resolve_moth_focus_target
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence

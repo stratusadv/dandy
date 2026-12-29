@@ -48,9 +48,17 @@ VALIDATOR_GUIDELINES: tuple[str, ...] = (
         'and note the unrelated failure in your summary.'
     ),
     (
+        'When Sentinel verification results and completed task summaries are provided below, '
+        'use them as baseline context to jump straight to the changed files and outstanding '
+        'criteria instead of rediscovering the diff from scratch. Do not needlessly re-run '
+        'the exact same full suite that Sentinel already passed unless a specific criterion '
+        'requires an additional targeted check or files changed after Sentinel ran.'
+    ),
+    (
         'After checking all criteria and calling `mark_criterion_verified` '
-        'and/or `propose_follow_up_plan`, finish with a brief plain-Markdown '
-        'summary of verified criteria and any remaining gaps.'
+        'and/or `propose_follow_up_plan`, finish with a concise, user-facing plain-Markdown '
+        'Completion Summary (no filler preamble): summarize what was implemented, key files '
+        'changed, verification performed, and any remaining gaps or caveats.'
     ),
 )
 
@@ -81,6 +89,8 @@ def validator_turn_prompt(
     completed_plans: list[str],
     completed_criteria: list[int] | None = None,
     baseline_checkpoint_sha: str = '',
+    task_summaries: list[str] | None = None,
+    sentinel_summaries: list[str] | None = None,
 ) -> Prompt:
     already_verified = set(completed_criteria or ())
     indexed_criteria = [
@@ -105,6 +115,12 @@ def validator_turn_prompt(
         .sub_heading('Completed Plans')
         .list(completed_plans or ['None'])
     )
+    if sentinel_summaries:
+        prompt.line_break().sub_heading('Passing Sentinel Verification Results').list(
+            sentinel_summaries
+        )
+    if task_summaries:
+        prompt.line_break().sub_heading('Completed Task Summaries').list(task_summaries)
     if baseline_checkpoint_sha.strip():
         prompt.line_break().sub_heading('Baseline Git Checkpoint').text(
             f'Earliest pre-plan checkpoint SHA: `{baseline_checkpoint_sha.strip()}`. '
@@ -118,10 +134,11 @@ def validator_turn_prompt(
         .line_break()
         .text(
             f'{focus_note}'
-            'Inspect the repository, git diff/status, and run relevant tests to verify '
-            'each criterion. Call `mark_criterion_verified(index, evidence)` for every '
+            'Inspect the repository, git diff/status, and run any targeted tests still needed '
+            'to verify each criterion. Call `mark_criterion_verified(index, evidence)` for every '
             'criterion confirmed complete, and call `propose_follow_up_plan(name, '
             'planned_state, tasks)` for any criteria that still have missing or failing work. '
-            'Then respond with a concise summary of your findings.'
+            'Then respond with a concise user-facing Completion Summary covering what was '
+            'implemented, key files changed, verification performed, and any caveats.'
         )
     )

@@ -48,11 +48,14 @@ def classify_spec_prompt(*, snapshot: str, end_state: str, spec_context: str = '
                     '(no quotes, Markdown, or trailing period).'
                 ),
                 (
-                    "`end_state`: convert the user's input into a clear, concise, declarative "
-                    'desired end state describing how the project should behave once complete '
-                    '(if the input is already a clear end state, polish it lightly). Preserve every '
-                    'concrete requirement, constraint, and file/feature mention without inventing '
-                    'extra scope.'
+                    "`end_state`: convert the user's input into a brief, declarative desired end "
+                    'state describing what should be true once complete. Keep simple specs to '
+                    '1-2 crisp sentences (under ~50 words) and multi-part specs to at most 3-4 '
+                    'short sentences or tight bullets. If the user input is already clear, keep '
+                    'its phrasing closely intact. Preserve concrete requirements without padding, '
+                    'restating obvious consequences, or inventing boilerplate guarantees '
+                    '("without regressions", "maintaining consistency", "full test coverage") '
+                    'unless the user asked for them.'
                 ),
                 (
                     '`reason`: a single short sentence (under 18 words) explaining why this '
@@ -93,11 +96,13 @@ def zero_state_prompt(*, snapshot: str, end_state: str, spec_context: str = '') 
                     '(no quotes, Markdown, or trailing period).'
                 ),
                 (
-                    "`end_state`: convert the user's input into a clear, concise, declarative "
-                    'desired end state describing how the project should behave once complete '
-                    '(if the input is already a clear end state, keep its meaning intact and polish '
-                    'lightly). Preserve every concrete requirement and constraint without inventing '
-                    'extra scope.'
+                    "`end_state`: convert the user's input into a brief, declarative desired end "
+                    'state describing what should be true once complete. Keep simple specs to '
+                    '1-2 crisp sentences (under ~50 words) and multi-part specs to at most 3-4 '
+                    'short sentences or tight bullets. If the input is already concise and clear, '
+                    'keep it nearly verbatim. Preserve concrete requirements without expanding '
+                    'into a paragraph or inventing boilerplate guarantees ("without regressions", '
+                    '"clean architecture", "full coverage") unless the user asked for them.'
                 ),
                 (
                     '`facts`: 4-6 concise, concrete facts describing the current zero state of this '
@@ -115,6 +120,12 @@ def zero_state_prompt(*, snapshot: str, end_state: str, spec_context: str = '') 
                     'explaining why it matters in this codebase, and 2-4 short `options` (put the '
                     'recommended choice first). Default to `[]` whenever the intent is clear — '
                     'never ask filler questions.'
+                ),
+                (
+                    '`criteria`: when `questions` is empty `[]`, include 2-6 concise, concrete, '
+                    'testable completion criteria covering the desired end state (each a single '
+                    'verifiable statement with no filler padding). When `questions` is non-empty, '
+                    'return `[]` because user answers may change the criteria.'
                 ),
             ]
         )
@@ -217,9 +228,10 @@ def suggest_criteria_prompt(
         .list(existing_criteria or ['None'])
         .line_break()
         .text(
-            'Suggest 2-5 concise, concrete, testable completion criteria that reflect '
-            'the End State, Discovery Context, and every user decision above. Do not duplicate '
-            'existing criteria. Each criterion should be a single clear verifiable statement.'
+            'Suggest 2-6 concise, concrete, testable completion criteria that cover '
+            'the End State, Discovery Context, and every user decision above (never pad with '
+            'filler criteria). Do not duplicate existing criteria. Each criterion should be a '
+            'single clear verifiable statement.'
         )
     )
 
@@ -252,29 +264,29 @@ def plans_and_tasks_prompt(
         .list(
             [
                 (
-                    'Use Back Planning to organize the work from the Zero State to the End State '
-                    'into however many ordered plans genuinely fit this specification — whether '
-                    'that is a single focused plan or multiple distinct plans. Do not pad or split '
-                    'work to hit an arbitrary plan count.'
+                    'Bias strongly toward minimalism: default to a SINGLE focused plan (1-3 '
+                    'concrete tasks) whenever one cohesive pass can cleanly take the project '
+                    'from the Zero State to the End State. Fewer, tighter plans are strictly '
+                    'preferred over slicing a straightforward feature across architectural layers.'
                 ),
                 (
-                    'Structure plans around clear separation of concerns: each plan should own a '
-                    'cohesive domain, architectural layer, subsystem, or distinct verification/'
-                    'integration concern so changes stay focused within a well-defined boundary. '
-                    'Only add a separate validation, integration, or cleanup plan when there is '
-                    'real, non-redundant work in that domain.'
+                    'Only create 2 or more plans when the spec spans genuinely independent '
+                    'subsystems, high-risk boundaries, or sequential milestones that truly '
+                    'benefit from separate checkpoints. Never pad or split work to hit an '
+                    'arbitrary plan count.'
                 ),
                 (
-                    'Within each plan, create as many or as few concrete, ordered, verifiable '
-                    'tasks as that plan genuinely needs to reach its `planned_state` cleanly '
-                    '(e.g., 1-2 tasks for a compact plan or more for a deeper domain) — never '
-                    'force every plan into the same task count.'
+                    'Do NOT create standalone "Tests", "Verification", "QA", or "Polish/Cleanup" '
+                    'plans. Unit tests belong directly inside the task that implements the '
+                    'behavior, and Dandy automatically runs Sentinel verification after each plan '
+                    'plus the Criteria Validator at the end (which drafts follow-up plans if '
+                    'anything is missing).'
                 ),
                 (
-                    'Follow any agreed solution, files, and constraints in the Discovery Context '
-                    'and honor every Spec Decision above; reference real existing modules, config '
-                    "files, and conventions from the project snapshot and follow the project's "
-                    'architecture and testing rules.'
+                    'Keep every task concise (1-2 outcome-focused sentences, no speculative '
+                    'abstractions or boilerplate checklists), follow any agreed approach in '
+                    'Discovery Context and Spec Decisions, and ground paths and conventions in '
+                    'the project snapshot.'
                 ),
             ]
         )

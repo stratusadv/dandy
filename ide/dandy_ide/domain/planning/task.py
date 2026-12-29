@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from dandy_ide.domain.exceptions import EntityNotFoundUsageError
 from dandy_ide.domain.planning.deviation import Deviation
 from dandy_ide.domain.planning.status import WorkStatus, is_legacy_archived_status, parse_status
+from dandy_ide.domain.planning.timing import WorkTiming
 from dandy_ide.domain.serialization import JsonObject
 
 
@@ -25,6 +26,7 @@ class Task:
     archived: bool = False
     brief: TaskBrief | None = None
     scouting: bool = False
+    timing: WorkTiming = field(default_factory=WorkTiming)
 
     @classmethod
     def create(cls, instructions: str) -> 'Task':
@@ -32,7 +34,12 @@ class Task:
         if not cleaned:
             error_message = 'Task instructions cannot be empty'
             raise ValueError(error_message)
-        return cls(id=uuid.uuid4().hex[:12], instructions=cleaned, status=WorkStatus.PLANNING)
+        return cls(
+            id=uuid.uuid4().hex[:12],
+            instructions=cleaned,
+            status=WorkStatus.PLANNING,
+            timing=WorkTiming.created_now(),
+        )
 
     @property
     def unacknowledged_deviations(self) -> list[Deviation]:
@@ -106,6 +113,7 @@ class Task:
             'deviations': [d.to_dict() for d in self.deviations],
             'output': self.output,
             'archived': self.archived,
+            **({'timing': self.timing.to_dict()} if self.timing.has_data else {}),
         }
 
     @classmethod
@@ -134,4 +142,5 @@ class Task:
             run_id=None,
             output=str(data.get('output') or ''),
             archived=archived,
+            timing=WorkTiming.from_dict(data.get('timing')),
         )

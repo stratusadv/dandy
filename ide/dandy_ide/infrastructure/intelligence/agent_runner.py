@@ -155,6 +155,7 @@ class DandyAgentRunner:
         execution_mode: str = EXECUTION_MODE_FULL,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        verify_on_finish: bool = True,
     ) -> str:
         ensure_dandy_environment()
         normalized_mode = (
@@ -188,6 +189,7 @@ class DandyAgentRunner:
                     run_generation,
                     tuple(image_paths),
                     tuple(file_paths),
+                    verify_on_finish,
                 )
             with self._lock:
                 self._futures[run_id] = future
@@ -206,6 +208,7 @@ class DandyAgentRunner:
                 normalized_mode,
                 tuple(image_paths),
                 tuple(file_paths),
+                verify_on_finish,
             )
         with self._lock:
             self._futures[run_id] = future
@@ -223,6 +226,7 @@ class DandyAgentRunner:
         execution_mode: str = EXECUTION_MODE_FULL,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        verify_on_finish: bool = True,
     ) -> object:
         deadline = time.monotonic() + _STOP_WAIT_TIMEOUT_SECONDS
         while self.reap_stopped():
@@ -256,6 +260,7 @@ class DandyAgentRunner:
             run_generation,
             image_paths,
             file_paths,
+            verify_on_finish,
         )
 
     def _acquire_agent(
@@ -348,10 +353,14 @@ class DandyAgentRunner:
         run_generation: int = 0,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        verify_on_finish: bool = True,
     ) -> object:
         failed_or_stopped = False
         try:
             with project_context_scope(project_root), cancellation_scope(run_token):
+                set_edit_verification = getattr(agent, 'set_edit_verification_enabled', None)
+                if callable(set_edit_verification):
+                    set_edit_verification(verify_on_finish)
                 reload_agents_md = getattr(agent, 'reload_agents_md', None)
                 if callable(reload_agents_md):
                     reload_agents_md()

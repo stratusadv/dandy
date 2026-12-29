@@ -20,6 +20,7 @@ class ZeroStateIntel(BaseIntel):
     end_state: str = ''
     facts: list[str]
     questions: list[QuestionDraftIntel] = []
+    criteria: list[str] = []
 
 
 class SpecQuestionsIntel(BaseIntel):

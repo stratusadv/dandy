@@ -110,6 +110,7 @@ if TYPE_CHECKING:
 
 CONNECTION_REFRESH_SECONDS = 5.0
 GIT_CHANGES_REFRESH_SECONDS = 4.0
+GIT_BACKGROUND_REFRESH_SECONDS = 8.0
 GIT_STATUS_POLL_WAKE_SECONDS = 0.1
 NOTICE_DURATION_SECONDS = 4.0
 NOTICE_FADE_SECONDS = 0.65
@@ -541,6 +542,17 @@ class IdeService:
     def refresh_stats(self) -> SystemStats:
         return self.workspace_service.refresh_stats()
 
+    def _git_refresh_interval(self) -> float | None:
+        if (
+            self.explorer.explorer.is_changes_mode
+            or self.planning.is_agent_running
+            or self.workspace.branch_dropdown_open
+        ):
+            return GIT_CHANGES_REFRESH_SECONDS
+        if self.code is not None and self.explorer.explorer.git_changes.is_git_repo:
+            return GIT_BACKGROUND_REFRESH_SECONDS
+        return None
+
     def _should_auto_refresh_git_changes(self) -> bool:
         return self.explorer.explorer.is_changes_mode or self.planning.is_agent_running
 
@@ -801,6 +813,8 @@ class IdeService:
         self.workspace.spec_detail_scroll = 0
         self.workspace.plan_detail_scroll = 0
         self.workspace.spec_create_mode = SPEC_MODE_AUTO
+        self.clear_spec_pending_images()
+        self.workspace.reset_count += 1
         self.workspace.show_archived_chats = False
         self.workspace.show_archived_specs = False
         self.workspace.show_archived_plans = False
@@ -830,12 +844,15 @@ class IdeService:
             changes.pending_delete_branch = None
             changes.pending_drop_stash = None
             changes.branch_dropdown_selected_index = 0
-            if self._read_worker is not None and self.code is not None:
-                code = self.code
-                self._read_worker.submit(
-                    'branches_and_stashes', lambda: (code.list_branches(), code.list_stashes())
-                )
+            if self._status_worker is not None and self.code is not None:
+                self.trigger_git_refresh()
+                if self._read_worker is not None:
+                    code = self.code
+                    self._read_worker.submit(
+                        'branches_and_stashes', lambda: (code.list_branches(), code.list_stashes())
+                    )
             else:
+                self.explorer_refresh_git_changes(notify=False)
                 self.explorer.refresh_branches()
                 self.explorer.refresh_stashes()
             self.emit(FeedbackEvent.OPEN_OVERLAY)
@@ -1323,6 +1340,8 @@ class IdeService:
         self._window_focused = True
         if self.code is not None:
             self.trigger_git_refresh()
+            if self.explorer.explorer.is_history_mode:
+                self._trigger_history_refresh()
 
     def explorer_toggle_history(self) -> str:
         with self.navigation_transaction():
@@ -2704,6 +2723,26 @@ class IdeService:
     def explorer_refresh(self, notify: bool = False) -> int:
         self.explorer.refresh_tree()
         return self.explorer_refresh_git_changes(notify=notify)
+
+    def git_refresh_status(self, *, notify: bool = True) -> None:
+        self._git_changes_elapsed = 0.0
+        if self._status_worker is not None:
+            if notify:
+                self._pending_git_notify = True
+                self.show_notice('Refreshing git status')
+            self.trigger_git_refresh()
+            if self.code is not None and self._read_worker is not None:
+                code = self.code
+                self._read_worker.submit(
+                    'branches_and_stashes', lambda: (code.list_branches(), code.list_stashes())
+                )
+        else:
+            self.explorer_refresh_git_changes(notify=notify)
+            if self.code is not None:
+                self.explorer.refresh_branches()
+                self.explorer.refresh_stashes()
+        if self.explorer.explorer.is_history_mode:
+            self._trigger_history_refresh()
 
     def explorer_refresh_git_changes(self, notify: bool = False) -> int:
         self._git_changes_elapsed = 0.0
@@ -4105,6 +4144,52 @@ class IdeService:
             self.console.log(ConsoleEntryKind.ERROR, 'Planner', error_message)
             return None
 
+    def explain_deviation(self, deviation_id: str | None = None) -> DiscoverChat:
+        target_id = deviation_id or self.workspace.inspected_deviation_id
+        context = self.deviation_context_for(target_id) if target_id is not None else None
+        if context is None:
+            error_message = 'No deviation selected to explain'
+            raise InvalidPlanUsageError(error_message)
+        spec, plan, task, deviation, _position, _total = context
+        self.close_deviation_inspector()
+        with self.navigation_transaction():
+            chat_title = f'Explain deviation: {plan.name}'
+            if len(chat_title) > 64:
+                chat_title = chat_title[:63].rstrip() + '…'
+            chat = self.create_discover_chat(title=chat_title)
+            self.select_panel('discover')
+            self.discover.set_focus_area('chat')
+            prompt = '\n'.join(
+                [
+                    'Please explain this deviation and what is going on in the codebase.',
+                    '',
+                    f'- **Spec:** {spec.title}',
+                    f'- **Plan:** {plan.name}',
+                    f'- **Task:** {task.instructions}',
+                    f'- **Status:** {"Acknowledged" if deviation.acknowledged else "Unacknowledged"}',
+                    f'- **Deviation:** {deviation.summary}',
+                    '',
+                    (
+                        'Inspect the relevant files and explain in plain language what happened, '
+                        'why this deviation was flagged, whether it is a real issue or benign, '
+                        'and what I should do next.'
+                    ),
+                ]
+            )
+            self.send_discover_message(prompt, chat_id=chat.id, include_pending_attachments=False)
+        self.show_notice('Explaining deviation in Discover…')
+        return chat
+
+    def explain_inspected_deviation(self) -> DiscoverChat | None:
+        try:
+            return self.explain_deviation()
+        except DandyUsageError as error:
+            error_message = str(error)
+            self.emit(FeedbackEvent.ERROR)
+            self.show_notice(error_message)
+            self.console.log(ConsoleEntryKind.ERROR, 'Discover', error_message)
+            return None
+
     def scroll_deviation_inspector(self, delta_lines: float, *, animated: bool = False) -> None:
         if self.workspace.inspected_deviation_id is None:
             return
@@ -4440,9 +4525,14 @@ class IdeService:
         chat_id: str | None = None,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        include_pending_attachments: bool = True,
     ) -> DiscoverChat | None:
-        staged_images = self.discover.library.clear_pending_images()
-        staged_files = self.discover.library.clear_pending_files()
+        staged_images = (
+            self.discover.library.clear_pending_images() if include_pending_attachments else ()
+        )
+        staged_files = (
+            self.discover.library.clear_pending_files() if include_pending_attachments else ()
+        )
         merged_images = tuple(dict.fromkeys((*staged_images, *image_paths)))
         merged_files = tuple(dict.fromkeys((*staged_files, *file_paths)))
         context, ide_snapshot = build_discover_ide_snapshot(self)
@@ -4848,8 +4938,9 @@ class IdeService:
             self.workspace_service.seconds_until_next_stats(),
             max(0.0, CONNECTION_REFRESH_SECONDS - self._connection_elapsed),
         ]
-        if self._should_auto_refresh_git_changes():
-            candidates.append(max(0.0, GIT_CHANGES_REFRESH_SECONDS - self._git_changes_elapsed))
+        git_refresh_interval = self._git_refresh_interval()
+        if git_refresh_interval is not None:
+            candidates.append(max(0.0, git_refresh_interval - self._git_changes_elapsed))
         if self._status_worker is not None and self._status_worker.pending:
             candidates.append(GIT_STATUS_POLL_WAKE_SECONDS)
         if self._read_worker is not None and self._read_worker.pending:
@@ -5159,9 +5250,10 @@ class IdeService:
             self._connection_elapsed = 0.0
             self.refresh_connection()
 
-        if self._should_auto_refresh_git_changes():
+        git_refresh_interval = self._git_refresh_interval()
+        if git_refresh_interval is not None:
             self._git_changes_elapsed += dt
-            if self._git_changes_elapsed >= GIT_CHANGES_REFRESH_SECONDS:
+            if self._git_changes_elapsed >= git_refresh_interval:
                 self._git_changes_elapsed = 0.0
                 self.explorer_refresh_git_changes()
         else:

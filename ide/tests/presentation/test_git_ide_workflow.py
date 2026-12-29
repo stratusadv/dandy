@@ -286,3 +286,54 @@ def test_side_by_side_hunk_jump_commit_buffer_sync_and_gutter_revert(tmp_path: P
         assert 'line_19 = 1900\n' in reverted_text
     finally:
         pygame.quit()
+
+
+def test_branch_dropdown_refresh_button_and_external_commit_auto_refresh(
+    tmp_path: Path,
+) -> None:
+    from dandy_ide.application.ide_service import GIT_BACKGROUND_REFRESH_SECONDS
+
+    remote_dir = tmp_path / 'remote.git'
+    remote_dir.mkdir()
+    _git(remote_dir, 'init', '--bare', '-q')
+
+    repo_dir = tmp_path / 'repo'
+    repo_dir.mkdir()
+    _init_sample_repo(repo_dir)
+    _git(repo_dir, 'remote', 'add', 'origin', str(remote_dir))
+    _git(repo_dir, 'push', '-q', '-u', 'origin', 'main')
+
+    service, app = _make_app(repo_dir)
+    try:
+        service.select_panel('discover')
+        app.run_frame(0.016)
+        assert service.explorer.explorer.git_changes.ahead_behind.ahead == 0
+
+        (repo_dir / 'external.txt').write_text('external commit 1\n', encoding='utf-8')
+        _git(repo_dir, 'add', 'external.txt')
+        _git(repo_dir, 'commit', '-q', '-m', 'External commit 1')
+
+        service.toggle_branch_dropdown()
+        app.run_frame(0.016)
+        assert service.workspace.branch_dropdown_open is True
+        assert service.explorer.explorer.git_changes.ahead_behind.ahead == 1
+
+        _git(repo_dir, 'push', '-q', 'origin', 'main')
+        assert service.explorer.explorer.git_changes.ahead_behind.ahead == 1
+
+        branch_dropdown = app._last_layout['branch_dropdown']
+        assert branch_dropdown is not None
+        _post_click(branch_dropdown['refresh'].center)
+        app.run_frame(0.016)
+        assert service.explorer.explorer.git_changes.ahead_behind.ahead == 0
+        assert 'clean' in service.notice.lower() or 'refreshed' in service.notice.lower()
+
+        service.close_branch_dropdown()
+        (repo_dir / 'external.txt').write_text('external commit 2\n', encoding='utf-8')
+        _git(repo_dir, 'add', 'external.txt')
+        _git(repo_dir, 'commit', '-q', '-m', 'External commit 2')
+
+        service.tick(GIT_BACKGROUND_REFRESH_SECONDS)
+        assert service.explorer.explorer.git_changes.ahead_behind.ahead == 1
+    finally:
+        pygame.quit()

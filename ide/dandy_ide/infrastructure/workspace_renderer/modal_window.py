@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import pygame
 
@@ -108,10 +109,32 @@ def wrap_paragraphs(
     return wrapped or ['']
 
 
-def format_timestamp(raw_timestamp: str) -> str:
-    if not raw_timestamp:
+def _compact_timezone_label(local_datetime: datetime) -> str:
+    timezone_name = (local_datetime.tzname() or '').strip()
+    if not timezone_name:
         return ''
-    return raw_timestamp.replace('T', ' ').replace('+00:00', ' UTC')
+    if len(timezone_name) <= 6 and ' ' not in timezone_name:
+        return timezone_name
+    initials = ''.join(word[0].upper() for word in timezone_name.split() if word)
+    if len(initials) >= 2:
+        return initials
+    return local_datetime.strftime('%z')
+
+
+def format_timestamp(raw_timestamp: str) -> str:
+    cleaned = raw_timestamp.strip()
+    if not cleaned:
+        return ''
+    try:
+        parsed_datetime = datetime.fromisoformat(cleaned)
+    except ValueError:
+        return cleaned.replace('T', ' ')
+    if parsed_datetime.tzinfo is None:
+        parsed_datetime = parsed_datetime.replace(tzinfo=UTC)
+    local_datetime = parsed_datetime.astimezone()
+    formatted = local_datetime.strftime('%Y-%m-%d %H:%M:%S')
+    timezone_label = _compact_timezone_label(local_datetime)
+    return f'{formatted} {timezone_label}' if timezone_label else formatted
 
 
 def resolve_animated_border_color(

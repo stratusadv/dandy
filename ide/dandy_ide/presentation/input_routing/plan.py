@@ -30,7 +30,7 @@ def handle_click(
             with service.navigation_transaction():
                 service.select_plan(plan_id)
                 service.select_panel('plan')
-            return ClearField()
+            return ClearField(cancel_create='plan')
         service.select_panel('plan')
         return HandledClick()
 
@@ -42,13 +42,13 @@ def handle_click(
             with service.navigation_transaction():
                 service.select_plan(plan_id)
                 service.select_panel('plan')
-            return ClearField()
+            return ClearField(cancel_create='plan')
         service.select_panel('plan')
         return HandledClick()
 
     if 'open_spec' in widgets and widgets['open_spec'].collidepoint(position):
         service.select_panel('spec')
-        return ClearField()
+        return HandledClick()
 
     if 'toggle_archived' in widgets and widgets['toggle_archived'].collidepoint(position):
         service.toggle_show_archived('plan')
@@ -77,7 +77,7 @@ def handle_click(
                 return HandledClick()
         service.set_plan_focus_area('plans')
         service.select_plan(plan_id)
-        return ClearField()
+        return ClearField(cancel_create='plan')
 
     if 'new_plan_name' in widgets and widgets['new_plan_name'].collidepoint(position):
         return ActivateField('plan_new_name', '')
@@ -118,7 +118,7 @@ def handle_click(
         if plan is not None:
             with contextlib.suppress(DandyUsageError):
                 service.set_plan_archived(not plan.archived, plan.id)
-        return ClearField()
+        return ClearField(cancel_create='plan')
 
     if 'generate_tasks' in widgets and widgets['generate_tasks'].collidepoint(position):
         plan = service.planning.library.selected_plan
@@ -145,7 +145,7 @@ def handle_click(
 
     if 'rollback_confirm' in widgets and widgets['rollback_confirm'].collidepoint(position):
         service.confirm_plan_rollback()
-        return ClearField()
+        return ClearField(cancel_create='plan')
 
     plan = service.planning.library.selected_plan
     if (
@@ -175,6 +175,11 @@ def handle_click(
             if expand_rect.collidepoint(position):
                 service.open_diagram_inspector(source_text, title_text)
                 return HandledClick()
+
+        if 'timing_header' in widgets and widgets['timing_header'].collidepoint(position):
+            service.workspace.plan_timing_expanded = not service.workspace.plan_timing_expanded
+            service.emit(FeedbackEvent.NAVIGATE)
+            return HandledClick()
 
         if 'toggle_steer' in widgets and widgets['toggle_steer'].collidepoint(position):
             opened = not service.workspace.plan_steering_open

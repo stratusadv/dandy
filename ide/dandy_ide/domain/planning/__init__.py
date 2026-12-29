@@ -24,6 +24,7 @@ from dandy_ide.domain.planning.status import (
     parse_status,
 )
 from dandy_ide.domain.planning.task import Task, TaskBrief
+from dandy_ide.domain.planning.timing import WorkTiming, format_duration, format_local_timestamp
 
 __all__ = [
     'MANUAL_STATUS_ORDER',
@@ -45,6 +46,9 @@ __all__ = [
     'Task',
     'TaskBrief',
     'WorkStatus',
+    'WorkTiming',
+    'format_duration',
+    'format_local_timestamp',
     'is_legacy_archived_status',
     'next_manual_status',
     'next_status',

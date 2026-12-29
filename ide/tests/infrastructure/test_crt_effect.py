@@ -1,6 +1,6 @@
 import pygame
 
-from dandy_ide.infrastructure.crt_effect import CrtEffect
+from dandy_ide.infrastructure.effects.crt_effect import CrtEffect
 
 
 def solid(size, color):

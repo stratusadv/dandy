@@ -316,7 +316,7 @@ def test_full_spec_to_plan_to_task_and_deviation_workflow(tmp_path: Path) -> Non
     assert plan_alpha.tasks[0].status == WorkStatus.COMPLETE
     assert len(plan_alpha.tasks[0].deviations) == 1
     assert plan_alpha.tasks[1].status == WorkStatus.IN_PROGRESS
-    assert agent.session_keys == [f"plan-{plan_alpha.id}", f"plan-{plan_alpha.id}"]
+    assert agent.session_keys == [f"spec-{spec.id}", f"spec-{spec.id}"]
 
     ide.tick(0.1)
     assert plan_alpha.tasks[1].status == WorkStatus.COMPLETE

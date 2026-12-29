@@ -2075,3 +2075,31 @@ def test_large_text_field_and_wrapped_field_render_fast_without_oversized_surfac
         assert cached_elapsed < 0.25
     finally:
         pygame.quit()
+
+
+def test_format_timestamp_converts_utc_iso_to_system_local_timezone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time as time_module
+    from datetime import datetime
+
+    from dandy_ide.infrastructure.workspace_renderer.modal_window import format_timestamp
+
+    assert format_timestamp('') == ''
+    assert format_timestamp('not-a-timestamp') == 'not-a-timestamp'
+
+    raw_utc = '2026-12-29T19:50:52+00:00'
+    expected_local = datetime.fromisoformat(raw_utc).astimezone()
+    formatted = format_timestamp(raw_utc)
+    assert formatted.startswith(expected_local.strftime('%Y-%m-%d %H:%M:%S'))
+    assert format_timestamp('2026-12-29T19:50:52Z') == formatted
+
+    if hasattr(time_module, 'tzset'):
+        monkeypatch.setenv('TZ', 'America/Chicago')
+        time_module.tzset()
+        try:
+            chicago_formatted = format_timestamp(raw_utc)
+            assert chicago_formatted == '2026-12-29 13:50:52 CST'
+        finally:
+            monkeypatch.delenv('TZ', raising=False)
+            time_module.tzset()

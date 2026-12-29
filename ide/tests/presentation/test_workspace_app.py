@@ -4249,6 +4249,175 @@ def test_deviation_inspector_plan_fix_button_and_shift_p_hotkey(tmp_path) -> Non
         pygame.quit()
 
 
+def test_deviation_inspector_explain_button_and_e_hotkey(tmp_path) -> None:
+    service = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=StubAgentRunner(),
+        bot_runner=StubBotRunner(),
+    )
+    service.settings.animations = False
+    spec = service.create_spec("Clean audio envelopes", name="Audio Spec", mode="full")
+    spec.complete_zero_state(["Audio synthesizer lives in infrastructure/sound.py."])
+    service.add_criterion("Audio onset uses cosine-smoothed attack ramp", spec.id)
+    plan = service.create_plan("Envelope Tuning", "Zero click pops", spec_id=spec.id)
+    task = service.create_task("Adjust attack ramp", plan_id=plan.id)
+    first_deviation = service.record_deviation(
+        "Used linear ramp instead of cosine ramp", task_id=task.id
+    )
+    second_deviation = service.record_deviation(
+        "Clamped gain ceiling at 0.9 instead of 1.0", task_id=task.id
+    )
+    service.discover.library.add_pending_file(".dandy/attachments/user_note.txt")
+    service.select_panel("plan")
+    service.inspect_deviation(first_deviation.id)
+
+    app = WorkspaceApp(fps=0, service=service)
+    try:
+        app.run_frame(0.016)
+        inspector = app._last_layout["deviation_inspector"]
+        assert inspector is not None
+        assert "explain" in inspector
+
+        _post_click(inspector["explain"].center)
+        app.run_frame(0.016)
+        assert service.workspace.inspected_deviation_id is None
+        assert service.workspace.active_panel == "discover"
+        first_chat = service.discover.library.selected_chat
+        assert first_chat is not None
+        assert len(first_chat.messages) >= 1
+        assert first_deviation.summary in first_chat.messages[0].content
+        assert service.discover.library.pending_files == [".dandy/attachments/user_note.txt"]
+
+        service.select_panel("plan")
+        service.inspect_deviation(second_deviation.id)
+        app.run_frame(0.016)
+        _post_key(pygame.K_e, unicode="e")
+        app.run_frame(0.016)
+        assert service.workspace.inspected_deviation_id is None
+        assert service.workspace.active_panel == "discover"
+        second_chat = service.discover.library.selected_chat
+        assert second_chat is not None
+        assert second_chat.id != first_chat.id
+        assert second_deviation.summary in second_chat.messages[0].content
+    finally:
+        app.close()
+        pygame.quit()
+
+
+def test_drafts_and_attachments_preserved_across_panel_switches(tmp_path) -> None:
+    service = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=StubAgentRunner(),
+        bot_runner=StubBotRunner(),
+    )
+    service.settings.animations = False
+    existing_spec = service.create_spec("Existing spec", name="Existing", mode="full")
+    existing_spec.complete_zero_state(["Baseline ready"])
+    service.add_criterion("Works cleanly", existing_spec.id)
+
+    app = WorkspaceApp(fps=0, service=service)
+    try:
+        # 1. Discover draft text + pending attachment survive switching panels and Escape.
+        service.select_panel("discover")
+        service.create_discover_chat("Draft Chat")
+        app.run_frame(0.016)
+        discover_input = app._last_layout["widgets"]["discover"]["input"]
+        _post_click(discover_input.center)
+        app.run_frame(0.016)
+        assert app.active_field == "discover_input"
+        for ch in "Keep this draft":
+            _post_key(ord(ch.lower()) if ch.isalpha() else pygame.K_SPACE, unicode=ch)
+        app.run_frame(0.016)
+        service.discover.library.add_pending_file(".dandy/attachments/draft_log.txt")
+
+        service.select_panel("explore")
+        app.run_frame(0.016)
+        assert app.active_field is None
+
+        # 2. Spec creation draft + pending attachments survive switching to Discover/Plan and back.
+        service.select_panel("spec")
+        app.run_frame(0.016)
+        _post_key(pygame.K_n, unicode="n")
+        app.run_frame(0.016)
+        assert app.creating_spec is True
+        assert app.active_field == "spec_end_state"
+        for ch in "Draft end state":
+            _post_key(ord(ch.lower()) if ch.isalpha() else pygame.K_SPACE, unicode=ch)
+        _post_key(pygame.K_TAB)
+        app.run_frame(0.016)
+        assert app.active_field == "spec_new_name"
+        for ch in "Draft Spec":
+            _post_key(ord(ch.lower()) if ch.isalpha() else pygame.K_SPACE, unicode=ch)
+        service.workspace.add_pending_spec_image(".dandy/attachments/mock.png")
+        service.workspace.add_pending_spec_file(".dandy/attachments/notes.txt")
+        app.run_frame(0.016)
+
+        # 3. Plan creation draft survives switching panels.
+        service.select_panel("plan")
+        app.run_frame(0.016)
+        _post_key(pygame.K_n, unicode="n")
+        app.run_frame(0.016)
+        assert app.creating_plan is True
+        assert app.active_field == "plan_new_name"
+        for ch in "Draft Plan":
+            _post_key(ord(ch.lower()) if ch.isalpha() else pygame.K_SPACE, unicode=ch)
+        _post_key(pygame.K_TAB)
+        app.run_frame(0.016)
+        assert app.active_field == "plan_new_state"
+        for ch in "Draft state":
+            _post_key(ord(ch.lower()) if ch.isalpha() else pygame.K_SPACE, unicode=ch)
+        app.run_frame(0.016)
+
+        # Switch back to Discover -> verify Discover draft & attachment intact, and clicking input restores it.
+        service.select_panel("discover")
+        app.run_frame(0.016)
+        assert app._current_discover_draft() == "Keep this draft"
+        assert service.discover.library.pending_files == [".dandy/attachments/draft_log.txt"]
+        discover_input = app._last_layout["widgets"]["discover"]["input"]
+        _post_click(discover_input.center)
+        app.run_frame(0.016)
+        assert app.active_field == "discover_input"
+        assert app.buffer == "Keep this draft"
+        # Pressing Escape blurs discover_input without discarding draft or Spec/Plan drafts.
+        _post_key(pygame.K_ESCAPE)
+        app.run_frame(0.016)
+        assert app.active_field is None
+        assert app._current_discover_draft() == "Keep this draft"
+
+        # Switch back to Spec -> creating_spec, text drafts, and attachments are all intact.
+        service.select_panel("spec")
+        app.run_frame(0.016)
+        assert app.creating_spec is True
+        assert app._spec_draft_end_state == "Draft end state"
+        assert app._spec_draft_name == "Draft Spec"
+        assert service.workspace.pending_spec_images == [".dandy/attachments/mock.png"]
+        assert service.workspace.pending_spec_files == [".dandy/attachments/notes.txt"]
+
+        # Switch back to Plan -> creating_plan and both fields are intact.
+        service.select_panel("plan")
+        app.run_frame(0.016)
+        assert app.creating_plan is True
+        assert app._plan_draft_name == "Draft Plan"
+        assert app._plan_draft_state == "Draft state"
+
+        # Explicit Escape on Plan cancels only Plan creation, leaving Spec & Discover drafts intact.
+        _post_key(pygame.K_ESCAPE)
+        app.run_frame(0.016)
+        assert app.creating_plan is False
+        assert app.creating_spec is True
+        assert app._spec_draft_end_state == "Draft end state"
+        assert app._current_discover_draft() == "Keep this draft"
+    finally:
+        app.close()
+        pygame.quit()
+
+
 
 
 

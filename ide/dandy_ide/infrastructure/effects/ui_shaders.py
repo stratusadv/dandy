@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from dandy_ide.infrastructure.ambient_effects import (
+from dandy_ide.infrastructure.effects.ambient import (
     DEFAULT_SYNAPSE_ACCENT,
     SynapseBolt,
     render_agent_climate_cpu,
@@ -18,12 +18,15 @@ from dandy_ide.infrastructure.ambient_effects import (
     resolve_console_rect,
     resolve_moth_focus_target,
 )
-from dandy_ide.infrastructure.rain_effect import (
+from dandy_ide.infrastructure.effects.rain_effect import (
     RainLedge,
     extract_rain_ledges,
     render_rain_effect_cpu,
 )
-from dandy_ide.infrastructure.retro_neon import render_retro_neon_cpu, resolve_retro_neon_focus_rect
+from dandy_ide.infrastructure.effects.retro_neon import (
+    render_retro_neon_cpu,
+    resolve_retro_neon_focus_rect,
+)
 from dandy_ide.infrastructure.workspace_renderer.constants import BORDER_RADIUS
 
 if TYPE_CHECKING:

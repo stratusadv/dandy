@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from dandy_ide.application.ide_service import IdeService
     from dandy_ide.domain.text.ui_selection import UiTextSelection
-    from dandy_ide.infrastructure.ambient_effects.synapse import SynapseBolt
+    from dandy_ide.infrastructure.effects.ambient.synapse import SynapseBolt
     from pathlib import Path
     from collections.abc import Callable
 
@@ -26,6 +26,7 @@ class RenderContext:
     spec_draft_end_state: str = ''
     plan_draft_name: str = ''
     plan_draft_state: str = ''
+    discover_draft: str = ''
     ui_selection: UiTextSelection | None = None
     synapse_bolts: tuple[SynapseBolt, ...] = ()
     agent_climate_temperature: float | None = None

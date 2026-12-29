@@ -18,6 +18,11 @@ from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
     measured_markdown_lines,
 )
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
+from dandy_ide.infrastructure.workspace_renderer.planning_timing_ui import (
+    build_spec_timing_rows,
+    format_timing_pill_label,
+    measure_timing_box_height,
+)
 
 if TYPE_CHECKING:
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
@@ -188,6 +193,8 @@ def widgets(
     active_field: str | None = None,
     painter: 'Painter | None' = None,
     diagram_source_keys: AbstractSet[str] | None = None,
+    completion_summary_expanded: bool = True,
+    timing_expanded: bool = False,
 ) -> PanelWidgets:
     padding = metrics.padding
     gap = metrics.gap
@@ -432,12 +439,33 @@ def widgets(
             )
             right_cursor = out['quick_badge'].left - ctrl_gap
 
+    duration_label = format_timing_pill_label(selected.timing)
+    if duration_label:
+        duration_w = max(
+            metrics.scaled_pixels(46),
+            (
+                painter._measure_text(painter.hint_font, duration_label) + metrics.scaled_pixels(16)
+                if painter is not None
+                else len(duration_label) * metrics.scaled_pixels(7) + metrics.scaled_pixels(14)
+            ),
+        )
+        if right_cursor - duration_w >= title_left + title_min_width:
+            out['duration_pill'] = pygame.Rect(
+                right_cursor - duration_w, detail_header.centery - pill_h // 2, duration_w, pill_h
+            )
+            right_cursor = out['duration_pill'].left - ctrl_gap
+
     title_width = max(36, right_cursor - title_left)
     out['edit_spec_name'] = pygame.Rect(title_left, ctrl_y, title_width, ctrl_h)
 
     section_gap = metrics.scaled_pixels(12)
     section_header_height = metrics.section_header_height
     section_label_gap = metrics.section_label_gap
+    has_completion_summary = selected.status == WorkStatus.COMPLETE and bool(
+        selected.completion_summary.strip()
+    )
+    timing_rows = build_spec_timing_rows(selected) if selected.timing.has_data else []
+    has_timing_section = selected.timing.has_data
     has_context_section = bool(selected.context.strip()) or selected.source_chat_id is not None
     viewport_pad_y = max(0, section_gap - 1)
     scrollbar_lane = metrics.scaled_pixels(10)
@@ -628,12 +656,42 @@ def widgets(
         int,
         int,
         int,
+        int,
+        int,
         list[tuple[int, list[str], int, int, MeasuredMarkdown | None]],
         int,
         MeasuredMarkdown | None,
         MeasuredMarkdown | None,
         MeasuredMarkdown | None,
+        MeasuredMarkdown | None,
     ]:
+        summary_md: MeasuredMarkdown | None = None
+        summary_box_h = 0
+        summary_section_h = 0
+        if has_completion_summary:
+            if completion_summary_expanded:
+                inner_summary_w = max(40, measure_width - metrics.scaled_pixels(16))
+                summary_md, raw_summary_h = _measure_markdown_block(
+                    selected.completion_summary,
+                    inner_summary_w,
+                    min_height=metrics.scaled_pixels(32),
+                )
+                summary_box_h = raw_summary_h + metrics.scaled_pixels(12)
+                summary_section_h = (
+                    section_header_height + section_label_gap + summary_box_h + section_gap
+                )
+            else:
+                summary_section_h = section_header_height + section_gap
+
+        timing_box_h = (
+            measure_timing_box_height(metrics, len(timing_rows)) if timing_expanded else 0
+        )
+        timing_section_h = 0
+        if has_timing_section:
+            timing_section_h = section_gap + section_header_height
+            if timing_expanded:
+                timing_section_h += section_label_gap + timing_box_h
+
         end_editing = active_field == 'spec_edit_end_state'
         end_min = metrics.scaled_pixels(120) if end_editing else metrics.scaled_pixels(36)
         end_md, end_h = _measure_markdown_block(
@@ -644,6 +702,7 @@ def widgets(
             cls_h = metrics.scaled_pixels(84)
             total_h = (
                 viewport_pad_y
+                + summary_section_h
                 + section_header_height
                 + section_label_gap
                 + end_h
@@ -651,9 +710,23 @@ def widgets(
                 + section_header_height
                 + section_label_gap
                 + cls_h
+                + timing_section_h
                 + viewport_pad_y
             )
-            return end_h, cls_h, 0, 0, [], total_h, end_md, None, None
+            return (
+                summary_box_h,
+                timing_box_h,
+                end_h,
+                cls_h,
+                0,
+                0,
+                [],
+                total_h,
+                summary_md,
+                end_md,
+                None,
+                None,
+            )
 
         if selected.is_quick:
             summary_h = _measure_wrapped_block(
@@ -670,6 +743,7 @@ def widgets(
             )
             total_h = (
                 viewport_pad_y
+                + summary_section_h
                 + section_header_height
                 + section_label_gap
                 + end_h
@@ -687,8 +761,21 @@ def widgets(
                     + section_label_gap
                     + metrics.scaled_pixels(28)
                 )
-            total_h += viewport_pad_y
-            return end_h, summary_h, 0, ctx_h, [], total_h, end_md, None, ctx_md
+            total_h += timing_section_h + viewport_pad_y
+            return (
+                summary_box_h,
+                timing_box_h,
+                end_h,
+                summary_h,
+                0,
+                ctx_h,
+                [],
+                total_h,
+                summary_md,
+                end_md,
+                None,
+                ctx_md,
+            )
 
         zero_md: MeasuredMarkdown | None = None
         if selected.zero_state_working:
@@ -720,6 +807,7 @@ def widgets(
 
         total_h = (
             viewport_pad_y
+            + summary_section_h
             + section_header_height
             + section_label_gap
             + end_h
@@ -738,8 +826,21 @@ def widgets(
             total_h += (
                 section_gap + section_header_height + section_label_gap + metrics.scaled_pixels(28)
             )
-        total_h += viewport_pad_y
-        return end_h, zero_h, criteria_h, ctx_h, measured_criteria, total_h, end_md, zero_md, ctx_md
+        total_h += timing_section_h + viewport_pad_y
+        return (
+            summary_box_h,
+            timing_box_h,
+            end_h,
+            zero_h,
+            criteria_h,
+            ctx_h,
+            measured_criteria,
+            total_h,
+            summary_md,
+            end_md,
+            zero_md,
+            ctx_md,
+        )
 
     end_editing_flag = active_field == 'spec_edit_end_state'
     ctx_editing_flag = active_field == 'spec_edit_context'
@@ -747,8 +848,14 @@ def widgets(
     diagram_cache_key = frozenset(diagram_source_keys) if diagram_source_keys else ()
     spec_content_key: tuple[object, ...] = (
         selected.id,
+        selected.status.value,
         selected.classifying,
         selected.is_quick,
+        selected.completion_summary,
+        completion_summary_expanded,
+        has_timing_section,
+        timing_expanded,
+        tuple(timing_rows),
         selected.end_state,
         end_editing_flag,
         selected.context,
@@ -771,8 +878,11 @@ def widgets(
         int,
         int,
         int,
+        int,
+        int,
         list[tuple[int, list[str], int, int, MeasuredMarkdown | None]],
         int,
+        MeasuredMarkdown | None,
         MeasuredMarkdown | None,
         MeasuredMarkdown | None,
         MeasuredMarkdown | None,
@@ -793,12 +903,15 @@ def widgets(
     base_target_content_w = max(40, int(out.get('target_inner_width', inner_width)))
     scrolled_target_w = max(40, base_target_content_w - scrollbar_lane)
     (
+        summary_box_h,
+        timing_box_h,
         end_h,
         second_h,
         criteria_h,
         ctx_h,
         measured_criteria,
         detail_total,
+        summary_md,
         end_md,
         zero_md,
         ctx_md,
@@ -809,12 +922,15 @@ def widgets(
     else:
         target_content_w = base_target_content_w
         (
+            summary_box_h,
+            timing_box_h,
             end_h,
             second_h,
             criteria_h,
             ctx_h,
             measured_criteria,
             detail_total,
+            summary_md,
             end_md,
             zero_md,
             ctx_md,
@@ -822,9 +938,11 @@ def widgets(
         needs_detail_sb = detail_total > detail_viewport.height
     content_width = max(40, inner_width - (scrollbar_lane if needs_detail_sb else 0))
     out['target_inner_width'] = target_content_w
+    out['completion_summary_markdown'] = summary_md
     out['end_state_markdown'] = end_md
     out['zero_state_markdown'] = zero_md
     out['context_markdown'] = ctx_md
+    out['timing_rows'] = timing_rows
     out['link_buttons'] = []
     out['diagram_toggle_buttons'] = []
     out['diagram_expand_buttons'] = []
@@ -839,6 +957,38 @@ def widgets(
 
     content_y = viewport_pad_y
     origin_y = detail_viewport.top - clamped_detail_scroll
+
+    if has_completion_summary:
+        out['completion_summary_header'] = pygame.Rect(
+            inner_x, origin_y + content_y, content_width, section_header_height
+        )
+        if completion_summary_expanded:
+            summary_top_offset = content_y + section_header_height + section_label_gap
+            out['completion_summary_box'] = pygame.Rect(
+                inner_x, origin_y + summary_top_offset, content_width, summary_box_h
+            )
+            content_y = summary_top_offset + summary_box_h
+        else:
+            content_y += section_header_height
+        out['divider_summary_end_y'] = origin_y + content_y + section_gap // 2
+        content_y += section_gap
+
+    def _place_timing_section(current_y: int) -> int:
+        if not has_timing_section:
+            return current_y
+        out['divider_timing_y'] = origin_y + current_y + section_gap // 2
+        current_y += section_gap
+        out['timing_header'] = pygame.Rect(
+            inner_x, origin_y + current_y, content_width, section_header_height
+        )
+        current_y += section_header_height
+        if timing_expanded:
+            current_y += section_label_gap
+            out['timing_box'] = pygame.Rect(
+                inner_x, origin_y + current_y, content_width, timing_box_h
+            )
+            current_y += timing_box_h
+        return current_y
 
     out['end_state_header'] = pygame.Rect(
         inner_x, origin_y + content_y, content_width, section_header_height
@@ -857,6 +1007,7 @@ def widgets(
         )
         cls_top = content_y + section_header_height + section_label_gap
         out['classifying_box'] = pygame.Rect(inner_x, origin_y + cls_top, content_width, second_h)
+        _place_timing_section(cls_top + second_h)
         return out
 
     if selected.is_quick:
@@ -890,6 +1041,8 @@ def widgets(
             out['spec_images_box'] = pygame.Rect(
                 inner_x, origin_y + images_top, content_width, metrics.scaled_pixels(28)
             )
+            content_y = images_top + metrics.scaled_pixels(28)
+        _place_timing_section(content_y)
         return out
 
     zero_header_rect = pygame.Rect(
@@ -1007,5 +1160,7 @@ def widgets(
         out['spec_images_box'] = pygame.Rect(
             inner_x, origin_y + images_top, content_width, metrics.scaled_pixels(28)
         )
+        content_y = images_top + metrics.scaled_pixels(28)
 
+    _place_timing_section(content_y)
     return out

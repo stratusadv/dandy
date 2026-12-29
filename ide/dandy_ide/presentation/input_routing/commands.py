@@ -278,6 +278,10 @@ def _handle_deviation_inspector_keys(
     if event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT):
         return None
     shift = bool(event.mod & pygame.KMOD_SHIFT)
+    if event.key == pygame.K_e and not shift:
+        if not is_repeat:
+            service.explain_inspected_deviation()
+        return HandledClick()
     if event.key == pygame.K_p and shift:
         if not is_repeat:
             service.plan_inspected_deviation_fix()

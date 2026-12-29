@@ -201,6 +201,7 @@ def _extract_zero_state(kind: str, raw: object) -> BotResult:
         spec_name = _clean_title(raw.spec_name)
         end_state = raw.end_state.strip()
         questions = _extract_question_items(raw.questions, limit=4)
+        raw_criteria: Sequence[object] = raw.criteria
     else:
         raw_facts = getattr(raw, 'facts', None)
         facts = (
@@ -213,10 +214,22 @@ def _extract_zero_state(kind: str, raw: object) -> BotResult:
         raw_end_state = getattr(raw, 'end_state', '')
         end_state = raw_end_state.strip() if isinstance(raw_end_state, str) else ''
         questions = _extract_questions(raw, limit=4)
+        maybe_criteria = getattr(raw, 'criteria', None)
+        raw_criteria = maybe_criteria if isinstance(maybe_criteria, list) else ()
+    criteria = (
+        ()
+        if questions
+        else tuple(
+            dict.fromkeys(
+                str(item).strip() for item in raw_criteria if isinstance(item, str) and item.strip()
+            )
+        )[:6]
+    )
     return BotResult(
         success=bool(facts),
         kind=kind,
         facts=facts,
+        criteria=criteria,
         spec_name=spec_name,
         end_state=end_state,
         questions=questions,

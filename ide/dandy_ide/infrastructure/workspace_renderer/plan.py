@@ -33,6 +33,10 @@ from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     draw_status_dot,
     draw_theme_button,
 )
+from dandy_ide.infrastructure.workspace_renderer.planning_timing_ui import (
+    draw_timing_section,
+    format_timing_pill_label,
+)
 from dandy_ide.infrastructure.workspace_renderer.widgets import EDGE_STROKE_WIDTH, Painter
 
 if TYPE_CHECKING:
@@ -239,6 +243,9 @@ def _draw_plan_row(
         )
 
     meta_rect = pygame.Rect(meta_x, meta_y, max(10, meta_right_edge - meta_x), meta_h)
+    plan_duration_label = format_timing_pill_label(plan.timing)
+    if plan_duration_label and not is_archived:
+        meta_text = f'{meta_text} · {plan_duration_label}'
     painter.clipped(
         meta_text,
         meta_rect,
@@ -440,6 +447,7 @@ def draw(
     focus_area: str = 'plans',
     plan_draft_name: str = '',
     plan_draft_state: str = '',
+    timing_expanded: bool = False,
 ) -> None:
     view_state: PanelViewState = widgets['view_state']
     theme = painter.theme
@@ -726,6 +734,11 @@ def draw(
             small=True,
             pad=0,
         )
+
+    if 'duration_pill' in widgets:
+        duration_label = format_timing_pill_label(selected_plan.timing)
+        if duration_label:
+            painter.pill(widgets['duration_pill'], duration_label, theme.muted)
 
     if 'status_btn' in widgets:
         if selected_plan.verifying:
@@ -1324,6 +1337,39 @@ def draw(
                             pad=0,
                             font=painter.hint_font,
                         )
+                        meta_x += painter._measure_text(painter.hint_font, crew_tag)
+
+                task_duration = format_timing_pill_label(task.timing)
+                if task_duration and not is_editing_task:
+                    sep_surf = painter.glyphs(painter.hint_font, ' · ', theme.muted)
+                    if meta_x + sep_surf.get_width() < text_right - painter.scaled_pixels(18):
+                        painter.surface.blit(
+                            sep_surf, (meta_x, meta_y + (meta_h - sep_surf.get_height()) // 2)
+                        )
+                        meta_x += sep_surf.get_width()
+                        dur_rect = pygame.Rect(meta_x, meta_y, max(0, text_right - meta_x), meta_h)
+                        painter.clipped(
+                            task_duration,
+                            dur_rect,
+                            theme.muted,
+                            small=True,
+                            pad=0,
+                            font=painter.hint_font,
+                        )
+        if 'timing_header' in widgets:
+            if 'divider_timing_y' in widgets:
+                draw_section_divider(painter, inner_x, inner_right, widgets['divider_timing_y'])
+            draw_timing_section(
+                painter,
+                widgets['timing_header'],
+                widgets.get('timing_box'),
+                timing=selected_plan.timing,
+                rows=widgets.get('timing_rows', []),
+                expanded=timing_expanded,
+                mouse_pos=mouse_pos,
+                accent=accent,
+                in_viewport=in_viewport,
+            )
     finally:
         painter.surface.set_clip(previous_clip)
 

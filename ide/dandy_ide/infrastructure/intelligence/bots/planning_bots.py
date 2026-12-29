@@ -171,8 +171,11 @@ class PlansAndTasksBot(_ConfiguredStructuredBot):
         'tasks each plan genuinely needs, grounded in the codebase.'
     )
     guidelines = (
-        'Choose the number of plans and tasks per plan organically based on the real scope '
-        'and separation of concerns — never pad or force a fixed count of plans or tasks.'
+        'Bias strongly toward minimalism: default to 1 focused plan (1-3 concise tasks) '
+        'whenever one cohesive pass covers the spec. Only split into multiple plans for '
+        'genuinely independent subsystems or checkpoints, and never create standalone '
+        'testing, verification, or polish plans — Sentinel and the Criteria Validator '
+        'handle verification and draft follow-up plans automatically if anything is missed.'
     )
 
     def process(

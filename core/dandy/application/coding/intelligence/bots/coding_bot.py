@@ -81,7 +81,9 @@ class CodingBot(Bot):
                 role=self.role,
                 task=self.task,
                 guidelines=self.guidelines,
-                project_instructions=self.build_project_instructions(),
+                project_instructions=(
+                    agents_md_section(current_agents_md) if current_agents_md is not None else None
+                ),
                 environment=self._environment_prompt,
             )
             self._system_prompt_initialized = True

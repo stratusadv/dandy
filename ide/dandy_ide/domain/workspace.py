@@ -366,6 +366,7 @@ class Workspace:
         self.focus_pulse = PulseState(duration=0.34)
         self.project_dropdown_open = False
         self.project_reset_confirming = False
+        self.reset_count: int = 0
         self.branch_dropdown_open = False
         self.spec_create_mode: str = 'auto'
         self.pending_spec_images: list[str] = []
@@ -398,6 +399,9 @@ class Workspace:
         self.spec_focus_area: str = 'list'
         self.plan_focus_area: str = 'plans'
         self.plan_steering_open: bool = False
+        self.spec_completion_summary_expanded: bool = True
+        self.spec_timing_expanded: bool = False
+        self.plan_timing_expanded: bool = False
         self.pending_plan_rollback_id: str | None = None
         self.show_archived_chats: bool = False
         self.show_archived_specs: bool = False

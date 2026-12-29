@@ -5,7 +5,7 @@ from typing import Protocol
 
 import pygame
 
-from dandy_ide.infrastructure.ambient_effects import (
+from dandy_ide.infrastructure.effects.ambient import (
     AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
     AMBIENT_VERTEX_SHADER_SOURCE,
     CAUSTICS_FRAGMENT_SHADER_SOURCE,
@@ -25,18 +25,18 @@ from dandy_ide.infrastructure.ambient_effects import (
     synapse_segments_bounds,
     synapse_theme_palette,
 )
-from dandy_ide.infrastructure.crt_effect import CrtEffect
-from dandy_ide.infrastructure.rain_effect import (
+from dandy_ide.infrastructure.effects.crt_effect import CrtEffect
+from dandy_ide.infrastructure.effects.rain_effect import (
     RAIN_FRAGMENT_SHADER_SOURCE,
     RAIN_VERTEX_SHADER_SOURCE,
     pack_rain_ledges,
     rain_preset_for_level,
 )
-from dandy_ide.infrastructure.retro_neon import (
+from dandy_ide.infrastructure.effects.retro_neon import (
     RETRO_NEON_FRAGMENT_SHADER_SOURCE,
     retro_neon_preset_for_level,
 )
-from dandy_ide.infrastructure.screen_effects import (
+from dandy_ide.infrastructure.effects.screen_effects import (
     SCREEN_FRAGMENT_SHADER_SOURCE,
     SCREEN_VERTEX_SHADER_SOURCE,
     TubeTvCpuEffect,
@@ -44,7 +44,7 @@ from dandy_ide.infrastructure.screen_effects import (
     blueprint_mode_code,
     tube_tv_preset_for_level,
 )
-from dandy_ide.infrastructure.ui_shaders import (
+from dandy_ide.infrastructure.effects.ui_shaders import (
     FLAME_FRAGMENT_SHADER_SOURCE,
     FLAME_VERTEX_SHADER_SOURCE,
     ShaderEffect,

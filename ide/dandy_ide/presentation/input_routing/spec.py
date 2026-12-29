@@ -1,6 +1,7 @@
 import contextlib
 
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
@@ -31,7 +32,7 @@ def handle_click(
             with service.navigation_transaction():
                 service.select_spec(spec_id)
                 service.select_panel('spec')
-            return ClearField()
+            return ClearField(cancel_create='spec')
         service.select_panel('spec')
         return HandledClick()
 
@@ -43,7 +44,7 @@ def handle_click(
             with service.navigation_transaction():
                 service.select_spec(spec_id)
                 service.select_panel('spec')
-            return ClearField()
+            return ClearField(cancel_create='spec')
         service.select_panel('spec')
         return HandledClick()
 
@@ -72,7 +73,7 @@ def handle_click(
                     return HandledClick()
             service.set_spec_focus_area('list')
             service.select_spec(spec_id)
-            return ClearField()
+            return ClearField(cancel_create='spec')
     else:
         cards = widgets.get('cards', [])
         hit_card = hovered_vertical_row_index(position, [r for _id, r in cards])
@@ -80,7 +81,7 @@ def handle_click(
             spec_id, _card_rect = cards[hit_card]
             service.set_spec_focus_area('list')
             service.select_spec(spec_id)
-            return ClearField()
+            return ClearField(cancel_create='spec')
 
     if 'end_state_field' in widgets and widgets['end_state_field'].collidepoint(position):
         return ActivateField('spec_end_state', '')
@@ -120,14 +121,14 @@ def handle_click(
         if spec is not None:
             with contextlib.suppress(DandyUsageError):
                 service.set_spec_archived(not spec.archived, spec.id)
-        return ClearField()
+        return ClearField(cancel_create='spec')
 
     if 'convert_to_full' in widgets and widgets['convert_to_full'].collidepoint(position):
         spec = service.planning.library.selected_spec
         if spec is not None and spec.is_quick and not spec.archived:
             with contextlib.suppress(DandyUsageError):
                 service.convert_spec_to_full(spec.id)
-        return ClearField()
+        return ClearField(cancel_create='spec')
 
     if 'ask_questions' in widgets and widgets['ask_questions'].collidepoint(position):
         spec = service.planning.library.selected_spec
@@ -193,6 +194,20 @@ def handle_click(
                     service.open_diagram_inspector(source_text, title_text)
                     return HandledClick()
 
+            if 'completion_summary_header' in widgets and widgets[
+                'completion_summary_header'
+            ].collidepoint(position):
+                service.workspace.spec_completion_summary_expanded = (
+                    not service.workspace.spec_completion_summary_expanded
+                )
+                service.emit(FeedbackEvent.NAVIGATE)
+                return HandledClick()
+
+            if 'timing_header' in widgets and widgets['timing_header'].collidepoint(position):
+                service.workspace.spec_timing_expanded = not service.workspace.spec_timing_expanded
+                service.emit(FeedbackEvent.NAVIGATE)
+                return HandledClick()
+
             if (
                 'end_state_box' in widgets
                 and widgets['end_state_box'].collidepoint(position)
@@ -207,7 +222,7 @@ def handle_click(
                 and spec.source_chat_id
             ):
                 service.open_spec_source_chat(spec.id)
-                return ClearField()
+                return HandledClick()
 
             if (
                 'context_box' in widgets

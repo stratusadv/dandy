@@ -304,8 +304,13 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         di = rects['deviation_inspector']
         _check_rect('deviation_inspector.rect', di['rect'])
         _check_rect('deviation_inspector.body', di['body'])
+        _check_rect('deviation_inspector.explain', di['explain'])
         _check_rect('deviation_inspector.plan_fix', di['plan_fix'])
         _check_rect('deviation_inspector.acknowledge', di['acknowledge'])
+        if di['explain'].colliderect(di['next_button']):
+            violations.append('deviation_inspector explain overlaps next_button')
+        if di['explain'].colliderect(di['plan_fix']):
+            violations.append('deviation_inspector explain overlaps plan_fix')
         if di['plan_fix'].colliderect(di['acknowledge']):
             violations.append('deviation_inspector plan_fix overlaps acknowledge')
         if di['plan_fix'].colliderect(di['next_button']):
@@ -352,8 +357,17 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
     if rects['branch_dropdown'] is not None:
         bd = rects['branch_dropdown']
         _check_rect('branch_dropdown.rect', bd['rect'])
+        _check_rect('branch_dropdown.refresh', bd['refresh'])
+        if not bd['rect'].contains(bd['refresh']):
+            violations.append(
+                f'branch_dropdown refresh outside card: {bd["refresh"]} vs {bd["rect"]}'
+            )
         for btn_key in ('fetch', 'pull', 'push'):
             _check_rect(f'branch_dropdown.{btn_key}', bd[btn_key])
+            if bd['refresh'].colliderect(bd[btn_key]):
+                violations.append(
+                    f'branch_dropdown refresh overlaps {btn_key}: {bd["refresh"]} vs {bd[btn_key]}'
+                )
         if bd['fetch'].colliderect(bd['pull']) or bd['pull'].colliderect(bd['push']):
             violations.append(
                 f'branch_dropdown sync buttons overlap: {bd["fetch"]}, {bd["pull"]}, {bd["push"]}'
@@ -610,7 +624,14 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         _check_non_overlapping('spec.detail_pinned', spec_pinned_rects)
     spec_scrolled_rects = [
         (key, spec_widgets[key])
-        for key in ('end_state_box', 'zero_state_box', 'criteria_box', 'context_box')
+        for key in (
+            'completion_summary_box',
+            'end_state_box',
+            'zero_state_box',
+            'criteria_box',
+            'context_box',
+            'timing_box',
+        )
         if key in spec_widgets
     ]
     for left_index in range(len(spec_scrolled_rects)):

@@ -408,6 +408,7 @@ def branch_dropdown_widgets(
 
     inner_x = rect.left + pad
     inner_w = max(40, rect.width - 2 * pad)
+    refresh_rect = pygame.Rect(inner_x + inner_w - header_h, rect.top + pad, header_h, header_h)
     cursor_y = rect.top + pad + header_h + gap
 
     tab_branches: pygame.Rect | None = None
@@ -441,6 +442,7 @@ def branch_dropdown_widgets(
         confirm_rect = pygame.Rect(cancel_rect.right + gap, btn_y, confirm_w, metrics.button_height)
         return {
             'rect': rect,
+            'refresh': refresh_rect,
             'tab_branches': None,
             'tab_stashes': None,
             'fetch': fetch_rect,
@@ -501,6 +503,7 @@ def branch_dropdown_widgets(
         stash_rect = pygame.Rect(inner_x, cursor_y, inner_w, footer_h)
         return {
             'rect': rect,
+            'refresh': refresh_rect,
             'tab_branches': tab_branches,
             'tab_stashes': tab_stashes,
             'fetch': fetch_rect,
@@ -573,6 +576,7 @@ def branch_dropdown_widgets(
     )
     return {
         'rect': rect,
+        'refresh': refresh_rect,
         'tab_branches': tab_branches,
         'tab_stashes': tab_stashes,
         'fetch': fetch_rect,
@@ -885,12 +889,19 @@ def deviation_inspector_widgets(
         shell.rect.right - shell.pad - ack_w, shell.footer_y, ack_w, metrics.button_height
     )
     plan_fix_w = metrics.scaled_pixels(96)
-    available_fix_w = max(60, ack_btn.left - shell.next_button.right - 2 * metrics.gap)
-    resolved_fix_w = min(plan_fix_w, available_fix_w)
+    explain_w = metrics.scaled_pixels(84)
+    available_actions_w = max(110, ack_btn.left - shell.next_button.right - 3 * metrics.gap)
+    if plan_fix_w + explain_w > available_actions_w:
+        scale_ratio = available_actions_w / max(1, plan_fix_w + explain_w)
+        plan_fix_w = max(56, int(plan_fix_w * scale_ratio))
+        explain_w = max(52, available_actions_w - plan_fix_w)
     plan_fix_btn = pygame.Rect(
-        max(shell.next_button.right + metrics.gap, ack_btn.left - metrics.gap - resolved_fix_w),
+        ack_btn.left - metrics.gap - plan_fix_w, shell.footer_y, plan_fix_w, metrics.button_height
+    )
+    explain_btn = pygame.Rect(
+        max(shell.next_button.right + metrics.gap, plan_fix_btn.left - metrics.gap - explain_w),
         shell.footer_y,
-        resolved_fix_w,
+        explain_w,
         metrics.button_height,
     )
 
@@ -904,6 +915,7 @@ def deviation_inspector_widgets(
         'close': shell.close_button,
         'prev_button': shell.prev_button,
         'next_button': shell.next_button,
+        'explain': explain_btn,
         'plan_fix': plan_fix_btn,
         'acknowledge': ack_btn,
     }

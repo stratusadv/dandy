@@ -220,6 +220,7 @@ class WorkspaceRenderer:
         spec_draft_end_state: str = '',
         plan_draft_name: str = '',
         plan_draft_state: str = '',
+        discover_draft: str = '',
         selection: tuple[int, int] | None = None,
         ui_selection: UiTextSelection | None = None,
         active_scrollbar: str | None = None,
@@ -247,6 +248,7 @@ class WorkspaceRenderer:
             active_field=active_field,
             painter=self.painter,
             buffer=buffer,
+            discover_draft=discover_draft,
         )
         theme = ide.theme
         self.surface.fill(theme.background)
@@ -287,6 +289,7 @@ class WorkspaceRenderer:
                 spec_draft_end_state=spec_draft_end_state,
                 plan_draft_name=plan_draft_name,
                 plan_draft_state=plan_draft_state,
+                discover_draft=discover_draft,
             )
             if footer_rect is not None:
                 if state == PanelViewState.FULL:
@@ -822,6 +825,7 @@ class WorkspaceRenderer:
         spec_draft_end_state: str = '',
         plan_draft_name: str = '',
         plan_draft_state: str = '',
+        discover_draft: str = '',
     ) -> None:
         if panel_id == 'explore':
             draw_explore(
@@ -850,6 +854,7 @@ class WorkspaceRenderer:
                 mouse_pos=mouse_pos,
                 show_archived=ide.workspace.shows_archived('discover'),
                 project_root=ide.project.root,
+                discover_draft=discover_draft,
             )
         elif panel_id == 'spec':
             draw_spec(
@@ -871,6 +876,8 @@ class WorkspaceRenderer:
                 spec_create_mode=ide.workspace.spec_create_mode,
                 pending_spec_images=tuple(ide.workspace.pending_spec_images),
                 pending_spec_files=tuple(ide.workspace.pending_spec_files),
+                completion_summary_expanded=ide.workspace.spec_completion_summary_expanded,
+                timing_expanded=ide.workspace.spec_timing_expanded,
             )
         elif panel_id == 'plan':
             draw_plan(
@@ -890,6 +897,7 @@ class WorkspaceRenderer:
                 focus_area=ide.workspace.plan_focus_area,
                 plan_draft_name=plan_draft_name,
                 plan_draft_state=plan_draft_state,
+                timing_expanded=ide.workspace.plan_timing_expanded,
             )
 
     def _draw_notice(self, text: str, alpha: float, console_top: int) -> None:

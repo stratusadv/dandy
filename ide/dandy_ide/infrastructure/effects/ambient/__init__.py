@@ -1,4 +1,4 @@
-from dandy_ide.infrastructure.ambient_effects.agent_climate import (
+from dandy_ide.infrastructure.effects.ambient.agent_climate import (
     AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
     AGENT_CLIMATE_PRESETS,
     IGNITION_TEMPERATURE,
@@ -10,14 +10,14 @@ from dandy_ide.infrastructure.ambient_effects.agent_climate import (
     resolve_agent_climate_activity,
     resolve_console_rect,
 )
-from dandy_ide.infrastructure.ambient_effects.caustics import (
+from dandy_ide.infrastructure.effects.ambient.caustics import (
     CAUSTICS_FRAGMENT_SHADER_SOURCE,
     CAUSTICS_PRESETS,
     CausticsPreset,
     caustics_preset_for_level,
     render_caustics_cpu,
 )
-from dandy_ide.infrastructure.ambient_effects.desk_moths import (
+from dandy_ide.infrastructure.effects.ambient.desk_moths import (
     AMBIENT_VERTEX_SHADER_SOURCE,
     DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
     DESK_MOTHS_PRESETS,
@@ -27,7 +27,7 @@ from dandy_ide.infrastructure.ambient_effects.desk_moths import (
     render_desk_moths_cpu,
     resolve_moth_focus_target,
 )
-from dandy_ide.infrastructure.ambient_effects.koi_pond import (
+from dandy_ide.infrastructure.effects.ambient.koi_pond import (
     KOI_POND_FRAGMENT_SHADER_SOURCE,
     KOI_POND_PRESETS,
     KoiPondPreset,
@@ -35,7 +35,7 @@ from dandy_ide.infrastructure.ambient_effects.koi_pond import (
     koi_pond_preset_for_level,
     render_koi_pond_cpu,
 )
-from dandy_ide.infrastructure.ambient_effects.synapse import (
+from dandy_ide.infrastructure.effects.ambient.synapse import (
     DEFAULT_SYNAPSE_ACCENT,
     MAX_SYNAPSE_BOLTS,
     MAX_SYNAPSE_SEGMENTS,

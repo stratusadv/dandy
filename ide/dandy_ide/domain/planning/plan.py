@@ -9,6 +9,7 @@ from dandy_ide.domain.exceptions import (
 from dandy_ide.domain.planning.deviation import Deviation
 from dandy_ide.domain.planning.status import WorkStatus, is_legacy_archived_status, parse_status
 from dandy_ide.domain.planning.task import Task
+from dandy_ide.domain.planning.timing import WorkTiming
 from dandy_ide.domain.serialization import JsonObject
 
 PLAN_APPROVAL_DELAY_SECONDS = 5.0
@@ -31,6 +32,7 @@ class Plan:
     verifying: bool = False
     sentinel_retries: int = 0
     sentinel_summary: str = ''
+    timing: WorkTiming = field(default_factory=WorkTiming)
 
     @classmethod
     def create(cls, name: str, planned_state: str = '') -> 'Plan':
@@ -43,6 +45,7 @@ class Plan:
             name=cleaned_name,
             planned_state=planned_state.strip(),
             status=WorkStatus.PLANNING,
+            timing=WorkTiming.created_now(),
         )
 
     @property
@@ -244,6 +247,10 @@ class Plan:
             'selected_task_id': self.selected_task_id,
             'archived': self.archived,
             'checkpoint_sha': self.checkpoint_sha,
+            **(
+                {'sentinel_summary': self.sentinel_summary} if self.sentinel_summary.strip() else {}
+            ),
+            **({'timing': self.timing.to_dict()} if self.timing.has_data else {}),
         }
 
     @classmethod
@@ -270,6 +277,11 @@ class Plan:
         selected_task_id = data.get('selected_task_id')
         raw_checkpoint = data.get('checkpoint_sha')
         checkpoint_sha = str(raw_checkpoint).strip() if isinstance(raw_checkpoint, str) else ''
+        raw_sentinel_summary = data.get('sentinel_summary')
+        sentinel_summary = (
+            raw_sentinel_summary.strip() if isinstance(raw_sentinel_summary, str) else ''
+        )
+        parsed_timing = WorkTiming.from_dict(data.get('timing'))
         plan = cls(
             id=str(data.get('id') or uuid.uuid4().hex[:12]),
             name=str(data.get('name') or ''),
@@ -280,6 +292,8 @@ class Plan:
             archived=archived,
             approval_countdown=approval_countdown,
             checkpoint_sha=checkpoint_sha,
+            sentinel_summary=sentinel_summary,
+            timing=parsed_timing,
         )
         if plan.selected_task_id and not any(t.id == plan.selected_task_id for t in plan.tasks):
             active = plan.active_tasks

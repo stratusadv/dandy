@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 import re
 import shutil
@@ -84,7 +84,7 @@ class DiskImageAttachmentStore:
         attachments_dir = _attachment_directory(project_root)
         if source.is_relative_to(attachments_dir):
             return source.relative_to(root).as_posix()
-        stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S')
+        stamp = datetime.now().astimezone().strftime('%Y%m%dT%H%M%S')
         safe_name = _sanitize_filename(source.name, fallback=f'image{suffix}')
         destination = _unique_destination(attachments_dir, f'{stamp}__{safe_name}')
         try:
@@ -123,7 +123,7 @@ class DiskImageAttachmentStore:
             normalized_ext = '.png'
         root = Path(project_root).resolve()
         attachments_dir = _attachment_directory(project_root)
-        stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S')
+        stamp = datetime.now().astimezone().strftime('%Y%m%dT%H%M%S')
         safe_prefix = _sanitize_filename(prefix, fallback='pasted')
         destination = _unique_destination(
             attachments_dir, f'{stamp}__{safe_prefix}{normalized_ext}'
@@ -170,7 +170,7 @@ class DiskImageAttachmentStore:
         attachments_dir = _attachment_directory(project_root)
         if source.is_relative_to(attachments_dir):
             return source.relative_to(root).as_posix()
-        stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S')
+        stamp = datetime.now().astimezone().strftime('%Y%m%dT%H%M%S')
         safe_name = _sanitize_filename(source.name, fallback='attachment.txt')
         destination = _unique_destination(attachments_dir, f'{stamp}__{safe_name}')
         try:
@@ -192,7 +192,7 @@ class DiskImageAttachmentStore:
             raise DandyUsageError(error_message)
         root = Path(project_root).resolve()
         attachments_dir = _attachment_directory(project_root)
-        stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%S')
+        stamp = datetime.now().astimezone().strftime('%Y%m%dT%H%M%S')
         line_count = normalized.count('\n') + 1
         safe_prefix = _sanitize_filename(prefix, fallback='pasted')
         destination = _unique_destination(

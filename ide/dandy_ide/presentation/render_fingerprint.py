@@ -118,6 +118,9 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         workspace.plan_detail_scroll,
         workspace.plan_focus_area,
         workspace.plan_steering_open,
+        workspace.spec_completion_summary_expanded,
+        workspace.spec_timing_expanded,
+        workspace.plan_timing_expanded,
         round(workspace.spinner.angle_degrees, 1),
         round(service.stats.pressure * 200),
         (
@@ -465,6 +468,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         app._spec_draft_end_state,
         app._plan_draft_name,
         app._plan_draft_state,
+        app._current_discover_draft(),
         app._mouse_pos,
         app._dragging_splitter,
         app._dragging_console_splitter,

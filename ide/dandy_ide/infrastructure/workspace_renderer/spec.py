@@ -35,6 +35,11 @@ from dandy_ide.infrastructure.workspace_renderer.planning_rows import (
     draw_status_dot,
     draw_theme_button,
 )
+from dandy_ide.infrastructure.workspace_renderer.planning_timing_ui import (
+    draw_completion_summary_section,
+    draw_timing_section,
+    format_timing_pill_label,
+)
 from dandy_ide.infrastructure.workspace_renderer.widgets import EDGE_STROKE_WIDTH, Painter
 
 
@@ -227,6 +232,9 @@ def _draw_spec_row(
             in ('complete', 'in_progress', 'attention', 'errored', 'halted')
             else theme.muted
         )
+    duration_label = format_timing_pill_label(specification.timing)
+    if duration_label and not is_archived:
+        meta_text = f'{meta_text} · {duration_label}'
     painter.clipped(
         meta_text,
         meta_rect,
@@ -710,6 +718,8 @@ def draw(
     spec_create_mode: str = 'auto',
     pending_spec_images: tuple[str, ...] = (),
     pending_spec_files: tuple[str, ...] = (),
+    completion_summary_expanded: bool = True,
+    timing_expanded: bool = False,
 ) -> None:
     view_state: PanelViewState = widgets['view_state']
     theme = painter.theme
@@ -1004,6 +1014,11 @@ def draw(
         title_color = theme.muted if selected.archived else theme.text
         painter.clipped(display_title, name_rect, title_color, small=True, pad=0)
 
+    if 'duration_pill' in widgets:
+        duration_label = format_timing_pill_label(selected.timing)
+        if duration_label:
+            painter.pill(widgets['duration_pill'], duration_label, theme.muted)
+
     if 'quick_badge' in widgets:
         painter.pill(widgets['quick_badge'], 'Quick', accent)
 
@@ -1164,6 +1179,20 @@ def draw(
         widgets.get('target_inner_width', max(40, inner_right - inner_x))
     )
     spec_ordered_items: list[tuple[str, str]] = []
+    if (
+        'completion_summary_box' in widgets
+        and completion_summary_expanded
+        and selected.completion_summary.strip()
+    ):
+        cached_summary_md = widgets.get('completion_summary_markdown')
+        if not isinstance(cached_summary_md, MeasuredMarkdown):
+            cached_summary_md = measure_markdown_text(
+                painter,
+                selected.completion_summary,
+                max(40, target_inner_width_default - painter.scaled_pixels(16)),
+            )
+            widgets['completion_summary_markdown'] = cached_summary_md
+        spec_ordered_items.append(('spec:completion_summary', cached_summary_md.plain_text))
     if active_field != 'spec_edit_end_state' and selected.end_state.strip():
         cached_end_md = widgets.get('end_state_markdown')
         if not isinstance(cached_end_md, MeasuredMarkdown):
@@ -1204,6 +1233,45 @@ def draw(
     spec_selectable_lines: list[SelectableLineHit] = []
     painter.surface.set_clip(effective_clip)
     try:
+        if 'completion_summary_header' in widgets and selected.completion_summary.strip():
+            cached_summary_md = widgets.get('completion_summary_markdown')
+            summary_md_val = (
+                cached_summary_md if isinstance(cached_summary_md, MeasuredMarkdown) else None
+            )
+            draw_completion_summary_section(
+                painter,
+                widgets['completion_summary_header'],
+                widgets.get('completion_summary_box'),
+                summary_text=selected.completion_summary,
+                measured_md=summary_md_val,
+                expanded=completion_summary_expanded,
+                mouse_pos=mouse_pos,
+                accent=accent,
+                clip_rect=effective_clip,
+                in_viewport=in_viewport,
+                link_buttons=link_buttons,
+                diagram_toggle_buttons=diagram_toggle_buttons,
+                diagram_expand_buttons=diagram_expand_buttons,
+                selection_item_id='spec:completion_summary',
+                selection_span=selection_span_for_item(
+                    painter,
+                    'spec',
+                    selected.id,
+                    'spec:completion_summary',
+                    len(
+                        summary_md_val.plain_text
+                        if summary_md_val is not None
+                        else selected.completion_summary
+                    ),
+                    spec_item_order,
+                ),
+                selection_collector=spec_selectable_lines,
+            )
+            if 'divider_summary_end_y' in widgets:
+                draw_section_divider(
+                    painter, inner_x, inner_right, widgets['divider_summary_end_y']
+                )
+
         end_box: pygame.Rect = widgets['end_state_box']
         end_active = active_field == 'spec_edit_end_state'
         end_hovered = in_viewport and mouse_pos is not None and end_box.collidepoint(mouse_pos)
@@ -1839,6 +1907,20 @@ def draw(
                 inner_right=inner_right,
                 clip_rect=effective_clip,
                 link_buttons=link_buttons,
+            )
+        if 'timing_header' in widgets:
+            if 'divider_timing_y' in widgets:
+                draw_section_divider(painter, inner_x, inner_right, widgets['divider_timing_y'])
+            draw_timing_section(
+                painter,
+                widgets['timing_header'],
+                widgets.get('timing_box'),
+                timing=selected.timing,
+                rows=widgets.get('timing_rows', []),
+                expanded=timing_expanded,
+                mouse_pos=mouse_pos,
+                accent=accent,
+                in_viewport=in_viewport,
             )
     finally:
         painter.surface.set_clip(previous_clip)

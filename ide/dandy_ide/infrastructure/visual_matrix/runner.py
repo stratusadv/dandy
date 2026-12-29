@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pygame
 
-from dandy_ide.infrastructure.screen_effects import TubeTvCpuEffect, apply_blueprint_cpu
-from dandy_ide.infrastructure.ui_shaders import (
+from dandy_ide.infrastructure.effects.screen_effects import TubeTvCpuEffect, apply_blueprint_cpu
+from dandy_ide.infrastructure.effects.ui_shaders import (
     apply_shader_effects_cpu,
     collect_workspace_shader_effects,
 )
@@ -33,6 +33,7 @@ def render_scenario(
         creating_plan=ctx.creating_plan,
         active_field=ctx.active_field,
         buffer=ctx.buffer,
+        discover_draft=ctx.discover_draft,
     )
     violations = tuple(check_layout_invariants(rects, scenario.size))
 
@@ -50,6 +51,7 @@ def render_scenario(
         spec_draft_end_state=ctx.spec_draft_end_state,
         plan_draft_name=ctx.plan_draft_name,
         plan_draft_state=ctx.plan_draft_state,
+        discover_draft=ctx.discover_draft,
         ui_selection=ctx.ui_selection,
     )
     effects = collect_workspace_shader_effects(

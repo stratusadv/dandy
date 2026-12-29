@@ -186,6 +186,10 @@ class SpecWidgets(TypedDict, total=False):
     spec_images_header: pygame.Rect
     spec_images_box: pygame.Rect
     divider_spec_images_y: int
+    divider_timing_y: int
+    timing_header: pygame.Rect
+    timing_box: pygame.Rect
+    timing_rows: list[tuple[str, str]]
     all_archived: bool
     archive_btn: pygame.Rect
     remake_btn: pygame.Rect
@@ -193,9 +197,14 @@ class SpecWidgets(TypedDict, total=False):
     convert_to_full: pygame.Rect
     generate_plans: pygame.Rect
     status_btn: pygame.Rect
+    duration_pill: pygame.Rect
     quick_badge: pygame.Rect
     edit_spec_name: pygame.Rect
     source_chat_btn: pygame.Rect
+    completion_summary_header: pygame.Rect
+    completion_summary_box: pygame.Rect
+    completion_summary_markdown: object | None
+    divider_summary_end_y: int
     end_state_header: pygame.Rect
     end_state_box: pygame.Rect
     divider_end_zero_y: int
@@ -270,12 +279,17 @@ class PlanWidgets(TypedDict, total=False):
     cancel_approval_btn: pygame.Rect
     approve_btn: pygame.Rect
     status_btn: pygame.Rect
+    duration_pill: pygame.Rect
     edit_plan_name: pygame.Rect
     plan_state_header: pygame.Rect
     checkpoint_rollback: pygame.Rect
     checkpoint_diff: pygame.Rect
     edit_plan_state: pygame.Rect
     divider_state_tasks_y: int
+    divider_timing_y: int
+    timing_header: pygame.Rect
+    timing_box: pygame.Rect
+    timing_rows: list[tuple[str, str]]
     new_task_input: pygame.Rect
     add_task: pygame.Rect
     steering_visible: bool
@@ -444,6 +458,7 @@ class DeviationInspectorWidgets(TypedDict):
     close: pygame.Rect
     prev_button: pygame.Rect
     next_button: pygame.Rect
+    explain: pygame.Rect
     plan_fix: pygame.Rect
     acknowledge: pygame.Rect
 
@@ -485,6 +500,7 @@ class ProjectDropdownWidgets(TypedDict):
 
 class BranchDropdownWidgets(TypedDict):
     rect: pygame.Rect
+    refresh: pygame.Rect
     tab_branches: pygame.Rect | None
     tab_stashes: pygame.Rect | None
     fetch: pygame.Rect

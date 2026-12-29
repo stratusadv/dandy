@@ -24,7 +24,7 @@ from dandy_ide.domain.workspace import PANEL_IDS
 from dandy_ide.infrastructure.assets import load_window_icon
 from dandy_ide.infrastructure.clipboard import SystemClipboard
 from dandy_ide.infrastructure.file_picker import OsFilePicker
-from dandy_ide.infrastructure.ambient_effects import (
+from dandy_ide.infrastructure.effects.ambient import (
     AgentClimateTracker,
     SynapseBolt,
     SynapseTracker,
@@ -32,13 +32,13 @@ from dandy_ide.infrastructure.ambient_effects import (
     resolve_moth_focus_target,
     resolve_synapse_focus,
 )
-from dandy_ide.infrastructure.crt_effect import CrtEffect
+from dandy_ide.infrastructure.effects.crt_effect import CrtEffect
 from dandy_ide.infrastructure.gpu_presenter import WindowPresenter, create_window_presenter
 from dandy_ide.infrastructure.key_input import chord_of
-from dandy_ide.infrastructure.retro_neon import resolve_retro_neon_focus_rect
+from dandy_ide.infrastructure.effects.retro_neon import resolve_retro_neon_focus_rect
 from dandy_ide.infrastructure.scale import DEFAULT_WINDOW_SIZE, scaled_window_size
-from dandy_ide.infrastructure.screen_effects import map_tube_tv_pointer
-from dandy_ide.infrastructure.ui_shaders import (
+from dandy_ide.infrastructure.effects.screen_effects import map_tube_tv_pointer
+from dandy_ide.infrastructure.effects.ui_shaders import (
     ShaderEffect,
     collect_workspace_shader_effects,
     shader_time_seconds,
@@ -299,6 +299,10 @@ class WorkspaceApp:
             self._spec_draft_end_state: str = ''
             self._plan_draft_name: str = ''
             self._plan_draft_state: str = ''
+            self._discover_drafts: dict[str | None, str] = {}
+            self._last_discover_draft_key: str | None = self._discover_draft_key()
+            self._last_project_root: str = self.service.project.root
+            self._last_workspace_reset_count: int = self.service.workspace.reset_count
             self._dragging_splitter: bool = False
             self._dragging_console_splitter: bool = False
             self._dragging_horizontal_scroll: bool = False
@@ -455,6 +459,43 @@ class WorkspaceApp:
                 self.toggle_maximize_window()
             elif action == 'toggle_full_screen':
                 self.toggle_full_screen()
+
+    def _discover_draft_key(self) -> str | None:
+        selected_chat = self.service.discover.library.selected_chat
+        return selected_chat.id if selected_chat is not None else None
+
+    def _current_discover_draft(self) -> str:
+        return self._discover_drafts.get(self._discover_draft_key(), '')
+
+    def _set_current_discover_draft(self, draft_text: str) -> None:
+        draft_key = self._discover_draft_key()
+        if draft_text:
+            self._discover_drafts[draft_key] = draft_text
+        else:
+            self._discover_drafts.pop(draft_key, None)
+
+    def _clear_current_discover_draft(self, *, extra_key: str | None = None) -> None:
+        self._discover_drafts.pop(self._discover_draft_key(), None)
+        if extra_key is not None:
+            self._discover_drafts.pop(extra_key, None)
+        else:
+            self._discover_drafts.pop(None, None)
+
+    def _clear_spec_create_draft(self) -> None:
+        self.creating_spec = False
+        self._spec_draft_name = ''
+        self._spec_draft_end_state = ''
+        self.service.clear_spec_pending_images()
+
+    def _clear_plan_create_draft(self) -> None:
+        self.creating_plan = False
+        self._plan_draft_name = ''
+        self._plan_draft_state = ''
+
+    def _clear_all_drafts(self) -> None:
+        self._discover_drafts.clear()
+        self._clear_spec_create_draft()
+        self._clear_plan_create_draft()
 
     def _blur_field(self) -> None:
         if self.active_field in ('explore_new_file', 'explore_rename'):
@@ -952,6 +993,8 @@ class WorkspaceApp:
             changes.branch_filter = self.buffer
             changes.branch_dropdown_scroll = 0
             changes.branch_dropdown_selected_index = 0
+        elif self.active_field == 'discover_input':
+            self._set_current_discover_draft(self.buffer)
         elif self.active_field == 'discover_search':
             self.service.discover.set_search(self.buffer)
         elif self.active_field == 'spec_search':
@@ -985,18 +1028,16 @@ class WorkspaceApp:
         return self._held_unicode_by_key.get(event.key, '')
 
     def _sync_field_focus(self) -> None:
+        if (
+            self.service.project.root != self._last_project_root
+            or self.service.workspace.reset_count != self._last_workspace_reset_count
+        ):
+            self._last_project_root = self.service.project.root
+            self._last_workspace_reset_count = self.service.workspace.reset_count
+            self._clear_all_drafts()
         active_panel = self.service.workspace.active_panel
         entered_discover = active_panel == 'discover' and self._last_active_panel != 'discover'
         self._last_active_panel = active_panel
-        if self.creating_spec and active_panel != 'spec':
-            self.creating_spec = False
-            self._spec_draft_name = ''
-            self._spec_draft_end_state = ''
-            self.service.clear_spec_pending_images()
-        if self.creating_plan and active_panel != 'plan':
-            self.creating_plan = False
-            self._plan_draft_name = ''
-            self._plan_draft_state = ''
         if self.active_field is not None:
             owner_panel = _PANEL_BY_FIELD.get(self.active_field)
             if (
@@ -1047,6 +1088,15 @@ class WorkspaceApp:
                 )
             ):
                 self._blur_field()
+        current_discover_draft_key = self._discover_draft_key()
+        if (
+            self.active_field == 'discover_input'
+            and current_discover_draft_key != self._last_discover_draft_key
+        ):
+            self.buffer = self._discover_drafts.get(current_discover_draft_key, '')
+            self.cursor = len(self.buffer)
+            self.selection_anchor = None
+        self._last_discover_draft_key = current_discover_draft_key
         if self.active_field == 'git_commit_message':
             external_commit_msg = self.service.explorer.explorer.git_changes.commit_message
             if external_commit_msg != self.buffer:
@@ -1765,7 +1815,10 @@ class WorkspaceApp:
 
         if (
             global_command == 'escape'
-            and (self.creating_spec or self.creating_plan)
+            and (
+                (self.creating_spec and self.service.workspace.active_panel == 'spec')
+                or (self.creating_plan and self.service.workspace.active_panel == 'plan')
+            )
             and not self.service.keymap_open
             and not self.service.workspace.project_dropdown_open
             and not self.service.workspace.branch_dropdown_open
@@ -1773,7 +1826,8 @@ class WorkspaceApp:
             and not self.service.workspace.system_dropdown_open
             and not self.service.settings.open
         ):
-            return HandledClick() if repeated else ClearField()
+            cancel_target = 'spec' if self.service.workspace.active_panel == 'spec' else 'plan'
+            return HandledClick() if repeated else ClearField(cancel_create=cancel_target)
 
         return commands.handle_global_key(event, chord, self.service, is_repeat=repeated)
 
@@ -1786,6 +1840,7 @@ class WorkspaceApp:
             active_field=self.active_field,
             painter=self.renderer.painter,
             buffer=self.buffer,
+            discover_draft=self._current_discover_draft(),
         )
         if self._last_layout is not None:
             self._carry_discover_hit_targets(rects)
@@ -1965,6 +2020,7 @@ class WorkspaceApp:
             active_field=self.active_field,
             painter=self.renderer.painter,
             buffer=self.buffer,
+            discover_draft=self._current_discover_draft(),
         )
         self._carry_discover_hit_targets(rects)
         painter = self.renderer.painter
@@ -2485,9 +2541,17 @@ class WorkspaceApp:
                     )
                 return True
             case ActivateField(field=field_name, initial=initial):
-                if field_name != self.active_field:
+                current_discover_key = self._discover_draft_key()
+                discover_chat_switched = (
+                    field_name == 'discover_input'
+                    and self.active_field == 'discover_input'
+                    and current_discover_key != self._last_discover_draft_key
+                )
+                if field_name != self.active_field or discover_chat_switched:
                     self.active_field = field_name
-                    if field_name == 'plan_new_name' and not initial:
+                    if field_name == 'discover_input' and not initial:
+                        self.buffer = self._current_discover_draft()
+                    elif field_name == 'plan_new_name' and not initial:
                         self.buffer = self._plan_draft_name
                     elif field_name == 'plan_new_state' and not initial:
                         self.buffer = self._plan_draft_state
@@ -2499,23 +2563,30 @@ class WorkspaceApp:
                         self.buffer = initial
                     self.cursor = len(self.buffer)
                     self.selection_anchor = None
+                    if field_name == 'discover_input':
+                        self._last_discover_draft_key = current_discover_key
                 self._ui_text_selection = None
                 self._ui_selection_drag = None
                 return True
-            case ClearField():
+            case ClearField(cancel_create=cancel_create):
                 leaving_discover_input = self.active_field == 'discover_input'
                 leaving_find = self.active_field == 'explore_find'
                 leaving_goto = self.active_field == 'explore_goto_line'
                 leaving_repo_search = self.active_field == 'repo_search_query'
                 leaving_question = self.active_field == 'question_answer'
+                leaving_spec_create = cancel_create == 'spec' or self.active_field in (
+                    'spec_end_state',
+                    'spec_new_name',
+                )
+                leaving_plan_create = cancel_create == 'plan' or self.active_field in (
+                    'plan_new_name',
+                    'plan_new_state',
+                )
                 self._blur_field()
-                self.creating_spec = False
-                self.creating_plan = False
-                self._spec_draft_name = ''
-                self._spec_draft_end_state = ''
-                self.service.clear_spec_pending_images()
-                self._plan_draft_name = ''
-                self._plan_draft_state = ''
+                if leaving_spec_create:
+                    self._clear_spec_create_draft()
+                if leaving_plan_create:
+                    self._clear_plan_create_draft()
                 if leaving_discover_input:
                     self.service.discover.set_focus_area('sidebar')
                 if leaving_find and self.service.explorer.explorer.in_file_search.open:
@@ -2716,6 +2787,10 @@ class WorkspaceApp:
                         'explore_new_file',
                         'explore_rename',
                     )
+                    committing_discover = self.active_field == 'discover_input'
+                    discover_draft_key_before = (
+                        self._discover_draft_key() if committing_discover else None
+                    )
                     try:
                         clear_spec, clear_plan = text_entry.commit_field_value(
                             self.active_field,
@@ -2733,6 +2808,9 @@ class WorkspaceApp:
                         and self.service.explorer.explorer.file_action_mode is not None
                     ):
                         return True
+                    if committing_discover:
+                        self._clear_current_discover_draft(extra_key=discover_draft_key_before)
+                        self._last_discover_draft_key = self._discover_draft_key()
                     if clear_spec:
                         self.creating_spec = False
                         self._spec_draft_name = ''
@@ -2750,10 +2828,15 @@ class WorkspaceApp:
                     elif not was_search or self.service.explorer.explorer.focus_area == 'viewer':
                         self._blur_field()
                 elif self.service.workspace.active_panel == 'discover' and (
-                    self.service.discover.library.pending_images
+                    self._current_discover_draft().strip()
+                    or self.service.discover.library.pending_images
                     or self.service.discover.library.pending_files
                 ):
-                    self.service.send_discover_message('')
+                    discover_draft_key_before = self._discover_draft_key()
+                    sent_chat = self.service.send_discover_message(self._current_discover_draft())
+                    if sent_chat is not None:
+                        self._clear_current_discover_draft(extra_key=discover_draft_key_before)
+                        self._last_discover_draft_key = self._discover_draft_key()
                 elif (
                     self.creating_spec
                     or (
@@ -2795,10 +2878,12 @@ class WorkspaceApp:
             case StartCreateSpec(initial_end_state=initial_end_state, initial_name=initial_name):
                 self.creating_spec = True
                 self.active_field = 'spec_end_state'
-                self.buffer = initial_end_state
+                if initial_end_state or initial_name:
+                    self._spec_draft_end_state = initial_end_state
+                    self._spec_draft_name = initial_name
+                self.buffer = self._spec_draft_end_state
                 self.cursor = len(self.buffer)
-                self._spec_draft_end_state = initial_end_state
-                self._spec_draft_name = initial_name
+                self.selection_anchor = None
                 return True
             case RemakeSpec():
                 try:
@@ -2820,10 +2905,9 @@ class WorkspaceApp:
             case StartCreatePlan():
                 self.creating_plan = True
                 self.active_field = 'plan_new_name'
-                self.buffer = ''
-                self.cursor = 0
-                self._plan_draft_name = ''
-                self._plan_draft_state = ''
+                self.buffer = self._plan_draft_name
+                self.cursor = len(self.buffer)
+                self.selection_anchor = None
                 return True
             case StartSplitterDrag():
                 self._dragging_splitter = True
@@ -3236,6 +3320,7 @@ class WorkspaceApp:
                 spec_draft_end_state=self._spec_draft_end_state,
                 plan_draft_name=self._plan_draft_name,
                 plan_draft_state=self._plan_draft_state,
+                discover_draft=self._current_discover_draft(),
                 selection=text_entry.selection_range(
                     self.buffer, self.selection_anchor, self.cursor
                 ),

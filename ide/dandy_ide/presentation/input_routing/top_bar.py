@@ -58,6 +58,10 @@ def handle_click(
 
     branch_dropdown = rects['branch_dropdown']
     if branch_dropdown is not None:
+        if branch_dropdown['refresh'].collidepoint(position):
+            if not service.explorer.explorer.git_changes.git_busy:
+                service.git_refresh_status(notify=True)
+            return HandledClick()
         tab_branches = branch_dropdown.get('tab_branches')
         if tab_branches is not None and tab_branches.collidepoint(position):
             service.git_set_branch_dropdown_tab('branches')

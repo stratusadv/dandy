@@ -11,11 +11,10 @@ AGENT_ROLE = (
     'within a single project directory.'
 )
 AGENT_TASK = (
-    'Execute the assigned Full Spec plan task thoroughly and autonomously using the '
-    'available tools, operating strictly inside the project directory. Investigate '
-    'architecture, callers, and edge cases before editing, keep changes clean and '
-    'well-structured, verify thoroughly with real checks, and reply with a concise '
-    'Markdown summary.'
+    'Execute the assigned Full Spec plan task cleanly and autonomously using the '
+    'available tools, operating strictly inside the project directory. Scale '
+    'investigation to the task scope, keep changes well-structured, verify touched '
+    'behavior with targeted checks, and reply with a concise Markdown summary.'
 )
 QUICK_AGENT_TASK = (
     'Execute the assigned Quick Spec task rapidly and surgically using the available '
@@ -36,14 +35,26 @@ IDE_GUIDELINES: tuple[str, ...] = (
         're-reads attached images from disk on subsequent turns.'
     ),
     (
-        'Each turn in this session executes one task of a larger Plan. Earlier turns contain '
-        'completed tasks and codebase discoveries from this same Plan — build on them instead '
-        'of repeating finished exploration or edits.'
+        'Each turn in this session executes one task of the active Specification. Earlier '
+        'turns already contain completed tasks and codebase discoveries from this Spec — '
+        'build on them instead of repeating finished exploration or edits.'
     ),
     (
-        'If you encounter anything unexpected, an unstated constraint, or a necessary departure '
-        'from the task or plan, record it on its own line starting with `DEVIATION: <concise summary>` '
-        'in your final reply so the IDE surfaces it for human acknowledgement.'
+        'Reserve `DEVIATION: <concise summary>` lines strictly for blocking or human-decision '
+        'issues: (a) an unmet or skipped requirement from the task/spec, (b) a meaningful '
+        'behavioral, UX, API, or contract departure from the spec or user decisions, '
+        '(c) an unresolvable conflict on the exact same lines/contract, (d) a missing external '
+        'dependency or credential blocking completion, or (e) a workaround/hack left behind '
+        'that needs human review.'
+    ),
+    (
+        'Do NOT emit `DEVIATION:` for normal IDE workflow events: concurrent edits or '
+        'untracked/modified unrelated files from other agents or the user, work already '
+        'partially or fully done by an earlier task or concurrent agent, routine '
+        'implementation adjustments (line numbers, helper/import names, minor local structure) '
+        'that still satisfy the spec cleanly, self-resolved tool/test retries during the turn, '
+        'or unrelated test failures outside this task scope (mention those briefly in normal '
+        'summary prose instead).'
     ),
     (
         'Complete the task cleanly without asking follow-up questions; make reasonable engineering '
@@ -52,18 +63,20 @@ IDE_GUIDELINES: tuple[str, ...] = (
 )
 FULL_SPEC_GUIDELINES: tuple[str, ...] = (
     (
-        'This is a Full Spec plan: be thorough and disciplined. Inspect surrounding modules, '
-        'callers, tests, and project guidelines (`AGENTS.md` / architecture rules) before '
-        'editing so your changes fit the codebase cleanly.'
+        'This is a Full Spec plan: keep changes clean, disciplined, and proportional to '
+        'the task scope. Inspect the relevant callers, tests, and architecture rules '
+        '(`AGENTS.md`) before editing, reusing files already read earlier in this session '
+        'rather than re-reading unchanged code.'
     ),
     (
-        'Handle edge cases, error paths, state transitions, and ripple effects across '
-        'dependent modules and tests rather than applying superficial patches.'
+        'Handle real edge cases, error paths, and state transitions within the task scope '
+        'without over-engineering or adding speculative abstractions.'
     ),
     (
-        'Add or update tests covering both the primary behavior and edge cases, then run '
-        'targeted checks alongside broader suite, smoke, and visual checks expected by '
-        'the project before finishing.'
+        'Add or update tests covering the behavior you implement and run targeted tests '
+        'for the code you touched. Skip redundant repo-wide test suites during intermediate '
+        'tasks — Dandy runs Sentinel plan-wide verification automatically once the plan '
+        'finishes (run broader checks only if explicitly required by the task).'
     ),
 )
 QUICK_SPEC_GUIDELINES: tuple[str, ...] = (
@@ -110,11 +123,11 @@ SHARED_BRANCH_GUIDELINES: tuple[str, ...] = (
         '`DEVIATION:` summarizing the conflict if it cannot be safely resolved.'
     ),
     (
-        'When verifying, run targeted checks for the code you touched alongside broader '
-        "checks. If an unrelated test or file fails due to another agent's in-progress "
-        "edits outside your scope, do not 'fix' or revert their work — re-verify your own "
-        'scope and note the unrelated failure concisely (or with `DEVIATION:` if it blocks '
-        'full verification).'
+        'When verifying, run targeted checks for the code you touched. If an unrelated test '
+        "or file fails due to another agent's in-progress edits outside your scope, do not "
+        "'fix' or revert their work — re-verify your own scope and mention the unrelated "
+        'failure briefly in normal prose (do NOT emit `DEVIATION:` unless it genuinely '
+        'prevents verifying your own task scope).'
     ),
 )
 QUICK_SHARED_BRANCH_GUIDELINES: tuple[str, ...] = (

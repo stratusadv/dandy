@@ -3570,7 +3570,7 @@ def _s207_settings_notifications_light(root: Path) -> RenderContext:
 
 
 def _s208_synapse_pulse_dark(root: Path) -> RenderContext:
-    from dandy_ide.infrastructure.ambient_effects.synapse import SynapseBolt
+    from dandy_ide.infrastructure.effects.ambient.synapse import SynapseBolt
 
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
@@ -3589,7 +3589,7 @@ def _s208_synapse_pulse_dark(root: Path) -> RenderContext:
 
 
 def _s209_synapse_circuit_light(root: Path) -> RenderContext:
-    from dandy_ide.infrastructure.ambient_effects.synapse import SynapseBolt
+    from dandy_ide.infrastructure.effects.ambient.synapse import SynapseBolt
 
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
@@ -3608,7 +3608,7 @@ def _s209_synapse_circuit_light(root: Path) -> RenderContext:
 
 
 def _s210_synapse_surge_rose_pine(root: Path) -> RenderContext:
-    from dandy_ide.infrastructure.ambient_effects.synapse import SynapseBolt
+    from dandy_ide.infrastructure.effects.ambient.synapse import SynapseBolt
 
     ide = _make_ide(root, theme_mode='rose_pine')
     _seed_rich_workspace(ide, root)
@@ -5491,6 +5491,119 @@ def _s277_agent_climate_blaze_expanded_light(root: Path) -> RenderContext:
     return RenderContext(ide=ide, agent_climate_temperature=0.86)
 
 
+def _seed_completed_spec_with_summary_and_timing(ide: IdeService) -> str:
+    from dandy_ide.domain.planning import WorkTiming
+
+    spec = ide.planning.library.create_spec(
+        'Show a collapsible Completion Summary at the top of completed specs and track Spec, Plan, and Task timing.',
+        name='Spec Summary & Timing',
+    )
+    spec.complete_zero_state(
+        [
+            'Specification, Plan, and Task models serialize to SQLite payload_json',
+            'Spec and Plan detail panes use shared layout geometry and Markdown rendering',
+        ]
+    )
+    spec.add_criterion('Completed specs display a collapsible Completion Summary card at the top')
+    spec.add_criterion('Spec, Plan, and Task headers show muted duration pills and Timing drawers')
+    spec.mark_criterion_complete(0, True)
+    spec.mark_criterion_complete(1, True)
+    spec.status = WorkStatus.COMPLETE
+    spec.completion_summary = (
+        'Implemented persistent `completion_summary` and `WorkTiming` across planning models:\n'
+        '- Added collapsible **Completion Summary** card at the top of completed Specs with copy support.\n'
+        '- Added muted duration pills on Spec, Plan, and Task headers plus collapsed-by-default **Timing** drawers.\n'
+        '- Verified with `pytest`, `just smoke`, and layout invariants.'
+    )
+    spec.timing = WorkTiming(
+        created_at=1_767_020_000.0,
+        started_at=1_767_020_012.0,
+        completed_at=1_767_020_230.0,
+        active_seconds=198.0,
+    )
+    plan_core = spec.add_plan(
+        'Domain & Pipeline', 'Persist completion_summary and WorkTiming across spec lifecycle'
+    )
+    plan_core.status = WorkStatus.COMPLETE
+    plan_core.sentinel_summary = 'Passed (just smoke, pytest)'
+    plan_core.timing = WorkTiming(
+        created_at=1_767_020_005.0,
+        started_at=1_767_020_012.0,
+        completed_at=1_767_020_128.0,
+        active_seconds=112.0,
+    )
+    task_one = plan_core.add_task('Add WorkTiming value object and serialize on Spec, Plan, Task')
+    task_one.status = WorkStatus.COMPLETE
+    task_one.timing = WorkTiming(
+        created_at=1_767_020_006.0,
+        started_at=1_767_020_012.0,
+        completed_at=1_767_020_068.0,
+        active_seconds=56.0,
+    )
+    task_two = plan_core.add_task('Capture Validator reply into completion_summary on completion')
+    task_two.status = WorkStatus.COMPLETE
+    task_two.timing = WorkTiming(
+        created_at=1_767_020_007.0,
+        started_at=1_767_020_069.0,
+        completed_at=1_767_020_125.0,
+        active_seconds=56.0,
+    )
+    plan_ui = spec.add_plan('Spec & Plan UI', 'Render Completion Summary card and Timing drawers')
+    plan_ui.status = WorkStatus.COMPLETE
+    plan_ui.sentinel_summary = 'Passed (just smoke, just visual)'
+    plan_ui.timing = WorkTiming(
+        created_at=1_767_020_008.0,
+        started_at=1_767_020_130.0,
+        completed_at=1_767_020_218.0,
+        active_seconds=86.0,
+    )
+    task_three = plan_ui.add_task('Render Completion Summary card and Timing drawer in Spec & Plan')
+    task_three.status = WorkStatus.COMPLETE
+    task_three.timing = WorkTiming(
+        created_at=1_767_020_009.0,
+        started_at=1_767_020_130.0,
+        completed_at=1_767_020_214.0,
+        active_seconds=84.0,
+    )
+    spec.select_plan(plan_core.id)
+    ide.select_spec(spec.id)
+    return spec.id
+
+
+def _s278_spec_completion_summary_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_completed_spec_with_summary_and_timing(ide)
+    ide.workspace.spec_completion_summary_expanded = True
+    ide.workspace.spec_timing_expanded = False
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s279_spec_timing_expanded_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    _seed_completed_spec_with_summary_and_timing(ide)
+    ide.workspace.spec_completion_summary_expanded = False
+    ide.workspace.spec_timing_expanded = True
+    ide.workspace.spec_detail_scroll = 400
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
+def _s280_plan_timing_drawer_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    _seed_completed_spec_with_summary_and_timing(ide)
+    ide.workspace.plan_timing_expanded = True
+    ide.workspace.plan_detail_scroll = 260
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    return RenderContext(ide=ide)
+
+
 SCENARIOS: tuple[VisualScenario, ...] = (
     VisualScenario(
         '01_explore_tree_focus', 'Explore with Tree focused and row hover', _s01_explore_tree_focus
@@ -6873,5 +6986,20 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '277_agent_climate_blaze_expanded_light',
         'Light theme Agent Climate roaring blaze rising above an expanded Agent Console while keeping console log lines crisp and readable',
         _s277_agent_climate_blaze_expanded_light,
+    ),
+    VisualScenario(
+        '278_spec_completion_summary_dark',
+        'Dark theme completed Spec FULL showing expanded Completion Summary card at top, muted header duration pill, and collapsed Timing section',
+        _s278_spec_completion_summary_dark,
+    ),
+    VisualScenario(
+        '279_spec_timing_expanded_light',
+        'Light theme completed Spec FULL showing collapsed Completion Summary header and expanded Timing breakdown with local timestamps and per-plan durations',
+        _s279_spec_timing_expanded_light,
+    ),
+    VisualScenario(
+        '280_plan_timing_drawer_dark',
+        'Dark theme completed Plan FULL showing muted duration pills on Plan header, list rows, and Task rows plus expanded Timing breakdown',
+        _s280_plan_timing_drawer_dark,
     ),
 )

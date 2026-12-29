@@ -3,6 +3,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from dandy.application.coding.agents_md import (
+    AGENTS_MD_TRUNCATION_NOTICE,
+    MAX_AGENTS_MD_BYTES,
     agents_md_section,
     demote_markdown_headings,
     read_agents_md,
@@ -31,6 +33,48 @@ class TestReadAgentsMd(TestCase):
         self.agents_md_path.write_text('\n# Project notes\n\nUse make test.\n\n', encoding='utf-8')
 
         self.assertEqual(read_agents_md(self.agents_md_path), '# Project notes\n\nUse make test.')
+
+    def test_returns_full_content_at_exact_byte_limit_without_warning(self) -> None:
+        exact_content = 'a' * MAX_AGENTS_MD_BYTES
+        self.agents_md_path.write_text(exact_content, encoding='utf-8')
+
+        with self.assertNoLogs('dandy.application.coding.agents_md', level='WARNING'):
+            loaded_content = read_agents_md(self.agents_md_path)
+
+        self.assertEqual(loaded_content, exact_content)
+
+    def test_truncates_oversized_file_on_line_boundary_and_logs_warning(self) -> None:
+        line_text = 'rule line ' + ('x' * 90) + '\n'
+        repeated_lines = line_text * ((MAX_AGENTS_MD_BYTES // len(line_text)) + 5)
+        self.agents_md_path.write_text(repeated_lines, encoding='utf-8')
+
+        with self.assertLogs('dandy.application.coding.agents_md', level='WARNING') as captured:
+            loaded_content = read_agents_md(self.agents_md_path)
+
+        self.assertIsNotNone(loaded_content)
+        assert loaded_content is not None
+        self.assertTrue(loaded_content.endswith(AGENTS_MD_TRUNCATION_NOTICE))
+        body_without_notice = loaded_content.removesuffix(f'\n\n{AGENTS_MD_TRUNCATION_NOTICE}')
+        self.assertLessEqual(len(body_without_notice.encode('utf-8')), MAX_AGENTS_MD_BYTES)
+        for body_line in body_without_notice.splitlines():
+            self.assertEqual(body_line, line_text.rstrip('\n'))
+        self.assertEqual(len(captured.output), 1)
+        self.assertIn('AGENTS.md', captured.output[0])
+        self.assertIn(str(MAX_AGENTS_MD_BYTES), captured.output[0])
+
+    def test_closes_open_code_fence_before_truncation_notice(self) -> None:
+        header = '# Notes\n\n```python\n'
+        code_line = 'value = ' + ('1' * 90) + '\n'
+        code_body = code_line * ((MAX_AGENTS_MD_BYTES // len(code_line)) + 5)
+        oversized_content = f'{header}{code_body}```\n'
+        self.agents_md_path.write_text(oversized_content, encoding='utf-8')
+
+        with self.assertLogs('dandy.application.coding.agents_md', level='WARNING'):
+            loaded_content = read_agents_md(self.agents_md_path)
+
+        self.assertIsNotNone(loaded_content)
+        assert loaded_content is not None
+        self.assertTrue(loaded_content.endswith(f'\n```\n\n{AGENTS_MD_TRUNCATION_NOTICE}'))
 
 
 class TestStripLeadingTitle(TestCase):

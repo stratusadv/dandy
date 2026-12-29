@@ -18,7 +18,7 @@ class ScoutWrapUpGuard(Guard):
 
     name = 'scout wrap-up'
 
-    def __init__(self, nudge_rounds: tuple[int, ...] = (8, 14, 20)) -> None:
+    def __init__(self, nudge_rounds: tuple[int, ...] = (6, 12, 18)) -> None:
         super().__init__()
         self._nudge_rounds: frozenset[int] = frozenset(nudge_rounds)
         self._nudged_rounds: set[int] = set()
@@ -51,15 +51,54 @@ class ScoutWrapUpGuard(Guard):
         return GuardOutcome()
 
 
+class ValidatorWrapUpGuard(Guard):
+    """Softly nudges ``IdeValidatorAgent`` to wrap up verification after milestone rounds.
+
+    Never raises a hard iteration error so thorough verification can continue
+    when needed; instead injects a gentle wrap-up reminder on milestone rounds.
+    """
+
+    name = 'validator wrap-up'
+
+    def __init__(self, nudge_rounds: tuple[int, ...] = (6, 12, 18)) -> None:
+        super().__init__()
+        self._nudge_rounds: frozenset[int] = frozenset(nudge_rounds)
+        self._nudged_rounds: set[int] = set()
+
+    def reset(self) -> None:
+        super().reset()
+        self._nudged_rounds.clear()
+
+    def observe(self, event: GuardEvent) -> GuardOutcome:
+        if (
+            event.round_number in self._nudge_rounds
+            and event.round_number not in self._nudged_rounds
+        ):
+            self._nudged_rounds.add(event.round_number)
+            return GuardOutcome(
+                note=(
+                    f'\n\n[Note: you have completed {event.round_number} verification rounds. '
+                    'If you have gathered enough evidence for the outstanding criteria, finish '
+                    'calling `mark_criterion_verified` / `propose_follow_up_plan` now and write '
+                    'your concise Completion Summary. Otherwise focus only on what remains unverified.]'
+                )
+            )
+        return GuardOutcome()
+
+
 class EditVerificationGuard(Guard):
     """Reminds the coding agent once per turn if it edited files without verifying afterward."""
 
     name = 'edit verification'
 
-    def __init__(self) -> None:
+    def __init__(self, *, enabled: bool = True) -> None:
         super().__init__()
+        self.enabled: bool = enabled
         self._mutated_since_verify: bool = False
         self._reminded_this_turn: bool = False
+
+    def set_enabled(self, enabled: bool) -> None:
+        self.enabled = enabled
 
     def reset(self) -> None:
         super().reset()
@@ -78,6 +117,8 @@ class EditVerificationGuard(Guard):
         return GuardOutcome()
 
     def observe(self, event: GuardEvent) -> GuardOutcome:
+        if not self.enabled:
+            return GuardOutcome()
         if event.tool_name in _MUTATING_FILE_TOOLS and not event.result_text.startswith('Error:'):
             self._mutated_since_verify = True
         elif event.tool_name in _VERIFICATION_TOOLS:
@@ -91,6 +132,8 @@ class EditVerificationGuard(Guard):
         history_token_count: int,  # noqa: ARG002
         context_window: int,  # noqa: ARG002
     ) -> GuardOutcome:
+        if not self.enabled:
+            return GuardOutcome()
         if self._mutated_since_verify and not self._reminded_this_turn:
             self._reminded_this_turn = True
             return GuardOutcome(

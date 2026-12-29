@@ -26,7 +26,7 @@ class ActivateField:
 
 @dataclass(frozen=True)
 class ClearField:
-    pass
+    cancel_create: str | None = None
 
 
 @dataclass(frozen=True)

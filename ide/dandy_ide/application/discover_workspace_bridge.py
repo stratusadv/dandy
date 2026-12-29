@@ -81,6 +81,7 @@ def _serialize_spec(spec: Specification, *, selected_spec_id: str | None) -> dic
         'archived': spec.archived,
         'selected': spec.id == selected_spec_id,
         'end_state': spec.end_state,
+        'completion_summary': spec.completion_summary,
         'context': spec.context,
         'source_chat_id': spec.source_chat_id or '',
         'zero_state': list(spec.zero_state),

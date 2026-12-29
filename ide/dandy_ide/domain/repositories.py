@@ -200,6 +200,7 @@ class AgentRunner(Protocol):
         execution_mode: str = 'full',
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        verify_on_finish: bool = True,
     ) -> str: ...
 
     def poll(self, run_id: str) -> AgentResult | None: ...
@@ -327,6 +328,8 @@ class BotRunner(Protocol):
         *,
         completed_criteria: list[int] | None = None,
         baseline_checkpoint_sha: str = '',
+        task_summaries: list[str] | None = None,
+        sentinel_summaries: list[str] | None = None,
     ) -> str | None: ...
 
     def start_commit_message(self, diff_text: str, context: str = '') -> str | None: ...

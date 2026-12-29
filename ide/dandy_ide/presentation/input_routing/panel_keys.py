@@ -477,10 +477,10 @@ def handle_spec_keys(
     else:
         if event.key in (pygame.K_UP, pygame.K_k):
             service.step_spec(-1)
-            return ClearField()
+            return ClearField(cancel_create='spec')
         if event.key in (pygame.K_DOWN, pygame.K_j):
             service.step_spec(1)
-            return ClearField()
+            return ClearField(cancel_create='spec')
     if is_repeat:
         return None
     if event.key == pygame.K_TAB:
@@ -515,7 +515,7 @@ def handle_spec_keys(
     if event.key == pygame.K_a and shift:
         with contextlib.suppress(DandyUsageError):
             service.set_spec_archived(not spec.archived, spec.id)
-        return ClearField()
+        return ClearField(cancel_create='spec')
     if event.key == pygame.K_r:
         if shift:
             if spec.archived:
@@ -677,10 +677,10 @@ def handle_plan_keys(
     if alt and not ctrl and not shift and not meta:
         if event.key == pygame.K_UP:
             service.step_spec(-1)
-            return ClearField()
+            return ClearField(cancel_create='plan')
         if event.key == pygame.K_DOWN:
             service.step_spec(1)
-            return ClearField()
+            return ClearField(cancel_create='plan')
     if ctrl or alt:
         return None
     spec = service.planning.library.selected_spec
@@ -692,13 +692,13 @@ def handle_plan_keys(
             service.step_task(-1)
         else:
             service.step_plan(-1)
-        return ClearField()
+        return ClearField(cancel_create='plan')
     if event.key in (pygame.K_DOWN, pygame.K_j):
         if tasks_focused:
             service.step_task(1)
         else:
             service.step_plan(1)
-        return ClearField()
+        return ClearField(cancel_create='plan')
     if tasks_focused:
         if event.key == pygame.K_PAGEUP:
             return ScrollActiveView('plan_detail', page_delta=-1.0)
@@ -788,10 +788,10 @@ def handle_plan_keys(
             if task is not None:
                 with contextlib.suppress(DandyUsageError):
                     service.set_task_archived(not task.archived, task.id)
-            return ClearField()
+            return ClearField(cancel_create='plan')
         with contextlib.suppress(DandyUsageError):
             service.set_plan_archived(not plan.archived, plan.id)
-        return ClearField()
+        return ClearField(cancel_create='plan')
     if event.key == pygame.K_r and not tasks_focused:
         if plan.archived:
             service.show_notice('Restore plan before renaming')

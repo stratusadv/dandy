@@ -55,19 +55,14 @@ def _link_directory(source: Path, target: Path) -> None:
         target.symlink_to(source, target_is_directory=True)
 
 
-def _try_reflink_copy_file(source: Path, target: Path) -> bool:
+def _cow_clone_command(source: Path, target: Path) -> list[str] | None:
+    # provider-documented: macOS APFS `cp -c -R` and Linux Btrfs/XFS `cp --reflink=always -R`
+    # perform O(1) copy-on-write clones and fail fast on non-CoW filesystems so filtered copy runs.
     if sys.platform == 'darwin':
-        command = ['cp', '-c', str(source), str(target)]
-    elif sys.platform.startswith('linux'):
-        command = ['cp', '--reflink=auto', '--preserve=mode,timestamps', str(source), str(target)]
-    else:
-        return False
-    try:
-        completed = subprocess.run(command, check=False, capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    else:
-        return completed.returncode == 0
+        return ['cp', '-c', '-R', str(source), str(target)]
+    if sys.platform.startswith('linux'):
+        return ['cp', '--reflink=always', '-R', str(source), str(target)]
+    return None
 
 
 def _copy_filtered_tree(source_root: Path, destination_root: Path) -> None:
@@ -110,22 +105,20 @@ def create_workspace_snapshot(
     folder_name = f'{safe_label + "-" if safe_label else ""}{uuid.uuid4().hex[:10]}'
     destination = root / folder_name
 
-    # provider-documented: macOS APFS `cp -c -R` uses copy-on-write clones for instant snapshots.
     used_cow = False
-    if sys.platform == 'darwin':
+    if _cow_clone_command(resolved_source, destination) is not None:
         destination.mkdir(parents=True, exist_ok=True)
         used_cow = True
         for entry in resolved_source.iterdir():
             if entry.name in SNAPSHOT_SKIP_DIRS or entry.name.endswith('.egg-info'):
                 continue
             target = destination / entry.name
+            command = _cow_clone_command(entry, target)
+            if command is None:
+                used_cow = False
+                break
             try:
-                completed = subprocess.run(
-                    ['cp', '-c', '-R', str(entry), str(target)],
-                    check=False,
-                    capture_output=True,
-                    timeout=30,
-                )
+                completed = subprocess.run(command, check=False, capture_output=True, timeout=30)
                 if completed.returncode != 0:
                     used_cow = False
                     break

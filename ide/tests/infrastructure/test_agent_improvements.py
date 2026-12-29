@@ -214,18 +214,18 @@ def test_planning_live_steering_obsolete_scout_cancel_cross_plan_and_validator_b
     task2 = plan1.add_task('Wire service')
     plan2 = spec.add_plan('Plan 2', 'Second layer')
     plan2.add_task('Integrate UI')
+    plan2.set_status(WorkStatus.APPROVED)
 
     planning.run_plan(str(tmp_path), plan1.id)
-    assert len(bot.jobs) == 1  # Scout started for task2
+    assert len(bot.jobs) == 1  # Scout started for upcoming approved plan2
 
     # Live steering forwards immediately to the running agent.
     planning.steer_plan('Use frozen dataclasses', plan1.id)
     assert agent.steered == ['Use frozen dataclasses']
 
-    # Finishing task1 while task2's scout is still in-flight cancels the obsolete scout.
+    # Finishing task1 advances to task2 in the same warm spec session.
     agent.pending['run-1'] = AgentResult(success=True, output='Done 1')
     planning.poll(str(tmp_path))
-    assert bot.scout_cancels == 1
     assert task2.status == WorkStatus.IN_PROGRESS
 
     # Finish task2 -> triggers Sentinel -> Sentinel fails with commands_run -> auto-fix includes commands.
@@ -247,10 +247,11 @@ def test_planning_live_steering_obsolete_scout_cancel_cross_plan_and_validator_b
     planning.poll(str(tmp_path))
     assert plan1.status == WorkStatus.COMPLETE
 
-    # Starting Plan 2 includes Plan 1 handoff context!
+    # Starting Plan 2 while its scout is still in-flight cancels the obsolete scout and sends a warm delta prompt.
     planning.run_plan(str(tmp_path), plan2.id)
-    assert 'Earlier Completed Plans in this Specification:' in agent.prompts[-1]
-    assert 'Plan 1' in agent.prompts[-1]
+    assert bot.scout_cancels == 1
+    assert 'Next Plan in this Specification: Plan 2' in agent.prompts[-1]
+    assert 'Specification End State:' not in agent.prompts[-1]
 
     # Finish Plan 2 & pass Sentinel -> triggers Validator with baseline checkpoint SHA!
     agent.pending['run-4'] = AgentResult(success=True, output='UI wired')
