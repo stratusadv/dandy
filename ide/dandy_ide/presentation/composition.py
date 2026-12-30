@@ -1,13 +1,14 @@
 from pathlib import Path
 
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.domain.repositories import WorkspaceLockPort
+from dandy_ide.domain.repositories import DiagnosticsPort, WorkspaceLockPort
 from dandy_ide.domain.settings import WorkspaceSettings
 from dandy_ide.domain.theme import Theme
 from dandy_ide.infrastructure.cli_target import record_last_project, resolve_project_target
 from dandy_ide.infrastructure.code_search import DiskCodeSearchRepository
 from dandy_ide.infrastructure.connection_monitor import DefaultConnectionMonitor
 from dandy_ide.infrastructure.desktop_notifier import OsDesktopNotifier
+from dandy_ide.infrastructure.diagnostics import install_diagnostic_sink
 from dandy_ide.infrastructure.intelligence import (
     DandyAgentRunner,
     DandyBotRunner,
@@ -102,6 +103,12 @@ def _create_state_repository(project_root: Path) -> SqliteStateRepository:
     )
 
 
+def _create_lazy_diagnostics_port() -> DiagnosticsPort:
+    from dandy_ide.infrastructure.diagnostics.collector import IdeDiagnosticsCollector
+
+    return IdeDiagnosticsCollector()
+
+
 def default_service(
     project_arg: str | None = None,
     detected_scale_factor: float | None = None,
@@ -110,6 +117,7 @@ def default_service(
     probe_network: bool = False,
     workspace_lock: WorkspaceLockPort | None = None,
 ) -> IdeService:
+    install_diagnostic_sink()
     migrate_legacy_ide_state()
     last_file = last_project_path()
     project_root: Path = resolve_project_target(project_arg, last_project_file=last_file)
@@ -136,6 +144,7 @@ def default_service(
         sentinel_runner=SentinelWorker(),
         usage_monitor=DandyUsageMonitor(),
         workspace_lock=workspace_lock,
+        diagnostics_factory=_create_lazy_diagnostics_port,
         connection_monitor=DefaultConnectionMonitor(probe_network=probe_network),
         state_repository=state_repo,
         settings_repository=settings_repository(),

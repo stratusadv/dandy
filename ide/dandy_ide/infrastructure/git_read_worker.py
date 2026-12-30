@@ -3,6 +3,7 @@ import queue
 import threading
 
 from dandy_ide.domain.ports import GitReadResult
+from dandy_ide.infrastructure.diagnostics import record_diagnostic_exception
 
 
 class GitReadWorker:
@@ -73,6 +74,7 @@ class GitReadWorker:
                 result = GitReadResult(key=key, sequence=seq, payload=payload)
             except Exception as error:
                 # Declared worker boundary (verified-live): git read thread reports errors as results instead of terminating.
+                record_diagnostic_exception('GitReadWorker', error, context=key)
                 result = GitReadResult(
                     key=key,
                     sequence=seq,

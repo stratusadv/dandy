@@ -456,6 +456,20 @@ class WorkspaceRenderer:
                 cursor=cursor,
                 mouse_pos=mouse_pos,
             )
+        if rects['debug_inspector'] is not None:
+            from dandy_ide.infrastructure.workspace_renderer.debug_inspector.renderer import (
+                draw as draw_debug_inspector,
+            )
+
+            draw_debug_inspector(
+                self.painter,
+                rects['debug_inspector'],
+                ide,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+            )
 
         if ide.notice and ide.notice_alpha > 0.0:
             self._draw_notice(ide.notice, ide.notice_alpha, rects['agent_console']['rect'].top)
@@ -876,7 +890,6 @@ class WorkspaceRenderer:
                 spec_create_mode=ide.workspace.spec_create_mode,
                 pending_spec_images=tuple(ide.workspace.pending_spec_images),
                 pending_spec_files=tuple(ide.workspace.pending_spec_files),
-                completion_summary_expanded=ide.workspace.spec_completion_summary_expanded,
                 timing_expanded=ide.workspace.spec_timing_expanded,
             )
         elif panel_id == 'plan':

@@ -1,3 +1,4 @@
+from collections import deque
 import contextlib
 import queue
 import signal
@@ -271,6 +272,8 @@ class WorkspaceApp:
             self.window = self.presenter.window
             self.screen = self.presenter.surface
             self.renderer = WorkspaceRenderer(self.screen, message_blocks=BlockCache())
+            self._frame_perf_samples: deque[tuple[float, float, bool]] = deque(maxlen=120)
+            self.service.set_debug_runtime_metrics_provider(self._collect_runtime_debug_metrics)
             self.clock = pygame.time.Clock()
             self._fps_override: int | None = fps
             self.active_field: str | None = None
@@ -461,6 +464,63 @@ class WorkspaceApp:
                 self.toggle_maximize_window()
             elif action == 'toggle_full_screen':
                 self.toggle_full_screen()
+            elif action == 'clear_ui_caches':
+                self.renderer.painter._render_cache.clear()
+                self.renderer.painter._wrap_cache.clear()
+                clear_blocks = getattr(self.renderer.painter.message_blocks, 'clear', None)
+                if callable(clear_blocks):
+                    clear_blocks()
+                self._needs_redraw = True
+            elif action == 'force_redraw':
+                self._needs_redraw = True
+
+    def _collect_runtime_debug_metrics(self) -> dict[str, object]:
+        samples = list(self._frame_perf_samples)
+        count = len(samples)
+        if count > 0:
+            frame_times = sorted(sample[0] for sample in samples)
+            avg_frame = sum(frame_times) / count
+            p95_frame = frame_times[min(count - 1, int(count * 0.95))]
+            max_frame = frame_times[-1]
+            drawn = [sample[1] for sample in samples if sample[2]]
+            avg_draw = sum(drawn) / len(drawn) if drawn else 0.0
+            draw_ratio = len(drawn) / count
+        else:
+            avg_frame = p95_frame = max_frame = avg_draw = draw_ratio = 0.0
+        settings = self.service.settings
+        active_effects = [
+            name
+            for name, active in (
+                ('tube_tv', settings.tube_tv_active),
+                ('rain', settings.rain_effect_active),
+                ('desk_moths', settings.desk_moths_active),
+                ('caustics', settings.caustics_active),
+                ('blueprint', settings.blueprint_active),
+                ('koi_pond', settings.koi_pond_active),
+                ('retro_neon', settings.retro_neon_active),
+                ('synapse', settings.synapse_active),
+                ('agent_climate', settings.agent_climate_active),
+                ('data_goblin', settings.data_goblin_active),
+            )
+            if active
+        ]
+        blocks = self.renderer.painter.message_blocks
+        block_cache_size = len(getattr(blocks, '_cache', ()))
+        return {
+            'sample_count': count,
+            'avg_frame_ms': avg_frame,
+            'p95_frame_ms': p95_frame,
+            'max_frame_ms': max_frame,
+            'avg_draw_ms': avg_draw,
+            'draw_ratio': draw_ratio,
+            'glyph_cache_size': len(self.renderer.painter._render_cache),
+            'wrap_cache_size': len(self.renderer.painter._wrap_cache),
+            'block_cache_size': block_cache_size,
+            'presenter_backend': self.presenter.backend_name,
+            'gpu_accelerated': self.presenter.is_gpu_accelerated,
+            'window_size': tuple(self.screen.get_size()),
+            'active_effects': tuple(active_effects),
+        }
 
     def _discover_draft_key(self) -> str | None:
         selected_chat = self.service.discover.library.selected_chat
@@ -980,6 +1040,8 @@ class WorkspaceApp:
             self.service.explorer.explorer.goto_line.query = self.buffer
         elif self.active_field == 'repo_search_query':
             self.service.set_repo_search_query(self.buffer)
+        elif self.active_field == 'debug_search':
+            self.service.diagnostics.set_search_query(self.buffer)
         elif self.active_field == 'llm_host':
             self.service.workspace.llm_draft_host = self.buffer
         elif self.active_field == 'llm_api_key':
@@ -1087,6 +1149,10 @@ class WorkspaceApp:
                 or (
                     self.active_field == 'repo_search_query'
                     and not self.service.explorer.explorer.repo_search.open
+                )
+                or (
+                    self.active_field == 'debug_search'
+                    and self.service.workspace.debug_inspector is None
                 )
             ):
                 self._blur_field()
@@ -1684,6 +1750,17 @@ class WorkspaceApp:
             return HandledClick()
 
         global_command = self.service.keymap.command_for(chord, GLOBAL_SCOPE)
+        if global_command == 'debug_inspector':
+            if not repeated:
+                if self.active_field == 'debug_search':
+                    self._blur_field()
+                self.service.toggle_debug_inspector()
+            return HandledClick()
+        if (
+            self.service.workspace.debug_inspector is not None
+            and self.active_field != 'debug_search'
+        ):
+            return commands.handle_debug_inspector_keys(event, self.service, is_repeat=repeated)
         if global_command in ('maximize_window', 'toggle_full_screen'):
             if repeated:
                 return HandledClick()
@@ -2033,6 +2110,16 @@ class WorkspaceApp:
         explore_row_stride = float(
             max(1, painter.scaled_pixels(EXPLORE_ROW_HEIGHT + EXPLORE_ROW_GAP))
         )
+
+        debug_w = rects['debug_inspector']
+        if debug_w is not None:
+            if delta_y != 0:
+                delta_px = float(-delta_y) * base_px
+                if debug_w['detail_rect'].collidepoint(mouse_pos):
+                    self.service.diagnostics.scroll_detail(delta_px)
+                elif debug_w['list_rect'].collidepoint(mouse_pos):
+                    self.service.diagnostics.scroll_list(delta_px)
+            return
 
         palette_w = rects['palette']
         if palette_w is not None:
@@ -3095,7 +3182,7 @@ class WorkspaceApp:
                     or (
                         isinstance(outcome, ActivateField)
                         and outcome.field
-                        in ('explore_search', 'explore_new_file', 'explore_rename')
+                        in ('explore_search', 'explore_new_file', 'explore_rename', 'debug_search')
                         and raw_unicode
                     )
                     or (isinstance(outcome, BeginExploreEdit) and raw_unicode)
@@ -3272,6 +3359,7 @@ class WorkspaceApp:
     def run_frame(
         self, dt: float | None = None, *, pending_events: list[pygame.event.Event] | None = None
     ) -> bool:
+        frame_started = time.perf_counter()
         elapsed = self.clock.tick(self.fps) / 1000.0 if dt is None else dt
         self._apply_key_repeat()
         events = list(pending_events) if pending_events else []
@@ -3307,7 +3395,9 @@ class WorkspaceApp:
             self._needs_redraw or is_animating or fingerprint != self._last_render_fingerprint
         )
 
+        draw_ms = 0.0
         if should_render:
+            draw_started = time.perf_counter()
             self._last_layout = self.renderer.render(
                 self.service,
                 active_field=self.active_field,
@@ -3344,6 +3434,7 @@ class WorkspaceApp:
             self._needs_redraw = False
             self._last_render_fingerprint = fingerprint
             self._frames_rendered += 1
+            draw_ms = (time.perf_counter() - draw_started) * 1000.0
         elif self.presenter.is_gpu_accelerated and self.service.settings.animations:
             effects = self._active_shader_effects()
             if effects or self.service.settings.has_animated_effects:
@@ -3358,6 +3449,8 @@ class WorkspaceApp:
         elif not self.service.settings.tube_tv_active:
             self.crt.release()
 
+        frame_ms = (time.perf_counter() - frame_started) * 1000.0
+        self._frame_perf_samples.append((frame_ms, draw_ms, should_render))
         return running
 
     def _step_moth_anchor(self, target: tuple[float, float] | None) -> tuple[float, float] | None:

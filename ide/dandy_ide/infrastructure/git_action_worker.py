@@ -3,6 +3,7 @@ import threading
 from collections.abc import Callable
 
 from dandy_ide.domain.ports import GitActionResult
+from dandy_ide.infrastructure.diagnostics import record_diagnostic_exception
 
 
 class GitActionWorker:
@@ -72,6 +73,7 @@ class GitActionWorker:
                 result = work()
             except Exception as error:
                 # Declared worker boundary (verified-live): git worker thread reports failures as GitActionResult instead of terminating.
+                record_diagnostic_exception('GitActionWorker', error, context=action)
                 result = GitActionResult(
                     action=action, success=False, error=str(error).strip() or type(error).__name__
                 )

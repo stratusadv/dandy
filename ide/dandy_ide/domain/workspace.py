@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from dandy_ide.domain.agent import AgentMetrics
 from dandy_ide.domain.animation import (
@@ -12,6 +15,9 @@ from dandy_ide.domain.animation import (
     smooth_damp,
 )
 from dandy_ide.domain.exceptions import UnknownPanelUsageError
+
+if TYPE_CHECKING:
+    from dandy_ide.domain.diagnostics.state import DebugInspectorState
 
 PANEL_IDS: tuple[str, ...] = ('explore', 'discover', 'spec', 'plan')
 
@@ -387,6 +393,7 @@ class Workspace:
         self.question_slide = SlideTransition()
         self.pending_question_advance: PendingInspectorAdvance | None = None
         self.inspected_diagram: DiagramModalState | None = None
+        self.debug_inspector: DebugInspectorState | None = None
         self.task_deviations_scroll: int = 0
         self._smooth_scrolls: dict[str, SmoothScroll] = {
             'deviation_inspector': SmoothScroll(),
@@ -399,7 +406,6 @@ class Workspace:
         self.spec_focus_area: str = 'list'
         self.plan_focus_area: str = 'plans'
         self.plan_steering_open: bool = False
-        self.spec_completion_summary_expanded: bool = True
         self.spec_timing_expanded: bool = False
         self.plan_timing_expanded: bool = False
         self.pending_plan_rollback_id: str | None = None

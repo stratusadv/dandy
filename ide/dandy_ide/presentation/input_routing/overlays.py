@@ -8,15 +8,80 @@ from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     ClearField,
     CommitField,
+    CopyText,
     HandledClick,
     RoutingOutcome,
     StartDiagramPanDrag,
 )
 
 
+def _run_debug_action(action_id: str, service: IdeService) -> RoutingOutcome:
+    if action_id == 'toggle_debug_log':
+        service.diagnostics.toggle_live_debug_logging()
+    elif action_id == 'clear_logs':
+        service.diagnostics.clear_recorded_errors()
+    elif action_id == 'capture_stacks':
+        service.diagnostics.capture_thread_stacks()
+    elif action_id == 'save_flight':
+        service.diagnostics.save_flight_now()
+    elif action_id == 'clear_caches':
+        service.request_window_action('clear_ui_caches')
+        service.diagnostics.refresh()
+        if service.workspace.debug_inspector is not None:
+            service.workspace.debug_inspector.set_notice('Cleared UI glyph/wrap/block caches')
+    elif action_id == 'git_refresh':
+        service.trigger_git_refresh()
+        if service.workspace.debug_inspector is not None:
+            service.workspace.debug_inspector.set_notice('Triggered git refresh')
+    return HandledClick()
+
+
 def handle_click(
     position: tuple[int, int], rects: SceneLayout, service: IdeService
 ) -> RoutingOutcome:
+    debug_w = rects['debug_inspector']
+    if debug_w is not None:
+        if debug_w['close'].collidepoint(position):
+            service.close_debug_inspector()
+            return ClearField()
+        if debug_w['pause_button'].collidepoint(position):
+            service.diagnostics.toggle_paused()
+            return HandledClick()
+        if debug_w['refresh_button'].collidepoint(position):
+            service.diagnostics.refresh()
+            if service.workspace.debug_inspector is not None:
+                service.workspace.debug_inspector.set_notice('Refreshed diagnostics')
+            return HandledClick()
+        if debug_w['export_button'].collidepoint(position):
+            exported = service.diagnostics.export_bundle()
+            if exported is not None:
+                return CopyText(str(exported), f'Exported {exported.name} (path copied)')
+            return HandledClick()
+        for tab_id, _label, tab_rect in debug_w['tabs']:
+            if tab_rect.collidepoint(position):
+                service.diagnostics.select_tab(tab_id)
+                return HandledClick()
+        for filter_key, _label, chip_rect in debug_w['filter_chips']:
+            if chip_rect.collidepoint(position):
+                service.diagnostics.set_filter(filter_key)
+                return HandledClick()
+        for action_id, _label, action_rect in debug_w['action_buttons']:
+            if action_rect.collidepoint(position):
+                return _run_debug_action(action_id, service)
+        if debug_w['search'].collidepoint(position):
+            state = service.workspace.debug_inspector
+            return ActivateField('debug_search', state.search_query if state is not None else '')
+        row_rects = debug_w['list_rows']
+        hit_row = hovered_vertical_row_index(position, [r for _idx, r in row_rects])
+        if hit_row is not None:
+            row_index, _row_rect = row_rects[hit_row]
+            service.diagnostics.select_row(row_index)
+            return HandledClick()
+        if debug_w['rect'].collidepoint(position):
+            return HandledClick()
+        service.close_debug_inspector()
+        return ClearField()
+
     palette = rects['palette']
     if palette is not None:
         for cat_key, _label, chip_rect in palette['category_chips']:

@@ -718,7 +718,6 @@ def draw(
     spec_create_mode: str = 'auto',
     pending_spec_images: tuple[str, ...] = (),
     pending_spec_files: tuple[str, ...] = (),
-    completion_summary_expanded: bool = True,
     timing_expanded: bool = False,
 ) -> None:
     view_state: PanelViewState = widgets['view_state']
@@ -1179,17 +1178,11 @@ def draw(
         widgets.get('target_inner_width', max(40, inner_right - inner_x))
     )
     spec_ordered_items: list[tuple[str, str]] = []
-    if (
-        'completion_summary_box' in widgets
-        and completion_summary_expanded
-        and selected.completion_summary.strip()
-    ):
+    if 'completion_summary_box' in widgets and selected.completion_summary.strip():
         cached_summary_md = widgets.get('completion_summary_markdown')
         if not isinstance(cached_summary_md, MeasuredMarkdown):
             cached_summary_md = measure_markdown_text(
-                painter,
-                selected.completion_summary,
-                max(40, target_inner_width_default - painter.scaled_pixels(16)),
+                painter, selected.completion_summary, target_inner_width_default
             )
             widgets['completion_summary_markdown'] = cached_summary_md
         spec_ordered_items.append(('spec:completion_summary', cached_summary_md.plain_text))
@@ -1233,7 +1226,11 @@ def draw(
     spec_selectable_lines: list[SelectableLineHit] = []
     painter.surface.set_clip(effective_clip)
     try:
-        if 'completion_summary_header' in widgets and selected.completion_summary.strip():
+        if (
+            'completion_summary_header' in widgets
+            and 'completion_summary_box' in widgets
+            and selected.completion_summary.strip()
+        ):
             cached_summary_md = widgets.get('completion_summary_markdown')
             summary_md_val = (
                 cached_summary_md if isinstance(cached_summary_md, MeasuredMarkdown) else None
@@ -1241,10 +1238,11 @@ def draw(
             draw_completion_summary_section(
                 painter,
                 widgets['completion_summary_header'],
-                widgets.get('completion_summary_box'),
+                widgets['completion_summary_box'],
                 summary_text=selected.completion_summary,
                 measured_md=summary_md_val,
-                expanded=completion_summary_expanded,
+                target_width=target_inner_width_default,
+                archived=selected.archived,
                 mouse_pos=mouse_pos,
                 accent=accent,
                 clip_rect=effective_clip,

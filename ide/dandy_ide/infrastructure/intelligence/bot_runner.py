@@ -22,6 +22,7 @@ from dandy_ide.domain.agent import (
     GeneratedPlanDraft,
     GeneratedSpecDraft,
 )
+from dandy_ide.infrastructure.diagnostics import record_diagnostic_exception
 from dandy_ide.infrastructure.intelligence.activity import drain_beats
 from dandy_ide.infrastructure.intelligence.agent_runner import (
     normalize_session_name,
@@ -850,5 +851,6 @@ class DandyBotRunner:
             raw = future.get_result()
         except Exception as error:
             # Declared worker boundary (verified-live): bot future errors report as failed BotResult instead of crashing the UI loop.
+            record_diagnostic_exception('DandyBotRunner', error, context=f'{kind}:{job_id[:8]}')
             return BotResult(success=False, kind=kind, error=f'{type(error).__name__}: {error}')
         return _lazy('extract_bot_result')(kind, raw)

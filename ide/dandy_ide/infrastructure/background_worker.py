@@ -15,6 +15,7 @@ from dandy_ide.domain.explorer import (
     parse_stash_list,
 )
 from dandy_ide.domain.repositories import CodeRepository
+from dandy_ide.infrastructure.diagnostics import record_diagnostic_exception
 from dandy_ide.infrastructure.file_tree import list_project_files
 from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
 
@@ -95,9 +96,10 @@ class GitStatusWorker:
                 return
             try:
                 result = self._compute(job)
-            except Exception:
+            except Exception as error:
                 # Declared worker boundary (verified-live): an unhandled raise would kill the worker and
                 # wedge `pending` forever, so a failed job is dropped and its root released.
+                record_diagnostic_exception('GitStatusWorker', error, context=job.root)
                 self._release(job.root)
                 continue
             self._publish(result)

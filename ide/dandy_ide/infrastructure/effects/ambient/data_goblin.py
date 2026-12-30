@@ -708,9 +708,9 @@ void main() {{
     float scale = max(0.5, u_scale);
     vec4 accum = vec4(0.0);
 
-    vec3 trail_col = (u_is_light != 0) ? vec3(0.07, 0.46, 0.30) : vec3(0.24, 0.86, 0.56);
-    vec3 dug_col = (u_is_light != 0) ? vec3(0.04, 0.55, 0.24) : vec3(0.46, 0.98, 0.62);
-    vec3 dug_core = (u_is_light != 0) ? vec3(0.03, 0.34, 0.16) : vec3(0.84, 1.00, 0.88);
+    vec3 trail_col = (u_is_light != 0) ? vec3(0.68, 0.48, 0.06) : vec3(0.92, 0.72, 0.18);
+    vec3 dug_col = (u_is_light != 0) ? vec3(0.76, 0.54, 0.05) : vec3(1.00, 0.82, 0.22);
+    vec3 dug_core = (u_is_light != 0) ? vec3(0.56, 0.37, 0.03) : vec3(1.00, 0.96, 0.72);
 
     int p_count = min(u_particle_count, {MAX_BINARY_PARTICLES});
     for (int i = 0; i < {MAX_BINARY_PARTICLES}; i++) {{
@@ -801,7 +801,7 @@ void main() {{
             float mound_d = sd_ellipse(vec2(p.x - 5.2, p.y - 9.2), vec2(5.6, 2.2));
             float mound = 1.0 - smoothstep(-0.3, 0.8, mound_d);
             float pulse = 0.65 + 0.35 * sin(phase * 2.4);
-            vec3 mound_col = (u_is_light != 0) ? vec3(0.18, 0.45, 0.26) : vec3(0.32, 0.90, 0.52);
+            vec3 mound_col = (u_is_light != 0) ? vec3(0.72, 0.52, 0.08) : vec3(0.94, 0.74, 0.20);
             accum = blend_over(accum, mound_col, mound * 0.68 * pulse * u_intensity);
         }}
 
@@ -977,13 +977,13 @@ def _draw_goblin_sprite_cpu(
         )
         outline_rgb = (20, 36, 26)
         eye_rgb = (242, 168, 20)
-        aura_rgb = (12, 140, 62)
+        aura_rgb = (194, 138, 13)
     else:
         skin_rgb = base_skin
         cloak_rgb = base_cloak
         outline_rgb = (12, 26, 20)
         eye_rgb = (255, 224, 72)
-        aura_rgb = (118, 250, 158)
+        aura_rgb = (255, 209, 56)
 
     # Subtle ambient glow behind goblin.
     for radius_mult, base_alpha in ((1.35, 16), (0.85, 26)):
@@ -1111,8 +1111,8 @@ def render_data_goblin_cpu(
     resolved_scale = max(0.5, float(scale))
     overlay = _scratch_goblin_overlay(size)
 
-    trail_rgb = (18, 118, 76) if light_mode else (62, 220, 144)
-    dug_rgb = (10, 140, 62) if light_mode else (142, 252, 174)
+    trail_rgb = (173, 122, 15) if light_mode else (235, 184, 46)
+    dug_rgb = (194, 138, 13) if light_mode else (255, 209, 56)
 
     for particle in snapshot.particles:
         progress = particle.life_progress

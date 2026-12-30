@@ -165,11 +165,12 @@ def draw_timing_section(
 def draw_completion_summary_section(
     painter: Painter,
     header_rect: pygame.Rect,
-    box_rect: pygame.Rect | None,
+    box_rect: pygame.Rect,
     *,
     summary_text: str,
     measured_md: MeasuredMarkdown | None,
-    expanded: bool,
+    target_width: int,
+    archived: bool,
     mouse_pos: tuple[int, int] | None,
     accent: tuple[int, int, int],
     clip_rect: pygame.Rect,
@@ -182,8 +183,6 @@ def draw_completion_summary_section(
     selection_collector: list[object] | None = None,
 ) -> None:
     theme = painter.theme
-    complete_color = theme.status('complete')
-    header_hovered = in_viewport and mouse_pos is not None and header_rect.collidepoint(mouse_pos)
     label_right = header_rect.right
     copy_size = max(14, min(header_rect.height, painter.scaled_pixels(18)))
     copy_rect = pygame.Rect(
@@ -196,61 +195,38 @@ def draw_completion_summary_section(
             'Copied completion summary',
             scope='spec',
             mouse_pos=mouse_pos,
-            accent=complete_color,
+            accent=accent,
             clip_rect=clip_rect,
             icon_px=11,
         )
         label_right = copy_rect.left - painter.scaled_pixels(4)
 
-    label_rect = pygame.Rect(
-        header_rect.left,
-        header_rect.top,
-        max(10, label_right - header_rect.left),
-        header_rect.height,
-    )
-    if header_hovered:
-        pygame.draw.rect(
-            painter.surface,
-            theme.surface,
-            label_rect.inflate(painter.scaled_pixels(6), painter.scaled_pixels(2)),
-            border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
-        )
-    chevron = '▾' if expanded else '▸'
     painter.clipped(
-        f'{chevron} COMPLETION SUMMARY',
-        label_rect,
-        accent if header_hovered else complete_color,
+        'COMPLETION SUMMARY',
+        pygame.Rect(
+            header_rect.left,
+            header_rect.top,
+            max(10, label_right - header_rect.left),
+            header_rect.height,
+        ),
+        theme.muted,
         small=True,
         pad=0,
         font=painter.hint_font,
     )
-    if not expanded or box_rect is None:
-        return
 
-    painter.box(
-        box_rect,
-        border=complete_color,
-        fill=theme.surface,
-        radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
-    )
-    inset_x = painter.scaled_pixels(8)
-    inset_y = painter.scaled_pixels(6)
-    inner_rect = pygame.Rect(
-        box_rect.left + inset_x,
-        box_rect.top + inset_y,
-        max(20, box_rect.width - 2 * inset_x),
-        max(12, box_rect.height - 2 * inset_y),
-    )
+    if box_rect.bottom < clip_rect.top or box_rect.top > clip_rect.bottom:
+        return
+    base_color = theme.muted if archived else theme.text
     if measured_md is not None:
         draw_markdown(
             painter,
             measured_md,
-            inner_rect.left,
-            inner_rect.top,
-            inner_rect.width,
+            box_rect.left,
+            box_rect.top,
+            target_width,
             clip_rect,
-            base_color=theme.text,
-            inline_code_bg=theme.box,
+            base_color=base_color,
             link_buttons=link_buttons,  # type: ignore[arg-type]
             diagram_toggle_buttons=diagram_toggle_buttons,
             diagram_expand_buttons=diagram_expand_buttons,
@@ -261,4 +237,4 @@ def draw_completion_summary_section(
             selection_collector=selection_collector,  # type: ignore[arg-type]
         )
     else:
-        painter.clipped(summary_text, inner_rect, theme.text, small=True, pad=0)
+        painter.clipped(summary_text, box_rect, base_color, small=True, pad=0)

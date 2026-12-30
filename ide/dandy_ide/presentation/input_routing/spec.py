@@ -194,15 +194,6 @@ def handle_click(
                     service.open_diagram_inspector(source_text, title_text)
                     return HandledClick()
 
-            if 'completion_summary_header' in widgets and widgets[
-                'completion_summary_header'
-            ].collidepoint(position):
-                service.workspace.spec_completion_summary_expanded = (
-                    not service.workspace.spec_completion_summary_expanded
-                )
-                service.emit(FeedbackEvent.NAVIGATE)
-                return HandledClick()
-
             if 'timing_header' in widgets and widgets['timing_header'].collidepoint(position):
                 service.workspace.spec_timing_expanded = not service.workspace.spec_timing_expanded
                 service.emit(FeedbackEvent.NAVIGATE)

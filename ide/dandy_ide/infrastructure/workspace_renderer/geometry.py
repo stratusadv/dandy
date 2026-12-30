@@ -486,6 +486,26 @@ class DiagramInspectorWidgets(TypedDict):
     link_buttons: list[tuple[object, pygame.Rect]]
 
 
+class DebugInspectorWidgets(TypedDict):
+    rect: pygame.Rect
+    close: pygame.Rect
+    pause_button: pygame.Rect
+    refresh_button: pygame.Rect
+    copy_report_button: pygame.Rect
+    export_button: pygame.Rect
+    tabs: list[tuple[str, str, pygame.Rect]]
+    kpi_cards: list[pygame.Rect]
+    filter_chips: list[tuple[str, str, pygame.Rect]]
+    action_buttons: list[tuple[str, str, pygame.Rect]]
+    search: pygame.Rect
+    list_rect: pygame.Rect
+    list_rows: list[tuple[int, pygame.Rect]]
+    detail_rect: pygame.Rect
+    detail_header_height: int
+    detail_copy_button: pygame.Rect
+    footer_rect: pygame.Rect
+
+
 class ProjectDropdownWidgets(TypedDict):
     rect: pygame.Rect
     confirming: bool
@@ -582,6 +602,7 @@ class SceneLayout(TypedDict):
     deviation_inspector: DeviationInspectorWidgets | None
     question_inspector: QuestionInspectorWidgets | None
     diagram_inspector: DiagramInspectorWidgets | None
+    debug_inspector: DebugInspectorWidgets | None
     project_dropdown: ProjectDropdownWidgets | None
     branch_dropdown: BranchDropdownWidgets | None
     connection_dropdown: ConnectionDropdownWidgets | None

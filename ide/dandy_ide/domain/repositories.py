@@ -1,26 +1,31 @@
-from collections.abc import Collection
-from pathlib import Path
-from typing import Any, Protocol
+from __future__ import annotations
 
-from dandy_ide.domain.agent import (
-    ActivityBeat,
-    AgentResult,
-    AgentUsageDelta,
-    BotResult,
-    ConnectionInfo,
-    LlmConfigValues,
-    SentinelResult,
-)
-from dandy_ide.domain.events import FeedbackEvent, Notification
-from dandy_ide.domain.explorer import (
-    FileNode,
-    GitAheadBehind,
-    GitRepoState,
-    ImageMetadata,
-    RepoSearchResult,
-)
-from dandy_ide.domain.serialization import JsonObject
-from dandy_ide.domain.workspace import SystemStats
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+    from pathlib import Path
+
+    from dandy_ide.domain.agent import (
+        ActivityBeat,
+        AgentResult,
+        AgentUsageDelta,
+        BotResult,
+        ConnectionInfo,
+        LlmConfigValues,
+        SentinelResult,
+    )
+    from dandy_ide.domain.diagnostics.models import DebugSnapshot
+    from dandy_ide.domain.events import FeedbackEvent, Notification
+    from dandy_ide.domain.explorer import (
+        FileNode,
+        GitAheadBehind,
+        GitRepoState,
+        ImageMetadata,
+        RepoSearchResult,
+    )
+    from dandy_ide.domain.serialization import JsonObject
+    from dandy_ide.domain.workspace import SystemStats
 
 
 class DocumentRepository(Protocol):
@@ -457,3 +462,21 @@ class WorkspaceLockPort(Protocol):
     def switch_project(self, project_root: Path, *, wait_timeout: float = 0.0) -> bool: ...
 
     def release(self) -> None: ...
+
+
+class DiagnosticsPort(Protocol):
+    def collect(
+        self,
+        service: object,
+        *,
+        include_thread_stacks: bool = False,
+        live_debug_logging: bool = False,
+    ) -> DebugSnapshot: ...
+
+    def set_live_debug_logging(self, enabled: bool) -> None: ...
+
+    def export_bundle(self, project_root: Path, snapshot: DebugSnapshot) -> Path: ...
+
+    def save_flight_now(self, project_root: Path) -> Path | None: ...
+
+    def clear_recorded_errors(self) -> None: ...

@@ -5574,7 +5574,6 @@ def _s278_spec_completion_summary_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     _seed_completed_spec_with_summary_and_timing(ide)
-    ide.workspace.spec_completion_summary_expanded = True
     ide.workspace.spec_timing_expanded = False
     ide.select_panel('spec')
     ide.tick(1.0)
@@ -5585,9 +5584,8 @@ def _s279_spec_timing_expanded_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     _seed_completed_spec_with_summary_and_timing(ide)
-    ide.workspace.spec_completion_summary_expanded = False
     ide.workspace.spec_timing_expanded = True
-    ide.workspace.spec_detail_scroll = 400
+    ide.workspace.spec_detail_scroll = 520
     ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -5675,6 +5673,256 @@ def _s282_data_goblin_swarm_light(root: Path) -> RenderContext:
         steps=76,
     )
     return RenderContext(ide=ide, data_goblin_snapshot=snapshot)
+
+
+def _seed_debug_inspector_snapshot(ide: IdeService, root: Path) -> None:
+    from dandy_ide.domain.diagnostics.models import (
+        DebugSnapshot,
+        DiagnosticRecord,
+        FlightEventItem,
+        FramePerfSnapshot,
+        KeyValueRow,
+        ProcessEntry,
+        WorkspaceInspectItem,
+    )
+    from dandy_ide.domain.diagnostics.state import DebugInspectorState
+
+    snapshot = DebugSnapshot(
+        captured_at='2026-12-29 19:42:10',
+        ide_version='3.0.0',
+        python_version='3.13.15',
+        platform_label='Linux 6.12',
+        project_root=str(root),
+        error_count=2,
+        active_worker_count=3,
+        flight_event_count=42,
+        flight_error_count=1,
+        thread_count=9,
+        overview_rows=(
+            KeyValueRow(
+                section='Runtime',
+                label='Dandy IDE & Python',
+                value='v3.0.0 · Python 3.13.15 · Linux 6.12',
+                detail=f'Executable: /usr/bin/python3\nPID: 48210\nProject: {root}',
+            ),
+            KeyValueRow(
+                section='Renderer',
+                label='Display & Backend',
+                value='ModernGL (GPU) · 1440x900 · scale 1.00x',
+                detail='Backend: ModernGL\nGPU Accelerated: True\nEffects: none',
+                severity='ok',
+            ),
+            KeyValueRow(
+                section='Health',
+                label='Errors & Workers',
+                value='2 errors · 3 active workers · 42 flight (1 failures)',
+                detail='Recent failures captured by DiagnosticSink and Flight Recorder.',
+                severity='error',
+            ),
+            KeyValueRow(
+                section='Perf',
+                label='Frame Budget (rolling)',
+                value='avg 4.12ms · p95 9.80ms · max 14.20ms · draw 22%',
+                severity='ok',
+            ),
+            KeyValueRow(
+                section='LLM',
+                label='Connection & Endpoints',
+                value='connected · OpenAI · https://api.openai.com',
+                detail='Models: gpt-5, gpt-5-mini\nMCP Servers: dandy-ide mcp (stdio)',
+                severity='ok',
+            ),
+        ),
+        log_records=(
+            DiagnosticRecord(
+                timestamp='19:41:58.204',
+                level='ERROR',
+                source='DandyBotRunner',
+                message='spec_questions: ConnectionError: upstream 503 service unavailable',
+                detail=(
+                    'Traceback (most recent call last):\n'
+                    '  File "dandy/infrastructure/http/connector.py", line 142, in request_to_response\n'
+                    '    raise HttpExternalError("HTTP 503 Service Unavailable")\n'
+                    'dandy.infrastructure.http.exceptions.HttpExternalError: HTTP 503 Service Unavailable'
+                ),
+                category='error',
+            ),
+            DiagnosticRecord(
+                timestamp='19:41:42.811',
+                level='WARNING',
+                source='dandy.application.coding.agents_md',
+                message='AGENTS.md exceeds 32768 bytes (41200 bytes); truncating to 32768 bytes.',
+                detail='Truncated at clean line boundary with open code-fence closure.',
+                category='pylog',
+            ),
+            DiagnosticRecord(
+                timestamp='19:41:12.003',
+                level='ERROR',
+                source='GitStatusWorker',
+                message='SubprocessError: git status exited with code 128',
+                detail='fatal: index.lock: File exists.',
+                category='error',
+            ),
+            DiagnosticRecord(
+                timestamp='19:40:55',
+                level='TASK',
+                source='PlanBuilder',
+                message='Completed Task 2: Wire lazy Debug Inspector modal',
+                detail='Kind: task\nPlan: plan-debug-1 · Task: task-2',
+                category='console',
+            ),
+        ),
+        process_entries=(
+            ProcessEntry(
+                category='worker',
+                name='Core DaemonThreadPool',
+                status='ACTIVE',
+                summary='2 active · 1 queued · max 10',
+                detail='Active: 2\nPending: 1\nMax workers: 10',
+                active=True,
+            ),
+            ProcessEntry(
+                category='worker',
+                name='DandyAgentRunner',
+                status='RUNNING',
+                summary='1 running · 0 stopping · 0 steering',
+                detail='Active run IDs: ["run-9f3a12"]\nSession scope: ide-spec-42',
+                active=True,
+            ),
+            ProcessEntry(
+                category='worker',
+                name='SentinelWorker',
+                status='RUNNING',
+                summary='1 active verification jobs',
+                detail='job=7c21a9ef pid=48992 snap=/tmp/dandy-snap-1',
+                active=True,
+            ),
+            ProcessEntry(
+                category='thread',
+                name='MainThread',
+                status='ALIVE',
+                summary='tid=140212 · non-daemon',
+                detail='Thread: MainThread\nDaemon: False\nAlive: True',
+                active=True,
+            ),
+        ),
+        flight_items=(
+            FlightEventItem(
+                event_id='ev-42',
+                event_type='failure',
+                object_name='SpecQuestionsBot',
+                callable_name='process',
+                run_time_seconds=3.42,
+                token_usage=1480,
+                summary='error=HTTP 503 Service Unavailable',
+                detail='ID: ev-42\nType: failure\nObject: SpecQuestionsBot\nError: HTTP 503 Service Unavailable',
+                is_error=True,
+            ),
+            FlightEventItem(
+                event_id='ev-41',
+                event_type='response',
+                object_name='IdeCodingAgent',
+                callable_name='turn',
+                run_time_seconds=2.18,
+                token_usage=6420,
+                summary='tool_calls=read_file, edit_file',
+                detail='ID: ev-41\nType: response\nTokens: 6420',
+            ),
+        ),
+        state_rows=(
+            KeyValueRow(
+                section='Perf',
+                label='Frame Timing (last 120 frames)',
+                value='avg 4.12ms · p95 9.80ms · max 14.20ms · draw avg 3.90ms',
+                severity='ok',
+            ),
+            KeyValueRow(
+                section='Cache',
+                label='Renderer Caches',
+                value='glyphs=612 · wraps=184 · markdown_blocks=28',
+            ),
+        ),
+        workspace_items=(
+            WorkspaceInspectItem(
+                category='summary',
+                title='Workspace Overview',
+                badge='SUMMARY',
+                summary='3 specs · 5 plans · 14 tasks · 2 chats',
+                detail=f'Project Root: {root}\nActive Panel: plan\nSpecs: 3 active / 0 archived',
+            ),
+            WorkspaceInspectItem(
+                category='sqlite',
+                title='SQLite Store Summary',
+                badge='DB',
+                summary='148.2 KB · WAL 32.0 KB · 4 tables · wal',
+                detail=f'Path: {root}/.dandy/ide/workspace.db\nJournal mode: wal\nTables:\n  - meta: 1 rows\n  - workspace_state: 1 rows',
+            ),
+            WorkspaceInspectItem(
+                category='specs',
+                title='Add Lazy Debug Inspector Modal',
+                badge='PLANNING',
+                summary='full · 2 plans · 6 tasks · 4 criteria',
+                detail='ID: spec-debug\nKind: full · Status: planning\nCriteria: 4',
+            ),
+            WorkspaceInspectItem(
+                category='json',
+                title='Workspace State JSON (Redacted)',
+                badge='JSON',
+                summary='1284 chars · 3 specs · 2 chats',
+                detail='{\n  "project_root": "/workspace/demo",\n  "active_panel": "plan",\n  "specs": [\n    {"id": "spec-debug", "status": "planning"}\n  ]\n}',
+            ),
+        ),
+        frame_perf=FramePerfSnapshot(
+            sample_count=120,
+            avg_frame_ms=4.12,
+            p95_frame_ms=9.80,
+            max_frame_ms=14.20,
+            avg_draw_ms=3.90,
+            draw_ratio=0.22,
+            glyph_cache_size=612,
+            wrap_cache_size=184,
+            block_cache_size=28,
+            presenter_backend='ModernGL',
+            gpu_accelerated=True,
+            window_size=(1440, 900),
+        ),
+    )
+    state = DebugInspectorState()
+    state.set_snapshot(snapshot)
+    ide.workspace.debug_inspector = state
+
+
+def _s283_debug_inspector_overview_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('plan')
+    ide.tick(1.0)
+    _seed_debug_inspector_snapshot(ide, root)
+    return RenderContext(ide=ide)
+
+
+def _s284_debug_inspector_logs_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('spec')
+    ide.tick(1.0)
+    _seed_debug_inspector_snapshot(ide, root)
+    assert ide.workspace.debug_inspector is not None
+    ide.workspace.debug_inspector.select_tab('logs')
+    ide.workspace.debug_inspector.set_notice('Exported redacted bundle: debug-export-20261229.json')
+    return RenderContext(ide=ide)
+
+
+def _s285_debug_inspector_workspace_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    ide.tick(1.0)
+    _seed_debug_inspector_snapshot(ide, root)
+    assert ide.workspace.debug_inspector is not None
+    ide.workspace.debug_inspector.select_tab('workspace')
+    ide.workspace.debug_inspector.select_row(1)
+    return RenderContext(ide=ide)
 
 
 SCENARIOS: tuple[VisualScenario, ...] = (
@@ -7062,12 +7310,12 @@ SCENARIOS: tuple[VisualScenario, ...] = (
     ),
     VisualScenario(
         '278_spec_completion_summary_dark',
-        'Dark theme completed Spec FULL showing expanded Completion Summary card at top, muted header duration pill, and collapsed Timing section',
+        'Dark theme completed Spec FULL showing standard Completion Summary section at top, muted header duration pill, and collapsed Timing section',
         _s278_spec_completion_summary_dark,
     ),
     VisualScenario(
         '279_spec_timing_expanded_light',
-        'Light theme completed Spec FULL showing collapsed Completion Summary header and expanded Timing breakdown with local timestamps and per-plan durations',
+        'Light theme completed Spec FULL showing Completion Summary section and expanded Timing breakdown with local timestamps and per-plan durations',
         _s279_spec_timing_expanded_light,
     ),
     VisualScenario(
@@ -7084,5 +7332,21 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '282_data_goblin_swarm_light',
         'Light theme Data Goblin swarm showing three goblins wandering with binary breadcrumb trails and digging bursts around the focused Spec',
         _s282_data_goblin_swarm_light,
+    ),
+    VisualScenario(
+        '283_debug_inspector_overview_dark',
+        'Dark theme Debug Inspector modal on Overview tab showing KPI health cards, runtime overview rows, and detail inspector',
+        _s283_debug_inspector_overview_dark,
+    ),
+    VisualScenario(
+        '284_debug_inspector_logs_light_compact',
+        'Light theme compact 1024x640 Debug Inspector modal on Logs & Failures tab with filter chips, error traceback, and export status notice',
+        _s284_debug_inspector_logs_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '285_debug_inspector_workspace_dark',
+        'Dark theme Debug Inspector modal on Workspace tab inspecting SQLite store summary, specs, chats, and redacted workspace JSON',
+        _s285_debug_inspector_workspace_dark,
     ),
 )

@@ -193,7 +193,6 @@ def widgets(
     active_field: str | None = None,
     painter: 'Painter | None' = None,
     diagram_source_keys: AbstractSet[str] | None = None,
-    completion_summary_expanded: bool = True,
     timing_expanded: bool = False,
 ) -> PanelWidgets:
     padding = metrics.padding
@@ -669,19 +668,12 @@ def widgets(
         summary_box_h = 0
         summary_section_h = 0
         if has_completion_summary:
-            if completion_summary_expanded:
-                inner_summary_w = max(40, measure_width - metrics.scaled_pixels(16))
-                summary_md, raw_summary_h = _measure_markdown_block(
-                    selected.completion_summary,
-                    inner_summary_w,
-                    min_height=metrics.scaled_pixels(32),
-                )
-                summary_box_h = raw_summary_h + metrics.scaled_pixels(12)
-                summary_section_h = (
-                    section_header_height + section_label_gap + summary_box_h + section_gap
-                )
-            else:
-                summary_section_h = section_header_height + section_gap
+            summary_md, summary_box_h = _measure_markdown_block(
+                selected.completion_summary, measure_width, min_height=metrics.scaled_pixels(28)
+            )
+            summary_section_h = (
+                section_header_height + section_label_gap + summary_box_h + section_gap
+            )
 
         timing_box_h = (
             measure_timing_box_height(metrics, len(timing_rows)) if timing_expanded else 0
@@ -852,7 +844,6 @@ def widgets(
         selected.classifying,
         selected.is_quick,
         selected.completion_summary,
-        completion_summary_expanded,
         has_timing_section,
         timing_expanded,
         tuple(timing_rows),
@@ -962,14 +953,11 @@ def widgets(
         out['completion_summary_header'] = pygame.Rect(
             inner_x, origin_y + content_y, content_width, section_header_height
         )
-        if completion_summary_expanded:
-            summary_top_offset = content_y + section_header_height + section_label_gap
-            out['completion_summary_box'] = pygame.Rect(
-                inner_x, origin_y + summary_top_offset, content_width, summary_box_h
-            )
-            content_y = summary_top_offset + summary_box_h
-        else:
-            content_y += section_header_height
+        summary_top_offset = content_y + section_header_height + section_label_gap
+        out['completion_summary_box'] = pygame.Rect(
+            inner_x, origin_y + summary_top_offset, content_width, summary_box_h
+        )
+        content_y = summary_top_offset + summary_box_h
         out['divider_summary_end_y'] = origin_y + content_y + section_gap // 2
         content_y += section_gap
 

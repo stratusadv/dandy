@@ -105,6 +105,21 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
             else None
         ),
         (
+            (
+                workspace.debug_inspector.version,
+                workspace.debug_inspector.active_tab,
+                workspace.debug_inspector.selected_index,
+                round(workspace.debug_inspector.list_scroll, 1),
+                round(workspace.debug_inspector.detail_scroll, 1),
+                workspace.debug_inspector.paused,
+                workspace.debug_inspector.live_debug_logging,
+                workspace.debug_inspector.search_query,
+                workspace.debug_inspector.status_notice,
+            )
+            if workspace.debug_inspector is not None
+            else None
+        ),
+        (
             workspace.question_slide.outgoing_id,
             workspace.question_slide.direction,
             round(workspace.question_slide.progress, 3),
@@ -119,7 +134,6 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         workspace.plan_detail_scroll,
         workspace.plan_focus_area,
         workspace.plan_steering_open,
-        workspace.spec_completion_summary_expanded,
         workspace.spec_timing_expanded,
         workspace.plan_timing_expanded,
         round(workspace.spinner.angle_degrees, 1),

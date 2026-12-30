@@ -74,6 +74,7 @@ def test_defaults_from_schema():
         "keybindings.toggle_archived",
         "keybindings.settings",
         "keybindings.keybindings",
+        "keybindings.debug_inspector",
         "keybindings.escape",
         "keybindings.quit",
         "keybindings.maximize_window",

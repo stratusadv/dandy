@@ -15,6 +15,7 @@ from dandy.shared.cancellation import CancellationToken, cancellation_scope
 from dandy.shared.context import project_context_scope
 from dandy_ide.domain.agent import ActivityBeat, AgentResult, extract_deviations
 from dandy_ide.domain.exceptions import DandyFlowError
+from dandy_ide.infrastructure.diagnostics import record_diagnostic_exception
 from dandy_ide.infrastructure.intelligence.activity import drain_beats
 from dandy_ide.infrastructure.intelligence.bootstrap import ensure_dandy_environment
 
@@ -409,6 +410,7 @@ class DandyAgentRunner:
             return AgentResult(success=False, output=str(stop_error), stopped=True)
         except Exception as error:
             # Declared worker boundary (verified-live): agent future errors report as failed AgentResult instead of crashing the UI loop.
+            record_diagnostic_exception('DandyAgentRunner', error, context=f'run={run_id[:8]}')
             return AgentResult(success=False, output=f'{type(error).__name__}: {error}')
         text = getattr(agent_output, 'text', str(agent_output))
         return AgentResult(success=True, output=text, deviations=extract_deviations(text))

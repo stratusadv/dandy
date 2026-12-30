@@ -44,6 +44,7 @@ COMMANDS: dict[str, CommandSpec] = {
         CommandSpec('toggle_archived', 'Toggle showing archived items', GLOBAL_SCOPE, 'alt+h'),
         CommandSpec('settings', 'Toggle Settings menu', GLOBAL_SCOPE, 'alt+s'),
         CommandSpec('keybindings', 'Toggle Keymap panel', GLOBAL_SCOPE, 'ctrl+k'),
+        CommandSpec('debug_inspector', 'Toggle Debug Inspector', GLOBAL_SCOPE, 'ctrl+alt+shift+d'),
         CommandSpec('escape', 'Dismiss overlay', GLOBAL_SCOPE, 'escape'),
         CommandSpec('quit', 'Quit Dandy IDE', GLOBAL_SCOPE, 'ctrl+q'),
         CommandSpec('maximize_window', 'Maximize Window', GLOBAL_SCOPE, 'alt+return'),

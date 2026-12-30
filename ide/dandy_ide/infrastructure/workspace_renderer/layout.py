@@ -188,7 +188,6 @@ def layout(
                 active_field=active_field,
                 painter=painter,
                 diagram_source_keys=ide.discover.library.diagram_source_keys,
-                completion_summary_expanded=ide.workspace.spec_completion_summary_expanded,
                 timing_expanded=ide.workspace.spec_timing_expanded,
             )
         elif panel_id == 'plan':
@@ -236,6 +235,13 @@ def layout(
         if ide.workspace.inspected_diagram is not None
         else None
     )
+    debug_layout = None
+    if ide.workspace.debug_inspector is not None:
+        from dandy_ide.infrastructure.workspace_renderer.debug_inspector.layout import (
+            debug_inspector_widgets,
+        )
+
+        debug_layout = debug_inspector_widgets(size, ide, metrics)
     project_dropdown = (
         project_dropdown_widgets(size, project_button, ide, metrics)
         if ide.workspace.project_dropdown_open
@@ -278,6 +284,7 @@ def layout(
         'deviation_inspector': deviation_layout,
         'question_inspector': question_layout,
         'diagram_inspector': diagram_layout,
+        'debug_inspector': debug_layout,
         'project_dropdown': project_dropdown,
         'branch_dropdown': branch_dropdown,
         'connection_dropdown': connection_dropdown,

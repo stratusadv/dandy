@@ -10,6 +10,7 @@ import uuid
 
 from dandy.shared.env import build_subprocess_env
 from dandy_ide.domain.agent import ActivityBeat, SentinelResult
+from dandy_ide.infrastructure.diagnostics import record_diagnostic_exception
 from dandy_ide.infrastructure.project_checks import VerificationStep, discover_project_checks
 from dandy_ide.infrastructure.workspace_snapshot import (
     build_snapshot_env,
@@ -263,6 +264,7 @@ class SentinelWorker:
             )
         except Exception as error:
             # Declared worker boundary (verified-live): sentinel thread reports failures as SentinelResult instead of terminating.
+            record_diagnostic_exception('SentinelWorker', error, context=label or state.job_id[:8])
             state.result = SentinelResult(
                 success=False,
                 summary=f'Sentinel error: {type(error).__name__}: {error}',

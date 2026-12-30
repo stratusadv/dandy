@@ -17,6 +17,7 @@
   "toggle_archived": "alt+h",
   "settings": "alt+s",
   "keybindings": "ctrl+k",
+  "debug_inspector": "ctrl+alt+shift+d",
   "escape": "escape",
   "quit": "ctrl+q",
   "maximize_window": "alt+return",

@@ -337,3 +337,42 @@ def test_branch_dropdown_refresh_button_and_external_commit_auto_refresh(
         assert service.explorer.explorer.git_changes.ahead_behind.ahead == 1
     finally:
         pygame.quit()
+
+
+def test_diff_side_by_side_preference_persists_across_ide_restarts(tmp_path: Path) -> None:
+    from dandy_ide.infrastructure.sqlite_state import SqliteStateRepository
+
+    repo_dir = tmp_path / 'repo'
+    repo_dir.mkdir()
+    _init_sample_repo(repo_dir)
+    (repo_dir / 'app.py').write_text('line_1 = 999\n', encoding='utf-8')
+    state_repo = SqliteStateRepository(tmp_path / 'workspace.db')
+
+    def _open_service() -> IdeService:
+        return IdeService(
+            project_root=repo_dir,
+            stats_repository=_LocalStatsRepo(),
+            tree_repository=DiskFileTreeRepository(),
+            document_repository=FileDocumentRepository(),
+            code_repository=GitCodeRepository(repo_dir),
+            agent_runner=NoopAgentRunner(),
+            bot_runner=NoopBotRunner(),
+            state_repository=state_repo,
+        )
+
+    first = _open_service()
+    first.explorer_set_mode('changes')
+    assert first.explorer.explorer.git_changes.diff_side_by_side is False
+    assert first.explorer_toggle_diff_side_by_side() is True
+    first.close()
+
+    reopened = _open_service()
+    assert reopened.explorer.explorer.mode == 'changes'
+    assert reopened.explorer.explorer.git_changes.diff_side_by_side is True
+    assert reopened.explorer_toggle_diff_side_by_side() is False
+    reopened.close()
+
+    reopened_again = _open_service()
+    assert reopened_again.explorer.explorer.mode == 'changes'
+    assert reopened_again.explorer.explorer.git_changes.diff_side_by_side is False
+    reopened_again.close()

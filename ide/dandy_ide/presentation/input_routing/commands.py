@@ -14,6 +14,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     ActivateField,
     ClearField,
     CopySurface,
+    CopyText,
     HandledClick,
     QuitRequested,
     RoutingOutcome,
@@ -79,6 +80,12 @@ def handle_global_key(
         if ctrl_only and event.key == pygame.K_KP0:
             service.reset_ui_scale()
             return HandledClick()
+    if command == 'debug_inspector':
+        if not is_repeat:
+            service.toggle_debug_inspector()
+        return HandledClick()
+    if service.workspace.debug_inspector is not None:
+        return handle_debug_inspector_keys(event, service, is_repeat=is_repeat)
     if command == 'escape':
         return _dismiss(service)
     if service.workspace.inspected_question_id is not None and command not in (
@@ -269,7 +276,86 @@ def _any_overlay_open(service: IdeService) -> bool:
         or service.workspace.inspected_deviation_id is not None
         or service.workspace.inspected_question_id is not None
         or service.workspace.inspected_diagram is not None
+        or service.workspace.debug_inspector is not None
     )
+
+
+def handle_debug_inspector_keys(
+    event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
+) -> RoutingOutcome:
+    state = service.workspace.debug_inspector
+    if state is None:
+        return None
+    if event.key == pygame.K_ESCAPE:
+        if not is_repeat:
+            service.close_debug_inspector()
+        return HandledClick()
+    if event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT):
+        return HandledClick()
+    shift = bool(event.mod & pygame.KMOD_SHIFT)
+    if event.key == pygame.K_TAB:
+        if not is_repeat:
+            service.diagnostics.step_tab(-1 if shift else 1)
+        return HandledClick()
+    if not shift and pygame.K_1 <= event.key <= pygame.K_6:
+        if not is_repeat:
+            from dandy_ide.domain.diagnostics.models import DEBUG_TAB_IDS
+
+            tab_index = event.key - pygame.K_1
+            if tab_index < len(DEBUG_TAB_IDS):
+                service.diagnostics.select_tab(DEBUG_TAB_IDS[tab_index])
+        return HandledClick()
+    if event.key in (pygame.K_UP, pygame.K_k):
+        service.diagnostics.step_selection(-1)
+        return HandledClick()
+    if event.key in (pygame.K_DOWN, pygame.K_j):
+        service.diagnostics.step_selection(1)
+        return HandledClick()
+    if event.key == pygame.K_PAGEUP:
+        if shift:
+            service.diagnostics.scroll_detail(-180.0)
+        else:
+            service.diagnostics.scroll_list(-180.0)
+        return HandledClick()
+    if event.key == pygame.K_PAGEDOWN:
+        if shift:
+            service.diagnostics.scroll_detail(180.0)
+        else:
+            service.diagnostics.scroll_list(180.0)
+        return HandledClick()
+    if event.key == pygame.K_HOME and not is_repeat:
+        service.diagnostics.select_row(0)
+        state.list_scroll = 0.0
+        return HandledClick()
+    if event.key == pygame.K_END and not is_repeat:
+        rows = state.filtered_rows()
+        if rows:
+            service.diagnostics.select_row(len(rows) - 1)
+            state.list_scroll = state.max_list_scroll
+        return HandledClick()
+    if event.key == pygame.K_SLASH and not shift and not is_repeat:
+        return ActivateField('debug_search', state.search_query)
+    if event.key == pygame.K_r and not shift and not is_repeat:
+        service.diagnostics.refresh()
+        state.set_notice('Refreshed diagnostics')
+        return HandledClick()
+    if event.key == pygame.K_p and not shift and not is_repeat:
+        service.diagnostics.toggle_paused()
+        return HandledClick()
+    if event.key == pygame.K_c and not shift and not is_repeat:
+        report = service.diagnostics.report_markdown()
+        if report:
+            return CopyText(report, 'Copied diagnostics report')
+        return HandledClick()
+    if event.key == pygame.K_e and not shift and not is_repeat:
+        exported = service.diagnostics.export_bundle()
+        if exported is not None:
+            return CopyText(str(exported), f'Exported {exported.name} (path copied)')
+        return HandledClick()
+    if event.key == pygame.K_s and not shift and not is_repeat:
+        service.diagnostics.capture_thread_stacks()
+        return HandledClick()
+    return HandledClick()
 
 
 def _handle_deviation_inspector_keys(
@@ -502,6 +588,9 @@ def _handle_settings_dropdown_keys(
 
 
 def _dismiss(service: IdeService) -> RoutingOutcome:
+    if service.workspace.debug_inspector is not None:
+        service.close_debug_inspector()
+        return HandledClick()
     if service.palette.palette.open:
         service.close_command_palette()
         return HandledClick()

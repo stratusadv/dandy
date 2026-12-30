@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 def allowed_copy_scopes(rects: SceneLayout) -> set[str]:
     """Return copy scopes eligible at the current modal/dropdown z-layer."""
+    if rects['debug_inspector'] is not None:
+        return {'debug_inspector'}
     if rects['palette'] is not None:
         return set()
     if rects['repo_search'] is not None:

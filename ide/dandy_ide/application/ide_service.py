@@ -93,6 +93,7 @@ from dandy_ide.domain.repositories import (
     ThemeRepository,
     UsageMonitor,
     WorkspaceLockPort,
+    DiagnosticsPort,
 )
 from dandy_ide.domain.settings import DEFAULT_REFRESH_RATE, MINIMUM_UI_SCALE, WorkspaceSettings
 from dandy_ide.domain.theme import DEFAULT_MODE, Theme, build_theme, normalize_mode, parse_overrides
@@ -106,6 +107,7 @@ from dandy_ide.domain.workspace import (
 )
 
 if TYPE_CHECKING:
+    from dandy_ide.application.diagnostics_service import DiagnosticsService
     from dandy_ide.domain.serialization import JsonObject
 
 CONNECTION_REFRESH_SECONDS = 5.0
@@ -195,6 +197,7 @@ class IdeService:
         sentinel_runner: SentinelRunner | None = None,
         usage_monitor: UsageMonitor | None = None,
         workspace_lock: WorkspaceLockPort | None = None,
+        diagnostics_factory: Callable[[], DiagnosticsPort] | None = None,
         theme: Theme | None = None,
         detected_scale_factor: float = MINIMUM_UI_SCALE,
         detected_theme_mode: str = DEFAULT_MODE,
@@ -223,6 +226,9 @@ class IdeService:
         )
         self._usage_monitor: UsageMonitor | None = usage_monitor
         self._workspace_lock: WorkspaceLockPort | None = workspace_lock
+        self._diagnostics_factory: Callable[[], DiagnosticsPort] | None = diagnostics_factory
+        self._diagnostics_service: DiagnosticsService | None = None
+        self._diagnostics_runtime_metrics_provider: Callable[[], dict[str, object]] | None = None
         self._sound_player: SoundPlayer = sound_player or _NullSoundPlayer()
         self._desktop_notifier: DesktopNotifier = desktop_notifier or _NullDesktopNotifier()
         self._window_focused: bool = True
@@ -984,6 +990,39 @@ class IdeService:
         state.scroll_y = 0.0
         self.emit(FeedbackEvent.SELECT)
 
+    def set_debug_runtime_metrics_provider(
+        self, provider: Callable[[], dict[str, object]] | None
+    ) -> None:
+        self._diagnostics_runtime_metrics_provider = provider
+        if self._diagnostics_service is not None:
+            port = getattr(self._diagnostics_service, '_port', None)
+            setter = getattr(port, 'set_runtime_metrics_provider', None)
+            if callable(setter):
+                setter(provider)
+
+    @property
+    def diagnostics(self) -> 'DiagnosticsService':
+        if self._diagnostics_service is None:
+            from dandy_ide.application.diagnostics_service import DiagnosticsService
+
+            port = self._diagnostics_factory() if self._diagnostics_factory is not None else None
+            if port is not None and self._diagnostics_runtime_metrics_provider is not None:
+                setter = getattr(port, 'set_runtime_metrics_provider', None)
+                if callable(setter):
+                    setter(self._diagnostics_runtime_metrics_provider)
+            self._diagnostics_service = DiagnosticsService(self, port)
+        return self._diagnostics_service
+
+    def toggle_debug_inspector(self) -> bool:
+        return self.diagnostics.toggle()
+
+    def open_debug_inspector(self) -> None:
+        self.diagnostics.open()
+
+    def close_debug_inspector(self) -> None:
+        if self.workspace.debug_inspector is not None:
+            self.diagnostics.close()
+
     def _apply_git_feedback(self, feedback: GitFeedback) -> bool:
         if feedback.open_branch_dropdown and not self.workspace.branch_dropdown_open:
             self.workspace_service.toggle_branch_dropdown()
@@ -1266,6 +1305,7 @@ class IdeService:
 
     def explorer_toggle_diff_side_by_side(self) -> bool:
         split = self.explorer.explorer.git_changes.toggle_diff_side_by_side()
+        self._save_state()
         self.show_notice('Side-by-side diff' if split else 'Unified diff')
         self.emit(FeedbackEvent.SELECT)
         return split
@@ -1946,6 +1986,9 @@ class IdeService:
         if command_id == 'keybindings':
             self.toggle_keymap_panel()
             return 'Toggled Keymap'
+        if command_id == 'debug_inspector':
+            opened = self.toggle_debug_inspector()
+            return 'Opened Debug Inspector' if opened else 'Closed Debug Inspector'
         if command_id == 'agent_console':
             opened = self.toggle_agent_console()
             return 'Opened Agent Console' if opened else 'Collapsed Agent Console'
@@ -3911,6 +3954,7 @@ class IdeService:
         if self._closed:
             return
         self._closed = True
+        self.close_debug_inspector()
         self.planning.halt_agent()
         self._flush_state()
         self.planning.close()
@@ -5053,6 +5097,8 @@ class IdeService:
 
     def tick(self, dt: float) -> None:
         dt = max(dt, 0.0)
+        if self.workspace.debug_inspector is not None:
+            self.diagnostics.tick(dt)
         if self._notice_remaining > 0.0:
             self._notice_remaining = max(0.0, self._notice_remaining - dt)
             if self._notice_remaining == 0.0:
@@ -5455,6 +5501,9 @@ class IdeService:
             saved_panel = project_data.get('active_panel')
             if isinstance(saved_panel, str) and saved_panel in PANEL_IDS:
                 self.workspace_service.select_panel(saved_panel)
+            saved_diff_split = project_data.get('diff_side_by_side')
+            if isinstance(saved_diff_split, bool):
+                self.explorer.explorer.git_changes.diff_side_by_side = saved_diff_split
             saved_mode = project_data.get('explore_mode')
             if isinstance(saved_mode, str) and saved_mode in (
                 EXPLORE_MODE_FILES,
@@ -5512,6 +5561,7 @@ class IdeService:
         entry['agent_metrics'] = self.workspace.agent_metrics.to_dict()
         entry['active_panel'] = self.workspace.active_panel
         entry['explore_mode'] = self.explorer.explorer.mode
+        entry['diff_side_by_side'] = self.explorer.explorer.git_changes.diff_side_by_side
         entry['console_open'] = self.console.console.open
         entry['markdown_outline_open'] = self.explorer.explorer.markdown_reader.outline_open
         entry['markdown_view_mode'] = self.explorer.explorer.markdown_reader.view_mode

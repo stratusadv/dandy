@@ -22,6 +22,8 @@ def allowed_scrollbar_targets(rects: SceneLayout) -> set[str] | None:
     Returns ``None`` when no modal/dropdown blocks the workspace (all panel & console
     scrollbars are eligible).
     """
+    if rects['debug_inspector'] is not None:
+        return {'debug_list_v', 'debug_detail_v'}
     if rects['repo_search'] is not None:
         return {'repo_search'}
     if rects['palette'] is not None:
@@ -214,4 +216,10 @@ def apply_scrollbar_drag(
         return
     if target == 'diagram_inspector_h' and service.workspace.inspected_diagram is not None:
         service.workspace.inspected_diagram.scroll_x = max(0.0, value)
+        return
+    if target == 'debug_list_v' and service.workspace.debug_inspector is not None:
+        service.workspace.debug_inspector.list_scroll = max(0.0, min(drag.max_scroll, value))
+        return
+    if target == 'debug_detail_v' and service.workspace.debug_inspector is not None:
+        service.workspace.debug_inspector.detail_scroll = max(0.0, min(drag.max_scroll, value))
         return

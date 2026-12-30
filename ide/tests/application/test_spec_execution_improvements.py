@@ -457,15 +457,14 @@ def test_spec_and_plan_ui_toggles_completion_summary_and_timing_sections(tmp_pat
         assert 'timing_header' in spec_w
         assert 'timing_box' not in spec_w
 
-        # Click COMPLETION SUMMARY header to collapse.
+        # Completion Summary is a standard non-collapsible section; clicking its header keeps it visible.
         handle_spec_click(spec_w['completion_summary_header'].center, spec_w, service)
-        assert service.workspace.spec_completion_summary_expanded is False
-        scene_collapsed = layout((1280, 800), service)
-        assert 'completion_summary_box' not in scene_collapsed['widgets']['spec']
+        scene_after = layout((1280, 800), service)
+        assert 'completion_summary_box' in scene_after['widgets']['spec']
 
         # Click TIMING header in Spec panel to expand.
-        timing_hdr = scene_collapsed['widgets']['spec']['timing_header']
-        handle_spec_click(timing_hdr.center, scene_collapsed['widgets']['spec'], service)
+        timing_hdr = scene_after['widgets']['spec']['timing_header']
+        handle_spec_click(timing_hdr.center, scene_after['widgets']['spec'], service)
         assert service.workspace.spec_timing_expanded is True
         scene_expanded = layout((1280, 800), service)
         assert 'timing_box' in scene_expanded['widgets']['spec']
