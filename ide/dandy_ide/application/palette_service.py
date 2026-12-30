@@ -399,8 +399,11 @@ class PaletteService:
     def set_query(self, query: str, cursor: int | None = None) -> None:
         self.palette.set_query(query, cursor=cursor)
 
-    def set_cursor(self, cursor: int) -> None:
-        self.palette.set_cursor(cursor)
+    def set_cursor(self, cursor: int, *, extend_selection: bool = False) -> None:
+        self.palette.set_cursor(cursor, extend_selection=extend_selection)
+
+    def set_selection(self, anchor: int | None, cursor: int) -> None:
+        self.palette.set_selection(anchor, cursor)
 
     def set_category_filter(self, category: PaletteCategory | None) -> None:
         self.palette.set_category_filter(category)

@@ -19,14 +19,17 @@ from dandy_ide.presentation.input_routing.outcome import (
     CutField,
     DeleteBackward,
     DeleteForward,
+    DeleteToLineStart,
     DeleteWordBackward,
     DeleteWordForward,
     HandledClick,
     MoveCursor,
     PasteField,
+    RedoField,
     RoutingOutcome,
     ScrollActiveView,
     SelectAllField,
+    UndoField,
     page_step_for_capacity,
 )
 
@@ -71,7 +74,11 @@ SINGLE_LINE_PASTE_MAX_CHARS = 4_000
 def sanitize_pasted_text(raw: str, *, multiline: bool, max_chars: int | None = None) -> str:
     normalized = raw.replace('\r\n', '\n').replace('\r', '\n')
     if not multiline:
-        collapsed = ' '.join(normalized.splitlines())
+        if '\n' in normalized:
+            non_empty_lines = [line.strip() for line in normalized.splitlines() if line.strip()]
+            collapsed = ' '.join(non_empty_lines)
+        else:
+            collapsed = normalized
         limit = SINGLE_LINE_PASTE_MAX_CHARS if max_chars is None else max_chars
         if limit > 0 and len(collapsed) > limit:
             return collapsed[:limit]
@@ -79,6 +86,40 @@ def sanitize_pasted_text(raw: str, *, multiline: bool, max_chars: int | None = N
     if max_chars is not None and max_chars > 0 and len(normalized) > max_chars:
         return normalized[:max_chars]
     return normalized
+
+
+def word_span_at(text: str, index: int) -> tuple[int, int]:
+    """Return the (start, end) character span of the word or run under index."""
+    if not text:
+        return (0, 0)
+    pos = max(0, min(index, len(text) - 1))
+
+    def _category(character: str) -> int:
+        if character.isspace():
+            return 0
+        if character.isalnum() or character == '_':
+            return 1
+        return 2
+
+    target_cat = _category(text[pos])
+    start = pos
+    while start > 0 and _category(text[start - 1]) == target_cat:
+        start -= 1
+    end = pos + 1
+    while end < len(text) and _category(text[end]) == target_cat:
+        end += 1
+    return (start, end)
+
+
+def delete_to_line_start_at_cursor(text: str, cursor: int) -> tuple[str, int]:
+    position = clamp_cursor(text, cursor)
+    if position == 0:
+        return text, 0
+    line_break = text.rfind('\n', 0, position)
+    cutoff = 0 if line_break == -1 else line_break + 1
+    if cutoff == position and line_break != -1:
+        cutoff = line_break
+    return text[:cutoff] + text[position:], cutoff
 
 
 def move_cursor_vertical(text: str, cursor: int, delta_lines: int) -> int:
@@ -234,60 +275,120 @@ def handle_palette_key(
             service.execute_palette_item()
         return HandledClick()
     if command == 'field_backspace':
-        updated, cursor = delete_backward_at_cursor(palette.query, palette.cursor)
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            updated, cursor = delete_backward_at_cursor(palette.query, palette.cursor)
         service.palette_set_query(updated, cursor=cursor)
         return HandledClick()
     backspace_kind = _backspace_kind(chord, service)
     if backspace_kind == 'char':
-        updated, cursor = delete_backward_at_cursor(palette.query, palette.cursor)
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            updated, cursor = delete_backward_at_cursor(palette.query, palette.cursor)
         service.palette_set_query(updated, cursor=cursor)
         return HandledClick()
     if backspace_kind == 'word':
-        updated, cursor = delete_previous_word_at_cursor(palette.query, palette.cursor)
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            updated, cursor = delete_previous_word_at_cursor(palette.query, palette.cursor)
         service.palette_set_query(updated, cursor=cursor)
         return HandledClick()
 
     ctrl = bool(event.mod & pygame.KMOD_CTRL)
     alt = bool(event.mod & pygame.KMOD_ALT)
     shift = bool(event.mod & pygame.KMOD_SHIFT)
-    if ctrl and not alt and clipboard is not None:
-        if event.key == pygame.K_v:
-            pasted = sanitize_pasted_text(clipboard.get_text(), multiline=False)
-            if pasted:
-                updated, cursor = insert_at_cursor(palette.query, palette.cursor, pasted)
-                service.palette_set_query(updated, cursor=cursor)
-            return HandledClick()
-        if event.key == pygame.K_c:
-            if palette.query:
-                clipboard.set_text(palette.query)
-                service.show_notice('Copied query')
-            return HandledClick()
-        if event.key == pygame.K_x:
-            if palette.query:
-                clipboard.set_text(palette.query)
-                service.palette_set_query('', cursor=0)
-            return HandledClick()
-        if event.key == pygame.K_u:
+    if ctrl and not alt and not shift and event.key == pygame.K_a:
+        if palette.query:
+            service.palette_set_selection(0, len(palette.query))
+        return HandledClick()
+    if (
+        (ctrl and not alt and event.key == pygame.K_v)
+        or (shift and not ctrl and not alt and event.key == pygame.K_INSERT)
+    ) and clipboard is not None:
+        pasted = sanitize_pasted_text(clipboard.get_text(), multiline=False)
+        if pasted:
+            updated, cursor = replace_selection(
+                palette.query, palette.selection_anchor, palette.cursor, pasted
+            )
+            service.palette_set_query(updated, cursor=cursor)
+        return HandledClick()
+    if (
+        ctrl and not alt and not shift and event.key in (pygame.K_c, pygame.K_INSERT)
+    ) and clipboard is not None:
+        chosen = (
+            selected_text(palette.query, palette.selection_anchor, palette.cursor) or palette.query
+        )
+        if chosen:
+            clipboard.set_text(chosen)
+            service.show_notice('Copied query')
+        return HandledClick()
+    if (
+        (ctrl and not alt and not shift and event.key == pygame.K_x)
+        or (shift and not ctrl and not alt and event.key == pygame.K_DELETE)
+    ) and clipboard is not None:
+        span = selection_range(palette.query, palette.selection_anchor, palette.cursor)
+        if span is not None:
+            clipboard.set_text(palette.query[span[0] : span[1]])
+            updated, cursor, _ = delete_selection(
+                palette.query, palette.selection_anchor, palette.cursor
+            )
+            service.palette_set_query(updated, cursor=cursor)
+        elif palette.query:
+            clipboard.set_text(palette.query)
             service.palette_set_query('', cursor=0)
-            return HandledClick()
+        return HandledClick()
+    if ctrl and not alt and not shift and event.key == pygame.K_u:
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            updated, cursor = delete_to_line_start_at_cursor(palette.query, palette.cursor)
+        service.palette_set_query(updated, cursor=cursor)
+        return HandledClick()
     if event.key == pygame.K_DELETE and not alt:
-        if ctrl:
-            updated, cursor = delete_next_word_at_cursor(palette.query, palette.cursor)
-        else:
-            updated, cursor = delete_forward_at_cursor(palette.query, palette.cursor)
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            if ctrl:
+                updated, cursor = delete_next_word_at_cursor(palette.query, palette.cursor)
+            else:
+                updated, cursor = delete_forward_at_cursor(palette.query, palette.cursor)
         service.palette_set_query(updated, cursor=cursor)
         return HandledClick()
     if event.key == pygame.K_LEFT and not alt:
-        service.palette_set_cursor(move_cursor(palette.query, palette.cursor, -1, by_word=ctrl))
+        span = palette.selection_range
+        if not shift and not ctrl and span is not None:
+            service.palette_set_cursor(span[0], extend_selection=False)
+        else:
+            service.palette_set_cursor(
+                move_cursor(palette.query, palette.cursor, -1, by_word=ctrl), extend_selection=shift
+            )
         return HandledClick()
     if event.key == pygame.K_RIGHT and not alt:
-        service.palette_set_cursor(move_cursor(palette.query, palette.cursor, 1, by_word=ctrl))
+        span = palette.selection_range
+        if not shift and not ctrl and span is not None:
+            service.palette_set_cursor(span[1], extend_selection=False)
+        else:
+            service.palette_set_cursor(
+                move_cursor(palette.query, palette.cursor, 1, by_word=ctrl), extend_selection=shift
+            )
         return HandledClick()
-    if event.key == pygame.K_HOME and not ctrl and not alt:
-        service.palette_set_cursor(move_cursor(palette.query, palette.cursor, edge='start'))
+    if event.key == pygame.K_HOME and not alt:
+        service.palette_set_cursor(
+            move_cursor(palette.query, palette.cursor, edge='start'), extend_selection=shift
+        )
         return HandledClick()
-    if event.key == pygame.K_END and not ctrl and not alt:
-        service.palette_set_cursor(move_cursor(palette.query, palette.cursor, edge='end'))
+    if event.key == pygame.K_END and not alt:
+        service.palette_set_cursor(
+            move_cursor(palette.query, palette.cursor, edge='end'), extend_selection=shift
+        )
         return HandledClick()
     if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
         page = page_step_for_capacity(visible_rows, minimum=3)
@@ -312,7 +413,9 @@ def handle_palette_key(
         return HandledClick()
     character = typed_character if typed_character is not None else getattr(event, 'unicode', '')
     if character and character.isprintable() and not ctrl and not alt:
-        updated, cursor = insert_at_cursor(palette.query, palette.cursor, character)
+        updated, cursor = replace_selection(
+            palette.query, palette.selection_anchor, palette.cursor, character
+        )
         service.palette_set_query(updated, cursor=cursor)
         return HandledClick()
     return HandledClick()
@@ -374,12 +477,23 @@ def handle_field_key(
     if ctrl and not alt:
         if event.key == pygame.K_a and not shift:
             return SelectAllField()
-        if event.key == pygame.K_c and not shift:
+        if event.key in (pygame.K_c, pygame.K_INSERT) and not shift:
             return CopyField()
         if event.key == pygame.K_x and not shift:
             return CutField()
-        if event.key == pygame.K_v and not shift:
+        if event.key == pygame.K_v:
             return PasteField()
+        if event.key == pygame.K_u and not shift:
+            return DeleteToLineStart()
+        if event.key == pygame.K_z:
+            return RedoField() if shift else UndoField()
+        if event.key == pygame.K_y and not shift:
+            return RedoField()
+    if shift and not ctrl and not alt:
+        if event.key == pygame.K_INSERT:
+            return PasteField()
+        if event.key == pygame.K_DELETE:
+            return CutField()
     if (
         event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
         and shift
@@ -394,9 +508,9 @@ def handle_field_key(
         return MoveCursor(delta=-1, by_word=ctrl, extend_selection=shift)
     if event.key == pygame.K_RIGHT and not alt:
         return MoveCursor(delta=1, by_word=ctrl, extend_selection=shift)
-    if event.key == pygame.K_HOME and not ctrl and not alt:
+    if event.key == pygame.K_HOME and not alt:
         return MoveCursor(edge='start', extend_selection=shift)
-    if event.key == pygame.K_END and not ctrl and not alt:
+    if event.key == pygame.K_END and not alt:
         return MoveCursor(edge='end', extend_selection=shift)
     if (
         is_multiline_field(active_field)

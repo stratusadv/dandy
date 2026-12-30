@@ -16,7 +16,11 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     PaletteWidgets,
     hovered_vertical_row_index,
 )
-from dandy_ide.infrastructure.workspace_renderer.widgets import HAIRLINE_WIDTH, Painter
+from dandy_ide.infrastructure.workspace_renderer.widgets import (
+    HAIRLINE_WIDTH,
+    ActiveFieldHitbox,
+    Painter,
+)
 
 _CATEGORY_ICON: dict[PaletteCategory, str] = {
     PaletteCategory.FILE: 'files/file',
@@ -143,20 +147,25 @@ def _draw_search_header(
     font = painter.font
     text_y = input_rect.centery - font.get_height() // 2
 
+    caret_h = max(painter.scaled_pixels(14), font.get_height())
+    caret_y = input_rect.centery - caret_h // 2
+    clip_rect = pygame.Rect(text_left, input_rect.top, text_w, input_rect.height)
+
     if not palette.query:
         placeholder = 'Search files, commands (>cmd), or file:line...'
-        painter.clipped(
-            placeholder,
-            pygame.Rect(text_left, input_rect.top, text_w, input_rect.height),
-            theme.muted,
-            small=False,
-            pad=0,
+        painter.clipped(placeholder, clip_rect, theme.muted, small=False, pad=0)
+        painter.active_field_hitbox = ActiveFieldHitbox(
+            field_name='command_palette',
+            rect=input_rect.copy(),
+            text='',
+            font=font,
+            text_left=text_left,
+            scroll_x=0,
+            window_start=0,
+            window_text='',
         )
-        caret_h = max(painter.scaled_pixels(14), font.get_height())
-        pygame.draw.rect(
-            painter.surface,
-            theme.cursor,
-            (text_left, input_rect.centery - caret_h // 2, 2, caret_h),
+        painter.draw_tracked_laser_caret(
+            'command_palette', float(text_left), float(caret_y), 2, caret_h, clip_rect
         )
         return
 
@@ -164,17 +173,39 @@ def _draw_search_header(
     cursor_index = max(0, min(palette.cursor, len(value)))
     prefix_w = painter._measure_text(font, value[:cursor_index])
     scroll_x = max(0, prefix_w - max(12, text_w - 6))
-    clip_rect = pygame.Rect(text_left, input_rect.top, text_w, input_rect.height)
+    painter.active_field_hitbox = ActiveFieldHitbox(
+        field_name='command_palette',
+        rect=input_rect.copy(),
+        text=value,
+        font=font,
+        text_left=text_left,
+        scroll_x=scroll_x,
+        window_start=0,
+        window_text=value,
+    )
     previous_clip = painter.surface.get_clip()
     painter.surface.set_clip(
         previous_clip.clip(clip_rect) if previous_clip is not None else clip_rect
     )
+    sel_span = palette.selection_range
+    if sel_span is not None:
+        sel_start, sel_end = sel_span
+        x0 = text_left + painter._measure_text(font, value[:sel_start]) - scroll_x
+        x1 = text_left + painter._measure_text(font, value[:sel_end]) - scroll_x
+        clamped_x0 = max(text_left, min(text_right, x0))
+        clamped_x1 = max(text_left, min(text_right, x1))
+        if clamped_x1 > clamped_x0:
+            pygame.draw.rect(
+                painter.surface,
+                theme.text_selection,
+                pygame.Rect(clamped_x0, caret_y, clamped_x1 - clamped_x0, caret_h),
+                border_radius=2,
+            )
     text_surf = painter.glyphs(font, value, theme.text)
     painter.surface.blit(text_surf, (text_left - scroll_x, text_y))
     caret_x = max(text_left, min(text_right - 2, text_left + prefix_w - scroll_x))
-    caret_h = max(painter.scaled_pixels(14), font.get_height())
-    pygame.draw.rect(
-        painter.surface, theme.cursor, (caret_x, input_rect.centery - caret_h // 2, 2, caret_h)
+    painter.draw_tracked_laser_caret(
+        'command_palette', float(caret_x), float(caret_y), 2, caret_h, clip_rect
     )
     painter.surface.set_clip(previous_clip)
 

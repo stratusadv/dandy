@@ -62,6 +62,7 @@ class CommandPalette:
         self.open: bool = False
         self.query: str = ''
         self.cursor: int = 0
+        self.selection_anchor: int | None = None
         self.category_filter: PaletteCategory | None = None
         self.items: list[PaletteItem] = []
         self.selected_index: int = 0
@@ -113,6 +114,7 @@ class CommandPalette:
         self.open = True
         self.query = ''
         self.cursor = 0
+        self.selection_anchor = None
         self.category_filter = category
         self.items = list(items)
         self._items_version += 1
@@ -125,6 +127,7 @@ class CommandPalette:
         self.open = False
         self.query = ''
         self.cursor = 0
+        self.selection_anchor = None
         self.category_filter = None
         self.scroll_offset = 0
 
@@ -151,15 +154,36 @@ class CommandPalette:
         self.set_category_filter(next_category)
         return next_category
 
+    @property
+    def selection_range(self) -> tuple[int, int] | None:
+        if self.selection_anchor is None:
+            return None
+        start = max(0, min(self.selection_anchor, len(self.query)))
+        end = max(0, min(self.cursor, len(self.query)))
+        if start == end:
+            return None
+        return (min(start, end), max(start, end))
+
     def set_query(self, query: str, cursor: int | None = None) -> None:
         self.query = query
         self.cursor = len(query) if cursor is None else max(0, min(cursor, len(query)))
+        self.selection_anchor = None
         self.selected_index = 0
         self.scroll_offset = 0
         self._clamp_selection()
 
-    def set_cursor(self, cursor: int) -> None:
+    def set_cursor(self, cursor: int, *, extend_selection: bool = False) -> None:
+        clamped = max(0, min(cursor, len(self.query)))
+        if extend_selection:
+            if self.selection_anchor is None:
+                self.selection_anchor = self.cursor
+        else:
+            self.selection_anchor = None
+        self.cursor = clamped
+
+    def set_selection(self, anchor: int | None, cursor: int) -> None:
         self.cursor = max(0, min(cursor, len(self.query)))
+        self.selection_anchor = None if anchor is None else max(0, min(anchor, len(self.query)))
 
     def _ensure_search_index(self) -> list[tuple[PaletteCategory, str, str, str, int, PaletteItem]]:
         if self._search_index_version == self._items_version and len(self._search_index) == len(

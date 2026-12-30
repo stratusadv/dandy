@@ -238,6 +238,17 @@ class WorkspaceRenderer:
         )
         self.painter.theme = ide.theme
         self.painter.active_selection = selection
+        self.painter.active_field_name = active_field
+        if ide.palette.palette.open:
+            self.painter.laser_caret_owner = 'command_palette'
+        elif active_field is not None:
+            self.painter.laser_caret_owner = f'field:{active_field}'
+        elif ide.terminal.is_focused:
+            self.painter.laser_caret_owner = 'terminal:'
+        else:
+            self.painter.laser_caret_owner = None
+        self.painter.caret_animated = ide.settings.animations
+        self.painter.active_field_hitbox = None
         self.painter.ui_selection = ui_selection
         self.painter.scrollbars = []
         self.painter.copy_targets = []
@@ -482,6 +493,8 @@ class WorkspaceRenderer:
 
         if ide.notice and ide.notice_alpha > 0.0:
             self._draw_notice(ide.notice, ide.notice_alpha, rects['terminal']['rect'].top)
+        if active_field is None and not ide.palette.palette.open and not ide.terminal.is_focused:
+            self.painter.laser_caret.clear_context()
         rects['scrollbars'] = list(self.painter.scrollbars)
         rects['copy_targets'] = list(self.painter.copy_targets)
         rects['text_viewports'] = dict(self.painter.text_viewports)

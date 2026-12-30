@@ -250,35 +250,13 @@ def draw(
     search_rect = widgets['search']
     search_focused = active_field == 'debug_search'
     search_text = buffer if search_focused else state.search_query
-    painter.box(
+    painter.field(
         search_rect,
-        border=theme.accent if search_focused else theme.border,
-        fill=theme.field,
-        radius=painter.scaled_pixels(4),
+        search_text,
+        active=search_focused,
+        placeholder='/ Filter rows...',
+        cursor=cursor if search_focused else None,
     )
-    if search_text:
-        painter.clipped(
-            search_text, search_rect, theme.text, pad=painter.scaled_pixels(8), small=True
-        )
-    else:
-        painter.clipped(
-            '/ Filter rows...', search_rect, theme.muted, pad=painter.scaled_pixels(8), small=True
-        )
-    if search_focused:
-        prefix = search_text[: max(0, min(cursor, len(search_text)))]
-        cursor_x = (
-            search_rect.left
-            + painter.scaled_pixels(8)
-            + painter._measure_text(painter.small_font, prefix)
-        )
-        cursor_x = min(cursor_x, search_rect.right - painter.scaled_pixels(6))
-        pygame.draw.line(
-            painter.surface,
-            theme.cursor,
-            (cursor_x, search_rect.top + painter.scaled_pixels(5)),
-            (cursor_x, search_rect.bottom - painter.scaled_pixels(5)),
-            1,
-        )
 
     list_rect = widgets['list_rect']
     draw_modal_body_box(painter, list_rect)

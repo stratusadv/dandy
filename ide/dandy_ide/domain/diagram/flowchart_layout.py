@@ -1,11 +1,15 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from dandy_ide.domain.diagram.flowchart_routing import (
+    BACK_EDGE_CHANNEL_OFFSET,
+    BACK_EDGE_CHANNEL_STEP,
+    route_flowchart_edges,
+)
 from dandy_ide.domain.diagram.models import (
     DiagramPoint,
     DiagramRect,
     FlowchartDiagram,
-    FlowEdge,
     FlowNode,
     FlowSubgraph,
     LaidOutFlowchart,
@@ -23,22 +27,19 @@ _MIN_NODE_WIDTH = 76.0
 _MIN_NODE_HEIGHT = 34.0
 _MAX_NODE_TEXT_WIDTH = 142.0
 _MAX_EDGE_LABEL_WIDTH = 124.0
-_SIBLING_GAP = 24.0
-_LABELED_SIBLING_GAP = 44.0
+_SIBLING_GAP = 28.0
+_LABELED_SIBLING_GAP = 48.0
 _WRAPPED_ROW_GAP = 16.0
 _MAX_ROW_WRAP_WIDTH = 560.0
-_RANK_GAP = 44.0
-_HORIZONTAL_RANK_GAP = 34.0
-_LABELED_RANK_GAP = 60.0
-_EDGE_LABEL_CLEARANCE = 28.0
+_RANK_GAP = 46.0
+_HORIZONTAL_RANK_GAP = 36.0
+_LABELED_RANK_GAP = 66.0
+_EDGE_LABEL_CLEARANCE = 36.0
 _SUBGRAPH_PAD_X = 16.0
 _SUBGRAPH_PAD_BOTTOM = 16.0
 _SUBGRAPH_TITLE_HEIGHT = 24.0
 _SUPER_RANK_GAP = 54.0
 _SUPER_SIBLING_GAP = 32.0
-_BACK_EDGE_CHANNEL_OFFSET = 24.0
-_BACK_EDGE_CHANNEL_STEP = 18.0
-_SELF_LOOP_EXTENT = 26.0
 _EDGE_LABEL_PAD_X = 6.0
 _EDGE_LABEL_PAD_Y = 3.0
 
@@ -350,127 +351,6 @@ def _layout_units(
     return rects, total_width, total_height
 
 
-def _rects_overlap(first: DiagramRect, second: DiagramRect, margin: float = 3.0) -> bool:
-    return not (
-        first.right + margin <= second.left
-        or second.right + margin <= first.left
-        or first.bottom + margin <= second.top
-        or second.bottom + margin <= first.top
-    )
-
-
-def _segment_hits_rect(
-    p0: DiagramPoint, p1: DiagramPoint, rect: DiagramRect, pad: float = 3.0
-) -> bool:
-    seg_left = min(p0.x, p1.x)
-    seg_right = max(p0.x, p1.x)
-    seg_top = min(p0.y, p1.y)
-    seg_bottom = max(p0.y, p1.y)
-    return not (
-        seg_right <= rect.left - pad
-        or seg_left >= rect.right + pad
-        or seg_bottom <= rect.top - pad
-        or seg_top >= rect.bottom + pad
-    )
-
-
-def _anchor_point(rect: DiagramRect, shape: str, side: str, slot_fraction: float) -> DiagramPoint:
-    spread = 0.0 if shape in ('diamond', 'circle') else 0.56
-    offset_ratio = (slot_fraction - 0.5) * spread
-    if side == 'bottom':
-        return DiagramPoint(rect.center_x + rect.width * offset_ratio, rect.bottom)
-    if side == 'top':
-        return DiagramPoint(rect.center_x + rect.width * offset_ratio, rect.top)
-    if side == 'right':
-        return DiagramPoint(rect.right, rect.center_y + rect.height * offset_ratio)
-    return DiagramPoint(rect.left, rect.center_y + rect.height * offset_ratio)
-
-
-def _dedupe_collinear(points: list[DiagramPoint]) -> tuple[DiagramPoint, ...]:
-    cleaned: list[DiagramPoint] = []
-    for pt in points:
-        if cleaned and abs(pt.x - cleaned[-1].x) < 0.5 and abs(pt.y - cleaned[-1].y) < 0.5:
-            continue
-        cleaned.append(pt)
-    if len(cleaned) <= 2:
-        return tuple(cleaned)
-    simplified: list[DiagramPoint] = [cleaned[0]]
-    for idx in range(1, len(cleaned) - 1):
-        prev_pt = simplified[-1]
-        curr_pt = cleaned[idx]
-        next_pt = cleaned[idx + 1]
-        same_x = abs(prev_pt.x - curr_pt.x) < 0.5 and abs(curr_pt.x - next_pt.x) < 0.5
-        same_y = abs(prev_pt.y - curr_pt.y) < 0.5 and abs(curr_pt.y - next_pt.y) < 0.5
-        if not (same_x or same_y):
-            simplified.append(curr_pt)
-    simplified.append(cleaned[-1])
-    return tuple(simplified)
-
-
-def _label_anchor_candidates(
-    points: tuple[DiagramPoint, ...], *, is_back_edge: bool
-) -> list[DiagramPoint]:
-    if len(points) < 2:
-        return [points[0]] if points else [DiagramPoint(0.0, 0.0)]
-    segments: list[tuple[float, DiagramPoint, DiagramPoint]] = []
-    for idx in range(len(points) - 1):
-        p0 = points[idx]
-        p1 = points[idx + 1]
-        seg_len = abs(p1.x - p0.x) + abs(p1.y - p0.y)
-        bonus = 2.0 if (is_back_edge and idx == 1) else (1.2 if 0 < idx < len(points) - 2 else 1.0)
-        segments.append((seg_len * bonus, p0, p1))
-    segments.sort(key=lambda item: item[0], reverse=True)
-
-    candidates: list[DiagramPoint] = [
-        DiagramPoint(p0.x + (p1.x - p0.x) * frac, p0.y + (p1.y - p0.y) * frac)
-        for _score, p0, p1 in segments
-        for frac in (0.5, 0.35, 0.65, 0.25, 0.75)
-    ]
-    return candidates
-
-
-def _place_edge_label(
-    points: tuple[DiagramPoint, ...],
-    box_w: float,
-    box_h: float,
-    *,
-    is_back_edge: bool,
-    obstacles: list[DiagramRect],
-) -> DiagramRect:
-    anchors = _label_anchor_candidates(points, is_back_edge=is_back_edge)
-    first_anchor = anchors[0]
-
-    for anchor in anchors:
-        candidate = DiagramRect(anchor.x - box_w * 0.5, anchor.y - box_h * 0.5, box_w, box_h)
-        if not any(_rects_overlap(candidate, obs, margin=4.0) for obs in obstacles):
-            return candidate
-
-    offsets: list[tuple[float, float]] = []
-    step_x = box_w * 0.55 + 8.0
-    step_y = box_h * 0.55 + 8.0
-    for ring in range(1, 6):
-        offsets.extend(
-            [
-                (step_x * ring, 0.0),
-                (-step_x * ring, 0.0),
-                (0.0, -step_y * ring),
-                (0.0, step_y * ring),
-                (step_x * ring, -step_y * ring),
-                (-step_x * ring, -step_y * ring),
-                (step_x * ring, step_y * ring),
-                (-step_x * ring, step_y * ring),
-            ]
-        )
-    for dx, dy in offsets:
-        candidate = DiagramRect(
-            first_anchor.x + dx - box_w * 0.5, first_anchor.y + dy - box_h * 0.5, box_w, box_h
-        )
-        if not any(_rects_overlap(candidate, obs, margin=4.0) for obs in obstacles):
-            return candidate
-
-    return DiagramRect(first_anchor.x - box_w * 0.5, first_anchor.y - box_h * 0.5, box_w, box_h)
-
-
 def layout_flowchart(diagram: FlowchartDiagram, measure: TextMeasurer) -> LaidOutFlowchart:
     node_map = {node.id: node for node in diagram.nodes}
     subgraph_map = {sg.id: sg for sg in diagram.subgraphs}
@@ -587,12 +467,12 @@ def layout_flowchart(diagram: FlowchartDiagram, measure: TextMeasurer) -> LaidOu
                 wrap_wide_rows=True,
             )
             extra_right = (
-                (_BACK_EDGE_CHANNEL_OFFSET + len(internal_back) * _BACK_EDGE_CHANNEL_STEP)
+                (BACK_EDGE_CHANNEL_OFFSET + len(internal_back) * BACK_EDGE_CHANNEL_STEP)
                 if (internal_back and not horizontal)
                 else 0.0
             )
             extra_bottom = (
-                (_BACK_EDGE_CHANNEL_OFFSET + len(internal_back) * _BACK_EDGE_CHANNEL_STEP)
+                (BACK_EDGE_CHANNEL_OFFSET + len(internal_back) * BACK_EDGE_CHANNEL_STEP)
                 if (internal_back and horizontal)
                 else 0.0
             )
@@ -679,376 +559,16 @@ def layout_flowchart(diagram: FlowchartDiagram, measure: TextMeasurer) -> LaidOu
             if node.id not in node_rects and node.id in super_rects:
                 node_rects[node.id] = super_rects[node.id]
 
-    entity_rects: dict[str, DiagramRect] = dict(node_rects)
-    for laid_sg in laid_out_subgraphs:
-        entity_rects[laid_sg.subgraph.id] = laid_sg.rect
-
-    def _entity_shape(entity_id: str) -> str:
-        node = node_map.get(entity_id)
-        return node.shape if node is not None else 'rect'
-
-    def _is_back_direction(src_rect: DiagramRect, dst_rect: DiagramRect) -> bool:
-        if horizontal:
-            return (
-                dst_rect.center_x > src_rect.center_x + 4.0
-                if reversed_flow
-                else dst_rect.center_x < src_rect.center_x - 4.0
-            )
-        return (
-            dst_rect.center_y > src_rect.center_y + 4.0
-            if reversed_flow
-            else dst_rect.center_y < src_rect.center_y - 4.0
-        )
-
-    valid_edges: list[tuple[int, FlowEdge]] = [
-        (idx, edge)
-        for idx, edge in enumerate(diagram.edges)
-        if edge.source in entity_rects and edge.target in entity_rects
-    ]
-
-    outgoing_order: dict[str, list[int]] = defaultdict(list)
-    incoming_order: dict[str, list[int]] = defaultdict(list)
-    edge_is_back: dict[int, bool] = {}
-
-    for edge_idx, edge in valid_edges:
-        if edge.source == edge.target:
-            edge_is_back[edge_idx] = False
-            continue
-        is_back = _is_back_direction(entity_rects[edge.source], entity_rects[edge.target])
-        edge_is_back[edge_idx] = is_back
-        if not is_back:
-            outgoing_order[edge.source].append(edge_idx)
-            incoming_order[edge.target].append(edge_idx)
-
-    for indices in outgoing_order.values():
-        indices.sort(
-            key=lambda idx: (
-                entity_rects[diagram.edges[idx].target].center_y
-                if horizontal
-                else entity_rects[diagram.edges[idx].target].center_x
-            )
-        )
-    for indices in incoming_order.values():
-        indices.sort(
-            key=lambda idx: (
-                entity_rects[diagram.edges[idx].source].center_y
-                if horizontal
-                else entity_rects[diagram.edges[idx].source].center_x
-            )
-        )
-
-    all_box_rects = list(node_rects.values()) + [sg.rect for sg in laid_out_subgraphs]
-    global_min_left = min((r.left for r in all_box_rects), default=0.0)
-    global_max_right = max((r.right for r in all_box_rects), default=0.0)
-    global_max_bottom = max((r.bottom for r in all_box_rects), default=0.0)
-    global_center_x = (global_min_left + global_max_right) * 0.5
-
-    exit_side = (
-        ('left' if reversed_flow else 'right')
-        if horizontal
-        else ('top' if reversed_flow else 'bottom')
+    laid_out_edges = route_flowchart_edges(
+        diagram=diagram,
+        node_map=node_map,
+        subgraph_map=subgraph_map,
+        node_rects=node_rects,
+        laid_out_subgraphs=laid_out_subgraphs,
+        premeasured_edge_labels=premeasured_edge_labels,
+        horizontal=horizontal,
+        reversed_flow=reversed_flow,
     )
-    entry_side = (
-        ('right' if reversed_flow else 'left')
-        if horizontal
-        else ('bottom' if reversed_flow else 'top')
-    )
-
-    label_obstacles: list[DiagramRect] = list(node_rects.values()) + [
-        sg.title_rect for sg in laid_out_subgraphs
-    ]
-    laid_out_edges: list[LaidOutFlowEdge] = []
-    global_left_channel_x = global_min_left - _BACK_EDGE_CHANNEL_OFFSET
-    global_right_channel_x = global_max_right + _BACK_EDGE_CHANNEL_OFFSET
-    global_bottom_channel_y = global_max_bottom + _BACK_EDGE_CHANNEL_OFFSET
-    sg_back_counters: dict[str, int] = defaultdict(int)
-    bus_counters: dict[int, int] = defaultdict(int)
-
-    for edge_idx, edge in valid_edges:
-        src_rect = entity_rects[edge.source]
-        dst_rect = entity_rects[edge.target]
-        src_shape = _entity_shape(edge.source)
-        dst_shape = _entity_shape(edge.target)
-        is_back = edge_is_back[edge_idx]
-
-        if edge.source == edge.target:
-            if horizontal:
-                start_pt = DiagramPoint(src_rect.center_x - 8.0, src_rect.top)
-                end_pt = DiagramPoint(src_rect.center_x + 8.0, src_rect.top)
-                loop_y = src_rect.top - _SELF_LOOP_EXTENT
-                points = _dedupe_collinear(
-                    [
-                        start_pt,
-                        DiagramPoint(start_pt.x, loop_y),
-                        DiagramPoint(end_pt.x, loop_y),
-                        end_pt,
-                    ]
-                )
-            else:
-                start_pt = DiagramPoint(src_rect.right, src_rect.center_y - 7.0)
-                end_pt = DiagramPoint(src_rect.right, src_rect.center_y + 7.0)
-                loop_x = src_rect.right + _SELF_LOOP_EXTENT
-                points = _dedupe_collinear(
-                    [
-                        start_pt,
-                        DiagramPoint(loop_x, start_pt.y),
-                        DiagramPoint(loop_x, end_pt.y),
-                        end_pt,
-                    ]
-                )
-        elif is_back:
-            src_node = node_map.get(edge.source)
-            dst_node = node_map.get(edge.target)
-            same_sg = (
-                src_node is not None
-                and dst_node is not None
-                and src_node.subgraph_id is not None
-                and src_node.subgraph_id == dst_node.subgraph_id
-                and src_node.subgraph_id in entity_rects
-            )
-            if same_sg and src_node is not None and src_node.subgraph_id is not None:
-                sg_id = src_node.subgraph_id
-                channel_idx = sg_back_counters[sg_id]
-                sg_back_counters[sg_id] += 1
-                sg_bounds = entity_rects[sg_id]
-                sg_rects_list = [
-                    node_rects[nid] for nid in subgraph_map[sg_id].node_ids if nid in node_rects
-                ]
-                sg_min_left = min((r.left for r in sg_rects_list), default=src_rect.left)
-                sg_max_right = max((r.right for r in sg_rects_list), default=src_rect.right)
-                sg_max_bottom = max((r.bottom for r in sg_rects_list), default=src_rect.bottom)
-                if horizontal:
-                    channel_y = min(
-                        sg_bounds.bottom - 8.0,
-                        sg_max_bottom
-                        + _BACK_EDGE_CHANNEL_OFFSET
-                        + channel_idx * _BACK_EDGE_CHANNEL_STEP,
-                    )
-                    start_pt = DiagramPoint(src_rect.center_x, src_rect.bottom)
-                    end_pt = DiagramPoint(dst_rect.center_x, dst_rect.bottom)
-                    points = _dedupe_collinear(
-                        [
-                            start_pt,
-                            DiagramPoint(start_pt.x, channel_y),
-                            DiagramPoint(end_pt.x, channel_y),
-                            end_pt,
-                        ]
-                    )
-                else:
-                    use_left_side = (
-                        dst_rect.left - sg_min_left <= sg_max_right - dst_rect.right
-                        and src_rect.center_x <= (sg_min_left + sg_max_right) * 0.5 + 10.0
-                    )
-                    if use_left_side:
-                        channel_x = (
-                            sg_min_left
-                            - _BACK_EDGE_CHANNEL_OFFSET
-                            - channel_idx * _BACK_EDGE_CHANNEL_STEP
-                        )
-                        start_pt = DiagramPoint(src_rect.left, src_rect.center_y)
-                        end_pt = DiagramPoint(dst_rect.left, dst_rect.center_y)
-                    else:
-                        channel_x = min(
-                            sg_bounds.right - 8.0,
-                            sg_max_right
-                            + _BACK_EDGE_CHANNEL_OFFSET
-                            + channel_idx * _BACK_EDGE_CHANNEL_STEP,
-                        )
-                        start_pt = DiagramPoint(src_rect.right, src_rect.center_y)
-                        end_pt = DiagramPoint(dst_rect.right, dst_rect.center_y)
-                    points = _dedupe_collinear(
-                        [
-                            start_pt,
-                            DiagramPoint(channel_x, start_pt.y),
-                            DiagramPoint(channel_x, end_pt.y),
-                            end_pt,
-                        ]
-                    )
-            else:
-                lbl_meta = premeasured_edge_labels.get(edge_idx)
-                extra_channel_w = (lbl_meta[1] * 0.55 + 14.0) if lbl_meta is not None else 0.0
-                extra_channel_h = (lbl_meta[2] * 0.55 + 14.0) if lbl_meta is not None else 0.0
-                if horizontal:
-                    channel_y = global_bottom_channel_y + extra_channel_h * 0.5
-                    global_bottom_channel_y = channel_y + max(
-                        _BACK_EDGE_CHANNEL_STEP, extra_channel_h
-                    )
-                    start_pt = DiagramPoint(src_rect.center_x, src_rect.bottom)
-                    end_pt = DiagramPoint(dst_rect.center_x, dst_rect.bottom)
-                    points = _dedupe_collinear(
-                        [
-                            start_pt,
-                            DiagramPoint(start_pt.x, channel_y),
-                            DiagramPoint(end_pt.x, channel_y),
-                            end_pt,
-                        ]
-                    )
-                elif max(src_rect.center_x, dst_rect.center_x) < global_center_x:
-                    channel_x = global_left_channel_x - extra_channel_w * 0.5
-                    global_left_channel_x = channel_x - max(
-                        _BACK_EDGE_CHANNEL_STEP, extra_channel_w
-                    )
-                    start_pt = DiagramPoint(src_rect.left, src_rect.center_y)
-                    end_pt = DiagramPoint(dst_rect.left, dst_rect.center_y)
-                    points = _dedupe_collinear(
-                        [
-                            start_pt,
-                            DiagramPoint(channel_x, start_pt.y),
-                            DiagramPoint(channel_x, end_pt.y),
-                            end_pt,
-                        ]
-                    )
-                else:
-                    channel_x = global_right_channel_x + extra_channel_w * 0.5
-                    global_right_channel_x = channel_x + max(
-                        _BACK_EDGE_CHANNEL_STEP, extra_channel_w
-                    )
-                    start_pt = DiagramPoint(src_rect.right, src_rect.center_y)
-                    end_pt = DiagramPoint(dst_rect.right, dst_rect.center_y)
-                    points = _dedupe_collinear(
-                        [
-                            start_pt,
-                            DiagramPoint(channel_x, start_pt.y),
-                            DiagramPoint(channel_x, end_pt.y),
-                            end_pt,
-                        ]
-                    )
-        else:
-            out_list = outgoing_order[edge.source]
-            in_list = incoming_order[edge.target]
-            out_slot = (out_list.index(edge_idx) + 0.5) / max(1, len(out_list))
-            in_slot = (in_list.index(edge_idx) + 0.5) / max(1, len(in_list))
-
-            resolved_exit = exit_side
-            if src_shape == 'diamond' and len(out_list) >= 2:
-                if not horizontal:
-                    if dst_rect.center_x < src_rect.center_x - 24.0:
-                        resolved_exit = 'left'
-                    elif dst_rect.center_x > src_rect.center_x + 24.0:
-                        resolved_exit = 'right'
-                elif dst_rect.center_y < src_rect.center_y - 20.0:
-                    resolved_exit = 'top'
-                elif dst_rect.center_y > src_rect.center_y + 20.0:
-                    resolved_exit = 'bottom'
-
-            start_pt = _anchor_point(src_rect, src_shape, resolved_exit, out_slot)
-            end_pt = _anchor_point(dst_rect, dst_shape, entry_side, in_slot)
-
-            if resolved_exit in ('left', 'right') and not horizontal:
-                points = _dedupe_collinear([start_pt, DiagramPoint(end_pt.x, start_pt.y), end_pt])
-            elif resolved_exit in ('top', 'bottom') and horizontal:
-                points = _dedupe_collinear([start_pt, DiagramPoint(start_pt.x, end_pt.y), end_pt])
-            elif horizontal:
-                gap_span = abs(end_pt.x - start_pt.x)
-                bus_bucket = round(((start_pt.x + end_pt.x) * 0.5) / 28.0)
-                stagger = (bus_counters[bus_bucket] % 5 - 2) * 5.0
-                bus_counters[bus_bucket] += 1
-                mid_x = (start_pt.x + end_pt.x) * 0.5 + max(
-                    -gap_span * 0.25, min(gap_span * 0.25, stagger)
-                )
-                if abs(start_pt.y - end_pt.y) <= 3.0:
-                    points = _dedupe_collinear([start_pt, end_pt])
-                else:
-                    points = _dedupe_collinear(
-                        [
-                            start_pt,
-                            DiagramPoint(mid_x, start_pt.y),
-                            DiagramPoint(mid_x, end_pt.y),
-                            end_pt,
-                        ]
-                    )
-            else:
-                obstacles = [
-                    rect
-                    for nid, rect in node_rects.items()
-                    if nid not in (edge.source, edge.target)
-                    and rect.bottom > min(start_pt.y, end_pt.y) + 2.0
-                    and rect.top < max(start_pt.y, end_pt.y) - 2.0
-                ]
-                direct_hit = any(
-                    _segment_hits_rect(start_pt, end_pt, obs, pad=4.0) for obs in obstacles
-                )
-                if abs(start_pt.x - end_pt.x) <= 3.0 and not direct_hit:
-                    points = _dedupe_collinear([start_pt, end_pt])
-                else:
-                    gap_span = abs(end_pt.y - start_pt.y)
-                    bus_bucket = round(((start_pt.y + end_pt.y) * 0.5) / 28.0)
-                    stagger = (bus_counters[bus_bucket] % 5 - 2) * 4.5
-                    bus_counters[bus_bucket] += 1
-                    mid_y = (start_pt.y + end_pt.y) * 0.5 + max(
-                        -gap_span * 0.22, min(gap_span * 0.22, stagger)
-                    )
-                    dst_node_obj = node_map.get(edge.target)
-                    src_node_obj = node_map.get(edge.source)
-                    if (
-                        not reversed_flow
-                        and dst_node_obj is not None
-                        and dst_node_obj.subgraph_id is not None
-                        and (
-                            src_node_obj is None
-                            or src_node_obj.subgraph_id != dst_node_obj.subgraph_id
-                        )
-                        and dst_node_obj.subgraph_id in entity_rects
-                    ):
-                        dst_sg_top = entity_rects[dst_node_obj.subgraph_id].top
-                        if start_pt.y < dst_sg_top - 12.0:
-                            mid_y = min(mid_y, dst_sg_top - 10.0 + stagger * 0.5)
-                    candidate = [
-                        start_pt,
-                        DiagramPoint(start_pt.x, mid_y),
-                        DiagramPoint(end_pt.x, mid_y),
-                        end_pt,
-                    ]
-                    blocking = [
-                        obs
-                        for obs in obstacles
-                        if any(
-                            _segment_hits_rect(candidate[i], candidate[i + 1], obs, pad=4.0)
-                            for i in range(len(candidate) - 1)
-                        )
-                    ]
-                    if blocking:
-                        left_corridor = min(obs.left for obs in blocking) - 14.0
-                        right_corridor = max(obs.right for obs in blocking) + 14.0
-                        mid_x_ref = (start_pt.x + end_pt.x) * 0.5
-                        corridor_x = (
-                            left_corridor
-                            if abs(mid_x_ref - left_corridor) <= abs(right_corridor - mid_x_ref)
-                            else right_corridor
-                        )
-                        drop_y = start_pt.y + 14.0 if not reversed_flow else start_pt.y - 14.0
-                        approach_y = end_pt.y - 14.0 if not reversed_flow else end_pt.y + 14.0
-                        points = _dedupe_collinear(
-                            [
-                                start_pt,
-                                DiagramPoint(start_pt.x, drop_y),
-                                DiagramPoint(corridor_x, drop_y),
-                                DiagramPoint(corridor_x, approach_y),
-                                DiagramPoint(end_pt.x, approach_y),
-                                end_pt,
-                            ]
-                        )
-                    else:
-                        points = _dedupe_collinear(candidate)
-
-        label_lines: tuple[str, ...] = ()
-        label_rect: DiagramRect | None = None
-        if edge_idx in premeasured_edge_labels:
-            label_lines, box_w, box_h = premeasured_edge_labels[edge_idx]
-            label_rect = _place_edge_label(
-                points, box_w, box_h, is_back_edge=is_back, obstacles=label_obstacles
-            )
-            label_obstacles.append(label_rect)
-
-        laid_out_edges.append(
-            LaidOutFlowEdge(
-                edge=edge,
-                points=points,
-                label_lines=label_lines,
-                label_rect=label_rect,
-                is_back_edge=is_back,
-            )
-        )
 
     laid_out_nodes = [
         LaidOutFlowNode(node=node, rect=node_rects[node.id], label_lines=node_labels[node.id])

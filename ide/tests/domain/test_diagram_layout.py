@@ -222,3 +222,101 @@ def test_layout_sequence_orders_lifelines_expands_for_labels_and_places_blocks()
     assert message_ys == sorted(message_ys)
     assert laid_out.width > 200
     assert laid_out.height > 200
+
+
+def _segment_intersects_rect(p0, p1, rect: DiagramRect, pad: float = 1.0) -> bool:
+    seg_left = min(p0.x, p1.x)
+    seg_right = max(p0.x, p1.x)
+    seg_top = min(p0.y, p1.y)
+    seg_bottom = max(p0.y, p1.y)
+    return not (
+        seg_right <= rect.left - pad
+        or seg_left >= rect.right + pad
+        or seg_bottom <= rect.top - pad
+        or seg_top >= rect.bottom + pad
+    )
+
+
+def test_layout_flowchart_multi_bypass_edges_clear_all_nodes_and_labels():
+    diagram = parse_mermaid(
+        """
+        flowchart TD
+            Decree(("You: decree")) -->|mine zone| Dig[Dig tasks]
+            Dig --> Miners[Miners dig]
+            Miners --> Stone[(Stone)]
+            Stone --> Haulers[Haulers carry]
+            Haulers --> Build[Build tasks]
+            Decree -->|build zone| Build
+            Build --> Builders[Builders place brick]
+            Builders -->|off-target by skill| Sway[Imbalance + sway]
+            Sway --> Floor{Floor slots full?}
+            Sway --> King{King reign timer?}
+            Sway -->|threshold| Topples((Tower topples))
+            Floor -->|yes| Room["+room, +pop cap"]
+            King -->|dies| Succession["Succession: new hat, new trait"]
+            Room --> Goblins[Goblin agents]
+            Decree -->|assign hat / advise| Goblins
+        """
+    )
+    assert isinstance(diagram, FlowchartDiagram)
+    laid_out = layout_diagram(diagram, _fixed_measure)
+    assert isinstance(laid_out, LaidOutFlowchart)
+
+    rects_by_id = {item.node.id: item.rect for item in laid_out.nodes}
+    for edge in laid_out.edges:
+        for idx in range(len(edge.points) - 1):
+            p0, p1 = edge.points[idx], edge.points[idx + 1]
+            assert abs(p0.x - p1.x) < 1.0 or abs(p0.y - p1.y) < 1.0
+            for node_id, node_rect in rects_by_id.items():
+                if node_id in (edge.edge.source, edge.edge.target):
+                    continue
+                assert not _segment_intersects_rect(p0, p1, node_rect), (
+                    f'Edge {edge.edge.source}->{edge.edge.target} intersects node {node_id}'
+                )
+
+    node_rects = list(rects_by_id.values())
+    label_rects = [
+        (edge_idx, edge.label_rect)
+        for edge_idx, edge in enumerate(laid_out.edges)
+        if edge.label_rect is not None
+    ]
+    assert len(label_rects) == 7
+    for edge_idx, label_rect in label_rects:
+        for node_rect in node_rects:
+            assert not _rects_overlap(label_rect, node_rect)
+        for other_idx, other_edge in enumerate(laid_out.edges):
+            if other_idx == edge_idx:
+                continue
+            for seg_idx in range(len(other_edge.points) - 1):
+                assert not _segment_intersects_rect(
+                    other_edge.points[seg_idx], other_edge.points[seg_idx + 1], label_rect
+                )
+    for first_pos, (_idx1, first_label) in enumerate(label_rects):
+        for _idx2, second_label in label_rects[first_pos + 1 :]:
+            assert not _rects_overlap(first_label, second_label)
+
+
+def test_layout_flowchart_lr_bypass_edges_clear_intermediate_nodes():
+    diagram = parse_mermaid(
+        """
+        flowchart LR
+            A([Start]) --> B[Parse]
+            B --> C[Validate]
+            C --> D[Store]
+            A -->|fast path| D
+            A -->|audit| C
+        """
+    )
+    assert isinstance(diagram, FlowchartDiagram)
+    laid_out = layout_diagram(diagram, _fixed_measure)
+    assert isinstance(laid_out, LaidOutFlowchart)
+
+    rects_by_id = {item.node.id: item.rect for item in laid_out.nodes}
+    for edge in laid_out.edges:
+        for idx in range(len(edge.points) - 1):
+            p0, p1 = edge.points[idx], edge.points[idx + 1]
+            assert abs(p0.x - p1.x) < 1.0 or abs(p0.y - p1.y) < 1.0
+            for node_id, node_rect in rects_by_id.items():
+                if node_id in (edge.edge.source, edge.edge.target):
+                    continue
+                assert not _segment_intersects_rect(p0, p1, node_rect)

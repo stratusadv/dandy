@@ -6031,6 +6031,39 @@ def _s290_debug_inspector_agent_console_dark(root: Path) -> RenderContext:
     return RenderContext(ide=ide)
 
 
+def _s291_discover_flowchart_bypass_lanes_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    bypass_source = (
+        'flowchart TD\n'
+        '    Decree(("You: decree")) -->|mine zone| Dig[Dig tasks]\n'
+        '    Dig --> Miners[Miners dig]\n'
+        '    Miners --> Stone[(Stone)]\n'
+        '    Stone --> Haulers[Haulers carry]\n'
+        '    Haulers --> Build[Build tasks]\n'
+        '    Decree -->|build zone| Build\n'
+        '    Build --> Builders[Builders place brick]\n'
+        '    Builders -->|off-target by skill| Sway[Imbalance + sway]\n'
+        '    Sway --> Floor{Floor slots full?}\n'
+        '    Sway --> King{King reign timer?}\n'
+        '    Sway -->|threshold| Topples((Tower topples))\n'
+        '    Floor -->|yes| Room["+room, +pop cap"]\n'
+        '    King -->|dies| Succession["Succession: new hat, new trait"]\n'
+        '    Room --> Goblins[Goblin agents]\n'
+        '    Decree -->|assign hat / advise| Goblins'
+    )
+    chat = ide.discover.create_chat('Goblin Tower Loop')
+    chat.add_user_message('Show the goblin tower loop diagram.')
+    chat.add_assistant_message(f'```mermaid\n{bypass_source}\n```', mark_unread=False)
+    ide.select_discover_chat(chat.id)
+    ide.select_panel('discover')
+    ide.discover.set_focus_area('chat')
+    ide.tick(1.0)
+    ide.open_diagram_inspector(bypass_source, 'Flowchart · TD')
+    ide.zoom_diagram_inspector(-0.45)
+    return RenderContext(ide=ide)
+
+
 SCENARIOS: tuple[VisualScenario, ...] = (
     VisualScenario(
         '01_explore_tree_focus', 'Explore with Tree focused and row hover', _s01_explore_tree_focus
@@ -7479,5 +7512,10 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '290_debug_inspector_agent_console_dark',
         'Dark theme Debug Inspector modal on the dedicated Agent Console tab with live stream entries and filter chips',
         _s290_debug_inspector_agent_console_dark,
+    ),
+    VisualScenario(
+        '291_discover_flowchart_bypass_lanes_light',
+        'Light theme Diagram Inspector rendering a multi-bypass-edge flowchart TD with balanced obstacle-clearing corridors and non-overlapping edge labels',
+        _s291_discover_flowchart_bypass_lanes_light,
     ),
 )

@@ -105,6 +105,7 @@ from dandy_ide.presentation.input_routing import (
     CutField,
     DeleteBackward,
     DeleteForward,
+    DeleteToLineStart,
     DeleteWordBackward,
     DeleteWordForward,
     HandledClick,
@@ -113,6 +114,7 @@ from dandy_ide.presentation.input_routing import (
     PasteField,
     PickImageAttachment,
     QuitRequested,
+    RedoField,
     RemakeSpec,
     RoutingOutcome,
     ScrollActiveView,
@@ -131,6 +133,7 @@ from dandy_ide.presentation.input_routing import (
     StartTextSelectionDrag,
     ToggleFullScreen,
     ToggleMaximizeWindow,
+    UndoField,
     code_editor,
     commands,
     discover,
@@ -323,6 +326,13 @@ class WorkspaceApp:
             self.service.terminal.set_wake_callback(self._wake_event_loop)
             self._dragging_horizontal_scroll: bool = False
             self._scrollbar_drag: ActiveScrollbarDrag | None = None
+            self._field_undo: list[tuple[str, int]] = []
+            self._field_redo: list[tuple[str, int]] = []
+            self._field_selection_drag: str | None = None
+            self._last_field_click_at: float = 0.0
+            self._last_field_click_pos: tuple[int, int] | None = None
+            self._last_field_click_field: str | None = None
+            self._field_click_count: int = 0
             self._last_md_block_click: tuple[float, int] = (0.0, -1)
             self._text_selection_drag: tuple[str, bool, tuple[int, int]] | None = None
             self._ui_text_selection: UiTextSelection | None = None
@@ -578,6 +588,97 @@ class WorkspaceApp:
         self.buffer = ''
         self.cursor = 0
         self.selection_anchor = None
+        self._field_undo.clear()
+        self._field_redo.clear()
+        self._field_selection_drag = None
+
+    def _record_field_undo(self) -> None:
+        snapshot = (self.buffer, self.cursor)
+        if not self._field_undo or self._field_undo[-1] != snapshot:
+            self._field_undo.append(snapshot)
+            if len(self._field_undo) > 100:
+                del self._field_undo[:-100]
+        self._field_redo.clear()
+
+    def _try_begin_field_mouse_edit(self, position: tuple[int, int]) -> bool:
+        hitbox = self.renderer.painter.active_field_hitbox
+        if hitbox is None or not hitbox.rect.collidepoint(position):
+            return False
+        palette = self.service.palette.palette
+        if palette.open:
+            if hitbox.field_name != 'command_palette':
+                return False
+            target_kind = 'palette'
+            current_text = palette.query
+            current_cursor = palette.cursor
+            current_anchor = palette.selection_anchor
+        elif self.active_field is not None and hitbox.field_name == self.active_field:
+            target_kind = 'field'
+            current_text = self.buffer
+            current_cursor = self.cursor
+            current_anchor = self.selection_anchor
+        else:
+            return False
+
+        target_index = min(
+            len(current_text), hitbox.index_at_point(self.renderer.painter, position)
+        )
+        now = time.monotonic()
+        if (
+            self._last_field_click_field == hitbox.field_name
+            and self._last_field_click_pos is not None
+            and (now - self._last_field_click_at) <= 0.38
+            and abs(position[0] - self._last_field_click_pos[0]) <= 8
+            and abs(position[1] - self._last_field_click_pos[1]) <= 8
+        ):
+            self._field_click_count = (self._field_click_count % 3) + 1
+        else:
+            self._field_click_count = 1
+        self._last_field_click_at = now
+        self._last_field_click_pos = position
+        self._last_field_click_field = hitbox.field_name
+
+        shift_held = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
+        if self._field_click_count == 1:
+            new_anchor = (
+                (current_anchor if current_anchor is not None else current_cursor)
+                if shift_held
+                else target_index
+            )
+            new_cursor = target_index
+            self._field_selection_drag = target_kind
+        elif self._field_click_count == 2:
+            word_start, word_end = text_entry.word_span_at(current_text, target_index)
+            new_anchor = word_start
+            new_cursor = word_end
+            self._field_selection_drag = None
+        else:
+            new_anchor = 0
+            new_cursor = len(current_text)
+            self._field_selection_drag = None
+
+        if target_kind == 'palette':
+            self.service.palette_set_selection(new_anchor, new_cursor)
+        else:
+            self.selection_anchor = new_anchor
+            self.cursor = new_cursor
+        self._ui_text_selection = None
+        self._ui_selection_drag = None
+        return True
+
+    def _update_field_selection_drag(self, position: tuple[int, int]) -> None:
+        hitbox = self.renderer.painter.active_field_hitbox
+        if hitbox is None:
+            return
+        idx = hitbox.index_at_point(self.renderer.painter, position)
+        if self._field_selection_drag == 'palette':
+            palette = self.service.palette.palette
+            if palette.open:
+                self.service.palette_set_selection(
+                    palette.selection_anchor, max(0, min(len(palette.query), idx))
+                )
+        elif self._field_selection_drag == 'field' and self.active_field is not None:
+            self.cursor = max(0, min(len(self.buffer), idx))
 
     def _copy_payload(self, text: str, notice: str) -> bool:
         if not text:
@@ -2473,6 +2574,12 @@ class WorkspaceApp:
             desired = 'we'
         elif self._scrollbar_drag is not None:
             desired = 'hand'
+        elif self._field_selection_drag is not None or (
+            self._mouse_pos is not None
+            and self.renderer.painter.active_field_hitbox is not None
+            and self.renderer.painter.active_field_hitbox.rect.collidepoint(self._mouse_pos)
+        ):
+            desired = 'ibeam'
         elif self._mouse_pos is not None:
             resolved_rects = (
                 rects
@@ -2730,6 +2837,9 @@ class WorkspaceApp:
                         self.buffer = initial
                     self.cursor = len(self.buffer)
                     self.selection_anchor = None
+                    self._field_undo.clear()
+                    self._field_redo.clear()
+                    self._field_selection_drag = None
                     if field_name == 'discover_input':
                         self._last_discover_draft_key = current_discover_key
                 self._ui_text_selection = None
@@ -2766,6 +2876,7 @@ class WorkspaceApp:
                     self.service.close_question_inspector()
                 return True
             case AppendTypedText(text=text):
+                self._record_field_undo()
                 self.buffer, self.cursor = text_entry.replace_selection(
                     self.buffer, self.selection_anchor, self.cursor, text
                 )
@@ -2773,6 +2884,7 @@ class WorkspaceApp:
                 self._sync_active_field_buffer()
                 return True
             case DeleteBackward():
+                self._record_field_undo()
                 updated, cursor, had_sel = text_entry.delete_selection(
                     self.buffer, self.selection_anchor, self.cursor
                 )
@@ -2786,6 +2898,7 @@ class WorkspaceApp:
                 self._sync_active_field_buffer()
                 return True
             case DeleteWordBackward():
+                self._record_field_undo()
                 updated, cursor, had_sel = text_entry.delete_selection(
                     self.buffer, self.selection_anchor, self.cursor
                 )
@@ -2799,6 +2912,7 @@ class WorkspaceApp:
                 self._sync_active_field_buffer()
                 return True
             case DeleteForward():
+                self._record_field_undo()
                 updated, cursor, had_sel = text_entry.delete_selection(
                     self.buffer, self.selection_anchor, self.cursor
                 )
@@ -2812,6 +2926,7 @@ class WorkspaceApp:
                 self._sync_active_field_buffer()
                 return True
             case DeleteWordForward():
+                self._record_field_undo()
                 updated, cursor, had_sel = text_entry.delete_selection(
                     self.buffer, self.selection_anchor, self.cursor
                 )
@@ -2823,6 +2938,34 @@ class WorkspaceApp:
                     )
                 self.selection_anchor = None
                 self._sync_active_field_buffer()
+                return True
+            case DeleteToLineStart():
+                self._record_field_undo()
+                updated, cursor, had_sel = text_entry.delete_selection(
+                    self.buffer, self.selection_anchor, self.cursor
+                )
+                if had_sel:
+                    self.buffer, self.cursor = updated, cursor
+                else:
+                    self.buffer, self.cursor = text_entry.delete_to_line_start_at_cursor(
+                        self.buffer, self.cursor
+                    )
+                self.selection_anchor = None
+                self._sync_active_field_buffer()
+                return True
+            case UndoField():
+                if self._field_undo:
+                    self._field_redo.append((self.buffer, self.cursor))
+                    self.buffer, self.cursor = self._field_undo.pop()
+                    self.selection_anchor = None
+                    self._sync_active_field_buffer()
+                return True
+            case RedoField():
+                if self._field_redo:
+                    self._field_undo.append((self.buffer, self.cursor))
+                    self.buffer, self.cursor = self._field_redo.pop()
+                    self.selection_anchor = None
+                    self._sync_active_field_buffer()
                 return True
             case MoveCursor(
                 delta=delta,
@@ -2874,12 +3017,14 @@ class WorkspaceApp:
                     return True
                 span = text_entry.selection_range(self.buffer, self.selection_anchor, self.cursor)
                 if span is not None:
+                    self._record_field_undo()
                     chosen = self.buffer[span[0] : span[1]]
                     self._clipboard.set_text(chosen)
                     self.buffer, self.cursor, _ = text_entry.delete_selection(
                         self.buffer, self.selection_anchor, self.cursor
                     )
                 elif self.buffer:
+                    self._record_field_undo()
                     self._clipboard.set_text(self.buffer)
                     self.buffer = ''
                     self.cursor = 0
@@ -2905,6 +3050,7 @@ class WorkspaceApp:
                 is_multiline = text_entry.is_multiline_field(self.active_field)
                 pasted = text_entry.sanitize_pasted_text(raw_clip, multiline=is_multiline)
                 if pasted:
+                    self._record_field_undo()
                     self.buffer, self.cursor = text_entry.replace_selection(
                         self.buffer, self.selection_anchor, self.cursor, pasted
                     )
@@ -3143,7 +3289,9 @@ class WorkspaceApp:
             return
         if self.service.palette.palette.open:
             palette = self.service.palette.palette
-            updated, cursor = text_entry.insert_at_cursor(palette.query, palette.cursor, text)
+            updated, cursor = text_entry.replace_selection(
+                palette.query, palette.selection_anchor, palette.cursor, text
+            )
             self.service.palette_set_query(updated, cursor=cursor)
             return
         self._sync_field_focus()
@@ -3207,6 +3355,7 @@ class WorkspaceApp:
                 self._held_unicode_by_key.clear()
                 self._ui_selection_drag = None
                 self._text_selection_drag = None
+                self._field_selection_drag = None
             elif event.type in (_WINDOW_SIZE_CHANGED_EVENT, _WINDOW_RESIZED_EVENT):
                 self._sync_window_surface()
             elif event.type == pygame.VIDEORESIZE:
@@ -3269,8 +3418,10 @@ class WorkspaceApp:
                     (
                         palette_before is not None
                         and self.service.palette.palette.open
-                        and len(self.service.palette.palette.query) > len(palette_before)
+                        and self.service.palette.palette.query != palette_before
                         and raw_unicode
+                        and raw_unicode.isprintable()
+                        and not (event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT))
                     )
                     or (
                         isinstance(outcome, ActivateField)
@@ -3305,6 +3456,9 @@ class WorkspaceApp:
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 mapped_pos = self._map_pointer(event.pos)
                 self._mouse_pos = mapped_pos
+                if self._try_begin_field_mouse_edit(mapped_pos):
+                    self._sync_field_focus()
+                    continue
                 if self._try_begin_ui_selection(mapped_pos):
                     self._sync_field_focus()
                     continue
@@ -3350,6 +3504,14 @@ class WorkspaceApp:
                     )
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 self._mouse_pos = self._map_pointer(event.pos)
+                if self._field_selection_drag is not None:
+                    if self._field_selection_drag == 'palette':
+                        palette = self.service.palette.palette
+                        if palette.selection_anchor == palette.cursor:
+                            self.service.palette_set_selection(None, palette.cursor)
+                    elif self.selection_anchor == self.cursor:
+                        self.selection_anchor = None
+                    self._field_selection_drag = None
                 if self._ui_selection_drag is not None:
                     pending_drag = self._ui_selection_drag
                     self._ui_selection_drag = None
@@ -3444,6 +3606,8 @@ class WorkspaceApp:
                     self._update_terminal_selection_drag(mapped_pos)
                 elif self._scrollbar_drag is not None:
                     apply_scrollbar_drag(self._scrollbar_drag, mapped_pos, self.service)
+                elif self._field_selection_drag is not None:
+                    self._update_field_selection_drag(mapped_pos)
                 elif self._ui_selection_drag is not None:
                     self._update_ui_selection_drag(mapped_pos)
                 elif self._text_selection_drag is not None:
@@ -3567,13 +3731,16 @@ class WorkspaceApp:
             self._sync_window_surface()
 
         self.service.tick(elapsed)
+        self.renderer.painter.laser_caret.tick(elapsed, animated=self.service.settings.animations)
         self.service.poll()
         self._poll_image_picker()
         self._sync_field_focus()
         self._validate_ui_selection()
         self._step_ui_selection_autoscroll(elapsed)
-        is_animating = self.service.has_active_motion() or (
-            self._ui_selection_drag is not None and self._ui_selection_drag.started_drag
+        is_animating = (
+            self.service.has_active_motion()
+            or self.renderer.painter.laser_caret.is_gliding
+            or (self._ui_selection_drag is not None and self._ui_selection_drag.started_drag)
         )
         fingerprint = self._render_fingerprint()
         should_render = (
@@ -3813,6 +3980,9 @@ class WorkspaceApp:
         if self._display_sync.pending_display_check_at is not None:
             remaining = max(0.01, self._display_sync.pending_display_check_at - time.monotonic())
             wait_seconds = min(wait_seconds, remaining)
+        caret_wait = self.renderer.painter.laser_caret.seconds_until_next_blink_flip()
+        if caret_wait is not None:
+            wait_seconds = min(wait_seconds, caret_wait)
         return max(1, round(wait_seconds * 1000.0))
 
     def close(self) -> None:
@@ -3948,7 +4118,12 @@ class WorkspaceApp:
                 )
                 if has_live_cpu_effects:
                     self._needs_redraw = True
-                if self._needs_redraw or self.service.has_active_motion() or has_live_gpu_shaders:
+                if (
+                    self._needs_redraw
+                    or self.service.has_active_motion()
+                    or self.renderer.painter.laser_caret.is_gliding
+                    or has_live_gpu_shaders
+                ):
                     running = self.run_frame()
                     last_monotonic = time.monotonic()
                     continue

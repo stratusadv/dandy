@@ -55,6 +55,21 @@ class DeleteWordForward:
 
 
 @dataclass(frozen=True)
+class DeleteToLineStart:
+    pass
+
+
+@dataclass(frozen=True)
+class UndoField:
+    pass
+
+
+@dataclass(frozen=True)
+class RedoField:
+    pass
+
+
+@dataclass(frozen=True)
 class MoveCursor:
     delta: int = 0
     by_word: bool = False
@@ -212,6 +227,9 @@ RoutingOutcome = (
     | DeleteWordBackward
     | DeleteForward
     | DeleteWordForward
+    | DeleteToLineStart
+    | UndoField
+    | RedoField
     | MoveCursor
     | SelectAllField
     | CopyField

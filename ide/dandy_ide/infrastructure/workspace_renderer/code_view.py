@@ -14,6 +14,7 @@ from dandy_ide.domain.explorer import (
 )
 from dandy_ide.domain.highlight import DEFAULT_LANGUAGE, Token, tokenize
 from dandy_ide.infrastructure.workspace_renderer.geometry import SelectableLineHit, SelectableRunHit
+from dandy_ide.infrastructure.workspace_renderer.laser_caret import draw_laser_caret_beam
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 
@@ -362,16 +363,6 @@ def draw_code_viewport(
         painter.surface.set_clip(previous_clip)
 
 
-def _blend_rgb(
-    first: tuple[int, int, int], second: tuple[int, int, int], factor: float
-) -> tuple[int, int, int]:
-    return (
-        round(first[0] + (second[0] - first[0]) * factor),
-        round(first[1] + (second[1] - first[1]) * factor),
-        round(first[2] + (second[2] - first[2]) * factor),
-    )
-
-
 def _draw_editor_caret(
     painter: Painter,
     lines: Sequence[str],
@@ -390,8 +381,6 @@ def _draw_editor_caret(
     cursor_visible: bool,
     caret_visual: CaretVisual | None,
 ) -> None:
-    theme = painter.theme
-    cursor_color = theme.cursor
     caret_w = max(2, painter.scaled_pixels(2))
     caret_h = max(4, line_height - 2)
     visible = caret_visual.visible if caret_visual is not None else cursor_visible
@@ -429,139 +418,34 @@ def _draw_editor_caret(
     dy = head_y - trail_y
     dist = math.hypot(dx, dy)
 
-    if dist < 1.5:
-        if not visible:
-            return
-        if 0 <= cursor_pos.line < len(lines):
-            raw_line = lines[cursor_pos.line]
-            prefix = expand_tabs_line(raw_line[: cursor_pos.column])
-            draw_x = (
-                code_origin_x + painter._measure_text(painter.code_font, prefix) - scroll_x_pixels
-            )
-            draw_y = (
-                viewer_body.top
-                + resolved_top_pad
-                + (cursor_pos.line - first_line) * line_height
-                - fractional_offset
-            )
-        else:
-            draw_x = round(head_x)
-            draw_y = round(head_y)
-        if (
-            code_area.left <= draw_x <= code_area.right - 1
-            and draw_y + line_height >= effective_clip.top
-            and draw_y <= effective_clip.bottom
-        ):
-            pygame.draw.rect(
-                painter.surface, cursor_color, pygame.Rect(draw_x, draw_y + 1, caret_w, caret_h)
-            )
-        return
-
     clip_bounds = code_area.clip(effective_clip)
-    if clip_bounds.width <= 0 or clip_bounds.height <= 0:
-        return
-    pad = max(6, painter.scaled_pixels(8))
-    min_x = math.floor(min(head_x, trail_x)) - pad
-    max_x = math.ceil(max(head_x, trail_x) + caret_w) + pad
-    min_y = math.floor(min(head_y, trail_y)) - pad
-    max_y = math.ceil(max(head_y, trail_y) + line_height) + pad
-    box = pygame.Rect(min_x, min_y, max(1, max_x - min_x), max(1, max_y - min_y)).clip(clip_bounds)
-    if box.width <= 0 or box.height <= 0:
-        return
+    if dist < 1.5 and 0 <= cursor_pos.line < len(lines):
+        raw_line = lines[cursor_pos.line]
+        prefix = expand_tabs_line(raw_line[: cursor_pos.column])
+        head_x = float(
+            code_origin_x + painter._measure_text(painter.code_font, prefix) - scroll_x_pixels
+        )
+        head_y = float(
+            viewer_body.top
+            + resolved_top_pad
+            + (cursor_pos.line - first_line) * line_height
+            - fractional_offset
+        )
+        trail_x, trail_y = head_x, head_y
 
-    overlay = painter.acquire_scratch_surface('caret_trail', box.width, box.height)
-    hx = head_x - box.left
-    hy = head_y - box.top
-    tx = trail_x - box.left
-    ty = trail_y - box.top
-
-    half_h = caret_h / 2.0
-    h_cx = hx + caret_w * 0.5
-    h_cy = hy + 1.0 + half_h
-    t_cx = tx + caret_w * 0.5
-    t_cy = ty + 1.0 + half_h
-
-    is_light = theme.is_light
-    glow_color = _blend_rgb(cursor_color, (255, 255, 255), 0.48 if not is_light else 0.42)
-    body_color = _blend_rgb(cursor_color, (255, 255, 255), 0.56 if not is_light else 0.48)
-    core_color = _blend_rgb(cursor_color, (255, 255, 255), 0.88 if not is_light else 0.78)
-    glow_alpha = 36 if not is_light else 42
-    far_ribbon_alpha = 44 if not is_light else 48
-    near_ribbon_alpha = 90 if not is_light else 94
-    far_core_alpha = 115 if not is_light else 110
-    near_core_alpha = 215 if not is_light else 195
-
-    m_cx = (t_cx + h_cx) * 0.5
-    m_cy = (t_cy + h_cy) * 0.5
-
-    nx = -dy / dist
-    ny = dx / dist
-    bloom_head_r = max(4.5, half_h * 0.62)
-    bloom_tail_r = 1.2
-    bloom_quad = [
-        (t_cx + nx * bloom_tail_r, t_cy + ny * bloom_tail_r),
-        (h_cx + nx * bloom_head_r, h_cy + ny * bloom_head_r),
-        (h_cx - nx * bloom_head_r, h_cy - ny * bloom_head_r),
-        (t_cx - nx * bloom_tail_r, t_cy - ny * bloom_tail_r),
-    ]
-    pygame.draw.polygon(overlay, (*glow_color, glow_alpha), bloom_quad)
-
-    if abs(dx) >= 2.0:
-        tail_h = max(1.0, half_h * 0.12)
-        mid_h = half_h * 0.54
-        far_quad = [
-            (t_cx, t_cy - tail_h),
-            (m_cx, m_cy - mid_h),
-            (m_cx, m_cy + mid_h),
-            (t_cx, t_cy + tail_h),
-        ]
-        near_quad = [
-            (m_cx, m_cy - mid_h),
-            (h_cx, h_cy - half_h),
-            (h_cx, h_cy + half_h),
-            (m_cx, m_cy + mid_h),
-        ]
-    else:
-        head_w = max(2.2, caret_w * 1.35)
-        mid_w = max(1.4, caret_w * 0.78)
-        tail_w = 0.6
-        far_quad = [
-            (t_cx - tail_w, t_cy),
-            (m_cx - mid_w, m_cy),
-            (m_cx + mid_w, m_cy),
-            (t_cx + tail_w, t_cy),
-        ]
-        near_quad = [
-            (m_cx - mid_w, m_cy),
-            (h_cx - head_w, h_cy),
-            (h_cx + head_w, h_cy),
-            (m_cx + mid_w, m_cy),
-        ]
-    pygame.draw.polygon(overlay, (*body_color, far_ribbon_alpha), far_quad)
-    pygame.draw.polygon(overlay, (*body_color, near_ribbon_alpha), near_quad)
-
-    core_width = max(2, painter.scaled_pixels(2))
-    pygame.draw.line(
-        overlay,
-        (*core_color, far_core_alpha),
-        (round(t_cx), round(t_cy)),
-        (round(m_cx), round(m_cy)),
-        max(1, core_width - 1),
+    draw_laser_caret_beam(
+        painter,
+        head_x=head_x,
+        head_y=head_y + 1.0,
+        trail_x=trail_x,
+        trail_y=trail_y + 1.0,
+        caret_w=caret_w,
+        caret_h=caret_h,
+        clip_bounds=clip_bounds,
+        visible=visible,
+        style='bar',
+        scratch_slot='caret_trail',
     )
-    pygame.draw.line(
-        overlay,
-        (*core_color, near_core_alpha),
-        (round(m_cx), round(m_cy)),
-        (round(h_cx), round(h_cy)),
-        core_width,
-    )
-
-    head_glow_rect = pygame.Rect(round(hx) - 2, round(hy), caret_w + 4, caret_h + 2)
-    pygame.draw.rect(overlay, (*glow_color, 54), head_glow_rect, border_radius=2)
-    blade_rect = pygame.Rect(round(hx), round(hy) + 1, caret_w, caret_h)
-    pygame.draw.rect(overlay, (*cursor_color, 255), blade_rect)
-
-    painter.surface.blit(overlay, box.topleft)
 
 
 def draw_code_block(

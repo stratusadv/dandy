@@ -29,6 +29,10 @@ from dandy_ide.infrastructure.workspace_renderer.constants import (
     ICON_MICRO_PX,
 )
 from dandy_ide.infrastructure.workspace_renderer.image_cache import ImageSurfaceCache
+from dandy_ide.infrastructure.workspace_renderer.laser_caret import (
+    LaserCaretTracker,
+    draw_laser_caret_beam,
+)
 from dandy_ide.infrastructure.workspace_renderer.message_blocks import (
     InlineParseMessageBlocks,
     MessageBlockSource,
@@ -52,6 +56,55 @@ class _FontMetrics:
     ellipsis_width: int
     ascii_advance: int | None
     char_metrics: dict[str, tuple[int, int]]
+
+
+def _nearest_grapheme_index(
+    painter: Painter, font: pygame.font.Font, line_text: str, target_x: int
+) -> int:
+    if not line_text or target_x <= 0:
+        return 0
+    spans = iter_grapheme_spans(line_text)
+    previous_width = 0
+    for start_index, end_index in spans:
+        width = painter._measure_text(font, line_text[:end_index])
+        midpoint = (previous_width + width) * 0.5
+        if target_x < midpoint:
+            return start_index
+        previous_width = width
+    return len(line_text)
+
+
+@dataclass(frozen=True)
+class ActiveFieldHitbox:
+    """Screen-space geometry of the currently focused text input for mouse editing."""
+
+    field_name: str
+    rect: pygame.Rect
+    text: str
+    font: pygame.font.Font
+    text_left: int
+    scroll_x: int = 0
+    window_start: int = 0
+    window_text: str = ''
+    multiline: bool = False
+    top_offset: int = 0
+    line_height: int = 16
+    visible_lines: tuple[tuple[str, int, int], ...] = ()
+
+    def index_at_point(self, painter: Painter, position: tuple[int, int]) -> int:
+        click_x, click_y = position
+        if not self.multiline:
+            local_x = (click_x - self.text_left) + self.scroll_x
+            local_index = _nearest_grapheme_index(painter, self.font, self.window_text, local_x)
+            return max(0, min(len(self.text), self.window_start + local_index))
+        if not self.visible_lines:
+            return 0
+        row_index = (click_y - self.top_offset) // max(1, self.line_height)
+        clamped_row = max(0, min(len(self.visible_lines) - 1, row_index))
+        line_text, start_index, end_index = self.visible_lines[clamped_row]
+        local_x = click_x - self.text_left
+        local_index = _nearest_grapheme_index(painter, self.font, line_text, local_x)
+        return max(start_index, min(end_index, start_index + local_index))
 
 
 def _probe_font_metrics(font: pygame.font.Font) -> _FontMetrics:
@@ -175,6 +228,50 @@ class Painter:
         self.message_blocks_chat_id: str | None = None
         self.images: ImageSurfaceCache = ImageSurfaceCache()
         self.active_selection: tuple[int, int] | None = None
+        self.active_field_name: str | None = None
+        self.laser_caret_owner: str | None = None
+        self.caret_animated: bool = True
+        self.active_field_hitbox: ActiveFieldHitbox | None = None
+        self.laser_caret: LaserCaretTracker = LaserCaretTracker()
+
+    def draw_tracked_laser_caret(
+        self,
+        context_key: str,
+        target_x: float,
+        target_y: float,
+        caret_w: int,
+        caret_h: int,
+        clip_bounds: pygame.Rect,
+        *,
+        style: str = 'bar',
+        block_alpha: int = 145,
+        visible_override: bool | None = None,
+    ) -> None:
+        if self.laser_caret_owner is not None and not context_key.startswith(
+            self.laser_caret_owner
+        ):
+            return
+        self.laser_caret.update_target(
+            context_key, target_x, target_y, animated=self.caret_animated
+        )
+        visible = (
+            self.laser_caret.is_visible
+            if visible_override is None
+            else (visible_override or self.laser_caret.is_gliding)
+        )
+        draw_laser_caret_beam(
+            self,
+            head_x=self.laser_caret.head_x,
+            head_y=self.laser_caret.head_y,
+            trail_x=self.laser_caret.trail_x,
+            trail_y=self.laser_caret.trail_y,
+            caret_w=caret_w,
+            caret_h=caret_h,
+            clip_bounds=clip_bounds,
+            visible=visible,
+            style=style,
+            block_alpha=block_alpha,
+        )
 
     def clear_caches(self) -> None:
         self._render_cache.clear()
@@ -976,6 +1073,9 @@ class Painter:
         font = self.small_font
         available_width = max(1, right_edge - text_left)
         caret_index = len(value) if cursor is None else max(0, min(cursor, len(value)))
+        win_start = 0
+        window_text = ''
+        local_scroll_x = 0
         if active and value:
             win_start, win_end, local_caret_x, local_scroll_x = self._window_for_single_line_field(
                 font, value, caret_index, available_width
@@ -1039,15 +1139,28 @@ class Painter:
             )
             cursor_x = text_left
         if active:
-            pygame.draw.rect(
-                self.surface,
-                self.theme.cursor,
-                (
-                    cursor_x,
-                    rect.top + self.scaled_pixels(5),
-                    HAIRLINE_WIDTH + 1,
-                    max(4, rect.height - self.scaled_pixels(10)),
-                ),
+            self.active_field_hitbox = ActiveFieldHitbox(
+                field_name=self.active_field_name or '',
+                rect=rect.copy(),
+                text=value,
+                font=font,
+                text_left=text_left,
+                scroll_x=local_scroll_x,
+                window_start=win_start,
+                window_text=window_text,
+            )
+            caret_y = rect.top + self.scaled_pixels(5)
+            caret_h = max(4, rect.height - self.scaled_pixels(10))
+            caret_clip = pygame.Rect(
+                rect.left + 2, rect.top + 1, max(1, rect.width - 4), max(1, rect.height - 2)
+            )
+            self.draw_tracked_laser_caret(
+                f'field:{self.active_field_name or id(rect)}',
+                float(cursor_x),
+                float(caret_y),
+                HAIRLINE_WIDTH + 1,
+                caret_h,
+                caret_clip,
             )
 
     def field(
@@ -1480,15 +1593,27 @@ class Painter:
                 if needs_clip:
                     self.surface.set_clip(previous_clip)
             if active:
-                pygame.draw.rect(
-                    self.surface,
-                    self.theme.cursor,
-                    (
-                        left_x,
-                        top_offset,
-                        HAIRLINE_WIDTH + 1,
-                        max(4, line_height - self.scaled_pixels(2)),
-                    ),
+                self.active_field_hitbox = ActiveFieldHitbox(
+                    field_name=self.active_field_name or '',
+                    rect=rect.copy(),
+                    text='',
+                    font=font,
+                    text_left=left_x,
+                    multiline=True,
+                    top_offset=top_offset,
+                    line_height=line_height,
+                    visible_lines=(('', 0, 0),),
+                )
+                caret_clip = pygame.Rect(
+                    rect.left + 2, rect.top + 2, max(1, rect.width - 4), max(1, rect.height - 4)
+                )
+                self.draw_tracked_laser_caret(
+                    f'field:{self.active_field_name or id(rect)}',
+                    float(left_x),
+                    float(top_offset),
+                    HAIRLINE_WIDTH + 1,
+                    max(4, line_height - self.scaled_pixels(2)),
+                    caret_clip,
                 )
             return
 
@@ -1540,6 +1665,17 @@ class Painter:
         if needs_clip:
             self.surface.set_clip(previous_clip)
         if active:
+            self.active_field_hitbox = ActiveFieldHitbox(
+                field_name=self.active_field_name or '',
+                rect=rect.copy(),
+                text=value,
+                font=font,
+                text_left=left_x,
+                multiline=True,
+                top_offset=top_offset,
+                line_height=line_height,
+                visible_lines=tuple(visible),
+            )
             caret_line_text = wrapped[caret_line_index][0]
             visible_line_index = max(0, min(caret_line_index - window_start, len(visible) - 1))
             cursor_x = min(
@@ -1547,15 +1683,16 @@ class Painter:
                 left_x + self._measure_text(font, caret_line_text[:caret_column]),
             )
             cursor_y = top_offset + visible_line_index * line_height
-            pygame.draw.rect(
-                self.surface,
-                self.theme.cursor,
-                (
-                    cursor_x,
-                    cursor_y,
-                    HAIRLINE_WIDTH + 1,
-                    max(4, line_height - self.scaled_pixels(2)),
-                ),
+            caret_clip = pygame.Rect(
+                rect.left + 2, rect.top + 2, max(1, rect.width - 4), max(1, rect.height - 4)
+            )
+            self.draw_tracked_laser_caret(
+                f'field:{self.active_field_name or id(rect)}',
+                float(cursor_x),
+                float(cursor_y),
+                HAIRLINE_WIDTH + 1,
+                max(4, line_height - self.scaled_pixels(2)),
+                caret_clip,
             )
         if len(wrapped) > capacity:
             self._draw_vertical_scrollbar(

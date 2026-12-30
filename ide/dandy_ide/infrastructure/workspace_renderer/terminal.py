@@ -371,37 +371,13 @@ def _draw_search_bar(
     if input_rect is not None:
         focused = active_field == 'terminal_search'
         text = buffer if focused else search.query
-        painter.box(
+        painter.field(
             input_rect,
-            border=theme.accent if focused else theme.border,
-            fill=theme.field,
-            radius=painter.scaled_pixels(4),
+            text,
+            active=focused,
+            placeholder='Find in terminal...',
+            cursor=cursor if focused else None,
         )
-        if text:
-            painter.clipped(text, input_rect, theme.text, pad=painter.scaled_pixels(6), small=True)
-        else:
-            painter.clipped(
-                'Find in terminal...',
-                input_rect,
-                theme.muted,
-                pad=painter.scaled_pixels(6),
-                small=True,
-            )
-        if focused:
-            prefix = text[: max(0, min(cursor, len(text)))]
-            cx = (
-                input_rect.left
-                + painter.scaled_pixels(6)
-                + painter._measure_text(painter.small_font, prefix)
-            )
-            cx = min(cx, input_rect.right - painter.scaled_pixels(4))
-            pygame.draw.line(
-                painter.surface,
-                theme.cursor,
-                (cx, input_rect.top + 3),
-                (cx, input_rect.bottom - 3),
-                1,
-            )
 
         count_left = input_rect.right + painter.scaled_pixels(8)
         count_right = (
@@ -745,42 +721,33 @@ def _draw_pane(
             )
 
     # Cursor rendering when scrolled to bottom
-    if (
-        pane.scroll_offset == 0
-        and pane.screen.modes.cursor_visible
-        and not pane.exited
-        and (not is_active_pane or not ide.terminal.is_focused or pane.cursor_blink_visible)
-    ):
+    if pane.scroll_offset == 0 and pane.screen.modes.cursor_visible and not pane.exited:
         cursor_x = text_rect.left + pane.screen.cursor_column * cell_width
         cursor_y = text_rect.top + pane.screen.cursor_row * cell_height
         cursor_rect = pygame.Rect(cursor_x, cursor_y, cell_width, cell_height)
-        is_focused_cursor = is_active_pane and ide.terminal.is_focused
+        is_focused_cursor = (
+            is_active_pane
+            and ide.terminal.is_focused
+            and painter.active_field_name is None
+            and not ide.palette.palette.open
+        )
         cursor_style = pane.screen.modes.cursor_style
         if not is_focused_cursor:
             pygame.draw.rect(painter.surface, theme.cursor, cursor_rect, width=1)
-        elif cursor_style == CursorStyle.BAR:
-            bar_w = max(2, painter.scaled_pixels(2))
-            pygame.draw.rect(
-                painter.surface,
-                theme.cursor,
-                pygame.Rect(cursor_rect.left, cursor_rect.top, bar_w, cursor_rect.height),
-            )
-        elif cursor_style == CursorStyle.UNDERLINE:
-            line_h = max(2, painter.scaled_pixels(2))
-            pygame.draw.rect(
-                painter.surface,
-                theme.cursor,
-                pygame.Rect(
-                    cursor_rect.left, cursor_rect.bottom - line_h, cursor_rect.width, line_h
-                ),
-            )
         else:
-            block_surf = painter.acquire_scratch_surface(
-                'terminal_overlay', cursor_rect.width, cursor_rect.height
+            caret_w = (
+                max(2, painter.scaled_pixels(2)) if cursor_style == CursorStyle.BAR else cell_width
             )
-            c_rgb = theme.cursor
-            block_surf.fill((c_rgb[0], c_rgb[1], c_rgb[2], 145))
-            painter.surface.blit(block_surf, cursor_rect.topleft)
+            painter.draw_tracked_laser_caret(
+                context_key=f'terminal:{pane.pane_id}',
+                target_x=float(cursor_x),
+                target_y=float(cursor_y),
+                caret_w=caret_w,
+                caret_h=cell_height,
+                clip_bounds=pane_rect,
+                style=cursor_style.value,
+                visible_override=pane.cursor_blink_visible,
+            )
 
     # Split pane active highlight bar & close icon
     if show_pane_border and is_active_pane:
