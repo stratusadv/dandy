@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 DEBUG_TAB_OVERVIEW = 'overview'
 DEBUG_TAB_LOGS = 'logs'
+DEBUG_TAB_CONSOLE = 'console'
 DEBUG_TAB_PROCESSES = 'processes'
 DEBUG_TAB_FLIGHT = 'flight'
 DEBUG_TAB_STATE = 'state'
@@ -10,6 +11,7 @@ DEBUG_TAB_WORKSPACE = 'workspace'
 DEBUG_TABS: tuple[tuple[str, str], ...] = (
     (DEBUG_TAB_OVERVIEW, 'Overview'),
     (DEBUG_TAB_LOGS, 'Logs & Failures'),
+    (DEBUG_TAB_CONSOLE, 'Agent Console'),
     (DEBUG_TAB_PROCESSES, 'Processes'),
     (DEBUG_TAB_FLIGHT, 'LLM Flight'),
     (DEBUG_TAB_STATE, 'State & Perf'),
@@ -17,6 +19,14 @@ DEBUG_TABS: tuple[tuple[str, str], ...] = (
 )
 
 DEBUG_TAB_IDS: tuple[str, ...] = tuple(tab_id for tab_id, _label in DEBUG_TABS)
+
+CONSOLE_TAB_FILTERS: tuple[tuple[str, str], ...] = (
+    ('all', 'All'),
+    ('tools', 'Tools'),
+    ('narration', 'Narration'),
+    ('deviations', 'Deviations'),
+    ('system', 'System'),
+)
 
 LOGS_FILTERS: tuple[tuple[str, str], ...] = (
     ('all', 'All'),
@@ -53,10 +63,25 @@ WORKSPACE_FILTERS: tuple[tuple[str, str], ...] = (
 
 SUB_FILTERS_BY_TAB: dict[str, tuple[tuple[str, str], ...]] = {
     DEBUG_TAB_LOGS: LOGS_FILTERS,
+    DEBUG_TAB_CONSOLE: CONSOLE_TAB_FILTERS,
     DEBUG_TAB_PROCESSES: PROCESS_FILTERS,
     DEBUG_TAB_FLIGHT: FLIGHT_FILTERS,
     DEBUG_TAB_WORKSPACE: WORKSPACE_FILTERS,
 }
+
+
+@dataclass(frozen=True)
+class ConsoleDebugItem:
+    timestamp: str
+    kind: str
+    badge: str
+    source: str
+    message: str
+    detail: str = ''
+    plan_id: str | None = None
+    task_id: str | None = None
+    session_key: str | None = None
+    is_dangerous: bool = False
 
 
 @dataclass(frozen=True)
@@ -156,5 +181,6 @@ class DebugSnapshot:
     state_rows: tuple[KeyValueRow, ...]
     workspace_items: tuple[WorkspaceInspectItem, ...]
     frame_perf: FramePerfSnapshot
+    console_items: tuple[ConsoleDebugItem, ...] = ()
     thread_stacks_captured: bool = False
     live_debug_logging: bool = False

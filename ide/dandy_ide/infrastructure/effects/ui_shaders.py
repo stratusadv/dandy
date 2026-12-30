@@ -10,15 +10,15 @@ from dandy_ide.infrastructure.effects.ambient import (
     DEFAULT_SYNAPSE_ACCENT,
     DataGoblinSnapshot,
     SynapseBolt,
-    render_agent_climate_cpu,
     render_caustics_cpu,
     render_data_goblin_cpu,
     render_desk_moths_cpu,
     render_koi_pond_cpu,
     render_synapse_cpu,
-    resolve_agent_climate_activity,
+    render_terminal_climate_cpu,
     resolve_ambient_focus_target,
-    resolve_console_rect,
+    resolve_terminal_climate_activity,
+    resolve_terminal_rect,
     simulate_data_goblin_preview,
 )
 from dandy_ide.infrastructure.effects.rain_effect import (
@@ -490,8 +490,8 @@ def apply_shader_effects_cpu(surface: pygame.Surface, effects: Sequence[ShaderEf
                 light_mode=effect.light_mode,
                 ledges=effect.ledges,
             )
-        elif effect.kind == 'agent_climate':
-            render_agent_climate_cpu(
+        elif effect.kind == 'terminal_climate':
+            render_terminal_climate_cpu(
                 surface,
                 level=effect.level,
                 console_rect=effect.console_rect,
@@ -539,7 +539,7 @@ def _viewport_size_from_layout(rects: Mapping[str, object] | None) -> tuple[int,
         if isinstance(top_bar, pygame.Rect):
             width = max(width, top_bar.right)
             height = max(height, top_bar.bottom)
-        console = rects.get('agent_console')
+        console = rects.get('terminal') or rects.get('agent_console')
         if isinstance(console, Mapping):
             c_rect = console.get('rect')
             if isinstance(c_rect, pygame.Rect):
@@ -565,8 +565,8 @@ def collect_workspace_shader_effects(
     neon_focus_rect: pygame.Rect | None = None,
     synapse_bolts: Sequence[SynapseBolt] = (),
     synapse_focus: tuple[float, float] | None = None,
-    agent_climate_temperature: float | None = None,
-    agent_climate_flame_phase: float | None = None,
+    terminal_climate_temperature: float | None = None,
+    terminal_climate_flame_phase: float | None = None,
     data_goblin_snapshot: DataGoblinSnapshot | None = None,
     time_seconds: float | None = None,
 ) -> tuple[ShaderEffect, ...]:
@@ -578,7 +578,7 @@ def collect_workspace_shader_effects(
         or settings.koi_pond_active
         or settings.retro_neon_active
         or settings.rain_effect_active
-        or settings.agent_climate_active
+        or settings.terminal_climate_active
         or settings.desk_moths_active
         or settings.data_goblin_active
         or has_synapse
@@ -644,24 +644,24 @@ def collect_workspace_shader_effects(
                 ledges=ledges,
             )
         )
-    if settings.agent_climate_active:
-        console_rect = resolve_console_rect(rects)
+    if settings.terminal_climate_active:
+        console_rect = resolve_terminal_rect(rects)
         if console_rect is not None:
             resolved_temperature = (
-                float(agent_climate_temperature)
-                if agent_climate_temperature is not None
-                else (0.85 if resolve_agent_climate_activity(ide) > 0 else -0.85)
+                float(terminal_climate_temperature)
+                if terminal_climate_temperature is not None
+                else (0.85 if resolve_terminal_climate_activity(ide) > 0 else -0.85)
             )
             effects.append(
                 ShaderEffect(
-                    kind='agent_climate',
+                    kind='terminal_climate',
                     rect=viewport_rect,
-                    level=settings.agent_climate,
+                    level=settings.terminal_climate,
                     time=now,
                     scale=scale,
                     light_mode=is_light,
                     climate_temperature=resolved_temperature,
-                    climate_flame_phase=agent_climate_flame_phase,
+                    climate_flame_phase=terminal_climate_flame_phase,
                     console_rect=console_rect,
                 )
             )

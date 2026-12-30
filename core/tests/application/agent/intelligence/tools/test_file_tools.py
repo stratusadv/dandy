@@ -58,6 +58,7 @@ class TestCodeEditingTools(TestCase):
         result = WriteFileTool().handle(file_path='nested/dir/example.txt', content='hello world')
 
         self.assertTrue(result.startswith('Successfully wrote'))
+        self.assertIn('1 line(s) (11 bytes)', result)
         self.assertTrue(Path(self.temp_directory_path, 'nested', 'dir', 'example.txt').is_file())
 
     def test_read_file_with_line_numbers(self):
@@ -359,6 +360,7 @@ class TestCodeEditingTools(TestCase):
         self.assertIn('Applied 2 edits (2 replacements)', result)
         self.assertIn('edit 1: 1 replacement(s) (line 1: "alpha")', result)
         self.assertIn('edit 2: 1 replacement(s) (line 3: "gamma")', result)
+        self.assertIn('file now 3 lines, 15 bytes', result)
         self.assertEqual(target_path.read_text(), 'one\nbeta\nthree\n')
 
     def test_edit_file_batch_sees_earlier_edits(self):

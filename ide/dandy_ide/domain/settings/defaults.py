@@ -95,9 +95,31 @@ SYNAPSE_NAME = 'synapse'
 SYNAPSE_OFF = 'off'
 SYNAPSE_CHOICES = [SYNAPSE_OFF, 'pulse', 'circuit', 'surge']
 
-AGENT_CLIMATE_NAME = 'agent_climate'
-AGENT_CLIMATE_OFF = 'off'
-AGENT_CLIMATE_CHOICES = [AGENT_CLIMATE_OFF, 'subtle', 'normal', 'intense']
+TERMINAL_CLIMATE_NAME = 'terminal_climate'
+TERMINAL_CLIMATE_OFF = 'off'
+TERMINAL_CLIMATE_CHOICES = [TERMINAL_CLIMATE_OFF, 'subtle', 'normal', 'intense']
+
+TERMINAL_SHELL_PROFILE_NAME = 'shell_profile'
+TERMINAL_SHELL_PROFILE_DEFAULT = 'auto'
+TERMINAL_SHELL_PROFILE_CHOICES = [
+    'auto',
+    'bash',
+    'zsh',
+    'fish',
+    'sh',
+    'pwsh',
+    'powershell',
+    'cmd',
+    'git_bash',
+]
+TERMINAL_SCROLLBACK_NAME = 'scrollback_lines'
+TERMINAL_SCROLLBACK_DEFAULT = '5000'
+TERMINAL_SCROLLBACK_CHOICES = ['1000', '2500', '5000', '10000', '25000']
+TERMINAL_CURSOR_STYLE_NAME = 'cursor_style'
+TERMINAL_CURSOR_STYLE_DEFAULT = 'block'
+TERMINAL_CURSOR_STYLE_CHOICES = ['block', 'bar', 'underline']
+TERMINAL_CURSOR_BLINK_NAME = 'cursor_blink'
+TERMINAL_AUTO_ACTIVATE_VENV_NAME = 'auto_activate_venv'
 
 DATA_GOBLIN_NAME = 'data_goblin'
 DATA_GOBLIN_OFF = 'off'
@@ -112,7 +134,7 @@ EFFECT_CHOICE_NAMES = (
     KOI_POND_NAME,
     RETRO_NEON_NAME,
     SYNAPSE_NAME,
-    AGENT_CLIMATE_NAME,
+    TERMINAL_CLIMATE_NAME,
     DATA_GOBLIN_NAME,
 )
 
@@ -245,6 +267,12 @@ SOUNDS_GROUP = {
             'default': True,
             'title': 'Close Overlay',
             'sound_event': 'close_overlay',
+        },
+        'terminal_bell': {
+            'type': 'boolean',
+            'default': True,
+            'title': 'Terminal Bell',
+            'sound_event': 'terminal_bell',
         },
     },
 }
@@ -427,11 +455,11 @@ EFFECTS_GROUP = {
             'default': SYNAPSE_OFF,
             'title': 'Synapse',
         },
-        AGENT_CLIMATE_NAME: {
+        TERMINAL_CLIMATE_NAME: {
             'type': 'string',
-            'enum': AGENT_CLIMATE_CHOICES,
-            'default': AGENT_CLIMATE_OFF,
-            'title': 'Agent Climate',
+            'enum': TERMINAL_CLIMATE_CHOICES,
+            'default': TERMINAL_CLIMATE_OFF,
+            'title': 'Terminal Climate',
         },
         DATA_GOBLIN_NAME: {
             'type': 'string',
@@ -442,12 +470,44 @@ EFFECTS_GROUP = {
     },
 }
 
+TERMINAL_GROUP = {
+    'type': 'object',
+    'title': 'Terminal',
+    'properties': {
+        TERMINAL_SHELL_PROFILE_NAME: {
+            'type': 'string',
+            'enum': TERMINAL_SHELL_PROFILE_CHOICES,
+            'default': TERMINAL_SHELL_PROFILE_DEFAULT,
+            'title': 'Shell Profile',
+        },
+        TERMINAL_SCROLLBACK_NAME: {
+            'type': 'string',
+            'enum': TERMINAL_SCROLLBACK_CHOICES,
+            'default': TERMINAL_SCROLLBACK_DEFAULT,
+            'title': 'Scrollback Lines',
+        },
+        TERMINAL_CURSOR_STYLE_NAME: {
+            'type': 'string',
+            'enum': TERMINAL_CURSOR_STYLE_CHOICES,
+            'default': TERMINAL_CURSOR_STYLE_DEFAULT,
+            'title': 'Cursor Style',
+        },
+        TERMINAL_CURSOR_BLINK_NAME: {'type': 'boolean', 'default': True, 'title': 'Cursor Blink'},
+        TERMINAL_AUTO_ACTIVATE_VENV_NAME: {
+            'type': 'boolean',
+            'default': False,
+            'title': 'Auto-Activate .venv',
+        },
+    },
+}
+
 DEFAULT_SCHEMA = {
     'appearance': APPEARANCE_GROUP,
     'sounds': SOUNDS_GROUP,
     'notifications': NOTIFICATIONS_GROUP,
     'effects': EFFECTS_GROUP,
     'typography': TYPOGRAPHY_GROUP,
+    'terminal': TERMINAL_GROUP,
     'performance': PERFORMANCE_GROUP,
     'app_controls': APP_CONTROLS_GROUP,
     'keybindings': KEYBINDINGS_GROUP,

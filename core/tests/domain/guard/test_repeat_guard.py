@@ -50,17 +50,33 @@ class TestRepeatGuard(TestCase):
             self.assertIsNone(outcome.note)
             self.assertIsNone(outcome.failure_message)
 
-    def test_results_do_not_affect_the_count(self) -> None:
+    def test_changing_results_reset_the_repeat_count(self) -> None:
         guard = RepeatGuard()
 
-        for index in range(REPEATED_CALL_WARNING_THRESHOLD - 1):
-            guard.observe(_event({'path': 'src/foo.py'}, result_text=f'output {index}'))
+        for index in range(REPEATED_CALL_STOP_THRESHOLD + 5):
+            outcome = guard.observe(
+                _event(
+                    {'command': 'wc -c AGENTS.md'}, result_text=f'{35000 - index * 20} AGENTS.md'
+                )
+            )
+            self.assertIsNone(outcome.note)
+            self.assertIsNone(outcome.failure_message)
 
+        # Once the output stops changing, identical calls accumulate again and warn/stop.
+        for _ in range(REPEATED_CALL_WARNING_THRESHOLD - 2):
+            self.assertIsNone(
+                guard.observe(
+                    _event({'command': 'wc -c AGENTS.md'}, result_text='31000 AGENTS.md')
+                ).note
+            )
+
+        # Previous loop ended on a different value, so one sighting starts the new streak,
+        # then warning_threshold - 1 more sightings with the same output trigger the warning.
+        guard.observe(_event({'command': 'wc -c AGENTS.md'}, result_text='31000 AGENTS.md'))
         outcome = guard.observe(
-            _event({'path': 'src/foo.py'}, result_text='a totally different output')
+            _event({'command': 'wc -c AGENTS.md'}, result_text='31000 AGENTS.md')
         )
-
-        self.assertIn('[Note:', outcome.note)
+        self.assertIn('[Note:', outcome.note or '')
 
     def test_identical_call_gets_a_steering_note_at_the_warning_threshold(self) -> None:
         guard = RepeatGuard()

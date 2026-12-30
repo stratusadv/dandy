@@ -169,23 +169,25 @@ def test_discover_messages_and_console_scrollbars_drag_and_toggle_follow_tail(tm
         _drag(app, dbar.thumb.center, (dbar.track.centerx, dbar.track.bottom))
         assert chat.follow_tail is True
 
-        app.service.toggle_agent_console()
-        for index in range(45):
-            app.service.console.log(
-                ConsoleEntryKind.SYSTEM, "Agent", f"Console log line #{index}"
-            )
+        app.service.toggle_terminal(open_state=True)
+        pane = app.service.terminal.active_pane
+        assert pane is not None
+        pane.feed_bytes(
+            ''.join(f'Terminal scroll line #{index}\r\n' for index in range(60)).encode()
+        )
         app.run_frame(1.0)
-        assert app.service.console.console.follow_tail is True
+        assert pane.follow_tail is True
+        assert pane.screen.scrollback_count > 0
 
-        cbar = _find_scrollbar(app, "console")
-        _drag(app, cbar.thumb.center, (cbar.track.centerx, cbar.track.top))
-        assert app.service.console.console.scroll_offset == pytest.approx(0.0, abs=1.0)
-        assert app.service.console.console.follow_tail is False
+        tbar = _find_scrollbar(app, f'terminal:{pane.pane_id}')
+        _drag(app, tbar.thumb.center, (tbar.track.centerx, tbar.track.top))
+        assert pane.scroll_offset > 0
+        assert pane.follow_tail is False
 
         app.run_frame(0.016)
-        cbar = _find_scrollbar(app, "console")
-        _drag(app, cbar.thumb.center, (cbar.track.centerx, cbar.track.bottom))
-        assert app.service.console.console.follow_tail is True
+        tbar = _find_scrollbar(app, f'terminal:{pane.pane_id}')
+        _drag(app, tbar.thumb.center, (tbar.track.centerx, tbar.track.bottom))
+        assert pane.follow_tail is True
     finally:
         pygame.quit()
 

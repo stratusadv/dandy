@@ -279,6 +279,16 @@ _EVENT_VOICES: dict[FeedbackEvent, tuple[VoiceNote, ...]] = {
         VoiceNote(frequency=493.88, onset_ms=0.0, duration_ms=45.0, volume=0.07, click_gain=0.06),
         VoiceNote(frequency=329.63, onset_ms=16.0, duration_ms=58.0, volume=0.07, click_gain=0.05),
     ),
+    FeedbackEvent.TERMINAL_BELL: (
+        VoiceNote(
+            frequency=1046.50,
+            onset_ms=0.0,
+            duration_ms=145.0,
+            volume=0.11,
+            partials=((1.0, 1.0, 5.2), (2.0, 0.28, 9.5), (3.0, 0.08, 16.0)),
+            click_gain=0.18,
+        ),
+    ),
 }
 
 

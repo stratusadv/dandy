@@ -210,8 +210,11 @@ def handle_global_key(
     if command == 'keybindings':
         service.toggle_keymap_panel()
         return HandledClick()
+    if command == 'terminal':
+        service.toggle_terminal()
+        return HandledClick()
     if command == 'agent_console':
-        service.toggle_agent_console()
+        service.open_agent_console_in_debug()
         return HandledClick()
 
     if service.workspace.inspected_deviation_id is not None:
@@ -235,6 +238,11 @@ def handle_global_key(
     ctrl = bool(event.mod & pygame.KMOD_CTRL)
     alt = bool(event.mod & pygame.KMOD_ALT)
     shift = bool(event.mod & pygame.KMOD_SHIFT)
+    if alt and not ctrl and not shift and event.key == pygame.K_DOWN and service.terminal.is_open:
+        if not is_repeat:
+            service.terminal.focus()
+            service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick()
     if (alt and not ctrl and not shift and event.key == pygame.K_LEFT) or (
         not ctrl and not alt and event.key == pygame.K_LEFTBRACKET
     ):
@@ -297,7 +305,7 @@ def handle_debug_inspector_keys(
         if not is_repeat:
             service.diagnostics.step_tab(-1 if shift else 1)
         return HandledClick()
-    if not shift and pygame.K_1 <= event.key <= pygame.K_6:
+    if not shift and pygame.K_1 <= event.key <= pygame.K_7:
         if not is_repeat:
             from dandy_ide.domain.diagnostics.models import DEBUG_TAB_IDS
 
@@ -648,6 +656,15 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
         return HandledClick()
     if service.workspace.pending_plan_rollback_id is not None:
         service.cancel_plan_rollback()
+        return HandledClick()
+    if service.terminal.is_open:
+        if service.terminal.workspace.search.open:
+            service.terminal.close_search()
+            return ClearField()
+        if service.terminal.drawer.profile_menu_open:
+            service.terminal.drawer.profile_menu_open = False
+            return HandledClick()
+        service.toggle_terminal(open_state=False)
         return HandledClick()
     if service.console.console.open:
         if service.console.console.has_selection:

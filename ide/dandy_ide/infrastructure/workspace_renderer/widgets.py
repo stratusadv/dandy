@@ -10,6 +10,11 @@ from dandy_ide.domain.highlight import PLAIN, Token
 from dandy_ide.domain.text.emoji import iter_grapheme_spans, split_emoji_runs
 from dandy_ide.domain.theme import DEFAULT_THEME, Theme
 from dandy_ide.infrastructure.emoji import SvgEmojiLibrary, default_emoji_library
+from dandy_ide.infrastructure.fonts import (
+    bundled_fallback_codepoints,
+    font_supported_codepoints,
+    load_fallback_font_for,
+)
 from dandy_ide.infrastructure.icons import SvgIconLibrary, default_icon_library
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     CopyTarget,
@@ -154,6 +159,7 @@ class Painter:
             tuple[pygame.font.Font, str, int], list[tuple[str, int, int]]
         ] = OrderedDict()
         self._font_metrics_cache: dict[pygame.font.Font, _FontMetrics] = {}
+        self._fallback_fonts: dict[pygame.font.Font, pygame.font.Font | None] = {}
         self._scaled_cache: dict[float, int] = {}
         self._scaled_cache_scale: float = scale
         self._chat_layout_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
@@ -181,6 +187,7 @@ class Painter:
         self._wrap_spans_cache.clear()
         self._paragraph_wrap_cache.clear()
         self._font_metrics_cache.clear()
+        self._fallback_fonts.clear()
         self._scaled_cache.clear()
         self._chat_layout_cache.clear()
         self._spec_layout_cache.clear()
@@ -253,6 +260,52 @@ class Painter:
             return max_right
         return font.size(value)[0]
 
+    def _fallback_font_for(self, font: pygame.font.Font) -> pygame.font.Font | None:
+        if font in self._fallback_fonts:
+            return self._fallback_fonts[font]
+        loaded = load_fallback_font_for(font)
+        self._fallback_fonts[font] = loaded
+        return loaded
+
+    def _iter_render_runs(self, font: pygame.font.Font, value: str) -> list[tuple[str, str]]:
+        """Split non-ASCII text into ('primary' | 'fallback' | 'emoji', text) runs with zero tofu boxes."""
+        supported = font_supported_codepoints(font)
+        fallback_cps = bundled_fallback_codepoints() if supported is not None else frozenset()
+        runs: list[tuple[str, str]] = []
+
+        def _append_run(kind: str, chunk: str) -> None:
+            if not chunk:
+                return
+            if runs and runs[-1][0] == kind and kind != 'emoji':
+                runs[-1] = (kind, runs[-1][1] + chunk)
+            else:
+                runs.append((kind, chunk))
+
+        for segment in split_emoji_runs(value):
+            if segment.is_emoji and self.emoji.has_emoji(segment.text):
+                _append_run('emoji', segment.text)
+                continue
+            cleaned = segment.text.replace('\ufe0e', '').replace('\ufe0f', '')
+            if not cleaned:
+                continue
+            if supported is None:
+                _append_run('primary', cleaned)
+                continue
+            if all(ord(ch) < 128 or ord(ch) in supported for ch in cleaned):
+                _append_run('primary', cleaned)
+                continue
+            for ch in cleaned:
+                code_point = ord(ch)
+                if code_point < 128 or code_point in supported:
+                    _append_run('primary', ch)
+                elif self.emoji.has_emoji(ch):
+                    _append_run('emoji', ch)
+                elif code_point in fallback_cps:
+                    _append_run('fallback', ch)
+                else:
+                    _append_run('primary', ch)
+        return runs
+
     def _measure_text(self, font: pygame.font.Font, value: str) -> int:
         if not value:
             return 0
@@ -262,19 +315,22 @@ class Painter:
             if ascii_advance is not None and value.isprintable():
                 return len(value) * ascii_advance
             return font.size(value)[0]
-        segments = split_emoji_runs(value)
-        has_renderable_emoji = any(
-            segment.is_emoji and self.emoji.has_emoji(segment.text) for segment in segments
-        )
-        if not has_renderable_emoji:
-            return self._measure_plain_text(font, value)
+        runs = self._iter_render_runs(font, value)
+        if len(runs) == 1 and runs[0][0] == 'primary':
+            return self._measure_plain_text(font, runs[0][1])
         emoji_advance = self.emoji_advance_pixels(font)
+        fallback_font: pygame.font.Font | None = None
         total_width = 0
-        for segment in segments:
-            if segment.is_emoji and self.emoji.has_emoji(segment.text):
+        for kind, chunk in runs:
+            if kind == 'emoji':
                 total_width += emoji_advance
+            elif kind == 'fallback':
+                if fallback_font is None:
+                    fallback_font = self._fallback_font_for(font)
+                active_font = fallback_font if fallback_font is not None else font
+                total_width += active_font.size(chunk)[0]
             else:
-                total_width += font.size(segment.text)[0]
+                total_width += font.size(chunk)[0]
         return total_width
 
     def text_width(self, value: str, small: bool = False) -> int:
@@ -333,25 +389,34 @@ class Painter:
     ) -> pygame.Surface:
         if not value or value.isascii():
             return font.render(value, True, color)
-        segments = split_emoji_runs(value)
-        if not any(segment.is_emoji and self.emoji.has_emoji(segment.text) for segment in segments):
-            return font.render(value, True, color)
+        runs = self._iter_render_runs(font, value)
+        if not runs:
+            return font.render('', True, color)
+        if len(runs) == 1 and runs[0][0] == 'primary':
+            return font.render(runs[0][1], True, color)
 
         box_size = self.emoji_box_pixels(font)
         emoji_advance = self.emoji_advance_pixels(font)
         horizontal_inset = max(0, (emoji_advance - box_size) // 2)
+        fallback_font: pygame.font.Font | None = None
         pieces: list[tuple[pygame.Surface, int, int]] = []
         total_width = 0
         max_height = font.get_height()
-        for segment in segments:
-            if segment.is_emoji:
-                emoji_surface = self.emoji.surface(segment.text, box_size)
+        for kind, chunk in runs:
+            if kind == 'emoji':
+                emoji_surface = self.emoji.surface(chunk, box_size)
                 if emoji_surface is not None:
                     pieces.append((emoji_surface, total_width + horizontal_inset, emoji_advance))
                     total_width += emoji_advance
                     max_height = max(max_height, emoji_surface.get_height())
                     continue
-            text_surface = font.render(segment.text, True, color)
+            if kind == 'fallback':
+                if fallback_font is None:
+                    fallback_font = self._fallback_font_for(font)
+                active_font = fallback_font if fallback_font is not None else font
+            else:
+                active_font = font
+            text_surface = active_font.render(chunk, True, color)
             piece_width = text_surface.get_width()
             pieces.append((text_surface, total_width, piece_width))
             total_width += piece_width

@@ -6,6 +6,7 @@ import queue
 import signal
 import subprocess
 import threading
+import time
 import uuid
 
 from dandy.shared.env import build_subprocess_env
@@ -37,6 +38,7 @@ class _SentinelJobState:
     cancelled: threading.Event
     process: subprocess.Popen[str] | None = None
     snapshot_dir: Path | None = None
+    thread: threading.Thread | None = None
     result: SentinelResult | None = None
 
 
@@ -70,6 +72,7 @@ class SentinelWorker:
             name=f'dandy-sentinel-{job_id[:8]}',
             daemon=True,
         )
+        state.thread = thread
         thread.start()
         return job_id
 
@@ -105,16 +108,30 @@ class SentinelWorker:
         for proc in processes:
             self._terminate_process(proc)
 
-    def close(self) -> None:
+    def close(self, join_timeout: float = 1.5) -> None:
         self.cancel()
         with self._lock:
-            snapshots = [
-                state.snapshot_dir
+            threads = [
+                state.thread
                 for state in self._jobs.values()
-                if state.snapshot_dir is not None
+                if state.thread is not None and state.thread.is_alive()
             ]
+        deadline = time.monotonic() + max(0.0, join_timeout)
+        current_thread = threading.current_thread()
+        for worker_thread in threads:
+            if worker_thread is current_thread:
+                continue
+            remaining = max(0.0, deadline - time.monotonic())
+            worker_thread.join(timeout=remaining)
+        with self._lock:
+            snapshots: list[Path] = []
+            for state in self._jobs.values():
+                if state.snapshot_dir is not None:
+                    snapshots.append(state.snapshot_dir)
+                    state.snapshot_dir = None
         for snap in snapshots:
-            cleanup_snapshot(snap)
+            with contextlib.suppress(OSError):
+                cleanup_snapshot(snap)
 
     @staticmethod
     def _terminate_process(proc: subprocess.Popen[str]) -> None:

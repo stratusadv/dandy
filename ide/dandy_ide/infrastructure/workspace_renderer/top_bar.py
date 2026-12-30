@@ -73,9 +73,7 @@ def draw(
         )
 
     branch_rect = rects.get('branch_button')
-    if ide.project.git_branch and branch_rect is not None:
-        git_changes = ide.explorer.explorer.git_changes
-        repo_state = git_changes.repo_state
+    if branch_rect is not None:
         branch_hovered = mouse_pos is not None and branch_rect.collidepoint(mouse_pos)
         if ide.workspace.branch_dropdown_open:
             painter.box(branch_rect, fill=theme.selected_row, radius=painter.scaled_pixels(4))
@@ -84,70 +82,97 @@ def draw(
 
         branch_icon_size = painter.scaled_pixels(ICON_INLINE_PX)
         icon_x = branch_rect.left + painter.scaled_pixels(6) + branch_icon_size // 2
-        draw_git_branch_icon(
-            painter,
-            (icon_x, branch_rect.centery),
-            branch_icon_size,
-            theme.warning
-            if repo_state.is_in_operation
-            else (
+        branch_chevron_reserve = painter.scaled_pixels(16)
+        right_edge = branch_rect.right - branch_chevron_reserve
+        text_left = icon_x + branch_icon_size // 2 + painter.scaled_pixels(5)
+
+        if ide.project.git_branch:
+            git_changes = ide.explorer.explorer.git_changes
+            repo_state = git_changes.repo_state
+            draw_git_branch_icon(
+                painter,
+                (icon_x, branch_rect.centery),
+                branch_icon_size,
+                theme.warning
+                if repo_state.is_in_operation
+                else (
+                    theme.icon_active
+                    if (ide.workspace.branch_dropdown_open or branch_hovered)
+                    else theme.icon
+                ),
+            )
+            ab_text = git_changes.ahead_behind.badge_text
+            if ab_text:
+                ab_surf = painter.glyphs(painter.hint_font, ab_text, theme.muted)
+                ab_x = right_edge - ab_surf.get_width() - painter.scaled_pixels(4)
+                if ab_x > icon_x + branch_icon_size // 2 + painter.scaled_pixels(24):
+                    painter.surface.blit(
+                        ab_surf, (ab_x, branch_rect.centery - ab_surf.get_height() // 2)
+                    )
+                    right_edge = ab_x - painter.scaled_pixels(4)
+            if repo_state.is_in_operation:
+                op_surf = painter.glyphs(
+                    painter.hint_font, repo_state.operation_label, theme.warning
+                )
+                op_x = right_edge - op_surf.get_width() - painter.scaled_pixels(4)
+                if op_x > icon_x + branch_icon_size // 2 + painter.scaled_pixels(24):
+                    painter.surface.blit(
+                        op_surf, (op_x, branch_rect.centery - op_surf.get_height() // 2)
+                    )
+                    right_edge = op_x - painter.scaled_pixels(4)
+            elif (
+                git_changes.items
+                and right_edge > icon_x + branch_icon_size // 2 + painter.scaled_pixels(30)
+            ):
+                dirty_r = max(2, painter.scaled_pixels(2))
+                dirty_x = right_edge - dirty_r - painter.scaled_pixels(3)
+                pygame.draw.circle(
+                    painter.surface,
+                    theme.color('git_modified'),
+                    (dirty_x, branch_rect.centery),
+                    dirty_r,
+                )
+                right_edge = dirty_x - dirty_r - painter.scaled_pixels(4)
+
+            branch_color = (
+                theme.warning
+                if (
+                    repo_state.is_in_operation
+                    or repo_state.is_detached
+                    or ide.project.git_branch.startswith('@')
+                )
+                else theme.accent
+            )
+            painter.clipped(
+                ide.project.git_branch,
+                pygame.Rect(
+                    text_left, branch_rect.top, max(10, right_edge - text_left), branch_rect.height
+                ),
+                branch_color,
+                small=True,
+                pad=0,
+            )
+        else:
+            draw_git_branch_icon(
+                painter,
+                (icon_x, branch_rect.centery),
+                branch_icon_size,
                 theme.icon_active
                 if (ide.workspace.branch_dropdown_open or branch_hovered)
-                else theme.icon
-            ),
-        )
-        branch_chevron_reserve = painter.scaled_pixels(16)
-        ab_text = git_changes.ahead_behind.badge_text
-        right_edge = branch_rect.right - branch_chevron_reserve
-        if ab_text:
-            ab_surf = painter.glyphs(painter.hint_font, ab_text, theme.muted)
-            ab_x = right_edge - ab_surf.get_width() - painter.scaled_pixels(4)
-            if ab_x > icon_x + branch_icon_size // 2 + painter.scaled_pixels(24):
-                painter.surface.blit(
-                    ab_surf, (ab_x, branch_rect.centery - ab_surf.get_height() // 2)
-                )
-                right_edge = ab_x - painter.scaled_pixels(4)
-        if repo_state.is_in_operation:
-            op_surf = painter.glyphs(painter.hint_font, repo_state.operation_label, theme.warning)
-            op_x = right_edge - op_surf.get_width() - painter.scaled_pixels(4)
-            if op_x > icon_x + branch_icon_size // 2 + painter.scaled_pixels(24):
-                painter.surface.blit(
-                    op_surf, (op_x, branch_rect.centery - op_surf.get_height() // 2)
-                )
-                right_edge = op_x - painter.scaled_pixels(4)
-        elif (
-            git_changes.items
-            and right_edge > icon_x + branch_icon_size // 2 + painter.scaled_pixels(30)
-        ):
-            dirty_r = max(2, painter.scaled_pixels(2))
-            dirty_x = right_edge - dirty_r - painter.scaled_pixels(3)
-            pygame.draw.circle(
-                painter.surface,
-                theme.color('git_modified'),
-                (dirty_x, branch_rect.centery),
-                dirty_r,
+                else theme.icon_muted,
             )
-            right_edge = dirty_x - dirty_r - painter.scaled_pixels(4)
+            painter.clipped(
+                'Init Git',
+                pygame.Rect(
+                    text_left, branch_rect.top, max(10, right_edge - text_left), branch_rect.height
+                ),
+                theme.text
+                if (ide.workspace.branch_dropdown_open or branch_hovered)
+                else theme.muted,
+                small=True,
+                pad=0,
+            )
 
-        text_left = icon_x + branch_icon_size // 2 + painter.scaled_pixels(5)
-        branch_color = (
-            theme.warning
-            if (
-                repo_state.is_in_operation
-                or repo_state.is_detached
-                or ide.project.git_branch.startswith('@')
-            )
-            else theme.accent
-        )
-        painter.clipped(
-            ide.project.git_branch,
-            pygame.Rect(
-                text_left, branch_rect.top, max(10, right_edge - text_left), branch_rect.height
-            ),
-            branch_color,
-            small=True,
-            pad=0,
-        )
         b_chev_center = (branch_rect.right - painter.scaled_pixels(8), branch_rect.centery)
         painter.icon(
             'ui/chevron_down',
@@ -519,8 +544,10 @@ def draw_branch_dropdown(
             )
             right_limit = br_copy_rect.left - painter.scaled_pixels(4)
 
+    init_repo_rect = widgets.get('init_repo')
+    header_title = 'Git Repository' if init_repo_rect is not None else 'Git & Branches'
     painter.clipped(
-        'Git & Branches',
+        header_title,
         pygame.Rect(
             header_rect.left, header_rect.top, max(20, right_limit - header_rect.left), header_h
         ),
@@ -529,6 +556,30 @@ def draw_branch_dropdown(
         pad=0,
         font=painter.small_bold_font,
     )
+
+    if init_repo_rect is not None:
+        divider_y = header_rect.bottom + painter.scaled_pixels(4)
+        pygame.draw.line(
+            painter.surface, theme.border, (inner_x, divider_y), (inner_x + inner_w, divider_y), 1
+        )
+        body_top = divider_y + painter.scaled_pixels(6)
+        body_bottom = max(body_top + 16, init_repo_rect.top - painter.scaled_pixels(6))
+        painter.wrapped_text(
+            pygame.Rect(inner_x, body_top, inner_w, body_bottom - body_top),
+            'Not a Git repository yet. Initialize Git to track changes, branches, and history.',
+            color=theme.muted,
+            small=True,
+            pad=0,
+        )
+        painter.button(
+            init_repo_rect,
+            'Initialize Git Repository',
+            theme.accent,
+            primary=True,
+            disabled=changes.git_busy,
+            hovered=mouse_pos is not None and init_repo_rect.collidepoint(mouse_pos),
+        )
+        return
 
     tab_branches = widgets.get('tab_branches')
     tab_stashes = widgets.get('tab_stashes')
@@ -561,23 +612,28 @@ def draw_branch_dropdown(
             small=True,
         )
 
+    fetch_rect = widgets['fetch']
+    pull_rect = widgets['pull']
+    push_rect = widgets['push']
+    if fetch_rect is None or pull_rect is None or push_rect is None:
+        return
     pull_label = (
         f'Pull ↓{changes.ahead_behind.behind}' if changes.ahead_behind.behind > 0 else 'Pull'
     )
     push_label = f'Push ↑{changes.ahead_behind.ahead}' if changes.ahead_behind.ahead > 0 else 'Push'
     painter.button(
-        widgets['fetch'],
+        fetch_rect,
         'Fetch',
         theme.muted,
         disabled=changes.git_busy,
-        hovered=mouse_pos is not None and widgets['fetch'].collidepoint(mouse_pos),
+        hovered=mouse_pos is not None and fetch_rect.collidepoint(mouse_pos),
     )
     painter.button(
-        widgets['pull'],
+        pull_rect,
         pull_label,
         theme.accent if changes.ahead_behind.behind > 0 else theme.muted,
         disabled=changes.git_busy,
-        hovered=mouse_pos is not None and widgets['pull'].collidepoint(mouse_pos),
+        hovered=mouse_pos is not None and pull_rect.collidepoint(mouse_pos),
     )
     pull_rebase = widgets.get('pull_rebase')
     if pull_rebase is not None:
@@ -589,15 +645,15 @@ def draw_branch_dropdown(
             hovered=mouse_pos is not None and pull_rebase.collidepoint(mouse_pos),
         )
     painter.button(
-        widgets['push'],
+        push_rect,
         push_label,
         theme.color('git_added') if changes.ahead_behind.ahead > 0 else theme.muted,
         primary=changes.ahead_behind.ahead > 0 and not changes.git_busy,
         disabled=changes.git_busy,
-        hovered=mouse_pos is not None and widgets['push'].collidepoint(mouse_pos),
+        hovered=mouse_pos is not None and push_rect.collidepoint(mouse_pos),
     )
 
-    div_y = widgets['fetch'].bottom + painter.scaled_pixels(4)
+    div_y = fetch_rect.bottom + painter.scaled_pixels(4)
     pygame.draw.line(painter.surface, theme.border, (inner_x, div_y), (inner_x + inner_w, div_y), 1)
 
     if changes.pending_stash_switch_branch is not None:

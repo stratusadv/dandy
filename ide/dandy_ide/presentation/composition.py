@@ -50,6 +50,7 @@ from dandy_ide.infrastructure.state_paths import (
 )
 from dandy_ide.infrastructure.system_stats import ProcStatsRepository
 from dandy_ide.infrastructure.system_theme import detect_theme_mode
+from dandy_ide.infrastructure.terminal import default_pty_spawner
 
 
 def settings_repository() -> JsonSettingsRepository:
@@ -145,6 +146,7 @@ def default_service(
         usage_monitor=DandyUsageMonitor(),
         workspace_lock=workspace_lock,
         diagnostics_factory=_create_lazy_diagnostics_port,
+        pty_spawner=default_pty_spawner(),
         connection_monitor=DefaultConnectionMonitor(probe_network=probe_network),
         state_repository=state_repo,
         settings_repository=settings_repository(),

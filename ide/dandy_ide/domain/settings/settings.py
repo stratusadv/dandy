@@ -4,9 +4,20 @@ from dandy_ide.domain.animation import SmoothScroll
 from dandy_ide.domain.events import FeedbackEvent, NotificationKind
 from dandy_ide.domain.exceptions import UnknownSettingUsageError
 from dandy_ide.domain.settings.defaults import (
-    AGENT_CLIMATE_CHOICES,
-    AGENT_CLIMATE_NAME,
-    AGENT_CLIMATE_OFF,
+    TERMINAL_AUTO_ACTIVATE_VENV_NAME,
+    TERMINAL_CLIMATE_CHOICES,
+    TERMINAL_CLIMATE_NAME,
+    TERMINAL_CLIMATE_OFF,
+    TERMINAL_CURSOR_BLINK_NAME,
+    TERMINAL_CURSOR_STYLE_CHOICES,
+    TERMINAL_CURSOR_STYLE_DEFAULT,
+    TERMINAL_CURSOR_STYLE_NAME,
+    TERMINAL_SCROLLBACK_CHOICES,
+    TERMINAL_SCROLLBACK_DEFAULT,
+    TERMINAL_SCROLLBACK_NAME,
+    TERMINAL_SHELL_PROFILE_CHOICES,
+    TERMINAL_SHELL_PROFILE_DEFAULT,
+    TERMINAL_SHELL_PROFILE_NAME,
     AUTOMATIC_FRAME_RATE,
     AUTOMATIC_UI_SCALE,
     BLUEPRINT_CHOICES,
@@ -873,20 +884,92 @@ class WorkspaceSettings:
         return self.synapse != SYNAPSE_OFF
 
     @property
-    def agent_climate(self) -> str:
+    def terminal_climate(self) -> str:
         return self._get_choice_setting(
-            AGENT_CLIMATE_NAME, AGENT_CLIMATE_CHOICES, AGENT_CLIMATE_OFF
+            TERMINAL_CLIMATE_NAME, TERMINAL_CLIMATE_CHOICES, TERMINAL_CLIMATE_OFF
         )
 
-    @agent_climate.setter
-    def agent_climate(self, value: str) -> None:
+    @terminal_climate.setter
+    def terminal_climate(self, value: str) -> None:
         self._set_choice_setting(
-            AGENT_CLIMATE_NAME, value, AGENT_CLIMATE_CHOICES, AGENT_CLIMATE_OFF
+            TERMINAL_CLIMATE_NAME, value, TERMINAL_CLIMATE_CHOICES, TERMINAL_CLIMATE_OFF
         )
 
     @property
-    def agent_climate_active(self) -> bool:
-        return self.agent_climate != AGENT_CLIMATE_OFF
+    def terminal_climate_active(self) -> bool:
+        return self.terminal_climate != TERMINAL_CLIMATE_OFF
+
+    @property
+    def terminal_shell_profile(self) -> str:
+        return self._get_choice_setting(
+            TERMINAL_SHELL_PROFILE_NAME,
+            TERMINAL_SHELL_PROFILE_CHOICES,
+            TERMINAL_SHELL_PROFILE_DEFAULT,
+        )
+
+    @terminal_shell_profile.setter
+    def terminal_shell_profile(self, value: str) -> None:
+        self._set_choice_setting(
+            TERMINAL_SHELL_PROFILE_NAME,
+            value,
+            TERMINAL_SHELL_PROFILE_CHOICES,
+            TERMINAL_SHELL_PROFILE_DEFAULT,
+        )
+
+    @property
+    def terminal_scrollback_lines(self) -> int:
+        raw = self._get_choice_setting(
+            TERMINAL_SCROLLBACK_NAME, TERMINAL_SCROLLBACK_CHOICES, TERMINAL_SCROLLBACK_DEFAULT
+        )
+        return int(raw) if raw.isdigit() else int(TERMINAL_SCROLLBACK_DEFAULT)
+
+    @terminal_scrollback_lines.setter
+    def terminal_scrollback_lines(self, value: int | str) -> None:
+        self._set_choice_setting(
+            TERMINAL_SCROLLBACK_NAME,
+            str(value),
+            TERMINAL_SCROLLBACK_CHOICES,
+            TERMINAL_SCROLLBACK_DEFAULT,
+        )
+
+    @property
+    def terminal_cursor_style(self) -> str:
+        return self._get_choice_setting(
+            TERMINAL_CURSOR_STYLE_NAME, TERMINAL_CURSOR_STYLE_CHOICES, TERMINAL_CURSOR_STYLE_DEFAULT
+        )
+
+    @terminal_cursor_style.setter
+    def terminal_cursor_style(self, value: str) -> None:
+        self._set_choice_setting(
+            TERMINAL_CURSOR_STYLE_NAME,
+            value,
+            TERMINAL_CURSOR_STYLE_CHOICES,
+            TERMINAL_CURSOR_STYLE_DEFAULT,
+        )
+
+    @property
+    def terminal_cursor_blink(self) -> bool:
+        return (
+            bool(self.get(TERMINAL_CURSOR_BLINK_NAME))
+            if self.holds(TERMINAL_CURSOR_BLINK_NAME)
+            else True
+        )
+
+    @terminal_cursor_blink.setter
+    def terminal_cursor_blink(self, value: bool) -> None:
+        self.set(TERMINAL_CURSOR_BLINK_NAME, bool(value))
+
+    @property
+    def terminal_auto_activate_venv(self) -> bool:
+        return (
+            bool(self.get(TERMINAL_AUTO_ACTIVATE_VENV_NAME))
+            if self.holds(TERMINAL_AUTO_ACTIVATE_VENV_NAME)
+            else False
+        )
+
+    @terminal_auto_activate_venv.setter
+    def terminal_auto_activate_venv(self, value: bool) -> None:
+        self.set(TERMINAL_AUTO_ACTIVATE_VENV_NAME, bool(value))
 
     @property
     def data_goblin(self) -> str:
@@ -908,7 +991,7 @@ class WorkspaceSettings:
             or self.caustics_active
             or self.koi_pond_active
             or self.retro_neon_active
-            or self.agent_climate_active
+            or self.terminal_climate_active
             or self.data_goblin_active
             or self.tube_tv in (TUBE_TV_HEAVY, TUBE_TV_VINTAGE)
         )

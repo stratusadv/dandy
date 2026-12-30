@@ -59,13 +59,16 @@ FULL_SPEC_GUIDELINES: tuple[str, ...] = (
     ),
     (
         'Handle real edge cases, error paths, and state transitions within the task scope '
-        'without over-engineering or adding speculative abstractions.'
+        'without over-engineering or adding speculative abstractions. Batch independent '
+        'reads, multi-hunk `edit_file` calls (`edits=[...]`), and chained verification '
+        'commands rather than micro-editing a file line-by-line across many turns.'
     ),
     (
         'Add or update tests covering the behavior you implement and run targeted tests '
-        'for the code you touched. Skip redundant repo-wide test suites during intermediate '
-        'tasks — Dandy runs Sentinel plan-wide verification automatically once the plan '
-        'finishes (run broader checks only if explicitly required by the task).'
+        'for the code you touched (on docs-only tasks, use lightweight doc/size/link checks '
+        'instead of unrelated code test suites). Skip redundant repo-wide test suites during '
+        'intermediate tasks — Dandy runs Sentinel plan-wide verification automatically once '
+        'the plan finishes (run broader checks only if explicitly required by the task).'
     ),
 )
 QUICK_SPEC_GUIDELINES: tuple[str, ...] = (
@@ -76,10 +79,13 @@ QUICK_SPEC_GUIDELINES: tuple[str, ...] = (
     ),
     (
         'Follow project tooling, environment commands, and architecture rules from Project '
-        'Instructions (`AGENTS.md`), while keeping verification lean and fast: run only the '
-        'targeted test(s) or direct check covering the code you changed. Skip full-suite runs, '
-        'exhaustive matrices, and extra repository-wide verification ceremonies unless strictly '
-        'required by the edit.'
+        'Instructions (`AGENTS.md`), while keeping verification lean and fast: batch reads, '
+        'edits, and 1–2 targeted verification commands rather than running one command per '
+        'turn. Run only the targeted test(s) or direct check covering the code you changed. '
+        'Skip full-suite runs, ad-hoc `/tmp` probe scripts when existing tests already cover '
+        'the behavior, exhaustive matrices, and extra repository-wide verification ceremonies '
+        'unless strictly required by the edit. Never retry a pre-existing failure in an '
+        'untouched test file.'
     ),
     (
         'Do not expand scope with speculative abstractions, extra documentation, or '

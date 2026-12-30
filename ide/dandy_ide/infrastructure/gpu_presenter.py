@@ -6,15 +6,13 @@ from typing import Protocol
 import pygame
 
 from dandy_ide.infrastructure.effects.ambient import (
-    AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
     AMBIENT_VERTEX_SHADER_SOURCE,
     CAUSTICS_FRAGMENT_SHADER_SOURCE,
     DATA_GOBLIN_FRAGMENT_SHADER_SOURCE,
     DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
     KOI_POND_FRAGMENT_SHADER_SOURCE,
     SYNAPSE_FRAGMENT_SHADER_SOURCE,
-    agent_climate_bounds,
-    agent_climate_preset_for_level,
+    TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE,
     caustics_preset_for_level,
     data_goblin_bounds,
     data_goblin_preset_for_level,
@@ -28,6 +26,8 @@ from dandy_ide.infrastructure.effects.ambient import (
     synapse_preset_for_level,
     synapse_segments_bounds,
     synapse_theme_palette,
+    terminal_climate_bounds,
+    terminal_climate_preset_for_level,
 )
 from dandy_ide.infrastructure.effects.crt_effect import CrtEffect
 from dandy_ide.infrastructure.effects.rain_effect import (
@@ -245,7 +245,7 @@ class OpenGlWindowPresenter:
         'koi_pond': (AMBIENT_VERTEX_SHADER_SOURCE, KOI_POND_FRAGMENT_SHADER_SOURCE),
         'retro_neon': (AMBIENT_VERTEX_SHADER_SOURCE, RETRO_NEON_FRAGMENT_SHADER_SOURCE),
         'synapse': (AMBIENT_VERTEX_SHADER_SOURCE, SYNAPSE_FRAGMENT_SHADER_SOURCE),
-        'agent_climate': (AMBIENT_VERTEX_SHADER_SOURCE, AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE),
+        'terminal_climate': (AMBIENT_VERTEX_SHADER_SOURCE, TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE),
         'data_goblin': (AMBIENT_VERTEX_SHADER_SOURCE, DATA_GOBLIN_FRAGMENT_SHADER_SOURCE),
     }
 
@@ -531,12 +531,12 @@ class OpenGlWindowPresenter:
                 self._write_uniform(rain_u, rain_program, 'u_ledges', packed_ledges)
                 rain_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
-            if effect.kind == 'agent_climate':
-                preset = agent_climate_preset_for_level(effect.level)
+            if effect.kind == 'terminal_climate':
+                preset = terminal_climate_preset_for_level(effect.level)
                 console_rect = effect.console_rect
                 if preset is None or console_rect is None:
                     continue
-                bounds = agent_climate_bounds(
+                bounds = terminal_climate_bounds(
                     console_rect,
                     temperature=float(effect.climate_temperature),
                     preset=preset,
@@ -547,7 +547,9 @@ class OpenGlWindowPresenter:
                     bounds, scale_x=scale_x, scale_y=scale_y, win_w=win_w, win_h=win_h
                 ):
                     continue
-                climate_program, climate_vao, climate_u = self._get_effect_pipeline('agent_climate')
+                climate_program, climate_vao, climate_u = self._get_effect_pipeline(
+                    'terminal_climate'
+                )
                 self._set_uniform(climate_u, climate_program, 'u_resolution', res)
                 self._set_uniform(climate_u, climate_program, 'u_time', float(effect.time))
                 self._set_uniform(climate_u, climate_program, 'u_scale', float(effect.scale))

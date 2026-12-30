@@ -62,6 +62,12 @@ def handle_click(
             if not service.explorer.explorer.git_changes.git_busy:
                 service.git_refresh_status(notify=True)
             return HandledClick()
+        init_repo = branch_dropdown.get('init_repo')
+        if init_repo is not None and init_repo.collidepoint(position):
+            if not service.explorer.explorer.git_changes.git_busy:
+                service.git_init_repo()
+                service.close_branch_dropdown()
+            return ClearField()
         tab_branches = branch_dropdown.get('tab_branches')
         if tab_branches is not None and tab_branches.collidepoint(position):
             service.git_set_branch_dropdown_tab('branches')
@@ -70,17 +76,20 @@ def handle_click(
         if tab_stashes is not None and tab_stashes.collidepoint(position):
             service.git_set_branch_dropdown_tab('stashes')
             return ClearField()
-        if branch_dropdown['fetch'].collidepoint(position):
+        fetch_rect = branch_dropdown['fetch']
+        if fetch_rect is not None and fetch_rect.collidepoint(position):
             service.git_fetch()
             return HandledClick()
-        if branch_dropdown['pull'].collidepoint(position):
+        pull_rect = branch_dropdown['pull']
+        if pull_rect is not None and pull_rect.collidepoint(position):
             service.git_pull()
             return HandledClick()
         pull_rebase = branch_dropdown.get('pull_rebase')
         if pull_rebase is not None and pull_rebase.collidepoint(position):
             service.git_pull(rebase=True)
             return HandledClick()
-        if branch_dropdown['push'].collidepoint(position):
+        push_rect = branch_dropdown['push']
+        if push_rect is not None and push_rect.collidepoint(position):
             service.git_push()
             return HandledClick()
         stash_confirm = branch_dropdown['stash_confirm']

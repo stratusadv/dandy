@@ -4,6 +4,7 @@ import os
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
 
 import argparse
+import contextlib
 from datetime import datetime
 from pathlib import Path
 
@@ -512,6 +513,23 @@ def build_server(
         ide.clear_agent_console()
         return {'cleared': True, 'state': ide.snapshot()}
 
+    @server.tool(
+        description='Read-only snapshot of the Dandy IDE integrated terminal tabs, split panes, CWD, and status.'
+    )
+    def terminal_state() -> dict[str, Any]:
+        ide.terminal.poll()
+        return ide.terminal.snapshot_for_agent(max_lines=40)
+
+    @server.tool(
+        description='Read recent plain-text output from the Dandy IDE integrated terminal (optional tab_id, pane_id, lines).'
+    )
+    def terminal_output(
+        tab_id: str | None = None, pane_id: str | None = None, lines: int = 200
+    ) -> dict[str, Any]:
+        ide.terminal.poll()
+        clamped = max(1, min(int(lines), 2000))
+        return ide.terminal.snapshot_for_agent(max_lines=clamped, tab_id=tab_id, pane_id=pane_id)
+
     @server.tool(description='Run git status for the active project.')
     def code_status() -> str:
         return ide.code.status() if ide.code is not None else ''
@@ -705,5 +723,18 @@ def main(argv: list[str] | None = None) -> None:
         args.read_only
         or (args.transport == 'streamable-http' and not args.allow_unauthenticated_http)
     )
-    server = build_server(project_root=project_root, read_only=effective_read_only)
-    server.run(transport=args.transport)
+    resolved_root = (project_root if project_root is not None else Path.cwd()).resolve()
+    ide = _default_mcp_service(resolved_root)
+    try:
+        server = build_server(
+            service=ide, project_root=resolved_root, read_only=effective_read_only
+        )
+        server.run(transport=args.transport)
+    finally:
+        # Declared best-effort boundary (verified-live): MCP shutdown must release service workers cleanly.
+        with contextlib.suppress(Exception):
+            ide.close()
+        with contextlib.suppress(Exception):
+            from dandy import shutdown_futures
+
+            shutdown_futures(timeout_seconds=1.0, permanent=True)

@@ -5437,58 +5437,58 @@ def _s272_discover_multiline_input_capped_4lines_light(root: Path) -> RenderCont
     return RenderContext(ide=ide, active_field='discover_input', buffer=draft, cursor=len(draft))
 
 
-def _s273_agent_climate_frozen_dark(root: Path) -> RenderContext:
+def _s273_terminal_climate_frozen_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.settings.agent_climate = 'normal'
+    ide.settings.terminal_climate = 'normal'
     ide.select_panel('plan')
     ide.tick(1.0)
-    return RenderContext(ide=ide, agent_climate_temperature=-0.96)
+    return RenderContext(ide=ide, terminal_climate_temperature=-0.96)
 
 
-def _s274_agent_climate_frozen_expanded_light(root: Path) -> RenderContext:
+def _s274_terminal_climate_frozen_expanded_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     _seed_console_entries(ide, plan_id, t4_id)
-    ide.settings.agent_climate = 'intense'
-    ide.console.expand(animated=False)
+    _seed_terminal_output(ide)
+    ide.settings.terminal_climate = 'intense'
     ide.select_panel('explore')
     ide.tick(1.0)
-    return RenderContext(ide=ide, agent_climate_temperature=-0.88)
+    return RenderContext(ide=ide, terminal_climate_temperature=-0.88)
 
 
-def _s275_agent_climate_warming_igniting_dark(root: Path) -> RenderContext:
+def _s275_terminal_climate_warming_igniting_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-climate-warm')
     _seed_console_entries(ide, plan_id, t4_id)
-    ide.settings.agent_climate = 'normal'
+    ide.settings.terminal_climate = 'normal'
     ide.select_panel('plan')
     ide.tick(1.0)
-    return RenderContext(ide=ide, agent_climate_temperature=0.38)
+    return RenderContext(ide=ide, terminal_climate_temperature=0.38)
 
 
-def _s276_agent_climate_rising_blaze_dark(root: Path) -> RenderContext:
+def _s276_terminal_climate_rising_blaze_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-climate-blaze')
     _seed_console_entries(ide, plan_id, t4_id)
-    ide.settings.agent_climate = 'intense'
+    ide.settings.terminal_climate = 'intense'
     ide.select_panel('plan')
     ide.tick(1.0)
-    return RenderContext(ide=ide, agent_climate_temperature=0.96)
+    return RenderContext(ide=ide, terminal_climate_temperature=0.96)
 
 
-def _s277_agent_climate_blaze_expanded_light(root: Path) -> RenderContext:
+def _s277_terminal_climate_blaze_expanded_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-climate-blaze-light')
     _seed_console_entries(ide, plan_id, t4_id)
-    ide.settings.agent_climate = 'normal'
-    ide.console.expand(animated=False)
+    _seed_terminal_output(ide)
+    ide.settings.terminal_climate = 'normal'
     ide.select_panel('spec')
     ide.tick(1.0)
-    return RenderContext(ide=ide, agent_climate_temperature=0.86)
+    return RenderContext(ide=ide, terminal_climate_temperature=0.86)
 
 
 def _seed_completed_spec_with_summary_and_timing(ide: IdeService) -> str:
@@ -5677,6 +5677,7 @@ def _s282_data_goblin_swarm_light(root: Path) -> RenderContext:
 
 def _seed_debug_inspector_snapshot(ide: IdeService, root: Path) -> None:
     from dandy_ide.domain.diagnostics.models import (
+        ConsoleDebugItem,
         DebugSnapshot,
         DiagnosticRecord,
         FlightEventItem,
@@ -5686,6 +5687,22 @@ def _seed_debug_inspector_snapshot(ide: IdeService, root: Path) -> None:
         WorkspaceInspectItem,
     )
     from dandy_ide.domain.diagnostics.state import DebugInspectorState
+
+    seeded_console = tuple(
+        ConsoleDebugItem(
+            timestamp=entry.timestamp,
+            kind=entry.kind.value,
+            badge=entry.kind.badge,
+            source=entry.source,
+            message=entry.message,
+            detail=f'[{entry.timestamp}] [{entry.kind.badge}] {entry.source}\n\n{entry.message}',
+            plan_id=entry.plan_id,
+            task_id=entry.task_id,
+            session_key=entry.session_key,
+            is_dangerous=entry.is_dangerous,
+        )
+        for entry in reversed(ide.console.console.entries)
+    )
 
     snapshot = DebugSnapshot(
         captured_at='2026-12-29 19:42:10',
@@ -5886,6 +5903,7 @@ def _seed_debug_inspector_snapshot(ide: IdeService, root: Path) -> None:
             gpu_accelerated=True,
             window_size=(1440, 900),
         ),
+        console_items=seeded_console,
     )
     state = DebugInspectorState()
     state.set_snapshot(snapshot)
@@ -5909,6 +5927,7 @@ def _s284_debug_inspector_logs_light_compact(root: Path) -> RenderContext:
     _seed_debug_inspector_snapshot(ide, root)
     assert ide.workspace.debug_inspector is not None
     ide.workspace.debug_inspector.select_tab('logs')
+    ide.workspace.debug_inspector.live_debug_logging = True
     ide.workspace.debug_inspector.set_notice('Exported redacted bundle: debug-export-20261229.json')
     return RenderContext(ide=ide)
 
@@ -5922,6 +5941,93 @@ def _s285_debug_inspector_workspace_dark(root: Path) -> RenderContext:
     assert ide.workspace.debug_inspector is not None
     ide.workspace.debug_inspector.select_tab('workspace')
     ide.workspace.debug_inspector.select_row(1)
+    return RenderContext(ide=ide)
+
+
+def _seed_terminal_output(ide: IdeService, *, split: bool = False) -> None:
+    ide.terminal.open(animated=False, focus=True, ensure_tab=True)
+    pane = ide.terminal.active_pane
+    if pane is not None:
+        pane.default_title = 'zsh'
+        pane.feed_bytes(
+            (
+                '\x1b[1;32m➜\x1b[0m \x1b[1;36mdandy\x1b[0m \x1b[35mgit:(main)\x1b[0m uv run pytest\r\n'
+                '\x1b[1m=== test session starts ===\x1b[0m\r\n'
+                'collected 42 items\r\n'
+                'tests/test_terminal.py \x1b[32m..........................................\x1b[0m [100%]\r\n'
+                '\x1b[33mWARN\x1b[0m sample.py:12: deprecation notice\r\n'
+                '\x1b[1;32m42 passed in 0.48s\x1b[0m\r\n'
+                '\x1b[1;32m➜\x1b[0m \x1b[1;36mdandy\x1b[0m '
+            ).encode()
+        )
+    if split:
+        right = ide.terminal.split_active_pane()
+        if right is not None:
+            right.screen.resize(90, 20)
+            right.default_title = 'bash'
+            right.feed_bytes(
+                b'\x1b[1;34m$\x1b[0m git status -sb\r\n'
+                b'## main...origin/main\r\n'
+                b' \x1b[32mM\x1b[0m ide/dandy_ide/domain/terminal/screen.py\r\n'
+                b' \x1b[31m??\x1b[0m ide/dandy_ide/infrastructure/terminal/\r\n'
+                b'\x1b[1;34m$\x1b[0m '
+            )
+
+
+def _s286_terminal_split_panes_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    _seed_terminal_output(ide, split=True)
+    ide.terminal.new_tab()
+    if ide.terminal.active_pane is not None:
+        ide.terminal.active_pane.default_title = 'python'
+    ide.terminal.select_tab(ide.terminal.tabs[0].tab_id)
+    ide.tick(0.5)
+    return RenderContext(ide=ide)
+
+
+def _s287_terminal_search_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    _seed_terminal_output(ide, split=False)
+    ide.terminal.open_search()
+    ide.terminal.set_search_query('passed')
+    ide.tick(0.5)
+    return RenderContext(ide=ide, active_field='terminal_search', buffer='passed', cursor=6)
+
+
+def _s288_terminal_maximized_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.select_panel('explore')
+    _seed_terminal_output(ide, split=True)
+    ide.terminal.set_height(720)
+    ide.tick(0.5)
+    return RenderContext(ide=ide)
+
+
+def _s289_terminal_collapsed_running_agent_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-terminal-collapsed')
+    _seed_terminal_output(ide, split=False)
+    ide.terminal.collapse(animated=False)
+    ide.select_panel('plan')
+    ide.tick(0.5)
+    return RenderContext(ide=ide)
+
+
+def _s290_debug_inspector_agent_console_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
+    _seed_console_entries(ide, plan_id, t4_id)
+    ide.select_panel('plan')
+    ide.tick(0.5)
+    _seed_debug_inspector_snapshot(ide, root)
+    assert ide.workspace.debug_inspector is not None
+    ide.workspace.debug_inspector.select_tab('console')
     return RenderContext(ide=ide)
 
 
@@ -7284,29 +7390,29 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         _s272_discover_multiline_input_capped_4lines_light,
     ),
     VisualScenario(
-        '273_agent_climate_frozen_dark',
-        'Dark theme Agent Climate frozen over collapsed bottom Agent Console with crystalline frost, corner hoarfrost, and hanging icicles',
-        _s273_agent_climate_frozen_dark,
+        '273_terminal_climate_frozen_dark',
+        'Dark theme Terminal Climate frozen over collapsed bottom Terminal with crystalline frost, corner hoarfrost, and hanging icicles',
+        _s273_terminal_climate_frozen_dark,
     ),
     VisualScenario(
-        '274_agent_climate_frozen_expanded_light',
-        'Light theme Agent Climate intense freeze across expanded Agent Console preserving log legibility with arctic icicles and frost crystals',
-        _s274_agent_climate_frozen_expanded_light,
+        '274_terminal_climate_frozen_expanded_light',
+        'Light theme Terminal Climate intense freeze across expanded Terminal preserving legibility with arctic icicles and frost crystals',
+        _s274_terminal_climate_frozen_expanded_light,
     ),
     VisualScenario(
-        '275_agent_climate_warming_igniting_dark',
-        'Dark theme Agent Climate warming up and catching fire along the bottom Agent Console border with molten glow and low flames',
-        _s275_agent_climate_warming_igniting_dark,
+        '275_terminal_climate_warming_igniting_dark',
+        'Dark theme Terminal Climate warming up and catching fire along the bottom Terminal border with molten glow and low flames',
+        _s275_terminal_climate_warming_igniting_dark,
     ),
     VisualScenario(
-        '276_agent_climate_rising_blaze_dark',
-        'Dark theme Agent Climate intense rising blaze and ascending sparks above the bottom Agent Console during long-running agent activity',
-        _s276_agent_climate_rising_blaze_dark,
+        '276_terminal_climate_rising_blaze_dark',
+        'Dark theme Terminal Climate intense rising blaze and ascending sparks above the bottom Terminal during long-running agent activity',
+        _s276_terminal_climate_rising_blaze_dark,
     ),
     VisualScenario(
-        '277_agent_climate_blaze_expanded_light',
-        'Light theme Agent Climate roaring blaze rising above an expanded Agent Console while keeping console log lines crisp and readable',
-        _s277_agent_climate_blaze_expanded_light,
+        '277_terminal_climate_blaze_expanded_light',
+        'Light theme Terminal Climate roaring blaze rising above an expanded Terminal while keeping terminal lines crisp and readable',
+        _s277_terminal_climate_blaze_expanded_light,
     ),
     VisualScenario(
         '278_spec_completion_summary_dark',
@@ -7348,5 +7454,30 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '285_debug_inspector_workspace_dark',
         'Dark theme Debug Inspector modal on Workspace tab inspecting SQLite store summary, specs, chats, and redacted workspace JSON',
         _s285_debug_inspector_workspace_dark,
+    ),
+    VisualScenario(
+        '286_terminal_split_panes_dark',
+        'Dark theme expanded bottom Terminal with multiple tabs and side-by-side split panes showing colored pytest and git output',
+        _s286_terminal_split_panes_dark,
+    ),
+    VisualScenario(
+        '287_terminal_search_light',
+        'Light theme expanded bottom Terminal with ANSI output and active in-terminal search bar highlighting matches',
+        _s287_terminal_search_light,
+    ),
+    VisualScenario(
+        '288_terminal_maximized_dark',
+        'Dark theme maximized bottom Terminal (~85% height) with split panes for full-height CLI/TUI sessions',
+        _s288_terminal_maximized_dark,
+    ),
+    VisualScenario(
+        '289_terminal_collapsed_running_agent_dark',
+        'Dark theme collapsed bottom Terminal status bar showing active shell, CWD, and live agent Halt pill',
+        _s289_terminal_collapsed_running_agent_dark,
+    ),
+    VisualScenario(
+        '290_debug_inspector_agent_console_dark',
+        'Dark theme Debug Inspector modal on the dedicated Agent Console tab with live stream entries and filter chips',
+        _s290_debug_inspector_agent_console_dark,
     ),
 )

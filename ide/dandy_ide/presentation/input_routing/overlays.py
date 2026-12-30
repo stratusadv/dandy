@@ -16,10 +16,13 @@ from dandy_ide.presentation.input_routing.outcome import (
 
 
 def _run_debug_action(action_id: str, service: IdeService) -> RoutingOutcome:
-    if action_id == 'toggle_debug_log':
-        service.diagnostics.toggle_live_debug_logging()
-    elif action_id == 'clear_logs':
+    if action_id == 'clear_logs':
         service.diagnostics.clear_recorded_errors()
+    elif action_id == 'clear_console':
+        service.clear_agent_console()
+        service.diagnostics.refresh()
+        if service.workspace.debug_inspector is not None:
+            service.workspace.debug_inspector.set_notice('Cleared Agent Console entries')
     elif action_id == 'capture_stacks':
         service.diagnostics.capture_thread_stacks()
     elif action_id == 'save_flight':
@@ -44,6 +47,9 @@ def handle_click(
         if debug_w['close'].collidepoint(position):
             service.close_debug_inspector()
             return ClearField()
+        if debug_w['debug_logging_button'].collidepoint(position):
+            service.diagnostics.toggle_live_debug_logging()
+            return HandledClick()
         if debug_w['pause_button'].collidepoint(position):
             service.diagnostics.toggle_paused()
             return HandledClick()

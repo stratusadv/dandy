@@ -28,5 +28,6 @@ class WriteFileTool(BaseTool):
         write_to_file(resolved_file_path, content)
 
         line_count = len(content.splitlines())
+        byte_count = len(content.encode('utf-8'))
 
-        return f'Successfully wrote {line_count} line(s) to "{file_path}".'
+        return f'Successfully wrote {line_count} line(s) ({byte_count} bytes) to "{file_path}".'

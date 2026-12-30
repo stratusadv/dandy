@@ -1,7 +1,7 @@
 from dandy_ide.domain.settings.defaults import (
-    AGENT_CLIMATE_CHOICES,
-    AGENT_CLIMATE_NAME,
-    AGENT_CLIMATE_OFF,
+    TERMINAL_CLIMATE_CHOICES,
+    TERMINAL_CLIMATE_NAME,
+    TERMINAL_CLIMATE_OFF,
     APP_CONTROLS_GROUP,
     BLUEPRINT_CHOICES,
     BLUEPRINT_NAME,
@@ -64,9 +64,6 @@ from dandy_ide.domain.settings.defaults import (
 from dandy_ide.domain.settings.settings import WorkspaceSettings
 
 __all__ = [
-    'AGENT_CLIMATE_CHOICES',
-    'AGENT_CLIMATE_NAME',
-    'AGENT_CLIMATE_OFF',
     'APP_CONTROLS_GROUP',
     'BLUEPRINT_CHOICES',
     'BLUEPRINT_NAME',
@@ -112,6 +109,9 @@ __all__ = [
     'SYNAPSE_CHOICES',
     'SYNAPSE_NAME',
     'SYNAPSE_OFF',
+    'TERMINAL_CLIMATE_CHOICES',
+    'TERMINAL_CLIMATE_NAME',
+    'TERMINAL_CLIMATE_OFF',
     'THEME_NAME',
     'TUBE_TV_CHOICES',
     'TUBE_TV_HEAVY',

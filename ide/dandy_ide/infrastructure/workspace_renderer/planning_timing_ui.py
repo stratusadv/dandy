@@ -92,9 +92,9 @@ def draw_timing_section(
 ) -> None:
     theme = painter.theme
     header_hovered = in_viewport and mouse_pos is not None and header_rect.collidepoint(mouse_pos)
-    chevron = '▾' if expanded else '▸'
     pill_text = format_timing_pill_label(timing)
-    header_label = f'{chevron} TIMING · {pill_text}' if pill_text else f'{chevron} TIMING'
+    header_label = f'TIMING · {pill_text}' if pill_text else 'TIMING'
+    label_color = accent if header_hovered else theme.muted
     if header_hovered:
         pygame.draw.rect(
             painter.surface,
@@ -102,10 +102,17 @@ def draw_timing_section(
             header_rect.inflate(painter.scaled_pixels(6), painter.scaled_pixels(2)),
             border_radius=painter.scaled_pixels(ROW_CORNER_RADIUS),
         )
+    chevron_size = painter.scaled_pixels(11)
+    chevron_icon = 'ui/chevron_down' if expanded else 'ui/chevron_right'
+    chevron_center = (header_rect.left + chevron_size // 2, header_rect.centery)
+    painter.icon(chevron_icon, chevron_center, chevron_size, label_color)
+    text_left = header_rect.left + chevron_size + painter.scaled_pixels(4)
     painter.clipped(
         header_label,
-        header_rect,
-        accent if header_hovered else theme.muted,
+        pygame.Rect(
+            text_left, header_rect.top, max(10, header_rect.right - text_left), header_rect.height
+        ),
+        label_color,
         small=True,
         pad=0,
         font=painter.hint_font,

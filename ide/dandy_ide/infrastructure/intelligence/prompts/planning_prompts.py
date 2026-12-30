@@ -191,7 +191,9 @@ def plans_and_tasks_prompt(
                     'Only create 2 or more plans when the spec spans genuinely independent '
                     'subsystems, high-risk boundaries, or sequential milestones that truly '
                     'benefit from separate checkpoints. Never pad or split work to hit an '
-                    'arbitrary plan count.'
+                    'arbitrary plan count, never split a single-file rewrite or compression '
+                    'across multiple plans, and never create a standalone audit or '
+                    'scratch-ledger plan before making edits.'
                 ),
                 (
                     'Do NOT create standalone "Tests", "Verification", "QA", or "Polish/Cleanup" '

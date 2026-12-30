@@ -79,24 +79,31 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             if footer.top < body.bottom - 1:
                 violations.append(f'footer[{panel_id}] overlaps body: {footer} vs {body}')
 
-    console_widgets = rects['agent_console']
-    console_rect = console_widgets['rect']
-    _check_rect('agent_console.rect', console_rect)
-    _check_rect('agent_console.header', console_widgets['header'])
-    if console_widgets['halt'] is not None:
-        _check_rect('agent_console.halt', console_widgets['halt'])
-    if console_widgets['resume'] is not None:
-        _check_rect('agent_console.resume', console_widgets['resume'])
-    if console_widgets['body'] is not None:
-        _check_rect('agent_console.body', console_widgets['body'])
-    if console_rect.top < top_bar.bottom:
-        violations.append(f'agent_console overlaps top_bar: {console_rect} vs {top_bar}')
+    terminal_widgets = rects['terminal']
+    terminal_rect = terminal_widgets['rect']
+    _check_rect('terminal.rect', terminal_rect)
+    _check_rect('terminal.header', terminal_widgets['header'])
+    if terminal_widgets['halt'] is not None:
+        _check_rect('terminal.halt', terminal_widgets['halt'])
+    if terminal_widgets['resume'] is not None:
+        _check_rect('terminal.resume', terminal_widgets['resume'])
+    if terminal_widgets['body'] is not None:
+        _check_rect('terminal.body', terminal_widgets['body'])
+    if terminal_widgets['search_bar'] is not None:
+        _check_rect('terminal.search_bar', terminal_widgets['search_bar'])
+    if terminal_rect.top < top_bar.bottom:
+        violations.append(f'terminal overlaps top_bar: {terminal_rect} vs {top_bar}')
     for panel_id in PANEL_IDS:
         bottom_rect = rects['footers'].get(panel_id) or rects['panels'][panel_id]
-        if bottom_rect.bottom > console_rect.top + 1:
+        if bottom_rect.bottom > terminal_rect.top + 1:
             violations.append(
-                f'panel[{panel_id}] overlaps agent_console: {bottom_rect} vs {console_rect}'
+                f'panel[{panel_id}] overlaps terminal: {bottom_rect} vs {terminal_rect}'
             )
+    pane_rects = [pane['rect'] for pane in terminal_widgets['panes']]
+    for idx, pane_rect in enumerate(pane_rects):
+        _check_rect(f'terminal.pane[{idx}]', pane_rect)
+        if idx > 0 and pane_rect.left < pane_rects[idx - 1].right - 1:
+            violations.append(f'terminal split panes overlap: {pane_rects[idx - 1]} vs {pane_rect}')
 
     explore_widgets = rects['widgets'].get('explore', {})
     for key in (
@@ -362,23 +369,47 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             violations.append(
                 f'branch_dropdown refresh outside card: {bd["refresh"]} vs {bd["rect"]}'
             )
-        for btn_key in ('fetch', 'pull', 'push'):
-            _check_rect(f'branch_dropdown.{btn_key}', bd[btn_key])
-            if bd['refresh'].colliderect(bd[btn_key]):
+        init_repo_rect = bd.get('init_repo')
+        if init_repo_rect is not None:
+            _check_rect('branch_dropdown.init_repo', init_repo_rect)
+            if not bd['rect'].contains(init_repo_rect):
                 violations.append(
-                    f'branch_dropdown refresh overlaps {btn_key}: {bd["refresh"]} vs {bd[btn_key]}'
+                    f'branch_dropdown init_repo outside card: {init_repo_rect} vs {bd["rect"]}'
                 )
-        if bd['fetch'].colliderect(bd['pull']) or bd['pull'].colliderect(bd['push']):
-            violations.append(
-                f'branch_dropdown sync buttons overlap: {bd["fetch"]}, {bd["pull"]}, {bd["push"]}'
-            )
-        pull_rebase_rect = bd.get('pull_rebase')
-        if pull_rebase_rect is not None:
-            _check_rect('branch_dropdown.pull_rebase', pull_rebase_rect)
-            if bd['pull'].colliderect(pull_rebase_rect) or pull_rebase_rect.colliderect(bd['push']):
+            if bd['refresh'].colliderect(init_repo_rect):
                 violations.append(
-                    f'branch_dropdown pull_rebase overlaps sync row: {pull_rebase_rect}'
+                    f'branch_dropdown refresh overlaps init_repo: {bd["refresh"]} vs {init_repo_rect}'
                 )
+        else:
+            for btn_key in ('fetch', 'pull', 'push'):
+                btn_rect = bd[btn_key]
+                assert btn_rect is not None
+                _check_rect(f'branch_dropdown.{btn_key}', btn_rect)
+                if bd['refresh'].colliderect(btn_rect):
+                    violations.append(
+                        f'branch_dropdown refresh overlaps {btn_key}: {bd["refresh"]} vs {btn_rect}'
+                    )
+            fetch_rect = bd['fetch']
+            pull_rect = bd['pull']
+            push_rect = bd['push']
+            if (
+                fetch_rect is not None
+                and pull_rect is not None
+                and push_rect is not None
+                and (fetch_rect.colliderect(pull_rect) or pull_rect.colliderect(push_rect))
+            ):
+                violations.append(
+                    f'branch_dropdown sync buttons overlap: {fetch_rect}, {pull_rect}, {push_rect}'
+                )
+            pull_rebase_rect = bd.get('pull_rebase')
+            if pull_rebase_rect is not None and pull_rect is not None and push_rect is not None:
+                _check_rect('branch_dropdown.pull_rebase', pull_rebase_rect)
+                if pull_rect.colliderect(pull_rebase_rect) or pull_rebase_rect.colliderect(
+                    push_rect
+                ):
+                    violations.append(
+                        f'branch_dropdown pull_rebase overlaps sync row: {pull_rebase_rect}'
+                    )
         for opt_key in (
             'tab_branches',
             'tab_stashes',

@@ -147,7 +147,7 @@ def extract_rain_ledges(
             for header_rect in headers.values():
                 _add_rect(header_rect, header_weight, inset=2.0)
 
-        console = rects.get('agent_console')
+        console = rects.get('terminal') or rects.get('agent_console')
         if isinstance(console, Mapping):
             _add_rect(console.get('header'), 0.86, inset=2.0)
 

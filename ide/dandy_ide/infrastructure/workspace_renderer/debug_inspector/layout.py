@@ -2,6 +2,7 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.diagnostics.models import (
+    DEBUG_TAB_CONSOLE,
     DEBUG_TAB_FLIGHT,
     DEBUG_TAB_LOGS,
     DEBUG_TAB_OVERVIEW,
@@ -21,12 +22,11 @@ from dandy_ide.infrastructure.workspace_renderer.modal_window import (
 )
 
 
-def _context_actions_for_tab(tab_id: str, *, live_debug_logging: bool) -> list[tuple[str, str]]:
+def _context_actions_for_tab(tab_id: str) -> list[tuple[str, str]]:
     if tab_id == DEBUG_TAB_LOGS:
-        return [
-            ('toggle_debug_log', 'DEBUG: ON' if live_debug_logging else 'DEBUG: OFF'),
-            ('clear_logs', 'Clear'),
-        ]
+        return [('clear_logs', 'Clear')]
+    if tab_id == DEBUG_TAB_CONSOLE:
+        return [('clear_console', 'Clear')]
     if tab_id == DEBUG_TAB_PROCESSES:
         return [('capture_stacks', 'Capture Stacks')]
     if tab_id == DEBUG_TAB_FLIGHT:
@@ -71,6 +71,10 @@ def debug_inspector_widgets(
     refresh_button = pygame.Rect(copy_report_button.left - gap - refresh_w, btn_y, refresh_w, btn_h)
     pause_w = metrics.scaled_pixels(62)
     pause_button = pygame.Rect(refresh_button.left - gap - pause_w, btn_y, pause_w, btn_h)
+    debug_logging_w = metrics.scaled_pixels(112)
+    debug_logging_button = pygame.Rect(
+        pause_button.left - gap - debug_logging_w, btn_y, debug_logging_w, btn_h
+    )
 
     inner_x = rect.left + pad
     inner_w = max(160, rect.width - 2 * pad)
@@ -106,8 +110,7 @@ def debug_inspector_widgets(
     search_w = min(metrics.scaled_pixels(220), max(metrics.scaled_pixels(110), inner_w // 4))
     search_rect = pygame.Rect(rect.right - pad - search_w, cursor_y, search_w, toolbar_h)
 
-    live_debug = state.live_debug_logging if state is not None else False
-    action_specs = _context_actions_for_tab(active_tab, live_debug_logging=live_debug)
+    action_specs = _context_actions_for_tab(active_tab)
     action_buttons: list[tuple[str, str, pygame.Rect]] = []
     action_right = search_rect.left - gap
     for action_id, label in reversed(action_specs):
@@ -185,6 +188,7 @@ def debug_inspector_widgets(
     return {
         'rect': rect,
         'close': close_button,
+        'debug_logging_button': debug_logging_button,
         'pause_button': pause_button,
         'refresh_button': refresh_button,
         'copy_report_button': copy_report_button,

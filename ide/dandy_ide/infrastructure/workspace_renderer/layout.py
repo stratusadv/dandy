@@ -3,9 +3,11 @@ from typing import TYPE_CHECKING
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.terminal.session import TERMINAL_MAX_HEIGHT_RATIO
 from dandy_ide.domain.workspace import PANEL_IDS, PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, SceneLayout
 from dandy_ide.infrastructure.workspace_renderer.layout_console import widgets as console_widgets
+from dandy_ide.infrastructure.workspace_renderer.layout_terminal import widgets as terminal_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_discover import widgets as discover_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_explore import widgets as explore_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_overlays import (
@@ -71,9 +73,9 @@ def layout(
     )
 
     branch_button: pygame.Rect | None = None
+    branch_left = project_button.right + metrics.scaled_pixels(6)
+    max_branch_width = connection_button.left - branch_left - metrics.scaled_pixels(8)
     if ide.project.git_branch:
-        branch_left = project_button.right + metrics.scaled_pixels(6)
-        max_branch_width = connection_button.left - branch_left - metrics.scaled_pixels(8)
         git_changes = ide.explorer.explorer.git_changes
         ab_text = git_changes.ahead_behind.badge_text
         op_label = (
@@ -88,30 +90,39 @@ def layout(
         desired_branch_width = metrics.scaled_pixels(
             max(68, min(260, (len(ide.project.git_branch) + extra_chars) * 8 + 40))
         )
-        if max_branch_width >= metrics.scaled_pixels(54):
-            branch_button = pygame.Rect(
-                branch_left,
-                top_bar.centery - connection_height // 2,
-                min(desired_branch_width, max_branch_width),
-                connection_height,
-            )
+    else:
+        desired_branch_width = metrics.scaled_pixels(94)
+    if max_branch_width >= metrics.scaled_pixels(54):
+        branch_button = pygame.Rect(
+            branch_left,
+            top_bar.centery - connection_height // 2,
+            min(desired_branch_width, max_branch_width),
+            connection_height,
+        )
 
     window_top = top_bar.bottom + 1
     available_below_top = max(0, height - window_top)
 
-    console_state = ide.console.console
+    terminal_drawer = ide.terminal.drawer
     collapsed_height = min(metrics.console_collapsed_height, available_below_top)
-    target_expanded = metrics.scaled_pixels(console_state.expanded_height)
-    max_expanded = max(collapsed_height, int(available_below_top * 0.55))
-    expanded_height = min(target_expanded, max_expanded)
-    height_fraction = console_state.height_fraction()
-    console_height = round(
+    max_expanded = min(
+        max(collapsed_height, available_below_top - 4),
+        max(collapsed_height, int(height * TERMINAL_MAX_HEIGHT_RATIO)),
+    )
+    if terminal_drawer.maximized:
+        expanded_height = max_expanded
+    else:
+        target_expanded = metrics.scaled_pixels(terminal_drawer.expanded_height)
+        expanded_height = min(target_expanded, max_expanded)
+    height_fraction = terminal_drawer.height_fraction()
+    terminal_height = round(
         collapsed_height + (expanded_height - collapsed_height) * height_fraction
     )
-    console_rect = pygame.Rect(0, height - console_height, width, console_height)
-    agent_console = console_widgets(console_rect, ide, metrics)
+    terminal_rect = pygame.Rect(0, height - terminal_height, width, terminal_height)
+    terminal_layout = terminal_widgets(terminal_rect, ide, metrics, painter=painter)
+    agent_console = console_widgets(terminal_rect, ide, metrics)
 
-    window_height = max(0, console_rect.top - window_top)
+    window_height = max(0, terminal_rect.top - window_top)
     panel_widths = ide.workspace.widths(width)
     target_panel_widths = ide.workspace.target_widths(width)
 
@@ -276,6 +287,7 @@ def layout(
         'panels': panels,
         'footers': footers,
         'widgets': widgets,
+        'terminal': terminal_layout,
         'agent_console': agent_console,
         'settings': settings_layout,
         'keymap': keymap_layout,

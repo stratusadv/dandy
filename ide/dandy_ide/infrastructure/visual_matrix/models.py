@@ -30,7 +30,7 @@ class RenderContext:
     discover_draft: str = ''
     ui_selection: UiTextSelection | None = None
     synapse_bolts: tuple[SynapseBolt, ...] = ()
-    agent_climate_temperature: float | None = None
+    terminal_climate_temperature: float | None = None
     data_goblin_snapshot: DataGoblinSnapshot | None = None
 
 

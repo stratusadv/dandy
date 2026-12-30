@@ -177,6 +177,17 @@ def apply_scrollbar_drag(
         if selected_chat is not None:
             selected_chat.jump_to_scroll(value, max_scroll=drag.max_scroll)
         return
+    if target.startswith('terminal:'):
+        pane_id = target.removeprefix('terminal:')
+        located = service.terminal.workspace.find_pane(pane_id)
+        if located is not None:
+            _tab, pane = located
+            max_offset = pane.screen.scrollback_count
+            clamped = max(0.0, min(drag.max_scroll, value))
+            offset_from_bottom = max(0, min(max_offset, round(drag.max_scroll - clamped)))
+            pane.scroll_offset = offset_from_bottom
+            pane.follow_tail = offset_from_bottom == 0
+        return
     if target == 'console':
         console = service.console.console
         clamped = max(0.0, min(drag.max_scroll, value))

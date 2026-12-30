@@ -299,6 +299,29 @@ class PaletteService:
                 )
             )
 
+        terminal_commands: tuple[tuple[str, str, str], ...] = (
+            ('terminal_new_tab', 'Terminal: New Tab', 'Ctrl+Shift+T'),
+            ('terminal_split', 'Terminal: Split Pane Side-by-Side', 'Ctrl+Shift+\\'),
+            ('terminal_search', 'Terminal: Search Output', 'Ctrl+Shift+F'),
+            ('terminal_clear', 'Terminal: Clear Active Pane', ''),
+            ('terminal_maximize', 'Terminal: Toggle Maximize Drawer', 'Ctrl+Shift+M'),
+            ('terminal_open_here', 'Terminal: Open Selected Folder in Terminal', ''),
+            ('terminal_run_file', 'Terminal: Run Selected File in Terminal', ''),
+        )
+        for cmd_id, title, shortcut in terminal_commands:
+            item_id = f'cmd:{cmd_id}'
+            items.append(
+                PaletteItem(
+                    id=item_id,
+                    category=PaletteCategory.COMMAND,
+                    title=title,
+                    subtitle='Terminal',
+                    target_id=cmd_id,
+                    shortcut=shortcut,
+                    priority=self.history.bonus(item_id),
+                )
+            )
+
         for setting_key in settings.keys():  # noqa: SIM118
             setting_item_id = f'setting:{setting_key}'
             items.append(

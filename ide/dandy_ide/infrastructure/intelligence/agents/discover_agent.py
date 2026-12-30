@@ -1,4 +1,5 @@
 import atexit
+from collections.abc import Callable
 import contextlib
 import weakref
 from pathlib import Path
@@ -40,6 +41,7 @@ class IdeDiscoverAgent(CodingAgent):
         action_sink: list[DiscoverWorkspaceAction] | None = None,
         # Dynamic seam: JSON-serializable IDE state snapshot passed to inspection tools.
         ide_snapshot: dict[str, Any] | None = None,
+        terminal_reader: Callable[..., dict[str, Any]] | None = None,
         browser_session: BrowserSession | None = None,
         config_name: str | None = None,
         max_tool_rounds: int | None = None,
@@ -63,7 +65,7 @@ class IdeDiscoverAgent(CodingAgent):
             include_web=True, vision_enabled=vision_enabled, audio_enabled=audio_enabled
         )
         tools.append(BrowserTool(session=self._browser_session))
-        tools.extend(build_ide_inspection_tools(ide_snapshot))
+        tools.extend(build_ide_inspection_tools(ide_snapshot, terminal_reader=terminal_reader))
         tools.extend(build_workspace_draft_tools(spec_sink, plan_sink))
         if action_sink is not None:
             tools.extend(build_ide_action_tools(action_sink, ide_snapshot))

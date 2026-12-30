@@ -102,7 +102,7 @@ class EditFileTool(BaseTool):
             write_to_file(resolved_file_path, pending_content)
 
         syntax_warning = self._check_syntax(resolved_file_path, pending_content)
-        success = self._success_message(file_path, reports)
+        success = self._success_message(file_path, reports, pending_content)
         if syntax_warning:
             return f'{success}\n{syntax_warning}'
         return success
@@ -225,17 +225,20 @@ class EditFileTool(BaseTool):
         return f'{prefix} The file was left unchanged.'
 
     @staticmethod
-    def _success_message(file_path: str, reports: list[str]) -> str:
+    def _success_message(file_path: str, reports: list[str], content: str) -> str:
+        line_count = len(content.splitlines())
+        byte_count = len(content.encode('utf-8'))
+        size_summary = f'file now {line_count} lines, {byte_count} bytes'
         if len(reports) == 1:
             count_and_location, _, snippet = reports[0].partition(' (')
             snippet = snippet.rstrip(')')
 
-            return f'Applied {count_and_location} to "{file_path}" ({snippet}).'
+            return f'Applied {count_and_location} to "{file_path}" ({snippet}; {size_summary}).'
 
         total_replacements = sum(int(report.split(' ')[0]) for report in reports)
         detail = '; '.join(f'edit {index}: {report}' for index, report in enumerate(reports, 1))
 
         return (
             f'Applied {len(reports)} edits ({total_replacements} replacements) to '
-            f'"{file_path}" \u2014 {detail}.'
+            f'"{file_path}" \u2014 {detail} ({size_summary}).'
         )

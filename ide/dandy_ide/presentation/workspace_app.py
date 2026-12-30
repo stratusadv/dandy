@@ -20,19 +20,20 @@ from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.domain.keymap import GLOBAL_SCOPE
 from dandy_ide.domain.palette import PaletteCategory
 from dandy_ide.domain.repositories import Clipboard, FilePicker, WorkspaceLockPort
+from dandy_ide.domain.terminal.session import TERMINAL_MAX_HEIGHT_RATIO
 from dandy_ide.domain.text.ui_selection import UiTextSelection
 from dandy_ide.domain.workspace import PANEL_IDS
 from dandy_ide.infrastructure.assets import load_window_icon
 from dandy_ide.infrastructure.clipboard import SystemClipboard
 from dandy_ide.infrastructure.file_picker import OsFilePicker
 from dandy_ide.infrastructure.effects.ambient import (
-    AgentClimateTracker,
     DataGoblinSnapshot,
     DataGoblinTracker,
     SynapseBolt,
     SynapseTracker,
-    resolve_agent_climate_activity,
+    TerminalClimateTracker,
     resolve_ambient_focus,
+    resolve_terminal_climate_activity,
 )
 from dandy_ide.infrastructure.effects.crt_effect import CrtEffect
 from dandy_ide.infrastructure.gpu_presenter import WindowPresenter, create_window_presenter
@@ -54,6 +55,7 @@ from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
 from dandy_ide.infrastructure.workspace_renderer.explore_image import compute_image_fit_scale
 from dandy_ide.infrastructure.workspace_renderer.geometry import SceneLayout
 from dandy_ide.infrastructure.workspace_renderer.layout import layout
+from dandy_ide.infrastructure.workspace_renderer.terminal import clear_terminal_row_cache
 from dandy_ide.presentation.composition import default_service
 from dandy_ide.presentation.copy_routing import (
     allowed_copy_scopes,
@@ -124,18 +126,20 @@ from dandy_ide.presentation.input_routing import (
     StartImagePanDrag,
     StartScrollbarDrag,
     StartSplitterDrag,
+    StartTerminalDividerDrag,
+    StartTerminalSelectionDrag,
     StartTextSelectionDrag,
     ToggleFullScreen,
     ToggleMaximizeWindow,
     code_editor,
     commands,
-    console,
     discover,
     explorer,
     overlays,
     page_step_for_capacity,
     plan,
     spec,
+    terminal,
     text_entry,
     top_bar,
 )
@@ -234,6 +238,7 @@ class WorkspaceApp:
     ) -> None:
         self._closed: bool = False
         self._shutdown_requested: bool = False
+        self._shutdown_signal_count: int = 0
         created_service: IdeService | None = None
         created_presenter: WindowPresenter | None = None
         pygame.init()
@@ -309,6 +314,13 @@ class WorkspaceApp:
             self._last_workspace_reset_count: int = self.service.workspace.reset_count
             self._dragging_splitter: bool = False
             self._dragging_console_splitter: bool = False
+            self._dragging_terminal_divider: int | None = None
+            self._terminal_selection_drag: tuple[str, int, int] | None = None
+            self._last_terminal_keydown_text: str = ''
+            self._last_terminal_click_at: float = 0.0
+            self._last_terminal_click_pos: tuple[int, int] | None = None
+            self._terminal_click_count: int = 0
+            self.service.terminal.set_wake_callback(self._wake_event_loop)
             self._dragging_horizontal_scroll: bool = False
             self._scrollbar_drag: ActiveScrollbarDrag | None = None
             self._last_md_block_click: tuple[float, int] = (0.0, -1)
@@ -335,7 +347,7 @@ class WorkspaceApp:
             self._neon_focus_vel: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
             self._last_neon_step_at: float | None = None
             self._synapse_tracker = SynapseTracker()
-            self._agent_climate_tracker = AgentClimateTracker()
+            self._terminal_climate_tracker = TerminalClimateTracker()
             self._data_goblin_tracker = DataGoblinTracker()
             self._cursor_mode: str = 'arrow'
             self._is_maximized: bool = False
@@ -499,7 +511,7 @@ class WorkspaceApp:
                 ('koi_pond', settings.koi_pond_active),
                 ('retro_neon', settings.retro_neon_active),
                 ('synapse', settings.synapse_active),
-                ('agent_climate', settings.agent_climate_active),
+                ('terminal_climate', settings.terminal_climate_active),
                 ('data_goblin', settings.data_goblin_active),
             )
             if active
@@ -1042,6 +1054,8 @@ class WorkspaceApp:
             self.service.set_repo_search_query(self.buffer)
         elif self.active_field == 'debug_search':
             self.service.diagnostics.set_search_query(self.buffer)
+        elif self.active_field == 'terminal_search':
+            self.service.terminal.set_search_query(self.buffer)
         elif self.active_field == 'llm_host':
             self.service.workspace.llm_draft_host = self.buffer
         elif self.active_field == 'llm_api_key':
@@ -1153,6 +1167,13 @@ class WorkspaceApp:
                 or (
                     self.active_field == 'debug_search'
                     and self.service.workspace.debug_inspector is None
+                )
+                or (
+                    self.active_field == 'terminal_search'
+                    and (
+                        not self.service.terminal.is_open
+                        or not self.service.terminal.workspace.search.open
+                    )
                 )
             ):
                 self._blur_field()
@@ -1761,6 +1782,12 @@ class WorkspaceApp:
             and self.active_field != 'debug_search'
         ):
             return commands.handle_debug_inspector_keys(event, self.service, is_repeat=repeated)
+        if global_command == 'terminal':
+            if not repeated:
+                if self.active_field is not None:
+                    self._blur_field()
+                self.service.toggle_terminal()
+            return HandledClick()
         if global_command in ('maximize_window', 'toggle_full_screen'):
             if repeated:
                 return HandledClick()
@@ -1843,6 +1870,27 @@ class WorkspaceApp:
                 return outcome
             return HandledClick()
 
+        if (
+            self.service.terminal.is_focused
+            and not self.service.settings.open
+            and not self.service.keymap_open
+            and not self.service.explorer.explorer.repo_search.open
+            and self.service.workspace.inspected_deviation_id is None
+            and self.service.workspace.inspected_question_id is None
+            and self.service.workspace.inspected_diagram is None
+        ):
+            typed_character = self._resolved_unicode(event, is_repeat=repeated)
+            term_outcome, term_emitted = terminal.handle_terminal_key(
+                event,
+                chord,
+                self.service,
+                clipboard=self._clipboard,
+                typed_character=typed_character,
+                is_repeat=repeated,
+            )
+            self._last_terminal_keydown_text = term_emitted
+            return term_outcome
+
         if self._is_code_editor_active():
             if global_command == 'quit':
                 return QuitRequested()
@@ -1877,6 +1925,16 @@ class WorkspaceApp:
             if global_command == 'keybindings':
                 if not repeated:
                     self.service.toggle_keymap_panel()
+                return HandledClick()
+            if (
+                bool(event.mod & pygame.KMOD_ALT)
+                and not bool(event.mod & (pygame.KMOD_CTRL | pygame.KMOD_SHIFT))
+                and event.key == pygame.K_DOWN
+                and self.service.terminal.is_open
+            ):
+                if not repeated:
+                    self.service.terminal.focus()
+                    self.service.emit(FeedbackEvent.NAVIGATE)
                 return HandledClick()
             typed_character = self._resolved_unicode(event, is_repeat=repeated)
             vis_lines, vis_cols = self._editor_viewport_dimensions()
@@ -1948,7 +2006,27 @@ class WorkspaceApp:
         if outcome is not None:
             return outcome
 
-        outcome = console.handle_click(position, rects, self.service)
+        now = time.monotonic()
+        if (
+            self._last_terminal_click_pos is not None
+            and now - self._last_terminal_click_at <= 0.40
+            and abs(position[0] - self._last_terminal_click_pos[0]) <= 6
+            and abs(position[1] - self._last_terminal_click_pos[1]) <= 6
+        ):
+            self._terminal_click_count = min(3, self._terminal_click_count + 1)
+        else:
+            self._terminal_click_count = 1
+        self._last_terminal_click_at = now
+        self._last_terminal_click_pos = position
+
+        outcome = terminal.handle_click(
+            position,
+            rects,
+            self.service,
+            button=1,
+            mods=pygame.key.get_mods(),
+            click_count=self._terminal_click_count,
+        )
         if outcome is not None:
             return outcome
 
@@ -2210,21 +2288,9 @@ class WorkspaceApp:
                     -delta_y * base_px, max_scroll=settings_w['max_scroll'], animated=animated
                 )
             return
-        console_widgets = rects['agent_console']
-        console_body = console_widgets['body']
-        if (
-            delta_y != 0
-            and self.service.console.console.open
-            and console_widgets['expanded']
-            and console_body is not None
-            and console_body.collidepoint(mouse_pos)
+        if terminal.handle_wheel(
+            mouse_pos, delta_y, rects, self.service, mods=pygame.key.get_mods()
         ):
-            console_row_h = self._row_stride_pixels(
-                [r for _idx, r in console_widgets['entry_rows']], code_line_height(painter)
-            )
-            self.service.scroll_agent_console(
-                -delta_y * (base_px / console_row_h), max(1, console_widgets['visible_rows'])
-            )
             return
         if self.service.workspace.active_panel != 'explore' and delta_y != 0:
             explore_widgets = rects['widgets']['explore']
@@ -2403,7 +2469,7 @@ class WorkspaceApp:
         desired = 'arrow'
         if self._dragging_console_splitter:
             desired = 'ns'
-        elif self._dragging_splitter:
+        elif self._dragging_splitter or self._dragging_terminal_divider is not None:
             desired = 'we'
         elif self._scrollbar_drag is not None:
             desired = 'hand'
@@ -2421,16 +2487,28 @@ class WorkspaceApp:
                     buffer=self.buffer,
                 )
             )
-            console_widgets = resolved_rects['agent_console']
-            console_splitter = console_widgets['splitter']
+            terminal_widgets = resolved_rects['terminal']
+            terminal_splitter = terminal_widgets['splitter']
             if (
-                console_widgets['expanded']
-                and console_splitter is not None
-                and console_splitter.collidepoint(self._mouse_pos)
+                terminal_widgets['expanded']
+                and terminal_splitter is not None
+                and terminal_splitter.collidepoint(self._mouse_pos)
             ):
                 desired = 'ns'
-            elif console_widgets['header'].collidepoint(self._mouse_pos):
+            elif terminal_widgets['expanded'] and any(
+                div_rect.collidepoint(self._mouse_pos)
+                for _div_idx, div_rect in terminal_widgets['dividers']
+            ):
+                desired = 'we'
+            elif self.service.terminal.drawer.hovered_link is not None or terminal_widgets[
+                'header'
+            ].collidepoint(self._mouse_pos):
                 desired = 'hand'
+            elif terminal_widgets['expanded'] and any(
+                pane_geom['text_rect'].collidepoint(self._mouse_pos)
+                for pane_geom in terminal_widgets['panes']
+            ):
+                desired = 'ibeam'
             elif self.service.workspace.active_panel == 'explore':
                 panel_widgets = resolved_rects['widgets']['explore']
                 if 'splitter' in panel_widgets and panel_widgets['splitter'].collidepoint(
@@ -2586,7 +2664,7 @@ class WorkspaceApp:
     def apply_outcome(self, outcome: RoutingOutcome) -> bool:
         match outcome:
             case QuitRequested():
-                return False
+                return not self.service.request_quit()
             case HandledClick():
                 return True
             case ToggleMaximizeWindow():
@@ -3026,6 +3104,14 @@ class WorkspaceApp:
             case StartConsoleSplitterDrag():
                 self._dragging_console_splitter = True
                 return True
+            case StartTerminalDividerDrag(divider_index=divider_index):
+                self._dragging_terminal_divider = divider_index
+                return True
+            case StartTerminalSelectionDrag(
+                pane_id=pane_id, anchor_line=anchor_line, anchor_column=anchor_column
+            ):
+                self._terminal_selection_drag = (pane_id, anchor_line, anchor_column)
+                return True
             case StartImagePanDrag():
                 self._dragging_image_pan = True
                 self._last_pan_pos = self._mouse_pos
@@ -3063,6 +3149,8 @@ class WorkspaceApp:
         self._sync_field_focus()
         if self.active_field is not None:
             self.apply_outcome(AppendTypedText(text))
+        elif self.service.terminal.is_focused:
+            self.service.terminal.send_text(text)
         elif self._is_code_editor_active():
             vis_lines, vis_cols = self._editor_viewport_dimensions()
             if self.service.explorer.explorer.edit_insert_text(text, now=time.monotonic()):
@@ -3079,7 +3167,8 @@ class WorkspaceApp:
                 and event.type == _WINDOW_CLOSE_EVENT
                 and getattr(event, 'window', None) in (None, self.window)
             ):
-                running = False
+                if self._shutdown_requested or self.service.request_quit():
+                    running = False
             elif _WINDOW_MAXIMIZED_EVENT is not None and event.type == _WINDOW_MAXIMIZED_EVENT:
                 self._is_maximized = True
                 self._sync_window_surface()
@@ -3153,6 +3242,7 @@ class WorkspaceApp:
                 )
                 question_before = self.service.workspace.inspected_question_id
                 self._last_editor_keydown_text = ''
+                self._last_terminal_keydown_text = ''
                 if (
                     event.key == pygame.K_ESCAPE
                     and self.active_field is None
@@ -3170,6 +3260,9 @@ class WorkspaceApp:
                 if self._last_editor_keydown_text:
                     keydown_emitted_text.append(self._last_editor_keydown_text)
                     self._last_editor_keydown_text = ''
+                if self._last_terminal_keydown_text:
+                    keydown_emitted_text.append(self._last_terminal_keydown_text)
+                    self._last_terminal_keydown_text = ''
                 if isinstance(outcome, AppendTypedText):
                     keydown_emitted_text.append(outcome.text)
                 elif (
@@ -3182,7 +3275,13 @@ class WorkspaceApp:
                     or (
                         isinstance(outcome, ActivateField)
                         and outcome.field
-                        in ('explore_search', 'explore_new_file', 'explore_rename', 'debug_search')
+                        in (
+                            'explore_search',
+                            'explore_new_file',
+                            'explore_rename',
+                            'debug_search',
+                            'terminal_search',
+                        )
                         and raw_unicode
                     )
                     or (isinstance(outcome, BeginExploreEdit) and raw_unicode)
@@ -3227,6 +3326,28 @@ class WorkspaceApp:
                 if not self.apply_outcome(click_outcome):
                     running = False
                 self._sync_field_focus()
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (2, 3):
+                mapped_pos = self._map_pointer(event.pos)
+                self._mouse_pos = mapped_pos
+                if self._last_layout is not None:
+                    terminal.handle_click(
+                        mapped_pos,
+                        self._last_layout,
+                        self.service,
+                        button=event.button,
+                        mods=pygame.key.get_mods(),
+                    )
+            elif event.type == pygame.MOUSEBUTTONUP and event.button in (2, 3):
+                mapped_pos = self._map_pointer(event.pos)
+                self._mouse_pos = mapped_pos
+                if self._last_layout is not None:
+                    terminal.handle_mouse_release(
+                        mapped_pos,
+                        self._last_layout,
+                        self.service,
+                        button=event.button,
+                        mods=pygame.key.get_mods(),
+                    )
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 self._mouse_pos = self._map_pointer(event.pos)
                 if self._ui_selection_drag is not None:
@@ -3258,8 +3379,16 @@ class WorkspaceApp:
                     self.service.explorer_set_tree_width(self.service.explorer.explorer.tree_width)
                 if self._dragging_console_splitter:
                     self._dragging_console_splitter = False
-                    self.service.set_agent_console_height(
-                        self.service.console.console.expanded_height
+                    self.service.set_terminal_height(self.service.terminal.drawer.expanded_height)
+                self._dragging_terminal_divider = None
+                self._terminal_selection_drag = None
+                if self._last_layout is not None and self._mouse_pos is not None:
+                    terminal.handle_mouse_release(
+                        self._mouse_pos,
+                        self._last_layout,
+                        self.service,
+                        button=1,
+                        mods=pygame.key.get_mods(),
                     )
                 self._dragging_horizontal_scroll = False
                 self._scrollbar_drag = None
@@ -3292,8 +3421,27 @@ class WorkspaceApp:
                 elif self._dragging_console_splitter:
                     scale = max(0.5, self.service.settings.ui_scale)
                     viewport_height = self.screen.get_height()
-                    logical_h = round((viewport_height - mapped_pos[1]) / scale)
-                    self.service.console.set_height(logical_h)
+                    max_logical_height = round(
+                        (viewport_height * TERMINAL_MAX_HEIGHT_RATIO) / scale
+                    )
+                    logical_h = min(
+                        max_logical_height, round((viewport_height - mapped_pos[1]) / scale)
+                    )
+                    self.service.terminal.set_height(logical_h)
+                elif self._dragging_terminal_divider is not None:
+                    if (
+                        self._last_layout is not None
+                        and self._last_layout['terminal']['body'] is not None
+                    ):
+                        body_rect = self._last_layout['terminal']['body']
+                        assert body_rect is not None
+                        if body_rect.width > 0:
+                            fraction = (mapped_pos[0] - body_rect.left) / float(body_rect.width)
+                            self.service.terminal.adjust_split_divider(
+                                self._dragging_terminal_divider, fraction
+                            )
+                elif self._terminal_selection_drag is not None:
+                    self._update_terminal_selection_drag(mapped_pos)
                 elif self._scrollbar_drag is not None:
                     apply_scrollbar_drag(self._scrollbar_drag, mapped_pos, self.service)
                 elif self._ui_selection_drag is not None:
@@ -3318,6 +3466,14 @@ class WorkspaceApp:
                         if delta_x != 0 or delta_y != 0:
                             self.service.pan_diagram_inspector(float(-delta_x), float(-delta_y))
                     self._last_pan_pos = mapped_pos
+                else:
+                    terminal.update_hover(
+                        mapped_pos,
+                        self._last_layout,
+                        self.service,
+                        mods=pygame.key.get_mods(),
+                        buttons=getattr(event, 'buttons', (0, 0, 0)),
+                    )
             elif event.type == pygame.MOUSEWHEEL:
                 raw_pointer = pygame.mouse.get_pos()
                 if raw_pointer == (0, 0) and self._mouse_pos is not None:
@@ -3335,6 +3491,33 @@ class WorkspaceApp:
                 if self._ui_selection_drag is not None and self._ui_selection_drag.started_drag:
                     self._update_ui_selection_drag(pointer)
         return running
+
+    def _wake_event_loop(self) -> None:
+        with contextlib.suppress(pygame.error):
+            if pygame.get_init():
+                pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+
+    def _update_terminal_selection_drag(self, position: tuple[int, int]) -> None:
+        if self._terminal_selection_drag is None or self._last_layout is None:
+            return
+        pane_id, anchor_line, anchor_col = self._terminal_selection_drag
+        located = self.service.terminal.workspace.find_pane(pane_id)
+        if located is None:
+            return
+        _tab, pane = located
+        pane_geom = next(
+            (g for g in self._last_layout['terminal']['panes'] if g['pane_id'] == pane_id), None
+        )
+        if pane_geom is None:
+            return
+        from dandy_ide.domain.explorer.text_selection import TextPosition
+
+        _row, col, abs_line = terminal.pane_cell_at(position, pane_geom, pane)
+        pane.set_selection(
+            TextPosition(anchor_line, anchor_col),
+            TextPosition(abs_line, col + 1 if col >= anchor_col else col),
+            line_mode=False,
+        )
 
     def _map_pointer(self, pos: tuple[int, int]) -> tuple[int, int]:
         if not self.service.settings.tube_tv_active:
@@ -3365,6 +3548,8 @@ class WorkspaceApp:
         events = list(pending_events) if pending_events else []
         events.extend(pygame.event.get())
         running = self._process_events(events)
+        if self.service.consume_quit_requested() or self._shutdown_requested:
+            running = False
         self._sync_field_focus()
         self._ensure_selected_items_visible()
         self._apply_pending_window_actions()
@@ -3569,18 +3754,18 @@ class WorkspaceApp:
             animated=self.service.settings.animations,
         )
 
-    def _step_agent_climate(self, now: float) -> tuple[float, float]:
-        if not self.service.settings.agent_climate_active:
-            self._agent_climate_tracker.reset()
+    def _step_terminal_climate(self, now: float) -> tuple[float, float]:
+        if not self.service.settings.terminal_climate_active:
+            self._terminal_climate_tracker.reset()
             return (0.0, 0.0)
-        active_workers = resolve_agent_climate_activity(self.service)
-        temperature = self._agent_climate_tracker.step(
+        active_workers = resolve_terminal_climate_activity(self.service)
+        temperature = self._terminal_climate_tracker.step(
             active_workers=active_workers,
             now=now,
-            level=self.service.settings.agent_climate,
+            level=self.service.settings.terminal_climate,
             animated=self.service.settings.animations,
         )
-        return (temperature, self._agent_climate_tracker.flame_phase)
+        return (temperature, self._terminal_climate_tracker.flame_phase)
 
     def _active_shader_effects(self) -> tuple[ShaderEffect, ...]:
         now = shader_time_seconds()
@@ -3602,7 +3787,9 @@ class WorkspaceApp:
         data_goblin_snapshot = self._step_data_goblin(
             now, focus_key=shared_focus_key, target=shared_focus_target
         )
-        agent_climate_temperature, agent_climate_flame_phase = self._step_agent_climate(now)
+        terminal_climate_temperature, terminal_climate_flame_phase = self._step_terminal_climate(
+            now
+        )
         return collect_workspace_shader_effects(
             self._last_layout,
             self.service,
@@ -3613,8 +3800,8 @@ class WorkspaceApp:
             neon_focus_rect=neon_focus_rect,
             synapse_bolts=synapse_bolts,
             synapse_focus=synapse_focus,
-            agent_climate_temperature=agent_climate_temperature,
-            agent_climate_flame_phase=agent_climate_flame_phase,
+            terminal_climate_temperature=terminal_climate_temperature,
+            terminal_climate_flame_phase=terminal_climate_flame_phase,
             data_goblin_snapshot=data_goblin_snapshot,
             time_seconds=now,
         )
@@ -3634,6 +3821,12 @@ class WorkspaceApp:
         self._closed = True
         # Declared best-effort boundary (verified-live): shutdown cleanup must finish all teardown steps.
         with contextlib.suppress(Exception):
+            self.service.terminal.set_wake_callback(None)
+        with contextlib.suppress(Exception):
+            self.renderer.painter.emoji.close()
+        with contextlib.suppress(Exception):
+            clear_terminal_row_cache()
+        with contextlib.suppress(Exception):
             self.presenter.release()
         with contextlib.suppress(Exception):
             self.service.close()
@@ -3646,15 +3839,16 @@ class WorkspaceApp:
         if threading.current_thread() is not threading.main_thread():
             return previous
 
-        def _handle_shutdown(_signum: int, _frame: object) -> None:
+        def _handle_shutdown(signum: int, _frame: object) -> None:
+            # verified-live: never call pygame.event.post() from a signal handler to avoid SDL mutex deadlock.
             self._shutdown_requested = True
-            try:
-                if pygame.get_init():
-                    pygame.event.post(pygame.event.Event(pygame.QUIT))
-            except pygame.error:
-                pass
+            self._shutdown_signal_count += 1
+            if self._shutdown_signal_count >= 2:
+                self._restore_signal_handlers(previous)
+                if signum == getattr(signal, 'SIGINT', -1):
+                    raise KeyboardInterrupt
 
-        for sig_name in ('SIGINT', 'SIGTERM'):
+        for sig_name in ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'):
             sig = getattr(signal, sig_name, None)
             if sig is None:
                 continue

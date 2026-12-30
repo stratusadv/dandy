@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 import threading
 
@@ -111,3 +112,20 @@ class SqliteStateRepository:
                 write_workspace_state(connection, state)
             finally:
                 connection.close()
+
+    def close(self) -> None:
+        """Best-effort WAL checkpoint on clean shutdown so workspace.db stays self-contained."""
+        with self._lock:
+            if not self.path.is_file():
+                return
+            connection: sqlite3.Connection | None = None
+            try:
+                connection = connect_workspace_db(self.path)
+                connection.execute('PRAGMA wal_checkpoint(TRUNCATE);')
+            except Exception:
+                # Declared best-effort boundary (verified-live): WAL is crash-safe if busy or read-only.
+                return
+            finally:
+                if connection is not None:
+                    with contextlib.suppress(Exception):
+                        connection.close()

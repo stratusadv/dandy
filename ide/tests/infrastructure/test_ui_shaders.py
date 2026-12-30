@@ -881,13 +881,13 @@ def test_synapse_glsl_shader_compiles_and_renders_when_gl_available() -> None:
         ctx.release()
 
 
-def test_agent_climate_tracker_freezes_when_idle_thaws_warms_and_blazes_when_active() -> None:
-    from dandy_ide.infrastructure.effects.ambient.agent_climate import (
+def test_terminal_climate_tracker_freezes_when_idle_thaws_warms_and_blazes_when_active() -> None:
+    from dandy_ide.infrastructure.effects.ambient.terminal_climate import (
         IGNITION_TEMPERATURE,
-        AgentClimateTracker,
+        TerminalClimateTracker,
     )
 
-    tracker = AgentClimateTracker()
+    tracker = TerminalClimateTracker()
     assert tracker.temperature == 0.0
 
     # Idle steps gradually freeze the console toward -1.0.
@@ -920,8 +920,8 @@ def test_agent_climate_tracker_freezes_when_idle_thaws_warms_and_blazes_when_act
     assert tracker.temperature == pytest.approx(1.0)
 
     # Multiple active agents heat faster than a single agent.
-    single_tracker = AgentClimateTracker(initial_temperature=0.0)
-    multi_tracker = AgentClimateTracker(initial_temperature=0.0)
+    single_tracker = TerminalClimateTracker(initial_temperature=0.0)
+    multi_tracker = TerminalClimateTracker(initial_temperature=0.0)
     single_tracker.step(active_workers=1, now=0.0, level='normal')
     multi_tracker.step(active_workers=3, now=0.0, level='normal')
     for step_index in range(1, 20):
@@ -935,13 +935,13 @@ def test_agent_climate_tracker_freezes_when_idle_thaws_warms_and_blazes_when_act
     assert tracker.flame_phase == 0.0
 
 
-def test_agent_climate_flame_phase_is_monotonic_during_growth_and_shrink_at_high_uptime() -> None:
-    from dandy_ide.infrastructure.effects.ambient.agent_climate import (
-        AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
-        AgentClimateTracker,
+def test_terminal_climate_flame_phase_is_monotonic_during_growth_and_shrink_at_high_uptime() -> None:
+    from dandy_ide.infrastructure.effects.ambient.terminal_climate import (
+        TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE,
+        TerminalClimateTracker,
     )
 
-    tracker = AgentClimateTracker(initial_temperature=0.30)
+    tracker = TerminalClimateTracker(initial_temperature=0.30)
     now = 500.0
     tracker.step(active_workers=1, now=now, level='normal')
     dt = 1.0 / 60.0
@@ -964,23 +964,25 @@ def test_agent_climate_flame_phase_is_monotonic_during_growth_and_shrink_at_high
             assert 2.5 * dt <= phase_delta <= 4.9 * dt
             previous_phase = tracker.flame_phase
 
-    assert 'u_time * scroll_speed' not in AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE
-    assert 'u_flame_phase' in AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE
+    assert 'u_time * scroll_speed' not in TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE
+    assert 'u_flame_phase' in TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE
 
 
-def test_agent_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp_path) -> None:
-    from dandy_ide.infrastructure.effects.ambient.agent_climate import render_agent_climate_cpu
+def test_terminal_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp_path) -> None:
+    from dandy_ide.infrastructure.effects.ambient.terminal_climate import (
+        render_terminal_climate_cpu,
+    )
     from dandy_ide.infrastructure.effects.ui_shaders import collect_workspace_shader_effects
     from dandy_ide.infrastructure.workspace_renderer import layout
 
     ide = _make_ide(tmp_path)
-    ide.settings.agent_climate = 'intense'
+    ide.settings.terminal_climate = 'intense'
     rects = layout((1280, 720), ide)
 
     collected_cold = collect_workspace_shader_effects(
-        rects, ide, agent_climate_temperature=-0.92, time_seconds=2.4
+        rects, ide, terminal_climate_temperature=-0.92, time_seconds=2.4
     )
-    assert [effect.kind for effect in collected_cold] == ['agent_climate']
+    assert [effect.kind for effect in collected_cold] == ['terminal_climate']
     assert collected_cold[0].climate_temperature == pytest.approx(-0.92)
     assert collected_cold[0].console_rect is not None
 
@@ -990,7 +992,7 @@ def test_agent_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp_pa
         surface = pygame.Surface((640, 260))
         surface.fill(background)
         console_rect = pygame.Rect(0, 210, 640, 50)
-        render_agent_climate_cpu(
+        render_terminal_climate_cpu(
             surface,
             level='intense',
             console_rect=console_rect,
@@ -1013,7 +1015,7 @@ def test_agent_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp_pa
         surface = pygame.Surface((640, 320))
         surface.fill(background)
         console_rect = pygame.Rect(0, 280, 640, 40)
-        render_agent_climate_cpu(
+        render_terminal_climate_cpu(
             surface,
             level='normal',
             console_rect=console_rect,
@@ -1037,7 +1039,7 @@ def test_agent_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp_pa
     assert high_blaze_rows > low_blaze_rows + 15
 
 
-def test_agent_climate_glsl_shader_compiles_and_renders_ice_and_fire_when_gl_available() -> None:
+def test_terminal_climate_glsl_shader_compiles_and_renders_ice_and_fire_when_gl_available() -> None:
     try:
         import moderngl
     except ImportError:
@@ -1047,9 +1049,9 @@ def test_agent_climate_glsl_shader_compiles_and_renders_ice_and_fire_when_gl_ava
     except Exception:
         pytest.skip('No standalone OpenGL 3.3 context available')
 
-    from dandy_ide.infrastructure.effects.ambient.agent_climate import (
-        AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
-        agent_climate_preset_for_level,
+    from dandy_ide.infrastructure.effects.ambient.terminal_climate import (
+        TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE,
+        terminal_climate_preset_for_level,
     )
     from dandy_ide.infrastructure.effects.ambient.desk_moths import AMBIENT_VERTEX_SHADER_SOURCE
 
@@ -1057,10 +1059,10 @@ def test_agent_climate_glsl_shader_compiles_and_renders_ice_and_fire_when_gl_ava
         fbo = ctx.simple_framebuffer((240, 180))
         prog = ctx.program(
             vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
-            fragment_shader=AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE,
+            fragment_shader=TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE,
         )
         vao = ctx.vertex_array(prog, [])
-        preset = agent_climate_preset_for_level('intense')
+        preset = terminal_climate_preset_for_level('intense')
         assert preset is not None
 
         for temperature in (-0.92, 0.92):

@@ -15,6 +15,7 @@ from dandy.infrastructure.recorder.recorder import Recorder
 from dandy.shared.paths import DandyPaths
 from dandy_ide import __version__
 from dandy_ide.domain.diagnostics.models import (
+    ConsoleDebugItem,
     DebugSnapshot,
     DiagnosticRecord,
     FlightEventItem,
@@ -46,21 +47,40 @@ def _format_bytes(size: int) -> str:
     return f'{size / (1024.0 * 1024.0):.2f} MB'
 
 
-def _dir_size_summary(directory: Path) -> str:
+def _dir_usage(directory: Path, *, max_files: int = 20_000) -> tuple[int, int, bool] | None:
     if not directory.is_dir():
-        return '(missing)'
+        return None
     count = 0
     total = 0
+    truncated = False
     try:
         for entry in directory.rglob('*'):
             if entry.is_file():
                 count += 1
                 total += entry.stat().st_size
-                if count >= 400:
-                    return f'{count}+ files ({_format_bytes(total)}+)'
+                if count >= max_files:
+                    truncated = True
+                    break
     except OSError:
+        return None
+    return total, count, truncated
+
+
+def _format_usage_tuple(usage: tuple[int, int, bool] | None) -> str:
+    if usage is None:
+        return '(missing)'
+    total_bytes, file_count, truncated = usage
+    suffix = '+' if truncated else ''
+    return f'{file_count}{suffix} files ({_format_bytes(total_bytes)}{suffix})'
+
+
+def _dir_size_summary(directory: Path) -> str:
+    if not directory.is_dir():
+        return '(missing)'
+    usage = _dir_usage(directory, max_files=400)
+    if usage is None:
         return '(unreadable)'
-    return f'{count} files ({_format_bytes(total)})'
+    return _format_usage_tuple(usage)
 
 
 def _file_size_summary(path: Path) -> str:
@@ -230,6 +250,47 @@ def _collect_overview_rows(
             )
         )
     return rows
+
+
+def _collect_console_items(service: Any) -> list[ConsoleDebugItem]:
+    console_svc = getattr(service, 'console', None)
+    console_state = getattr(console_svc, 'console', None)
+    console_entries = list(getattr(console_state, 'entries', ()) or ())
+    items: list[ConsoleDebugItem] = []
+    for entry in reversed(console_entries):
+        kind_obj = getattr(entry, 'kind', 'system')
+        kind_val = str(getattr(kind_obj, 'value', kind_obj))
+        badge = str(getattr(kind_obj, 'badge', kind_val.upper()[:6]))
+        timestamp = str(getattr(entry, 'timestamp', ''))
+        source = str(getattr(entry, 'source', 'console'))
+        message = str(redact_debug_value(str(getattr(entry, 'message', ''))))
+        plan_id = getattr(entry, 'plan_id', None)
+        task_id = getattr(entry, 'task_id', None)
+        session_key = getattr(entry, 'session_key', None)
+        detail = str(
+            redact_debug_value(
+                f'[{timestamp}] [{badge}] {source}\n'
+                f'Kind: {kind_val}\n'
+                f'Plan: {plan_id} · Task: {task_id}\n'
+                f'Session: {session_key}\n\n'
+                f'{message}'
+            )
+        )
+        items.append(
+            ConsoleDebugItem(
+                timestamp=timestamp,
+                kind=kind_val,
+                badge=badge,
+                source=source,
+                message=message,
+                detail=detail,
+                plan_id=str(plan_id) if plan_id is not None else None,
+                task_id=str(task_id) if task_id is not None else None,
+                session_key=str(session_key) if session_key is not None else None,
+                is_dangerous=bool(getattr(entry, 'is_dangerous', False)),
+            )
+        )
+    return items
 
 
 def _collect_log_records(service: Any, sink: DiagnosticSink) -> list[DiagnosticRecord]:
@@ -647,6 +708,44 @@ def _collect_state_rows(
             detail=str(DandyPaths.llm_cache_dir()),
         ),
     ]
+    project_dandy_usage = _dir_usage(paths.project_dir)
+    user_config_usage = _dir_usage(DandyPaths.user_config_dir())
+    user_cache_usage = _dir_usage(DandyPaths.user_cache_dir())
+    project_bytes = project_dandy_usage[0] if project_dandy_usage is not None else 0
+    project_files = project_dandy_usage[1] if project_dandy_usage is not None else 0
+    project_truncated = project_dandy_usage[2] if project_dandy_usage is not None else False
+    combined_bytes = sum(
+        u[0] for u in (project_dandy_usage, user_config_usage, user_cache_usage) if u is not None
+    )
+    combined_files = sum(
+        u[1] for u in (project_dandy_usage, user_config_usage, user_cache_usage) if u is not None
+    )
+    any_truncated = any(
+        u[2] for u in (project_dandy_usage, user_config_usage, user_cache_usage) if u is not None
+    )
+    project_suffix = '+' if project_truncated else ''
+    combined_suffix = '+' if any_truncated else ''
+    rows.append(
+        KeyValueRow(
+            section='Paths',
+            label='Total .dandy Space Usage',
+            value=(
+                f'{_format_bytes(project_bytes)}{project_suffix} '
+                f'({project_files}{project_suffix} files)'
+            ),
+            detail='\n'.join(
+                [
+                    f'Project .dandy ({paths.project_dir}): {_format_usage_tuple(project_dandy_usage)}',
+                    f'User Config ({DandyPaths.user_config_dir()}): {_format_usage_tuple(user_config_usage)}',
+                    f'User Cache ({DandyPaths.user_cache_dir()}): {_format_usage_tuple(user_cache_usage)}',
+                    (
+                        f'Combined Total: {_format_bytes(combined_bytes)}{combined_suffix} '
+                        f'({combined_files}{combined_suffix} files)'
+                    ),
+                ]
+            ),
+        )
+    )
     return rows
 
 
@@ -698,6 +797,7 @@ class IdeDiagnosticsCollector:
         frame_perf = _frame_perf_from_metrics(raw_metrics)
 
         log_records = _collect_log_records(service, self._sink)
+        console_items = _collect_console_items(service)
         process_entries = _collect_process_entries(
             service, include_thread_stacks=include_thread_stacks
         )
@@ -741,6 +841,7 @@ class IdeDiagnosticsCollector:
             state_rows=tuple(state_rows),
             workspace_items=tuple(workspace_items),
             frame_perf=frame_perf,
+            console_items=tuple(console_items),
             thread_stacks_captured=include_thread_stacks,
             live_debug_logging=live_debug_logging,
         )

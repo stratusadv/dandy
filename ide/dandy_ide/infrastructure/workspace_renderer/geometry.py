@@ -489,6 +489,7 @@ class DiagramInspectorWidgets(TypedDict):
 class DebugInspectorWidgets(TypedDict):
     rect: pygame.Rect
     close: pygame.Rect
+    debug_logging_button: pygame.Rect
     pause_button: pygame.Rect
     refresh_button: pygame.Rect
     copy_report_button: pygame.Rect
@@ -521,12 +522,13 @@ class ProjectDropdownWidgets(TypedDict):
 class BranchDropdownWidgets(TypedDict):
     rect: pygame.Rect
     refresh: pygame.Rect
+    init_repo: pygame.Rect | None
     tab_branches: pygame.Rect | None
     tab_stashes: pygame.Rect | None
-    fetch: pygame.Rect
-    pull: pygame.Rect
+    fetch: pygame.Rect | None
+    pull: pygame.Rect | None
     pull_rebase: pygame.Rect | None
-    push: pygame.Rect
+    push: pygame.Rect | None
     filter_input: pygame.Rect | None
     branch_list_area: pygame.Rect | None
     branch_rows: list[tuple[str, pygame.Rect]]
@@ -566,6 +568,44 @@ class SystemDropdownWidgets(TypedDict):
     refresh: pygame.Rect
 
 
+class TerminalPaneGeometry(TypedDict):
+    pane_id: str
+    rect: pygame.Rect
+    text_rect: pygame.Rect
+    scrollbar: pygame.Rect | None
+    close_button: pygame.Rect | None
+    restart_button: pygame.Rect | None
+    columns: int
+    rows: int
+    cell_width: int
+    cell_height: int
+
+
+class TerminalWidgets(TypedDict):
+    rect: pygame.Rect
+    expanded: bool
+    header: pygame.Rect
+    splitter: pygame.Rect | None
+    body: pygame.Rect | None
+    tabs: list[tuple[str, str, pygame.Rect, pygame.Rect]]
+    new_tab: pygame.Rect | None
+    profile_button: pygame.Rect | None
+    profile_menu: pygame.Rect | None
+    profile_rows: list[tuple[str, str, pygame.Rect]]
+    split_button: pygame.Rect | None
+    search_button: pygame.Rect | None
+    halt: pygame.Rect | None
+    resume: pygame.Rect | None
+    search_bar: pygame.Rect | None
+    search_input: pygame.Rect | None
+    search_case: pygame.Rect | None
+    search_prev: pygame.Rect | None
+    search_next: pygame.Rect | None
+    search_close: pygame.Rect | None
+    panes: list[TerminalPaneGeometry]
+    dividers: list[tuple[int, pygame.Rect]]
+
+
 class AgentConsoleWidgets(TypedDict):
     rect: pygame.Rect
     expanded: bool
@@ -594,6 +634,7 @@ class SceneLayout(TypedDict):
     panels: dict[str, pygame.Rect]
     footers: dict[str, pygame.Rect]
     widgets: dict[str, PanelWidgets]
+    terminal: TerminalWidgets
     agent_console: AgentConsoleWidgets
     settings: SettingsWidgets | None
     keymap: KeymapWidgets | None

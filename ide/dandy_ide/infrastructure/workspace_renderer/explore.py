@@ -836,7 +836,12 @@ def _draw_source_viewer(
             max(20, u_save.left - unsaved_bar.left - painter.scaled_pixels(18)),
             unsaved_bar.height,
         )
-        painter.clipped('Unsaved changes in file', msg_rect, theme.warning, small=True, pad=0)
+        unsaved_prompt = (
+            'Unsaved changes — save before quitting?'
+            if explorer.pending_unsaved_action == ('quit', '')
+            else 'Unsaved changes in file'
+        )
+        painter.clipped(unsaved_prompt, msg_rect, theme.warning, small=True, pad=0)
         painter.button(
             u_save,
             'Save',
@@ -1292,7 +1297,7 @@ def _draw_compact(
         _draw_compact_mode_footer(
             painter,
             footer_rect,
-            'Changes' if explorer.is_changes_mode else 'Files',
+            'Recent Changes' if explorer.is_changes_mode else 'Recent Files',
             mouse_pos=mouse_pos,
         )
 
@@ -1318,4 +1323,14 @@ def _draw_compact_mode_footer(
     )
     text_color = theme.text if hovered else painter.hint_color()
     label_surface = painter.glyphs(painter.hint_font, label, text_color)
-    painter.surface.blit(label_surface, label_surface.get_rect(center=footer_rect.center))
+    if label_surface.get_width() <= footer_rect.width - painter.scaled_pixels(8):
+        painter.surface.blit(label_surface, label_surface.get_rect(center=footer_rect.center))
+    else:
+        painter.clipped(
+            label,
+            footer_rect,
+            text_color,
+            small=True,
+            pad=painter.scaled_pixels(4),
+            font=painter.hint_font,
+        )

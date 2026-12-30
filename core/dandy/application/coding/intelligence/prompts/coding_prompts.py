@@ -94,7 +94,11 @@ def coding_guidelines_prompt(
             'activate_mcp_server for the server named in your system instructions '
             'before looking for its tools.'
         ),
-        'Batch independent read-only tool calls in a single turn when possible.',
+        (
+            'Batch independent read-only tool calls in a single turn, batch multiple edits '
+            'to the same file into one edit_file(edits=[...]) call rather than micro-editing '
+            'line-by-line, and chain related shell verification checks with && or ;.'
+        ),
         (
             'Read a file before editing it, and prefer edit_file for targeted changes '
             'over rewriting an entire file with write_file.'

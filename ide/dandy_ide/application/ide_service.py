@@ -19,6 +19,7 @@ from dandy_ide.application.git_workflow_service import GitFeedback, GitWorkflowS
 from dandy_ide.application.keymap_service import KeymapService
 from dandy_ide.application.palette_service import PaletteService
 from dandy_ide.application.planning_service import PlanningService
+from dandy_ide.application.terminal_service import TerminalService
 from dandy_ide.application.workspace_service import WorkspaceService
 from dandy_ide.domain.agent import (
     AGENT_ROLES,
@@ -84,6 +85,7 @@ from dandy_ide.domain.repositories import (
     ImageRepository,
     KeymapRepository,
     LlmConfigRepository,
+    PtySpawner,
     RecentProjectsRepository,
     SentinelRunner,
     SettingsRepository,
@@ -198,6 +200,7 @@ class IdeService:
         usage_monitor: UsageMonitor | None = None,
         workspace_lock: WorkspaceLockPort | None = None,
         diagnostics_factory: Callable[[], DiagnosticsPort] | None = None,
+        pty_spawner: PtySpawner | None = None,
         theme: Theme | None = None,
         detected_scale_factor: float = MINIMUM_UI_SCALE,
         detected_theme_mode: str = DEFAULT_MODE,
@@ -209,6 +212,7 @@ class IdeService:
         self._state_dirty: bool = False
         self._save_debounce_remaining: float = 0.0
         self._closed: bool = False
+        self._quit_requested: bool = False
         self._settings_repository = settings_repository
         self._theme_repository = theme_repository
         self._recent_projects_repository = recent_projects_repository
@@ -291,6 +295,18 @@ class IdeService:
 
         branch = self.code.current_branch() if self.code is not None else None
         self.project = Project.from_path(project_root, git_branch=branch)
+        self.terminal = TerminalService(
+            project_root=self.project.root,
+            spawner=pty_spawner,
+            scrollback_lines=settings.terminal_scrollback_lines,
+            default_profile=settings.terminal_shell_profile,
+            cursor_blink=settings.terminal_cursor_blink,
+            auto_activate_venv=settings.terminal_auto_activate_venv,
+        )
+        set_terminal_reader = getattr(self._bot, 'set_terminal_reader', None)
+        if callable(set_terminal_reader):
+            set_terminal_reader(self.terminal.snapshot_for_agent)
+        self._sync_terminal_settings()
         self._record_recent_project(self.project.root)
         self._load_state()
         self._sync_runtime_llm_config()
@@ -525,6 +541,7 @@ class IdeService:
             self.git.set_code_service(self.code)
         branch = self.code.current_branch() if self.code is not None else None
         self.project = Project.from_path(path, git_branch=branch)
+        self.terminal.set_project_root(self.project.root)
         self._navigation_history.clear()
         self._record_recent_project(self.project.root)
         if load_persisted_state:
@@ -850,17 +867,21 @@ class IdeService:
             changes.pending_delete_branch = None
             changes.pending_drop_stash = None
             changes.branch_dropdown_selected_index = 0
-            if self._status_worker is not None and self.code is not None:
+            if self.project.git_branch:
+                if self._status_worker is not None and self.code is not None:
+                    self.trigger_git_refresh()
+                    if self._read_worker is not None:
+                        code = self.code
+                        self._read_worker.submit(
+                            'branches_and_stashes',
+                            lambda: (code.list_branches(), code.list_stashes()),
+                        )
+                else:
+                    self.explorer_refresh_git_changes(notify=False)
+                    self.explorer.refresh_branches()
+                    self.explorer.refresh_stashes()
+            elif self._status_worker is not None and self.code is not None:
                 self.trigger_git_refresh()
-                if self._read_worker is not None:
-                    code = self.code
-                    self._read_worker.submit(
-                        'branches_and_stashes', lambda: (code.list_branches(), code.list_stashes())
-                    )
-            else:
-                self.explorer_refresh_git_changes(notify=False)
-                self.explorer.refresh_branches()
-                self.explorer.refresh_stashes()
             self.emit(FeedbackEvent.OPEN_OVERLAY)
         else:
             changes = self.explorer.explorer.git_changes
@@ -1691,6 +1712,70 @@ class IdeService:
             self.workspace_service.close_settings()
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
 
+    def _sync_terminal_settings(self) -> None:
+        self.terminal.apply_settings(
+            shell_profile=self.settings.terminal_shell_profile,
+            scrollback_lines=self.settings.terminal_scrollback_lines,
+            cursor_style=self.settings.terminal_cursor_style,
+            cursor_blink=self.settings.terminal_cursor_blink,
+            auto_activate_venv=self.settings.terminal_auto_activate_venv,
+        )
+
+    def open_agent_console_in_debug(self) -> None:
+        from dandy_ide.domain.diagnostics.models import DEBUG_TAB_CONSOLE
+
+        self.diagnostics.open()
+        self.diagnostics.select_tab(DEBUG_TAB_CONSOLE)
+
+    def toggle_terminal(self, open_state: bool | None = None) -> bool:
+        animated = self.settings.animations
+        if open_state is None:
+            opened = self.terminal.toggle(animated=animated)
+        elif open_state:
+            self.terminal.open(animated=animated, focus=True, ensure_tab=True)
+            opened = True
+        else:
+            self.terminal.collapse(animated=animated)
+            opened = False
+        self.emit(FeedbackEvent.OPEN_OVERLAY if opened else FeedbackEvent.CLOSE_OVERLAY)
+        return opened
+
+    def set_terminal_height(self, height: int) -> int:
+        actual = self.terminal.set_height(height)
+        self._save_state(immediate=False)
+        return actual
+
+    def toggle_terminal_maximized(self) -> bool:
+        maximized = self.terminal.toggle_maximized()
+        self.emit(FeedbackEvent.SELECT)
+        return maximized
+
+    def open_terminal_in_directory(self, directory: str, *, new_tab: bool = True) -> None:
+        self.terminal.open_in_directory(directory, new_tab=new_tab)
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
+
+    def run_file_in_terminal(self, file_path: str) -> None:
+        self.terminal.run_file(file_path)
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice(f'Running {Path(file_path).name} in terminal')
+
+    def open_terminal_link(self, target_path: str, *, line_number: int | None = None) -> bool:
+        try:
+            resolved = Path(target_path).resolve()
+            root = Path(self.project.root).resolve()
+        except OSError:
+            return False
+        if not resolved.is_file() or not resolved.is_relative_to(root):
+            return False
+        self.terminal.blur()
+        self.select_panel('explore')
+        self.explorer.set_mode(EXPLORE_MODE_FILES)
+        self.explorer_open_file(str(resolved))
+        if line_number is not None and line_number > 0:
+            self.explorer.submit_goto_line(str(line_number))
+        self.emit(FeedbackEvent.SELECT)
+        return True
+
     def toggle_agent_console(self, open_state: bool | None = None) -> bool:
         animated = self.settings.animations
         if open_state is None:
@@ -1989,9 +2074,45 @@ class IdeService:
         if command_id == 'debug_inspector':
             opened = self.toggle_debug_inspector()
             return 'Opened Debug Inspector' if opened else 'Closed Debug Inspector'
+        if command_id == 'terminal':
+            opened = self.toggle_terminal()
+            return 'Opened Terminal' if opened else 'Collapsed Terminal'
+        if command_id == 'terminal_new_tab':
+            self.terminal.open(animated=self.settings.animations, focus=True, ensure_tab=False)
+            self.terminal.new_tab()
+            return 'Opened new terminal tab'
+        if command_id == 'terminal_split':
+            self.terminal.open(animated=self.settings.animations, focus=True, ensure_tab=True)
+            pane = self.terminal.split_active_pane()
+            return 'Split terminal pane' if pane is not None else 'Maximum split panes reached'
+        if command_id == 'terminal_search':
+            self.terminal.open_search()
+            return 'Opened terminal search'
+        if command_id == 'terminal_clear':
+            self.terminal.clear_active_pane()
+            return 'Cleared terminal'
+        if command_id == 'terminal_maximize':
+            maximized = self.toggle_terminal_maximized()
+            return 'Maximized Terminal' if maximized else 'Restored Terminal height'
+        if command_id == 'terminal_open_here':
+            target = (
+                self.explorer.explorer.selected_path
+                or self.explorer.explorer.selected_file
+                or self.project.root
+            )
+            self.open_terminal_in_directory(target, new_tab=True)
+            return f'Opened terminal in {Path(target).name or target}'
+        if command_id == 'terminal_run_file':
+            selected_file = self.explorer.explorer.selected_file
+            if not selected_file:
+                self.show_notice('Select a file in Explore first')
+                self.emit(FeedbackEvent.ERROR)
+                return None
+            self.run_file_in_terminal(selected_file)
+            return f'Running {Path(selected_file).name}'
         if command_id == 'agent_console':
-            opened = self.toggle_agent_console()
-            return 'Opened Agent Console' if opened else 'Collapsed Agent Console'
+            self.open_agent_console_in_debug()
+            return 'Opened Agent Console in Debug Inspector'
         if command_id == 'maximize_window':
             self.request_window_action('maximize_window')
             return 'Toggled Window Maximize'
@@ -2506,6 +2627,36 @@ class IdeService:
         elif kind == 'toggle_changes':
             self.explorer.explorer.exit_edit_mode()
             self.explorer_toggle_changes()
+        elif kind == 'quit':
+            self._finish_exit_explorer_edit()
+            self._quit_requested = True
+
+    def request_quit(self) -> bool:
+        """Guard interactive quit when Quick Edit has unsaved file modifications.
+
+        Returns True when the IDE should exit immediately, or False when the
+        unsaved-changes prompt was surfaced to let the user save, discard, or
+        press quit a second time to force exit.
+        """
+        explorer = self.explorer.explorer
+        if not explorer.is_dirty:
+            return True
+        if explorer.pending_unsaved_action == ('quit', ''):
+            explorer.pending_unsaved_action = None
+            return True
+        self._close_overlays_for_block_modal()
+        self.terminal.blur()
+        self.select_panel('explore')
+        explorer.focus_area = 'viewer'
+        explorer.pending_unsaved_action = ('quit', '')
+        self.show_notice('Unsaved changes — save, discard, or quit again to exit')
+        self.emit(FeedbackEvent.DEVIATION)
+        return False
+
+    def consume_quit_requested(self) -> bool:
+        requested = self._quit_requested
+        self._quit_requested = False
+        return requested
 
     def explorer_resolve_unsaved(self, choice: str) -> bool:
         explorer = self.explorer.explorer
@@ -2826,6 +2977,9 @@ class IdeService:
         self._status_worker.trigger(target_root)
 
     def poll(self, now: float | None = None) -> None:
+        self.terminal.poll()
+        if self.terminal.consume_bell_triggered():
+            self.emit(FeedbackEvent.TERMINAL_BELL)
         if self._status_worker is not None:
             reference = time.monotonic() if now is None else now
             for result in self._status_worker.collect():
@@ -3950,23 +4104,85 @@ class IdeService:
     def has_stuck_background_workers(self) -> bool:
         return bool(self._agent.has_pending_workers or self._bot.has_pending_workers)
 
+    @staticmethod
+    def _run_close_step(action: Callable[[], object]) -> None:
+        try:
+            action()
+        except Exception:
+            # Declared best-effort boundary (verified-live): a failure in one shutdown step must never skip remaining teardown.
+            return
+
+    @staticmethod
+    def _close_with_timeout(target: object, timeout: float, *, kwarg: str) -> None:
+        close_fn = getattr(target, 'close', None)
+        if not callable(close_fn):
+            return
+        try:
+            close_fn(**{kwarg: timeout})
+        except TypeError:
+            close_fn()
+
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
-        self.close_debug_inspector()
-        self.planning.halt_agent()
-        self._flush_state()
-        self.planning.close()
-        self.git.close()
-        self._agent.close()
-        self._bot.close()
-        if self._usage_monitor is not None:
-            self._usage_monitor.close()
+        self._run_close_step(self.close_debug_inspector)
+        self._run_close_step(self.planning.halt_agent)
+        self._run_close_step(self._flush_state)
+
+        self._run_close_step(self.git.request_stop)
         if self._status_worker is not None:
-            self._status_worker.close()
+            stop_status = getattr(self._status_worker, 'request_stop', None)
+            if callable(stop_status):
+                self._run_close_step(stop_status)
         if self._read_worker is not None:
-            self._read_worker.close()
+            stop_read = getattr(self._read_worker, 'request_stop', None)
+            if callable(stop_read):
+                self._run_close_step(stop_read)
+
+        self._run_close_step(self.terminal.close)
+        self._run_close_step(self.planning.close)
+
+        deadline = time.monotonic() + 2.5
+
+        def _remaining_timeout(cap: float) -> float:
+            return max(0.05, min(cap, deadline - time.monotonic()))
+
+        self._run_close_step(
+            lambda: self._close_with_timeout(
+                self._agent, _remaining_timeout(1.5), kwarg='wait_timeout'
+            )
+        )
+        self._run_close_step(
+            lambda: self._close_with_timeout(
+                self._bot, _remaining_timeout(1.2), kwarg='wait_timeout'
+            )
+        )
+        self._run_close_step(
+            lambda: self._close_with_timeout(
+                self.git, _remaining_timeout(0.8), kwarg='join_timeout'
+            )
+        )
+        if self._usage_monitor is not None:
+            self._run_close_step(self._usage_monitor.close)
+        if self._status_worker is not None:
+            status_worker = self._status_worker
+            self._run_close_step(
+                lambda: self._close_with_timeout(
+                    status_worker, _remaining_timeout(0.6), kwarg='join_timeout'
+                )
+            )
+        if self._read_worker is not None:
+            read_worker = self._read_worker
+            self._run_close_step(
+                lambda: self._close_with_timeout(
+                    read_worker, _remaining_timeout(0.6), kwarg='join_timeout'
+                )
+            )
+        if self._state_repository is not None:
+            close_repo = getattr(self._state_repository, 'close', None)
+            if callable(close_repo):
+                self._run_close_step(close_repo)
 
     def record_deviation(self, summary: str, task_id: str | None = None) -> Deviation:
         dev = self.planning.record_deviation(summary, task_id=task_id)
@@ -4940,7 +5156,12 @@ class IdeService:
             return True
         if self.palette.palette.is_animating:
             return True
-        if self.console.console.is_animating:
+        if self.console.console.is_animating or self.terminal.drawer.is_animating:
+            return True
+        active_terminal_tab = self.terminal.active_tab
+        if active_terminal_tab is not None and any(
+            pane.bell_pulse.active for pane in active_terminal_tab.panes
+        ):
             return True
         if (
             self.planning.active_worker_count > 0
@@ -4997,6 +5218,10 @@ class IdeService:
             candidates.append(self._notice_remaining - NOTICE_FADE_SECONDS)
         elif self.notice and self._notice_remaining > 0.0:
             candidates.append(self._notice_remaining)
+        if self.terminal.is_focused and self.settings.terminal_cursor_blink:
+            candidates.append(0.18)
+        if self.terminal.has_live_processes:
+            candidates.append(0.10)
         if self.workspace.pending_deviation_advance is not None:
             candidates.append(max(0.0, self.workspace.pending_deviation_advance.remaining))
         if self.workspace.pending_question_advance is not None:
@@ -5290,6 +5515,8 @@ class IdeService:
         self.explorer.tick(dt, animated=self.settings.animations)
         self.palette.tick(dt, animated=self.settings.animations)
         self.console.tick(dt, animated=self.settings.animations)
+        self._sync_terminal_settings()
+        self.terminal.tick(dt, animated=self.settings.animations)
 
         self._connection_elapsed += dt
         if self._connection_elapsed >= CONNECTION_REFRESH_SECONDS:
@@ -5396,6 +5623,7 @@ class IdeService:
                 'agent_running': self.planning.is_agent_running,
                 'active_workers': self.planning.active_worker_count,
             },
+            'terminal': self.terminal.snapshot_for_agent(max_lines=40),
             'agent_console': {
                 'open': self.console.console.open,
                 'height': self.console.console.expanded_height,
@@ -5429,9 +5657,20 @@ class IdeService:
                 detected_theme_mode=detected_theme_mode,
                 detected_refresh_rate=detected_refresh_rate,
             )
+        loaded_values = self._settings_repository.load_values()
+        effects_values = loaded_values.get('effects')
+        if (
+            isinstance(effects_values, dict)
+            and 'agent_climate' in effects_values
+            and 'terminal_climate' not in effects_values
+        ):
+            effects_values = dict(effects_values)
+            effects_values['terminal_climate'] = effects_values.pop('agent_climate')
+            loaded_values = dict(loaded_values)
+            loaded_values['effects'] = effects_values
         return WorkspaceSettings(
             schema=self._settings_repository.load_schema(),
-            values=self._settings_repository.load_values(),
+            values=loaded_values,
             detected_scale_factor=detected_scale_factor,
             detected_theme_mode=detected_theme_mode,
             detected_refresh_rate=detected_refresh_rate,
@@ -5489,6 +5728,9 @@ class IdeService:
             console_height = project_data.get('console_height')
             if isinstance(console_height, int):
                 self.console.set_height(console_height)
+            terminal_height = project_data.get('terminal_height')
+            if isinstance(terminal_height, int):
+                self.terminal.set_height(terminal_height)
             recent_files = project_data.get('recent_files')
             if isinstance(recent_files, list):
                 self.explorer.explorer.set_recent_files(
@@ -5556,6 +5798,7 @@ class IdeService:
         entry['discover'] = self.discover.library.to_dict()
         entry['tree_width'] = self.explorer.explorer.tree_width
         entry['console_height'] = self.console.console.expanded_height
+        entry['terminal_height'] = self.terminal.drawer.expanded_height
         entry['recent_files'] = list(self.explorer.explorer.recent_files)
         entry['palette_history'] = self.palette.export_history()
         entry['agent_metrics'] = self.workspace.agent_metrics.to_dict()

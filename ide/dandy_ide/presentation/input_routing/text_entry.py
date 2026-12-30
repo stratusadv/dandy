@@ -467,6 +467,13 @@ def handle_field_key(
             return ScrollActiveView('discover_chat', page_delta=-1.0)
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
             return ScrollActiveView('discover_chat', page_delta=1.0)
+    if active_field == 'terminal_search':
+        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and shift and not ctrl and not alt:
+            service.terminal.step_search(-1)
+            return HandledClick()
+        if alt and not ctrl and event.key == pygame.K_c:
+            service.terminal.toggle_search_case_sensitive()
+            return HandledClick()
     if active_field == 'explore_find':
         if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and shift and not ctrl and not alt:
             service.explorer_step_find(-1)
@@ -556,6 +563,10 @@ def commit_field_value(
     spec_draft_end_state: str = '',
 ) -> tuple[bool, bool]:
     text = buffer.strip()
+    if field_name == 'terminal_search':
+        service.terminal.set_search_query(buffer)
+        service.terminal.step_search(1)
+        return False, False
     if field_name == 'explore_find':
         service.explorer_set_find_query(buffer)
         service.explorer_step_find(1)

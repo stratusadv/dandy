@@ -9,6 +9,8 @@ from dandy_ide.infrastructure.diagnostics.exporter import redact_debug_value
 from dandy_ide.infrastructure.state_paths import workspace_db_path
 
 MAX_RAW_JSON_CHARS = 36_000
+SQLITE_RECENT_ROW_LIMIT = 50
+SQLITE_CELL_PREVIEW_CHARS = 200
 
 
 def _format_bytes(size: int) -> str:
@@ -17,6 +19,42 @@ def _format_bytes(size: int) -> str:
     if size < 1024 * 1024:
         return f'{size / 1024.0:.1f} KB'
     return f'{size / (1024.0 * 1024.0):.2f} MB'
+
+
+def _format_sqlite_cell(value: object, *, column_name: str) -> str:
+    redacted = redact_debug_value(value, key_hint=column_name)
+    if redacted is None:
+        return 'NULL'
+    if isinstance(redacted, (bytes, bytearray)):
+        return f'<{len(redacted)} bytes>'
+    rendered = ' '.join(str(redacted).splitlines())
+    if len(rendered) > SQLITE_CELL_PREVIEW_CHARS:
+        return rendered[: SQLITE_CELL_PREVIEW_CHARS - 3] + '...'
+    return rendered
+
+
+def _fetch_recent_table_rows(
+    cursor: sqlite3.Cursor, safe_table_name: str, *, limit: int = SQLITE_RECENT_ROW_LIMIT
+) -> tuple[list[str], list[str]]:
+    try:
+        rows = cursor.execute(
+            f'SELECT * FROM "{safe_table_name}" ORDER BY rowid DESC LIMIT ?',  # noqa: S608
+            (limit,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = cursor.execute(
+            f'SELECT * FROM "{safe_table_name}" LIMIT ?',  # noqa: S608
+            (limit,),
+        ).fetchall()
+    columns = [str(col[0]) for col in (cursor.description or ())]
+    formatted_rows: list[str] = []
+    for row_index, raw_row in enumerate(rows, start=1):
+        pairs = [
+            f'{col}={_format_sqlite_cell(val, column_name=col)}'
+            for col, val in zip(columns, raw_row, strict=False)
+        ]
+        formatted_rows.append(f'  [{row_index}] ' + ', '.join(pairs))
+    return columns, formatted_rows
 
 
 def _inspect_sqlite(db_path: Path) -> list[WorkspaceInspectItem]:
@@ -54,19 +92,43 @@ def _inspect_sqlite(db_path: Path) -> list[WorkspaceInspectItem]:
             ).fetchall()
         ]
         table_lines: list[str] = []
+        summary_table_sections: list[str] = []
         for table in tables:
             safe_name = table.replace('"', '""')
             count = int(cur.execute(f'SELECT COUNT(*) FROM "{safe_name}"').fetchone()[0])  # noqa: S608
+            columns, recent_rows = _fetch_recent_table_rows(cur, safe_name)
             table_lines.append(f'{table}: {count} rows')
+            row_section_header = (
+                f'Last {len(recent_rows)} of {count} rows (newest first):'
+                if recent_rows
+                else 'Rows: (empty)'
+            )
+            columns_line = f'Columns: {", ".join(columns)}' if columns else 'Columns: (none)'
+            table_detail_lines = [
+                f'SQLite table `{table}` in {db_path}',
+                f'Total rows: {count}',
+                columns_line,
+                '',
+                row_section_header,
+                *recent_rows,
+            ]
             items.append(
                 WorkspaceInspectItem(
                     category='sqlite',
                     title=f'Table: {table}',
                     badge='TABLE',
-                    summary=f'{count} rows',
-                    detail=f'SQLite table `{table}` in {db_path}\nRows: {count}',
+                    summary=f'{count} rows · showing last {len(recent_rows)}',
+                    detail='\n'.join(table_detail_lines),
                 )
             )
+            summary_table_sections.append(
+                f'=== {table} ({count} total, last {len(recent_rows)}) ==='
+            )
+            if recent_rows:
+                summary_table_sections.extend(recent_rows)
+            else:
+                summary_table_sections.append('  (empty)')
+            summary_table_sections.append('')
         summary_detail = '\n'.join(
             [
                 f'Path: {db_path}',
@@ -77,6 +139,9 @@ def _inspect_sqlite(db_path: Path) -> list[WorkspaceInspectItem]:
                 '',
                 'Tables:',
                 *(f'  - {line}' for line in table_lines),
+                '',
+                f'Recent Rows (up to last {SQLITE_RECENT_ROW_LIMIT} per table):',
+                *summary_table_sections,
             ]
         )
         items.insert(

@@ -9,7 +9,10 @@ from dandy_ide.domain.settings.defaults import (
 from dandy_ide.domain.text.ui_selection import UiTextSelection
 from dandy_ide.domain.workspace import PANEL_IDS, PanelViewState
 from dandy_ide.infrastructure.fonts import load_font
-from dandy_ide.infrastructure.workspace_renderer.console import draw as draw_console
+from dandy_ide.infrastructure.workspace_renderer.terminal import (
+    clear_terminal_row_cache,
+    draw as draw_terminal,
+)
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_HEADER_PX, PANEL_TITLES
 from dandy_ide.infrastructure.workspace_renderer.deviation_inspector import (
     draw as draw_deviation_inspector,
@@ -204,6 +207,7 @@ class WorkspaceRenderer:
             self.painter.code_font = self.code_font
         self.painter.scale = scale
         self.painter.clear_caches()
+        clear_terminal_row_cache()
 
     def render(
         self,
@@ -324,10 +328,15 @@ class WorkspaceRenderer:
                     self.surface, theme.border, (sep_x, header_rect.top), (sep_x, bottom_y), 1
                 )
 
-        draw_console(
+        for pane_geom in rects['terminal']['panes']:
+            ide.terminal.resize_pane(pane_geom['pane_id'], pane_geom['columns'], pane_geom['rows'])
+        draw_terminal(
             self.painter,
-            rects['agent_console'],
+            rects['terminal'],
             ide,
+            active_field=active_field,
+            buffer=buffer,
+            cursor=cursor if cursor is not None else len(buffer),
             mouse_pos=mouse_pos,
             dragging_splitter=dragging_console_splitter,
         )
@@ -358,16 +367,16 @@ class WorkspaceRenderer:
             pygame.draw.rect(
                 self.surface, outline_color, (left_seam, top_seam, span_width, HAIRLINE_WIDTH)
             )
-            console_splitter = rects['agent_console']['splitter']
-            console_splitter_hot = (
-                rects['agent_console']['expanded']
-                and console_splitter is not None
+            terminal_splitter = rects['terminal']['splitter']
+            terminal_splitter_hot = (
+                rects['terminal']['expanded']
+                and terminal_splitter is not None
                 and (
                     dragging_console_splitter
-                    or (mouse_pos is not None and console_splitter.collidepoint(mouse_pos))
+                    or (mouse_pos is not None and terminal_splitter.collidepoint(mouse_pos))
                 )
             )
-            if not console_splitter_hot:
+            if not terminal_splitter_hot:
                 pygame.draw.rect(
                     self.surface,
                     outline_color,
@@ -472,7 +481,7 @@ class WorkspaceRenderer:
             )
 
         if ide.notice and ide.notice_alpha > 0.0:
-            self._draw_notice(ide.notice, ide.notice_alpha, rects['agent_console']['rect'].top)
+            self._draw_notice(ide.notice, ide.notice_alpha, rects['terminal']['rect'].top)
         rects['scrollbars'] = list(self.painter.scrollbars)
         rects['copy_targets'] = list(self.painter.copy_targets)
         rects['text_viewports'] = dict(self.painter.text_viewports)

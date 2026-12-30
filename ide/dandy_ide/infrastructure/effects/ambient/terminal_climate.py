@@ -42,31 +42,31 @@ def _scratch_overlay(size: tuple[int, int]) -> pygame.Surface:
 
 
 @dataclass(frozen=True)
-class AgentClimatePreset:
+class TerminalClimatePreset:
     ice_intensity: float
     fire_intensity: float
     blaze_height: float
     rate_scale: float
 
 
-AGENT_CLIMATE_PRESETS: dict[str, AgentClimatePreset] = {
-    'subtle': AgentClimatePreset(
+TERMINAL_CLIMATE_PRESETS: dict[str, TerminalClimatePreset] = {
+    'subtle': TerminalClimatePreset(
         ice_intensity=0.72, fire_intensity=0.74, blaze_height=0.68, rate_scale=0.85
     ),
-    'normal': AgentClimatePreset(
+    'normal': TerminalClimatePreset(
         ice_intensity=0.96, fire_intensity=1.00, blaze_height=1.00, rate_scale=1.00
     ),
-    'intense': AgentClimatePreset(
+    'intense': TerminalClimatePreset(
         ice_intensity=1.18, fire_intensity=1.18, blaze_height=1.38, rate_scale=1.25
     ),
 }
 
 
-def agent_climate_preset_for_level(level: str) -> AgentClimatePreset | None:
-    return AGENT_CLIMATE_PRESETS.get(level.strip().lower())
+def terminal_climate_preset_for_level(level: str) -> TerminalClimatePreset | None:
+    return TERMINAL_CLIMATE_PRESETS.get(level.strip().lower())
 
 
-def resolve_agent_climate_activity(ide: IdeService) -> int:
+def resolve_terminal_climate_activity(ide: IdeService) -> int:
     """Count currently active agents across Planning and Discover workers."""
     discover_workers = max(
         ide.discover.active_worker_count, ide.discover.library.running_chat_count
@@ -74,24 +74,26 @@ def resolve_agent_climate_activity(ide: IdeService) -> int:
     return max(0, ide.planning.active_worker_count + discover_workers)
 
 
-def resolve_console_rect(rects: Mapping[str, object] | None) -> pygame.Rect | None:
-    """Extract the bottom Agent Console rectangle from the current scene layout."""
+def resolve_terminal_rect(rects: Mapping[str, object] | None) -> pygame.Rect | None:
+    """Extract the bottom Terminal rectangle from the current scene layout."""
     if not rects:
         return None
-    console_section = rects.get('agent_console')
-    if not isinstance(console_section, dict):
+    terminal_section = rects.get('terminal')
+    if not isinstance(terminal_section, dict):
+        terminal_section = rects.get('agent_console')
+    if not isinstance(terminal_section, dict):
         return None
-    rect = console_section.get('rect')
+    rect = terminal_section.get('rect')
     if isinstance(rect, pygame.Rect) and rect.width > 0 and rect.height > 0:
         return rect.copy()
     return None
 
 
-def agent_climate_bounds(
+def terminal_climate_bounds(
     console_rect: pygame.Rect | None,
     *,
     temperature: float,
-    preset: AgentClimatePreset,
+    preset: TerminalClimatePreset,
     scale: float,
     resolution: tuple[int, int],
 ) -> pygame.Rect | None:
@@ -123,7 +125,7 @@ def agent_climate_bounds(
     return pygame.Rect(left, top, right - left, bottom - top)
 
 
-class AgentClimateTracker:
+class TerminalClimateTracker:
     """Tracks the thermal state of the bottom Agent Console from frozen (-1) to roaring fire (+1)."""
 
     def __init__(self, *, initial_temperature: float = 0.0) -> None:
@@ -153,7 +155,7 @@ class AgentClimateTracker:
         return self._temperature
 
     def step(self, *, active_workers: int, now: float, level: str, animated: bool = True) -> float:
-        preset = agent_climate_preset_for_level(level)
+        preset = terminal_climate_preset_for_level(level)
         if preset is None:
             self.reset()
             return 0.0
@@ -244,7 +246,7 @@ class AgentClimateTracker:
         return current
 
 
-AGENT_CLIMATE_FRAGMENT_SHADER_SOURCE = """
+TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE = """
 #version 330 core
 uniform vec2 u_resolution;
 uniform float u_time;
@@ -640,7 +642,7 @@ def _build_ice_glaze_surface(
     console_rect: pygame.Rect,
     *,
     ice: float,
-    preset: AgentClimatePreset,
+    preset: TerminalClimatePreset,
     scale: float,
     light_mode: bool,
     time_bucket: int,
@@ -769,7 +771,7 @@ def _draw_ice_crystals_and_icicles_cpu(
     console_rect: pygame.Rect,
     *,
     ice: float,
-    preset: AgentClimatePreset,
+    preset: TerminalClimatePreset,
     time_seconds: float,
     scale: float,
     light_mode: bool,
@@ -908,7 +910,7 @@ def _build_fire_field_surface(
     fire: float,
     max_blaze: float,
     field_above: int,
-    preset: AgentClimatePreset,
+    preset: TerminalClimatePreset,
     scale: float,
     light_mode: bool,
     time_seconds: float,
@@ -1094,7 +1096,7 @@ def _draw_fire_sparks_cpu(
     heat: float,
     fire: float,
     max_spark_reach: float,
-    preset: AgentClimatePreset,
+    preset: TerminalClimatePreset,
     time_seconds: float,
     scale: float,
     light_mode: bool,
@@ -1170,7 +1172,7 @@ def _draw_fire_sparks_cpu(
     surface.blit(overlay, (console_rect.left, overlay_top))
 
 
-def render_agent_climate_cpu(
+def render_terminal_climate_cpu(
     surface: pygame.Surface,
     *,
     level: str,
@@ -1182,7 +1184,7 @@ def render_agent_climate_cpu(
     light_mode: bool = False,
 ) -> None:
     """CPU/headless renderer for Agent Climate matching the GLSL fragment shader."""
-    preset = agent_climate_preset_for_level(level)
+    preset = terminal_climate_preset_for_level(level)
     if (
         preset is None
         or console_rect is None

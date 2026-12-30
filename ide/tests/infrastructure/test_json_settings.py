@@ -96,7 +96,7 @@ def test_shipped_schema_declares_effects_group(tmp_path):
         "koi_pond",
         "retro_neon",
         "synapse",
-        "agent_climate",
+        "terminal_climate",
         "data_goblin",
     ]
     tube_tv = effects["properties"]["tube_tv"]
@@ -116,9 +116,9 @@ def test_shipped_schema_declares_effects_group(tmp_path):
     assert effects["properties"]["synapse"]["title"] == "Synapse"
     assert effects["properties"]["synapse"]["default"] == "off"
     assert effects["properties"]["synapse"]["enum"] == ["off", "pulse", "circuit", "surge"]
-    assert effects["properties"]["agent_climate"]["title"] == "Agent Climate"
-    assert effects["properties"]["agent_climate"]["default"] == "off"
-    assert effects["properties"]["agent_climate"]["enum"] == ["off", "subtle", "normal", "intense"]
+    assert effects["properties"]["terminal_climate"]["title"] == "Terminal Climate"
+    assert effects["properties"]["terminal_climate"]["default"] == "off"
+    assert effects["properties"]["terminal_climate"]["enum"] == ["off", "subtle", "normal", "intense"]
     assert effects["properties"]["data_goblin"]["title"] == "Data Goblin"
     assert effects["properties"]["data_goblin"]["default"] == "off"
     assert effects["properties"]["data_goblin"]["enum"] == ["off", "prospector", "hoarder", "swarm"]

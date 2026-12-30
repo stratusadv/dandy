@@ -39,15 +39,17 @@ def canonical_tool_arguments(kwargs: dict, shallow: bool = False) -> str:
 class RepeatGuard(Guard):
     """Steer a model out of degenerate repeat loops, or fail the loop fast.
 
-    Counts every executed call against a full signature (tool name plus a
-    digest of the exact canonical arguments): arguments are canonicalized
+    Counts consecutive unchanged executions against a full signature (tool name
+    plus a digest of the exact canonical arguments): arguments are canonicalized
     (whitespace runs folded, sorted-key compact JSON), so a re-typed call that
     differs only in line wraps, indentation, or key order shares one signature
-    and accumulates, while different arguments are different calls that never
-    accumulate against each other no matter how often they happen to produce
-    the same result. A model that keeps re-running the same call gets a
-    steering note at the warning threshold and stops the loop at the stop
-    threshold. Given to an ``Agent`` (so it lives across turns), each turn
+    and accumulates, while different arguments never accumulate against each
+    other. When a repeated call produces a different result (for example,
+    re-running ``wc -c`` or tests after editing a file), progress occurred and
+    that signature's streak resets to 1 rather than falsely stopping the loop.
+    A model that keeps re-running the same call with the same unchanged result
+    gets a steering note at the warning threshold and stops the loop at the
+    stop threshold. Given to an ``Agent`` (so it lives across turns), each turn
     start halves the counts: repeats spread over a day-long conversation are
     normal work, repeats within a turn are the degenerate loop.
     """
@@ -65,11 +67,13 @@ class RepeatGuard(Guard):
         self.stop_threshold: int = stop_threshold
         self.turn_decay: int = turn_decay
         self._full_counts: OrderedDict[str, int] = OrderedDict()
+        self._last_result_digests: OrderedDict[str, str] = OrderedDict()
         self._decay_counts_at_turn: int = 0
 
     def reset(self) -> None:
         super().reset()
         self._full_counts = OrderedDict()
+        self._last_result_digests = OrderedDict()
         self._decay_counts_at_turn = 0
 
     def on_turn_start(
@@ -99,16 +103,31 @@ class RepeatGuard(Guard):
     def _decay_counts(self) -> None:
         decayed = {key: count // 2 for key, count in self._full_counts.items() if count // 2}
         self._full_counts = OrderedDict(decayed)
+        self._last_result_digests = OrderedDict(
+            (key, digest)
+            for key, digest in self._last_result_digests.items()
+            if key in self._full_counts
+        )
 
     def observe(self, event: GuardEvent) -> GuardOutcome:
         """Count one executed call and return the correction to apply.
 
         The verdict is unchanged below the warning threshold, carries a
         steering note from the warning threshold on, and fails the loop at
-        the stop threshold.
+        the stop threshold. If the tool's output changed since the previous
+        sighting of the same signature, the streak resets because state moved.
         """
         signature = self._full_signature(event)
+        result_digest = self._result_digest(event.result_text)
+        previous_digest = self._last_result_digests.get(signature)
+        if previous_digest is not None and previous_digest != result_digest:
+            self._full_counts[signature] = 1
+            self._full_counts.move_to_end(signature)
+            self._record_result_digest(signature, result_digest)
+            return GuardOutcome()
+
         full_count = self._count_signature(signature)
+        self._record_result_digest(signature, result_digest)
 
         if full_count >= self.stop_threshold:
             message = (
@@ -130,6 +149,16 @@ class RepeatGuard(Guard):
 
     def _count_signature(self, signature: str) -> int:
         return bump_signature_count(self._full_counts, signature)
+
+    def _record_result_digest(self, signature: str, result_digest: str) -> None:
+        self._last_result_digests[signature] = result_digest
+        self._last_result_digests.move_to_end(signature)
+        while len(self._last_result_digests) > len(self._full_counts):
+            self._last_result_digests.popitem(last=False)
+
+    @staticmethod
+    def _result_digest(result_text: str) -> str:
+        return hashlib.sha256(result_text.encode('utf-8')).hexdigest()[:16]
 
     @staticmethod
     def _full_signature(event: GuardEvent) -> str:

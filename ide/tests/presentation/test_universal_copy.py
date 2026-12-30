@@ -181,53 +181,47 @@ def test_explore_diff_drag_select_and_copy(app_fixture) -> None:
 
 def test_agent_console_drag_select_copy_buttons_and_escape(app_fixture) -> None:
     app, service, clipboard, _repo = app_fixture
-    service.console.console.append(
-        ConsoleEntry("10:00:01", ConsoleEntryKind.TOOL, "read_file", "Opened main.py")
-    )
-    service.console.console.append(
-        ConsoleEntry("10:00:02", ConsoleEntryKind.ERROR, "pytest", "ValueError: bad token")
-    )
-    service.toggle_agent_console(open_state=True)
+    service.toggle_terminal(open_state=True)
+    pane = service.terminal.active_pane
+    assert pane is not None
+    pane.feed_bytes(b"Opened main.py\r\nValueError: bad token\r\n")
     service.tick(1.0)
     app.run_frame(0.016)
 
     assert app._last_layout is not None
-    vp = app._last_layout["text_viewports"]["console"]
-    y1 = vp.origin_y + vp.line_height + vp.line_height // 2
-    x0 = vp.origin_x + 2
-    x1 = vp.origin_x + 10 * vp.char_width + 2
+    pane_geom = app._last_layout["terminal"]["panes"][0]
+    text_rect = pane_geom["text_rect"]
+    cell_w = pane_geom["cell_width"]
+    cell_h = pane_geom["cell_height"]
+    y1 = text_rect.top + cell_h + cell_h // 2
+    x0 = text_rect.left + 2
+    x1 = text_rect.left + 9 * cell_w + 2
     app.run_frame(
         0.016,
         pending_events=[
             pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(x0, y1)),
             pygame.event.Event(pygame.MOUSEMOTION, pos=(x1, y1)),
             pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=(x1, y1)),
-            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL, unicode=""),
+            pygame.event.Event(
+                pygame.KEYDOWN,
+                key=pygame.K_c,
+                mod=pygame.KMOD_CTRL | pygame.KMOD_SHIFT,
+                unicode="",
+            ),
         ],
     )
     assert clipboard.get_text() == "ValueError"
 
+    # Toggle closed via Ctrl+`
     app.run_frame(
         0.016,
         pending_events=[
-            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode=""),
+            pygame.event.Event(
+                pygame.KEYDOWN, key=pygame.K_BACKQUOTE, mod=pygame.KMOD_CTRL, unicode=""
+            ),
         ],
     )
-    assert service.console.console.open is True
-    assert service.console.console.has_selection is False
-
-    app.run_frame(0.016)
-    console_copy_btn = app._last_layout["agent_console"]["copy"]
-    assert console_copy_btn is not None
-    app.run_frame(
-        0.016,
-        pending_events=[
-            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=console_copy_btn.center),
-            pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=console_copy_btn.center),
-        ],
-    )
-    assert "Opened main.py" in clipboard.get_text()
-    assert "ValueError: bad token" in clipboard.get_text()
+    assert service.terminal.is_open is False
 
 
 def test_discover_code_block_message_and_chat_copy_targets(app_fixture) -> None:

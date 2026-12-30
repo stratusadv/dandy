@@ -109,6 +109,12 @@
           "default": true,
           "title": "Close Overlay",
           "sound_event": "close_overlay"
+        },
+        "terminal_bell": {
+          "type": "boolean",
+          "default": true,
+          "title": "Terminal Bell",
+          "sound_event": "terminal_bell"
         }
       }
     },
@@ -219,11 +225,11 @@
           "default": "off",
           "title": "Synapse"
         },
-        "agent_climate": {
+        "terminal_climate": {
           "type": "string",
           "enum": ["off", "subtle", "normal", "intense"],
           "default": "off",
-          "title": "Agent Climate"
+          "title": "Terminal Climate"
         },
         "data_goblin": {
           "type": "string",
@@ -373,9 +379,14 @@
           "title": "Go to line in current file",
           "command": "goto_line"
         },
+        "terminal": {
+          "type": "string",
+          "title": "Toggle Terminal",
+          "command": "terminal"
+        },
         "agent_console": {
           "type": "string",
-          "title": "Toggle Agent Console",
+          "title": "Open Agent Console (Debug)",
           "command": "agent_console"
         },
         "command_palette": {
@@ -472,6 +483,41 @@
           "type": "string",
           "title": "Delete character",
           "command": "field_backspace"
+        }
+      }
+    },
+    "terminal": {
+      "type": "object",
+      "title": "Terminal",
+      "additionalProperties": false,
+      "properties": {
+        "shell_profile": {
+          "type": "string",
+          "enum": ["auto", "bash", "zsh", "fish", "sh", "pwsh", "powershell", "cmd", "git_bash"],
+          "default": "auto",
+          "title": "Shell Profile"
+        },
+        "scrollback_lines": {
+          "type": "string",
+          "enum": ["1000", "2500", "5000", "10000", "25000"],
+          "default": "5000",
+          "title": "Scrollback Lines"
+        },
+        "cursor_style": {
+          "type": "string",
+          "enum": ["block", "bar", "underline"],
+          "default": "block",
+          "title": "Cursor Style"
+        },
+        "cursor_blink": {
+          "type": "boolean",
+          "default": true,
+          "title": "Cursor Blink"
+        },
+        "auto_activate_venv": {
+          "type": "boolean",
+          "default": false,
+          "title": "Auto-Activate .venv"
         }
       }
     }

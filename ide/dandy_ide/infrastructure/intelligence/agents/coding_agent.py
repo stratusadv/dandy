@@ -4,7 +4,7 @@ from dandy.application.coding.coding_agent import CodingAgent
 from dandy.domain.guard.defaults import default_guards
 from dandy.shared.settings.load import has_agent_llm_config
 from dandy_ide.infrastructure.intelligence.bots.coding_bot import IdeCodingBot
-from dandy_ide.infrastructure.intelligence.guards import EditVerificationGuard
+from dandy_ide.infrastructure.intelligence.guards import CodingChurnGuard, EditVerificationGuard
 from dandy_ide.infrastructure.intelligence.prompts.coding_prompts import EXECUTION_MODE_FULL
 from dandy_ide.infrastructure.intelligence.tools.scope import (
     build_coding_tools,
@@ -36,9 +36,10 @@ class IdeCodingAgent(CodingAgent):
         tools = build_coding_tools(vision_enabled=vision_enabled, audio_enabled=audio_enabled)
         skills = load_project_skills(project_root)
         self._edit_verification_guard = EditVerificationGuard()
+        self._churn_guard = CodingChurnGuard()
         super().__init__(
             skills=skills,
-            guards=[*default_guards(), self._edit_verification_guard],
+            guards=[*default_guards(), self._churn_guard, self._edit_verification_guard],
             project_base_path=project_root,
             bot=bot,
             tools=tools,

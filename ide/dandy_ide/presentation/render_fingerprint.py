@@ -17,6 +17,10 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
     selected_plan = library.selected_plan
     selected_task = library.selected_task
     console_state = service.console.console
+    terminal_svc = service.terminal
+    terminal_drawer = terminal_svc.drawer
+    terminal_ws = terminal_svc.workspace
+    terminal_tab = terminal_svc.active_tab
     palette_state = service.palette.palette
     connection = service.connection
     latest_console = console_state.latest_entry()
@@ -35,7 +39,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         settings.koi_pond,
         settings.retro_neon,
         settings.synapse,
-        settings.agent_climate,
+        settings.terminal_climate,
         settings.data_goblin,
         settings.animations,
         settings.sound,
@@ -43,6 +47,11 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         settings.interface_font_size,
         settings.code_font,
         settings.code_font_size,
+        settings.terminal_shell_profile,
+        settings.terminal_scrollback_lines,
+        settings.terminal_cursor_style,
+        settings.terminal_cursor_blink,
+        settings.terminal_auto_activate_venv,
         settings.key_repeat,
         settings.key_repeat_speed,
         settings.open,
@@ -462,6 +471,45 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         round(console_state.scroll_offset, 3),
         console_state.selected_entry_index,
         console_state.text_selection,
+        terminal_drawer.open,
+        terminal_drawer.maximized,
+        terminal_drawer.focused,
+        terminal_drawer.expanded_height,
+        round(terminal_drawer.height_fraction(), 3),
+        terminal_drawer.profile_menu_open,
+        terminal_drawer.hovered_link,
+        terminal_ws.active_tab_id,
+        tuple(
+            (tab.tab_id, tab.title, len(tab.panes), tuple(round(r, 3) for r in tab.split_ratios))
+            for tab in terminal_ws.tabs
+        ),
+        (
+            (
+                terminal_tab.active_pane_id,
+                tuple(
+                    (
+                        pane.pane_id,
+                        pane.revision,
+                        pane.scroll_offset,
+                        pane.selection,
+                        pane.exited,
+                        pane.exit_code,
+                        pane.cursor_blink_visible,
+                        pane.bell_pulse.active,
+                    )
+                    for pane in terminal_tab.panes
+                ),
+            )
+            if terminal_tab is not None
+            else None
+        ),
+        (
+            terminal_ws.search.open,
+            terminal_ws.search.query,
+            terminal_ws.search.case_sensitive,
+            terminal_ws.search.current_index,
+            len(terminal_ws.search.matches),
+        ),
         palette_state.open,
         palette_state.query,
         palette_state.cursor,

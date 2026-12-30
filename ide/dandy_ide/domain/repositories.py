@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Callable, Collection, Mapping
     from pathlib import Path
 
     from dandy_ide.domain.agent import (
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         RepoSearchResult,
     )
     from dandy_ide.domain.serialization import JsonObject
+    from dandy_ide.domain.terminal.session import ShellProfile
     from dandy_ide.domain.workspace import SystemStats
 
 
@@ -480,3 +481,38 @@ class DiagnosticsPort(Protocol):
     def save_flight_now(self, project_root: Path) -> Path | None: ...
 
     def clear_recorded_errors(self) -> None: ...
+
+
+class PtyProcess(Protocol):
+    @property
+    def is_alive(self) -> bool: ...
+
+    @property
+    def exit_code(self) -> int | None: ...
+
+    def write(self, data: bytes) -> None: ...
+
+    def drain_output(self, max_bytes: int = 65536) -> bytes: ...
+
+    def resize(self, columns: int, rows: int) -> None: ...
+
+    def close(self) -> None: ...
+
+
+class PtySpawner(Protocol):
+    def available_profiles(self) -> tuple[ShellProfile, ...]: ...
+
+    def resolve_profile(self, profile_id: str) -> ShellProfile: ...
+
+    def spawn(
+        self,
+        *,
+        cwd: str,
+        columns: int,
+        rows: int,
+        profile_id: str = 'auto',
+        activate_venv: bool = False,
+        project_root: str = '',
+        extra_env: Mapping[str, str] | None = None,
+        wake_callback: Callable[[], None] | None = None,
+    ) -> PtyProcess: ...

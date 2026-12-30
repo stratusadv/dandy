@@ -15,6 +15,7 @@ class FeedbackEvent(StrEnum):
     REORDER_DOWN = 'reorder_down'
     OPEN_OVERLAY = 'open_overlay'
     CLOSE_OVERLAY = 'close_overlay'
+    TERMINAL_BELL = 'terminal_bell'
 
 
 class NotificationKind(StrEnum):

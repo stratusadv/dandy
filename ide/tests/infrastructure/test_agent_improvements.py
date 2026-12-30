@@ -11,6 +11,7 @@ from dandy_ide.infrastructure.intelligence.agents.coding_agent import IdeCodingA
 from dandy_ide.infrastructure.intelligence.agents.scout_agent import IdeScoutAgent
 from dandy_ide.infrastructure.intelligence.agents.validator_agent import IdeValidatorAgent
 from dandy_ide.infrastructure.intelligence.guards import (
+    CodingChurnGuard,
     EditVerificationGuard,
     ScoutWrapUpGuard,
 )
@@ -21,12 +22,16 @@ def test_scout_wrap_up_guard_soft_nudges_without_raising() -> None:
     guard = ScoutWrapUpGuard(nudge_rounds=(8, 14))
     assert (
         guard.observe(
-            GuardEvent('read_file', {}, 'ok', round_number=7, history_token_count=100, context_window=1000)
+            GuardEvent(
+                'read_file', {}, 'ok', round_number=7, history_token_count=100, context_window=1000
+            )
         ).note
         is None
     )
     nudge = guard.observe(
-        GuardEvent('read_file', {}, 'ok', round_number=8, history_token_count=100, context_window=1000)
+        GuardEvent(
+            'read_file', {}, 'ok', round_number=8, history_token_count=100, context_window=1000
+        )
     )
     assert nudge.note is not None and 'submit_task_brief' in nudge.note
     assert nudge.failure_message is None
@@ -34,7 +39,9 @@ def test_scout_wrap_up_guard_soft_nudges_without_raising() -> None:
     # Same round does not repeat the nudge.
     assert (
         guard.observe(
-            GuardEvent('read_file', {}, 'ok', round_number=8, history_token_count=100, context_window=1000)
+            GuardEvent(
+                'read_file', {}, 'ok', round_number=8, history_token_count=100, context_window=1000
+            )
         ).note
         is None
     )
@@ -52,7 +59,9 @@ def test_scout_wrap_up_guard_soft_nudges_without_raising() -> None:
     )
     assert (
         guard.observe(
-            GuardEvent('read_file', {}, 'ok', round_number=14, history_token_count=100, context_window=1000)
+            GuardEvent(
+                'read_file', {}, 'ok', round_number=14, history_token_count=100, context_window=1000
+            )
         ).note
         is None
     )
@@ -61,9 +70,7 @@ def test_scout_wrap_up_guard_soft_nudges_without_raising() -> None:
 def test_edit_verification_guard_nudges_once_when_unverified() -> None:
     guard = EditVerificationGuard()
     guard.on_turn_start(1, 'Edit foo', 100, 1000)
-    guard.observe(
-        GuardEvent('edit_file', {}, 'Applied 1 replacement.', 1, 100, 1000)
-    )
+    guard.observe(GuardEvent('edit_file', {}, 'Applied 1 replacement.', 1, 100, 1000))
 
     first = guard.on_final_response(SimpleNamespace(text='Done'), 2, 100, 1000)
     assert first.note is not None and 'verification' in first.note.lower()
@@ -90,6 +97,7 @@ def test_ide_agents_configure_tools_guards_and_cache_keys(tmp_path: Path) -> Non
         assert scout.skills == []
         assert validator.skills == []
         assert any(isinstance(g, EditVerificationGuard) for g in coding.guards)
+        assert any(isinstance(g, CodingChurnGuard) for g in coding.guards)
         assert any(isinstance(g, ScoutWrapUpGuard) for g in scout.guards)
         for agent in (coding, scout, validator):
             names = {tool.name for tool in (agent.tools or ())}
@@ -259,3 +267,130 @@ def test_planning_live_steering_obsolete_scout_cancel_cross_plan_and_validator_b
     sentinel.results['sent-3'] = SentinelResult(success=True, summary='All green')
     planning.poll(str(tmp_path))
     assert bot.validator_baselines == ['abc123def456']
+
+
+def test_coding_churn_guard_nudges_without_hard_stopping() -> None:
+    guard = CodingChurnGuard(
+        same_file_edit_threshold=3,
+        same_file_edit_step=2,
+        consecutive_failure_threshold=2,
+    )
+    guard.on_turn_start(1, 'Edit AGENTS.md', 100, 1000)
+
+    # Productive multi-file work never triggers a round-count nudge even after many rounds.
+    for round_index in range(1, 30):
+        outcome = guard.observe(
+            GuardEvent(
+                'edit_file',
+                {'file_path': f'src/file_{round_index}.py'},
+                'Applied 1 replacement(s).',
+                round_index,
+                100,
+                1000,
+            )
+        )
+        assert outcome.note is None
+        assert outcome.failure_message is None
+
+    # Same-file micro-edit churn triggers advisory note at threshold (never failure_message).
+    for round_index in (30, 31):
+        outcome = guard.observe(
+            GuardEvent(
+                'edit_file',
+                {'file_path': 'AGENTS.md'},
+                'Applied 1 replacement(s).',
+                round_index,
+                100,
+                1000,
+            )
+        )
+        assert outcome.note is None
+        assert outcome.failure_message is None
+
+    third_edit = guard.observe(
+        GuardEvent(
+            'edit_file', {'file_path': 'AGENTS.md'}, 'Applied 1 replacement(s).', 32, 100, 1000
+        )
+    )
+    assert third_edit.note is not None and '3 times' in third_edit.note
+    assert third_edit.failure_message is None
+
+    # Piped test failure (Exit code: 0 with FAILED/OperationalError in stdout) counts as failure.
+    first_fail = guard.observe(
+        GuardEvent(
+            'run_command',
+            {'command': 'pytest | tail -5'},
+            'Exit code: 0\ndjango.db.utils.OperationalError: no such table\nFAILED tests/test_x.py',
+            33,
+            100,
+            1000,
+        )
+    )
+    assert first_fail.note is None
+
+    second_fail = guard.observe(
+        GuardEvent(
+            'run_command',
+            {'command': 'pytest --create-db | tail -5'},
+            'Exit code: 0\nFAILED tests/test_x.py',
+            34,
+            100,
+            1000,
+        )
+    )
+    assert second_fail.note is not None
+    assert '2 verification command(s) failed' in second_fail.note
+    assert second_fail.failure_message is None
+
+    # Passing command resets consecutive failure counter.
+    passing = guard.observe(
+        GuardEvent(
+            'run_command',
+            {'command': 'pytest tests/test_ok.py'},
+            'Exit code: 0\n4 passed',
+            35,
+            100,
+            1000,
+        )
+    )
+    assert passing.note is None
+    after_pass_fail = guard.observe(
+        GuardEvent('run_command', {'command': 'pytest'}, 'Exit code: 1\nFAILED', 36, 100, 1000)
+    )
+    assert after_pass_fail.note is None
+
+
+def test_quick_and_full_spec_prompts_encode_batching_and_scope_discipline() -> None:
+    from dandy_ide.application.planning_task_prompt import build_task_prompt
+    from dandy_ide.domain.planning.specification import Specification
+    from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import DISCOVER_GUIDELINES
+    from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
+        plans_and_tasks_prompt,
+    )
+
+    quick_spec = Specification.create('Keep baselines local', kind=SpecKind.QUICK)
+    quick_plan = quick_spec.add_plan('Quick plan', 'Baselines ignored')
+    quick_task = quick_plan.add_task('Ignore visual baselines')
+    quick_prompt = build_task_prompt(quick_spec, quick_plan, quick_task, '/tmp/project')
+    assert 'batched verification commands' in quick_prompt
+    assert '/tmp' in quick_prompt
+    assert 'pre-existing failures in untouched test files' in quick_prompt
+
+    full_spec = Specification.create('Shrink AGENTS.md', kind=SpecKind.FULL)
+    full_spec.add_criterion('AGENTS.md is under 32KB')
+    full_spec.complete_zero_state(['AGENTS.md is 45KB'])
+    full_plan = full_spec.add_plan('Compress AGENTS.md', 'Under 32KB')
+    full_task = full_plan.add_task('Rewrite AGENTS.md concisely')
+    full_prompt = build_task_prompt(full_spec, full_plan, full_task, '/tmp/project')
+    assert 'docs-only tasks' in full_prompt
+    assert 'micro-edits' in full_prompt
+
+    assert any('never list slow or unrelated' in rule for rule in DISCOVER_GUIDELINES)
+    rendered_plan_prompt = plans_and_tasks_prompt(
+        snapshot='repo',
+        end_state='Shrink AGENTS.md',
+        criteria=['Under 32KB'],
+        zero_state=['AGENTS.md is 45KB'],
+    ).to_str()
+    assert 'single-file rewrite' in rendered_plan_prompt
+    assert 'audit or scratch-ledger plan' in rendered_plan_prompt

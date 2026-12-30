@@ -72,6 +72,12 @@ class GitStatusWorker:
         results.sort(key=lambda result: result.sequence)
         return results
 
+    def request_stop(self) -> None:
+        with self._lock:
+            if self._thread is None:
+                return
+            self._jobs.put(JOB_CLOSE_SENTINEL)
+
     def close(self, join_timeout: float = 2.0) -> None:
         with self._lock:
             thread = self._thread
@@ -79,7 +85,7 @@ class GitStatusWorker:
         if thread is None:
             return
         self._jobs.put(JOB_CLOSE_SENTINEL)
-        thread.join(join_timeout)
+        thread.join(max(0.0, join_timeout))
 
     def _ensure_thread(self) -> None:
         if self._thread is not None and self._thread.is_alive():

@@ -19,6 +19,7 @@ from dandy_ide.presentation.input_routing.outcome import (
     ClickMarkdownLine,
     CommitField,
     HandledClick,
+    QuitRequested,
     RoutingOutcome,
     StartHorizontalScrollDrag,
     StartImagePanDrag,
@@ -419,10 +420,10 @@ def handle_click(
     if unsaved_bar is not None and unsaved_bar.collidepoint(position):
         if widgets['unsaved_save'].collidepoint(position):
             service.explorer_resolve_unsaved('save')
-            return HandledClick()
+            return QuitRequested() if service.consume_quit_requested() else HandledClick()
         if widgets['unsaved_discard'].collidepoint(position):
             service.explorer_resolve_unsaved('discard')
-            return HandledClick()
+            return QuitRequested() if service.consume_quit_requested() else HandledClick()
         if widgets['unsaved_cancel'].collidepoint(position):
             service.explorer_resolve_unsaved('cancel')
             return HandledClick()

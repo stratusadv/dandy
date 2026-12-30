@@ -7,6 +7,7 @@ from dandy_ide.presentation.input_routing import (
     overlays,
     plan,
     spec,
+    terminal,
     text_entry,
     top_bar,
 )
@@ -44,6 +45,8 @@ from dandy_ide.presentation.input_routing.outcome import (
     StartImagePanDrag,
     StartScrollbarDrag,
     StartSplitterDrag,
+    StartTerminalDividerDrag,
+    StartTerminalSelectionDrag,
     StartTextSelectionDrag,
     ToggleFullScreen,
     ToggleMaximizeWindow,
@@ -84,6 +87,8 @@ __all__ = [
     'StartImagePanDrag',
     'StartScrollbarDrag',
     'StartSplitterDrag',
+    'StartTerminalDividerDrag',
+    'StartTerminalSelectionDrag',
     'StartTextSelectionDrag',
     'ToggleFullScreen',
     'ToggleMaximizeWindow',
@@ -96,6 +101,7 @@ __all__ = [
     'page_step_for_capacity',
     'plan',
     'spec',
+    'terminal',
     'text_entry',
     'top_bar',
 ]

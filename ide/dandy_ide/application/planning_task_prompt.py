@@ -68,6 +68,15 @@ def _execution_rules_block(*, is_final_plan_task: bool, warm_session: bool = Fal
             '- Keep changes clean and proportional to the Current Task Instructions, reusing '
             'files and discoveries already read in this session.'
         ),
+        (
+            '- Batch independent reads, multi-hunk `edit_file` calls (`edits=[...]`), and '
+            'chained shell checks instead of single-line micro-edits across many turns.'
+        ),
+        (
+            '- On docs-only tasks, verify with lightweight doc, link, or size checks rather '
+            'than running unrelated code test suites, and never temporarily revert unrelated '
+            'dirty files to debug background failures.'
+        ),
         verification_line,
     ]
     if not warm_session:
@@ -106,9 +115,14 @@ def _build_quick_task_prompt(spec: Specification, plan: Plan, task: Task, projec
         'Quick Spec execution rules:\n'
         '- Make the smallest, most direct edit that satisfies the request. '
         'Do not refactor sibling modules, rename shared constants, or clean up unrelated code.\n'
-        '- Keep research brief: locate the exact target file(s), make the edit, and verify.\n'
+        '- Keep research brief and batch tool calls: read target files together, apply edits '
+        'cohesively (using `edit_file` `edits=[...]` when touching multiple spots in one file), '
+        'and run 1–2 batched verification commands rather than checking one item per turn.\n'
         '- Run only the relevant test(s) covering the code you changed. '
-        'Skip full-suite runs and extra repository-wide verification steps unless strictly necessary for this change.\n'
+        'Skip full-suite runs, ad-hoc `/tmp` probe scripts when existing tests cover the '
+        'behavior, and extra repository-wide verification steps unless strictly necessary.\n'
+        '- Never re-run or debug pre-existing failures in untouched test files — verify your '
+        'own scope once and mention unrelated failures briefly in prose.\n'
         f'{_DEVIATION_RULE_LINE}'
     )
     return '\n\n'.join(sections)

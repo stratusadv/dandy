@@ -30,6 +30,7 @@ def test_defaults_from_schema():
         "sounds.reorder_down",
         "sounds.open_overlay",
         "sounds.close_overlay",
+        "sounds.terminal_bell",
         "notifications.enabled",
         "notifications.when",
         "notifications.spec_complete",
@@ -46,12 +47,17 @@ def test_defaults_from_schema():
         "effects.koi_pond",
         "effects.retro_neon",
         "effects.synapse",
-        "effects.agent_climate",
+        "effects.terminal_climate",
         "effects.data_goblin",
         "typography.interface_font",
         "typography.code_font",
         "typography.interface_font_size",
         "typography.code_font_size",
+        "terminal.shell_profile",
+        "terminal.scrollback_lines",
+        "terminal.cursor_style",
+        "terminal.cursor_blink",
+        "terminal.auto_activate_venv",
         "performance.frame_rate",
         "app_controls.key_repeat",
         "app_controls.key_repeat_speed",
@@ -65,6 +71,7 @@ def test_defaults_from_schema():
         "keybindings.find_in_file",
         "keybindings.search_in_files",
         "keybindings.goto_line",
+        "keybindings.terminal",
         "keybindings.agent_console",
         "keybindings.command_palette",
         "keybindings.command_palette_commands",
@@ -318,6 +325,7 @@ def test_schema_groups_open_as_flyouts():
         "notifications",
         "effects",
         "typography",
+        "terminal",
         "performance",
         "app_controls",
         "keybindings",
@@ -408,6 +416,7 @@ def test_values_are_saved_in_the_schema_shape():
             "reorder_down": True,
             "open_overlay": True,
             "close_overlay": True,
+            "terminal_bell": True,
         },
         "notifications": {
             "enabled": True,
@@ -428,7 +437,7 @@ def test_values_are_saved_in_the_schema_shape():
             "koi_pond": "off",
             "retro_neon": "off",
             "synapse": "off",
-            "agent_climate": "off",
+            "terminal_climate": "off",
             "data_goblin": "off",
         },
         "typography": {
@@ -436,6 +445,13 @@ def test_values_are_saved_in_the_schema_shape():
             "code_font": "Iosevka Mono",
             "interface_font_size": "13",
             "code_font_size": "13",
+        },
+        "terminal": {
+            "shell_profile": "auto",
+            "scrollback_lines": "5000",
+            "cursor_style": "block",
+            "cursor_blink": True,
+            "auto_activate_venv": False,
         },
         "performance": {
             "frame_rate": "auto",
@@ -782,23 +798,23 @@ def test_synapse_effect_setting_choices_and_active_flag() -> None:
     assert settings.synapse_active is False
 
 
-def test_agent_climate_setting_choices_active_flag_and_animated_state() -> None:
+def test_terminal_climate_setting_choices_active_flag_and_animated_state() -> None:
     settings = WorkspaceSettings()
-    assert settings.label("effects.agent_climate") == "Agent Climate"
-    assert settings.agent_climate == "off"
-    assert settings.agent_climate_active is False
+    assert settings.label("effects.terminal_climate") == "Terminal Climate"
+    assert settings.terminal_climate == "off"
+    assert settings.terminal_climate_active is False
     assert settings.has_animated_effects is False
 
     for choice in ("subtle", "normal", "intense"):
-        settings.agent_climate = choice
-        assert settings.agent_climate == choice
-        assert settings.agent_climate_active is True
+        settings.terminal_climate = choice
+        assert settings.terminal_climate == choice
+        assert settings.terminal_climate_active is True
         assert settings.has_animated_effects is True
-        assert settings.display("effects.agent_climate") == choice.capitalize()
+        assert settings.display("effects.terminal_climate") == choice.capitalize()
 
-    settings.agent_climate = "unknown"
-    assert settings.agent_climate == "off"
-    assert settings.agent_climate_active is False
+    settings.terminal_climate = "unknown"
+    assert settings.terminal_climate == "off"
+    assert settings.terminal_climate_active is False
     assert settings.has_animated_effects is False
 
 

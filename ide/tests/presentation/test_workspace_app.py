@@ -617,24 +617,32 @@ def test_agent_console_hotkey_click_filters_resize_scroll_and_escape(
     service.run_task(task.id)
     workspace_app.run_frame(0.1)
 
-    assert service.console.console.open is False
+    assert service.terminal.is_open is False
+    # Bare backtick does not open terminal; Ctrl+` toggles and focuses terminal
     _post_key(pygame.K_BACKQUOTE, "`")
     assert workspace_app.run_frame(0.016) is True
-    assert service.console.console.open is True
+    assert service.terminal.is_open is False
+
+    _post_key(pygame.K_BACKQUOTE, "", mod=pygame.KMOD_CTRL)
+    assert workspace_app.run_frame(0.016) is True
+    assert service.terminal.is_open is True
+    assert service.terminal.is_focused is True
 
     rects = layout(workspace_app.screen.get_size(), service)
-    console_widgets = rects["agent_console"]
-    assert console_widgets["expanded"] is True
-    assert console_widgets["body"] is not None
+    terminal_widgets = rects["terminal"]
+    assert terminal_widgets["expanded"] is True
+    assert terminal_widgets["body"] is not None
 
-    dev_pill = dict(console_widgets["filter_buttons"])["deviations"]
-    _post_click(dev_pill.center)
+    split_btn = terminal_widgets["split_button"]
+    assert split_btn is not None
+    _post_click(split_btn.center)
     workspace_app.run_frame(0.016)
-    assert service.console.console.active_filter == "deviations"
+    assert service.terminal.active_tab is not None
+    assert len(service.terminal.active_tab.panes) == 2
 
-    splitter = console_widgets["splitter"]
+    splitter = terminal_widgets["splitter"]
     assert splitter is not None
-    start_height = service.console.console.expanded_height
+    start_height = service.terminal.drawer.expanded_height
     _post_click(splitter.center)
     pygame.event.post(
         pygame.event.Event(
@@ -652,28 +660,28 @@ def test_agent_console_hotkey_click_filters_resize_scroll_and_escape(
         )
     )
     workspace_app.run_frame(0.016)
-    assert service.console.console.expanded_height > start_height
+    assert service.terminal.drawer.expanded_height > start_height
 
-    _post_key(pygame.K_ESCAPE)
+    _post_key(pygame.K_BACKQUOTE, "", mod=pygame.KMOD_CTRL)
     assert workspace_app.run_frame(0.016) is True
-    assert service.console.console.open is False
+    assert service.terminal.is_open is False
 
     rects = layout(workspace_app.screen.get_size(), service)
-    _post_click(rects["agent_console"]["header"].center)
+    _post_click(rects["terminal"]["header"].center)
     workspace_app.run_frame(0.016)
-    assert service.console.console.open is True
+    assert service.terminal.is_open is True
 
     rects = layout(workspace_app.screen.get_size(), service)
-    body = rects["agent_console"]["body"]
+    body = rects["terminal"]["body"]
     assert body is not None
     _post_click(body.center)
     workspace_app.run_frame(0.016)
-    assert service.console.console.open is True
+    assert service.terminal.is_open is True
 
-    header = rects["agent_console"]["header"]
-    _post_click((header.left + 80, header.centery + 2))
+    header = rects["terminal"]["header"]
+    _post_click((header.centerx, header.centery))
     workspace_app.run_frame(0.016)
-    assert service.console.console.open is False
+    assert service.terminal.is_open is False
 
 
 def test_declared_key_repeat_settings_drive_the_held_key_clock(
@@ -3816,57 +3824,42 @@ def test_agent_console_follow_survives_close_reopen_and_downward_wheel(
 ) -> None:
     service = workspace_app.service
     service.settings.set("animations", True)
-    console = service.console.console
-    for index in range(40):
-        service.console.log(ConsoleEntryKind.SYSTEM, "Agent", f"Log entry #{index}")
+    service.toggle_terminal(open_state=True)
+    pane = service.terminal.active_pane
+    assert pane is not None
+    pane.feed_bytes("".join(f"Output line #{index}\r\n" for index in range(60)).encode())
 
-    service.toggle_agent_console(open_state=True)
     workspace_app.run_frame(0.30)
-    assert console.open is True
-    assert console.height_fraction() == 1.0
-    assert console.follow_tail is True
+    assert service.terminal.is_open is True
+    assert service.terminal.drawer.height_fraction() == 1.0
+    assert pane.follow_tail is True
+    assert pane.scroll_offset == 0
 
-    # Start collapsing the console; wheel events over the shrinking body must not disable follow.
-    service.toggle_agent_console(open_state=False)
-    workspace_app.run_frame(0.05)
-    assert console.open is False
-    assert console.is_visible_expanded() is True
     assert workspace_app._last_layout is not None
-    closing_body = workspace_app._last_layout["agent_console"]["body"]
-    assert closing_body is not None and closing_body.height > 0
-
-    pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=closing_body.center))
-    pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=3))
-    workspace_app.run_frame(0.05)
-    assert console.follow_tail is True
-
-    # More logs arrive while closed; reopening and scrolling down must keep follow enabled at tail.
-    workspace_app.run_frame(0.30)
-    for index in range(40, 65):
-        service.console.log(ConsoleEntryKind.SYSTEM, "Agent", f"Log entry #{index}")
-
-    service.toggle_agent_console(open_state=True)
-    workspace_app.run_frame(0.30)
-    assert workspace_app._last_layout is not None
-    open_widgets = workspace_app._last_layout["agent_console"]
-    open_body = open_widgets["body"]
+    open_body = workspace_app._last_layout["terminal"]["body"]
     assert open_body is not None
-    visible_rows = max(1, open_widgets["visible_rows"])
+
+    # Scrolling up leaves tail, scrolling back down returns to follow_tail.
+    pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=open_body.center))
+    pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=3))
+    workspace_app.run_frame(0.016)
+    assert pane.follow_tail is False
+    assert pane.scroll_offset > 0
 
     pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=open_body.center))
-    pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-3))
+    pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-5))
     workspace_app.run_frame(0.016)
-    assert console.follow_tail is True
-    assert console.effective_scroll(visible_rows) == console.max_scroll(visible_rows)
+    assert pane.follow_tail is True
+    assert pane.scroll_offset == 0
 
-    # Clicking Follow off must keep the viewport anchored at the tail.
-    follow_rect = open_widgets["follow"]
-    assert follow_rect is not None
-    tail_before_pause = console.max_scroll(visible_rows)
-    pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=follow_rect.center))
-    workspace_app.run_frame(0.016)
-    assert console.follow_tail is False
-    assert console.effective_scroll(visible_rows) == tail_before_pause
+    # New output while closed stays pinned at tail after reopening.
+    service.toggle_terminal(open_state=False)
+    workspace_app.run_frame(0.30)
+    pane.feed_bytes("".join(f"More output #{index}\r\n" for index in range(25)).encode())
+    service.toggle_terminal(open_state=True)
+    workspace_app.run_frame(0.30)
+    assert pane.follow_tail is True
+    assert pane.scroll_offset == 0
 
 
 def test_page_scroll_scales_to_sixty_percent_of_visible_viewport(
@@ -3898,7 +3891,8 @@ def test_page_scroll_scales_to_sixty_percent_of_visible_viewport(
     assert service.explorer.explorer.scroll_offset == pytest.approx(float(expected_closed_step), abs=0.5)
 
     service.explorer.jump_to(0, animated=False)
-    service.toggle_agent_console(open_state=True)
+    service.toggle_terminal(open_state=True)
+    service.terminal.blur()
     workspace_app.run_frame(0.016)
     open_body = workspace_app._last_layout["widgets"]["explore"]["viewer_body"]
     expected_open_step = page_step_for_capacity(open_body.height // line_h, minimum=4)
@@ -3906,7 +3900,7 @@ def test_page_scroll_scales_to_sixty_percent_of_visible_viewport(
     _post_key(pygame.K_PAGEDOWN)
     workspace_app.run_frame(0.016)
     assert service.explorer.explorer.scroll_offset == pytest.approx(float(expected_open_step), abs=0.5)
-    service.toggle_agent_console(open_state=False)
+    service.toggle_terminal(open_state=False)
 
     # 2. Spec detail: PageDown jumps 60% of detail viewport capacity.
     spec = service.planning.create_spec(

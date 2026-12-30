@@ -11,7 +11,7 @@ from dandy_ide.infrastructure.workspace_renderer.modal_window import (
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 DEBUG_FOOTER_HINT = (
-    '1-6 tabs · ↑↓ select · / filter · r refresh · p pause · c copy · e export · Esc close'
+    '1-7 tabs · ↑↓ select · / filter · r refresh · p pause · c copy · e export · Esc close'
 )
 
 
@@ -171,6 +171,7 @@ def draw(
     theme = painter.theme
     rect = widgets['rect']
     close_btn = widgets['close']
+    debug_logging_btn = widgets['debug_logging_button']
     pause_btn = widgets['pause_button']
     refresh_btn = widgets['refresh_button']
     copy_report_btn = widgets['copy_report_button']
@@ -181,7 +182,7 @@ def draw(
     status_tag = 'PAUSED' if state.paused else 'LIVE'
     stamp = snap.captured_at if snap is not None else 'loading...'
     title = f'Debug Inspector  ·  {status_tag}  ·  {stamp}'
-    controls_reserve = max(0, close_btn.left - pause_btn.left) + painter.scaled_pixels(10)
+    controls_reserve = max(0, close_btn.left - debug_logging_btn.left) + painter.scaled_pixels(10)
 
     draw_modal_shell(
         painter,
@@ -195,6 +196,14 @@ def draw(
         right_reserve=controls_reserve,
     )
 
+    _draw_pill(
+        painter,
+        debug_logging_btn,
+        'DEBUG LOGGING',
+        active=state.live_debug_logging,
+        accent_color=theme.warning if state.live_debug_logging else theme.accent,
+        mouse_pos=mouse_pos,
+    )
     _draw_pill(
         painter,
         pause_btn,
@@ -235,16 +244,8 @@ def draw(
             mouse_pos=mouse_pos,
         )
 
-    for action_id, label, action_rect in widgets['action_buttons']:
-        is_active = action_id == 'toggle_debug_log' and state.live_debug_logging
-        _draw_pill(
-            painter,
-            action_rect,
-            label,
-            active=is_active,
-            accent_color=theme.warning if is_active else theme.accent,
-            mouse_pos=mouse_pos,
-        )
+    for _action_id, label, action_rect in widgets['action_buttons']:
+        _draw_pill(painter, action_rect, label, accent_color=theme.accent, mouse_pos=mouse_pos)
 
     search_rect = widgets['search']
     search_focused = active_field == 'debug_search'

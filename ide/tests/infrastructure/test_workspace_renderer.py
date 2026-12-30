@@ -978,29 +978,16 @@ def test_code_font_is_used_in_explore_viewer_discover_code_blocks_and_console_ou
             assert not any(f is code_font for f, _text in glyph_calls)
             ide.close_deviation_inspector()
 
-            ide.console.console.append(
-                ConsoleEntry(
-                    timestamp='08:30:00',
-                    kind=ConsoleEntryKind.TOOL,
-                    source='read_file',
-                    message='console_output_marker.py',
-                )
-            )
-            glyph_calls.clear()
-            renderer.render(ide)
-            assert any(
-                f is code_font and 'console_output_marker.py' in text for f, text in glyph_calls
-            )
-
-            ide.toggle_agent_console()
+            ide.terminal.open(animated=False, focus=True, ensure_tab=True)
+            assert ide.terminal.active_pane is not None
+            ide.terminal.active_pane.feed_bytes(b'terminal_output_marker.py\r\n')
             ide.tick(1.0)
             glyph_calls.clear()
             renderer.render(ide)
             assert any(
-                f is code_font and 'console_output_marker.py' in text for f, text in glyph_calls
+                f is code_font and 'terminal_output_marker.py' in text for f, text in glyph_calls
             )
-            assert any(f is code_font and 'read_file' in text for f, text in glyph_calls)
-            assert not any(f is code_font and 'Agent Console' in text for f, text in glyph_calls)
+            assert not any(f is code_font and 'Terminal' in text for f, text in glyph_calls)
         finally:
             Painter.glyphs = original_glyphs  # type: ignore[method-assign]
     finally:
@@ -1483,30 +1470,24 @@ def test_collapsed_agent_console_pulses_with_focused_panel_titlebar_color(tmp_pa
         for mode in ('dark', 'light', 'cyan_light', 'one_dark', 'rose_pine'):
             ide = _build_ide(tmp_path)
             ide.settings.set('appearance.theme', mode)
-            ide.console.clear()
-            ide.console.collapse(animated=False)
+            ide.terminal.collapse(animated=False)
             ide.tick(1.0)
 
             surface = pygame.Surface((1280, 720))
             renderer = WorkspaceRenderer(surface)
 
             scene = renderer.render(ide)
-            header = scene['agent_console']['header']
+            header = scene['terminal']['header']
             sample_point = (header.centerx, header.top + 3)
             assert surface.get_at(sample_point)[:3] == ide.theme.surface
 
-            for kind in (ConsoleEntryKind.TOOL, ConsoleEntryKind.DEVIATION, ConsoleEntryKind.ERROR):
-                ide.console.console.append(
-                    ConsoleEntry(
-                        timestamp='12:00:00', kind=kind, source='Agent', message='Pulse check'
-                    )
-                )
-                assert ide.console.console.pulse.intensity == pytest.approx(1.0)
-                renderer.render(ide)
-                assert surface.get_at(sample_point)[:3] == ide.theme.panel_header_focused_bg
+            ide.terminal.open(animated=False, focus=True, ensure_tab=True)
+            scene = renderer.render(ide)
+            header = scene['terminal']['header']
+            sample_point = (header.centerx, header.top + 3)
+            assert surface.get_at(sample_point)[:3] == ide.theme.panel_header_focused_bg
 
-            ide.console.tick(1.0)
-            assert not ide.console.console.pulse.active
+            ide.terminal.blur()
             renderer.render(ide)
             assert surface.get_at(sample_point)[:3] == ide.theme.surface
     finally:

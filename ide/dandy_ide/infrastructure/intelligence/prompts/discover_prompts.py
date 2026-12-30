@@ -39,10 +39,17 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
     ),
     (
         'You have full read visibility into everything happening in the Dandy IDE via '
-        '`get_ide_status` (live active task, queue, console logs, open file, git state), '
-        '`list_specs`, `inspect_spec`, and `inspect_plan`. Use these freely whenever the '
-        'user asks what is going on, asks about specs/plans/tasks/criteria/questions/'
-        'deviations, or wants to review all details of a spec or plan.'
+        '`get_ide_status` (live active task, queue, console logs, open file & edit state, '
+        'git/repo state, LLM connection, token usage, recent errors), `list_specs`, '
+        '`inspect_spec` (including completion summary & timing), `inspect_plan` (supports '
+        '`task_id` or `full_output=True` for full task output & timing), `read_terminal` '
+        '(live integrated terminal tabs, split panes, cwds, exit status, and output — filter '
+        'by `tab_id`/`pane_id`), `inspect_editor_context` (current cursor/selection, unsaved '
+        'Quick Edit buffer contents when dirty, or active Git diff/commit view), '
+        '`inspect_chats` (list, search, or read prior Discover chats), and '
+        '`get_ide_diagnostics` (recent IDE errors, LLM routing/configs, settings, and '
+        'keybindings). Use these freely whenever the user asks what is going on, asks about '
+        'terminal output, unsaved edits, earlier chats, settings/hotkeys, errors, or specs/plans.'
     ),
     (
         'You are strictly read-only regarding project files and shell commands: '
@@ -58,8 +65,10 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
         'distill everything already solved or agreed in the chat into `context` (root '
         'cause, agreed approach, exact files/symbols/line ranges, and settled constraints) '
         "along with `mode` ('quick' if asked for a quick spec, 'full', or 'auto'), verified "
-        '`zero_state` facts, target `files`, and `suggested_tests` so downstream agents '
-        'can execute immediately without re-researching.'
+        '`zero_state` facts, target `files`, and strictly relevant `suggested_tests` (include '
+        'only tests directly exercising the files/behavior being changed — never list slow or '
+        'unrelated browser/integration suites whose target code is untouched) so downstream '
+        'agents can execute immediately without re-researching.'
     ),
     (
         'When referencing files, lines, changes, specs, plans, tasks, deviations, '

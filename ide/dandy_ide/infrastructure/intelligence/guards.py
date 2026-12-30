@@ -189,3 +189,117 @@ class EditVerificationGuard(Guard):
                 )
             )
         return GuardOutcome()
+
+
+def _command_output_failed(result_text: str) -> bool:
+    stripped = result_text.lstrip()
+    if stripped.startswith('Error:'):
+        return True
+    first_line = stripped.splitlines()[0] if stripped else ''
+    if first_line.startswith('Exit code:'):
+        code_text = first_line.removeprefix('Exit code:').strip()
+        if code_text and code_text != '0':
+            return True
+    return (
+        'Traceback (most recent call last):' in result_text
+        or '\nFAILED ' in result_text
+        or stripped.startswith('FAILED ')
+        or 'OperationalError:' in result_text
+    )
+
+
+class CodingChurnGuard(Guard):
+    """Advisory-only guard that steers the coding agent away from thrashing loops.
+
+    Never raises a hard stop and never nudges solely based on round count, so
+    complex tasks stay free to take as many rounds as needed. Instead injects
+    concise steering notes only when the turn shows demonstrable churn: repeated
+    small edits to the same file or consecutive command failures with no
+    intervening edits.
+    """
+
+    name = 'coding churn'
+
+    def __init__(
+        self,
+        *,
+        same_file_edit_threshold: int = 8,
+        same_file_edit_step: int = 6,
+        consecutive_failure_threshold: int = 3,
+    ) -> None:
+        super().__init__()
+        self._same_file_edit_threshold: int = same_file_edit_threshold
+        self._same_file_edit_step: int = same_file_edit_step
+        self._consecutive_failure_threshold: int = consecutive_failure_threshold
+        self._file_edit_counts: dict[str, int] = {}
+        self._consecutive_command_failures: int = 0
+
+    def _clear_turn_state(self) -> None:
+        self._file_edit_counts.clear()
+        self._consecutive_command_failures = 0
+
+    def reset(self) -> None:
+        super().reset()
+        self._clear_turn_state()
+
+    def on_turn_start(
+        self,
+        turn_number: int,  # noqa: ARG002
+        message: object,  # noqa: ARG002
+        history_token_count: int,  # noqa: ARG002
+        context_window: int,  # noqa: ARG002
+    ) -> GuardOutcome:
+        self._clear_turn_state()
+        return GuardOutcome()
+
+    def observe(self, event: GuardEvent) -> GuardOutcome:
+        note: str | None = None
+        if event.tool_name in _MUTATING_FILE_TOOLS and not event.result_text.startswith('Error:'):
+            self._consecutive_command_failures = 0
+            if event.tool_name == 'edit_file':
+                note = self._observe_file_edit(event.arguments)
+        elif event.tool_name in _VERIFICATION_TOOLS:
+            note = self._observe_verification_command(event.result_text)
+
+        if note:
+            return GuardOutcome(note=note)
+        return GuardOutcome()
+
+    def _observe_file_edit(self, arguments: dict[str, object]) -> str | None:
+        raw_path = arguments.get('file_path')
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return None
+        normalized_path = raw_path.strip().replace('\\', '/')
+        count = self._file_edit_counts.get(normalized_path, 0) + 1
+        self._file_edit_counts[normalized_path] = count
+        if (
+            count >= self._same_file_edit_threshold
+            and (count - self._same_file_edit_threshold) % self._same_file_edit_step == 0
+        ):
+            return (
+                f'\n\n[Note: you have called `edit_file` on "{normalized_path}" {count} times '
+                'in this turn. Avoid micro-editing a few words per round: batch remaining '
+                'changes into one `edit_file(..., edits=[...])` call (or rewrite the section '
+                'cohesively) and verify once. File line and byte counts are already included '
+                'in each edit response.]'
+            )
+        return None
+
+    def _observe_verification_command(self, result_text: str) -> str | None:
+        if not _command_output_failed(result_text):
+            self._consecutive_command_failures = 0
+            return None
+        self._consecutive_command_failures += 1
+        count = self._consecutive_command_failures
+        if (
+            count >= self._consecutive_failure_threshold
+            and (count - self._consecutive_failure_threshold) % self._consecutive_failure_threshold
+            == 0
+        ):
+            return (
+                f'\n\n[Note: the last {count} verification command(s) failed with no file edits '
+                'in between. Do not keep retrying the same failing command or debugging '
+                'pre-existing failures in untouched files — either fix the root cause in your '
+                'scope, verify only the files you changed, or report the blocker concisely.]'
+            )
+        return None

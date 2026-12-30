@@ -3,7 +3,3 @@
 ## IDE
 
 ### Fixes
-
-- [ ]
-
-### Requires Developer Feedback

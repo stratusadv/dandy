@@ -74,9 +74,15 @@ class GitWorkflowService:
     def set_code_service(self, code: CodeService | None) -> None:
         self.code = code
 
-    def close(self) -> None:
+    def request_stop(self) -> None:
         if self._action_worker is not None:
-            self._action_worker.close()
+            stop_fn = getattr(self._action_worker, 'request_stop', None)
+            if callable(stop_fn):
+                stop_fn()
+
+    def close(self, join_timeout: float = 2.0) -> None:
+        if self._action_worker is not None:
+            self._action_worker.close(join_timeout=join_timeout)
 
     def _require_code(self) -> CodeService:
         if self.code is None:

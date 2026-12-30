@@ -148,6 +148,18 @@ class StartConsoleSplitterDrag:
 
 
 @dataclass(frozen=True)
+class StartTerminalDividerDrag:
+    divider_index: int
+
+
+@dataclass(frozen=True)
+class StartTerminalSelectionDrag:
+    pane_id: str
+    anchor_line: int
+    anchor_column: int
+
+
+@dataclass(frozen=True)
 class StartImagePanDrag:
     pass
 
@@ -217,6 +229,8 @@ RoutingOutcome = (
     | StartHorizontalScrollDrag
     | StartScrollbarDrag
     | StartConsoleSplitterDrag
+    | StartTerminalDividerDrag
+    | StartTerminalSelectionDrag
     | StartImagePanDrag
     | StartDiagramPanDrag
     | ToggleMaximizeWindow

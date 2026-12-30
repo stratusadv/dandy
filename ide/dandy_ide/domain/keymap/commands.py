@@ -28,7 +28,8 @@ COMMANDS: dict[str, CommandSpec] = {
             'search_in_files', 'Search text across project files', GLOBAL_SCOPE, 'ctrl+shift+f'
         ),
         CommandSpec('goto_line', 'Go to line in current file', GLOBAL_SCOPE, 'ctrl+l'),
-        CommandSpec('agent_console', 'Toggle Agent Console', GLOBAL_SCOPE, '`'),
+        CommandSpec('terminal', 'Toggle Terminal', GLOBAL_SCOPE, 'ctrl+`'),
+        CommandSpec('agent_console', 'Open Agent Console (Debug)', GLOBAL_SCOPE, 'ctrl+alt+c'),
         CommandSpec('command_palette', 'Open Command Palette', GLOBAL_SCOPE, 'ctrl+p'),
         CommandSpec(
             'command_palette_commands',

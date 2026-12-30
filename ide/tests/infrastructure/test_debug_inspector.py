@@ -289,16 +289,35 @@ def test_debug_inspector_global_hotkey_override_and_interactions(
         assert service.workspace.debug_inspector.snapshot is not None
         assert service.workspace.debug_inspector.snapshot.frame_perf.sample_count >= 1
 
-        # Switch tabs with number keys (2 = Logs, 3 = Processes, 6 = Workspace)
+        # Top-bar DEBUG LOGGING toggle works directly from Overview tab
+        debug_w = app._last_layout['debug_inspector']
+        assert debug_w is not None
+        debug_log_pos = debug_w['debug_logging_button'].center
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=debug_log_pos))
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=debug_log_pos))
+        app.run_frame(0.016)
+        assert service.workspace.debug_inspector.live_debug_logging is True
+        assert sink.live_debug_enabled is True
+
+        # Switch tabs with number keys (2 = Logs, 3 = Agent Console, 4 = Processes, 7 = Workspace)
         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_2, mod=0))
         app.run_frame(0.016)
         assert service.workspace.debug_inspector.active_tab == DEBUG_TAB_LOGS
+        logs_debug_w = app._last_layout['debug_inspector']
+        assert logs_debug_w is not None
+        assert [action_id for action_id, _lbl, _rect in logs_debug_w['action_buttons']] == [
+            'clear_logs'
+        ]
 
         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_3, mod=0))
         app.run_frame(0.016)
+        assert service.workspace.debug_inspector.active_tab == 'console'
+
+        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_4, mod=0))
+        app.run_frame(0.016)
         assert service.workspace.debug_inspector.active_tab == DEBUG_TAB_PROCESSES
 
-        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_6, mod=0))
+        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_7, mod=0))
         app.run_frame(0.016)
         assert service.workspace.debug_inspector.active_tab == DEBUG_TAB_WORKSPACE
 

@@ -448,9 +448,20 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
         ],
     }
 
-    get_status_cls, list_specs_cls, inspect_spec_cls, inspect_plan_cls = (
-        build_ide_inspection_tools(snapshot)
-    )
+    (
+        get_status_cls,
+        list_specs_cls,
+        inspect_spec_cls,
+        inspect_plan_cls,
+        read_terminal_cls,
+        inspect_editor_cls,
+        inspect_chats_cls,
+        get_diagnostics_cls,
+    ) = build_ide_inspection_tools(snapshot)
+    assert "No terminal tabs" in read_terminal_cls().handle() or "unavailable" in read_terminal_cls().handle()
+    assert inspect_editor_cls().handle()
+    assert inspect_chats_cls().handle()
+    assert get_diagnostics_cls().handle()
     status_out = get_status_cls().handle()
     assert "feat/auth" in status_out
     assert "Rotate keys" in status_out
@@ -511,6 +522,10 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
         "list_specs",
         "inspect_spec",
         "inspect_plan",
+        "read_terminal",
+        "inspect_editor_context",
+        "inspect_chats",
+        "get_ide_diagnostics",
         "update_spec",
         "manage_plan",
         "trigger_ide_action",
@@ -523,3 +538,174 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
     )
     assert extracted.success is True
     assert len(extracted.actions) == 3
+
+
+def test_discover_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navigate(
+    tmp_path: Path,
+) -> None:
+    from dandy_ide.application.discover_workspace_bridge import (
+        apply_discover_workspace_actions,
+        build_discover_ide_snapshot,
+    )
+    from dandy_ide.application.ide_service import IdeService
+    from dandy_ide.domain.agent import DiscoverWorkspaceAction
+    from dandy_ide.domain.workspace import SystemStats
+    from dandy_ide.infrastructure.diagnostics.sink import get_diagnostic_sink
+    from dandy_ide.infrastructure.file_repository import FileDocumentRepository
+    from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+    from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import DISCOVER_GUIDELINES
+    from dandy_ide.infrastructure.intelligence.tools.ide_tools import (
+        build_ide_action_tools,
+        build_ide_inspection_tools,
+    )
+    from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
+    from dandy_ide.infrastructure.terminal import NoopPtySpawner
+
+    joined_guidelines = "\n".join(DISCOVER_GUIDELINES)
+    for expected_tool in (
+        "read_terminal",
+        "inspect_editor_context",
+        "inspect_chats",
+        "get_ide_diagnostics",
+    ):
+        assert expected_tool in joined_guidelines
+
+    class _Stats:
+        def read(self) -> SystemStats:
+            return SystemStats()
+
+    sample_file = tmp_path / "service.py"
+    sample_file.write_text("def run():\n    return 1\n", encoding="utf-8")
+
+    spawner = NoopPtySpawner()
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=_Stats(),
+        tree_repository=DiskFileTreeRepository(),
+        document_repository=FileDocumentRepository(),
+        agent_runner=NoopAgentRunner(),
+        bot_runner=NoopBotRunner(),
+        pty_spawner=spawner,
+    )
+    try:
+        # 1. Seed spec with completion_summary, timing, plan, task with long output & deviation
+        spec = ide.create_spec("Ship resilient auth", name="Auth Spec")
+        ide.add_criterion("Refresh tokens rotate", spec.id)
+        spec.complete_zero_state(["Auth middleware exists"])
+        spec.completion_summary = "All auth endpoints verified and deployed."
+        spec.timing.mark_started(1000.0)
+        spec.timing.mark_completed(1095.0)
+        plan = ide.create_plan("Auth Plan", planned_state="Wire token rotation", spec_id=spec.id)
+        plan.timing.mark_started(1005.0)
+        plan.timing.mark_completed(1065.0)
+        task = ide.create_task("Implement refresh rotation", plan_id=plan.id)
+        long_tail = "TAIL_MARKER_END_OF_OUTPUT"
+        task.output = ("x" * 700) + "\n" + long_tail
+        dev = ide.record_deviation("Used sha256 fallback", task_id=task.id)
+
+        # 2. Seed two Discover chats with searchable history
+        chat_one = ide.discover.create_chat("Auth Design Chat")
+        chat_one.add_user_message("Should we use rotating refresh tokens?")
+        chat_one.add_assistant_message("Yes, store hashed token families in Postgres.")
+        chat_two = ide.discover.create_chat("UI Polish Chat")
+        chat_two.add_user_message("Make buttons crisp")
+
+        # 3. Open file in Quick Edit with unsaved modification
+        ide.explorer_open_file(str(sample_file))
+        ide.explorer_begin_edit()
+        ide.explorer.explorer.edit_insert_text("# UNSAVED_BANNER\n")
+
+        # 4. Open terminal with two tabs so we can test live terminal_reader & tab filtering
+        ide.terminal.open(animated=False, focus=False, ensure_tab=True)
+        tab1_id = ide.terminal.tabs[0].tab_id
+        tab2 = ide.terminal.new_tab()
+        spawner.spawned[0].push_output(b"tab-one-initial\r\n")
+        spawner.spawned[1].push_output(b"tab-two-initial\r\n")
+        ide.terminal.poll()
+
+        # 5. Record a diagnostic error
+        get_diagnostic_sink().record(
+            level="ERROR", source="TestDiag", message="Simulated probe failure", category="error"
+        )
+
+        _summary, snapshot = build_discover_ide_snapshot(ide)
+        tools_by_name = {
+            cls.name: cls
+            for cls in build_ide_inspection_tools(
+                snapshot, terminal_reader=ide.terminal.snapshot_for_agent
+            )
+        }
+
+        # get_ide_status shows Quick Edit dirty state + recent diagnostic count
+        status_text = tools_by_name["get_ide_status"]().handle()
+        assert "QUICK EDIT DIRTY" in status_text
+        assert "Diagnostics:" in status_text
+
+        # inspect_spec shows completion_summary & timing
+        spec_text = tools_by_name["inspect_spec"]().handle("Auth Spec")
+        assert "All auth endpoints verified and deployed." in spec_text
+        assert "Timing:" in spec_text
+
+        # inspect_plan supports task_id and full_output without 260-char truncation
+        plan_text = tools_by_name["inspect_plan"]().handle(plan_id=plan.id, task_id=task.id)
+        assert long_tail in plan_text
+        assert "Timing:" in plan_text
+
+        # inspect_editor_context exposes unsaved Quick Edit buffer content
+        editor_text = tools_by_name["inspect_editor_context"]().handle()
+        assert "Dirty (unsaved): True" in editor_text
+        assert "# UNSAVED_BANNER" in editor_text
+
+        # inspect_chats lists, searches, and reads prior chats
+        chats_list = tools_by_name["inspect_chats"]().handle()
+        assert "Auth Design Chat" in chats_list
+        assert "UI Polish Chat" in chats_list
+        chat_hits = tools_by_name["inspect_chats"]().handle(query="hashed token families")
+        assert "Auth Design Chat" in chat_hits
+        chat_detail = tools_by_name["inspect_chats"]().handle(chat_id=chat_one.id)
+        assert "Should we use rotating refresh tokens?" in chat_detail
+
+        # get_ide_diagnostics exposes errors, connection, settings, and keybindings
+        diag_text = tools_by_name["get_ide_diagnostics"]().handle(
+            include_errors=True,
+            include_connection=True,
+            include_settings=True,
+            include_keybindings=True,
+            filter_query="theme",
+        )
+        assert "LLM Connection & Routing" in diag_text
+        assert "ide://setting/appearance.theme" in diag_text
+        err_text = tools_by_name["get_ide_diagnostics"]().handle(
+            include_errors=True, include_connection=False, filter_query="Simulated probe"
+        )
+        assert "Simulated probe failure" in err_text
+
+        # read_terminal uses live terminal_reader (sees output pushed AFTER snapshot!) + tab filter
+        spawner.spawned[0].push_output(b"LIVE_AFTER_SNAPSHOT\r\n")
+        ide.terminal.poll()
+        live_tab1 = tools_by_name["read_terminal"]().handle(tab_id=tab1_id)
+        assert "LIVE_AFTER_SNAPSHOT" in live_tab1
+        assert "tab-two-initial" not in live_tab1
+        live_tab2 = tools_by_name["read_terminal"]().handle(tab_id=tab2.tab_id)
+        assert "tab-two-initial" in live_tab2
+        assert "LIVE_AFTER_SNAPSHOT" not in live_tab2
+
+        # Expanded navigate actions queue and execute cleanly
+        action_sink: list[DiscoverWorkspaceAction] = []
+        _upd, _mgr, trigger_cls = build_ide_action_tools(action_sink, snapshot)
+        assert "Queued" in trigger_cls().handle(action="navigate", target_view="terminal")
+        assert "Queued" in trigger_cls().handle(action="navigate", target_view="changes")
+        assert "Queued" in trigger_cls().handle(action="navigate", panel="plan")
+        assert "Queued" in trigger_cls().handle(action="navigate", chat_id=chat_one.id)
+        assert "Queued" in trigger_cls().handle(action="navigate", deviation_id=dev.id)
+        assert "Queued" in trigger_cls().handle(action="navigate", setting_key="appearance.theme")
+        assert "Error" in trigger_cls().handle(action="navigate", panel="nonexistent")
+
+        ide.terminal.collapse(animated=False)
+        applied, links = apply_discover_workspace_actions(ide, tuple(action_sink))
+        assert applied == 6
+        assert ide.terminal.is_open is True
+        assert ide.settings.open is True
+        assert any(link.kind == "setting" and link.target == "appearance.theme" for link in links)
+    finally:
+        ide.close()

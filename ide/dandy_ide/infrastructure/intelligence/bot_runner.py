@@ -150,6 +150,10 @@ class DandyBotRunner:
         self._scout_generation: int = 0
         self._shutdown_token: CancellationToken = CancellationToken()
         self._scout_token: CancellationToken = self._shutdown_token.child()
+        self._terminal_reader: Callable[..., dict[str, Any]] | None = None
+
+    def set_terminal_reader(self, reader: Callable[..., dict[str, Any]] | None) -> None:
+        self._terminal_reader = reader
 
     def _acquire_discover_browser_session(self, session_name: str) -> BrowserSession:
         with self._lock:
@@ -598,6 +602,7 @@ class DandyBotRunner:
                 plan_sink=plan_sink,
                 action_sink=action_sink,
                 ide_snapshot=ide_snapshot,
+                terminal_reader=self._terminal_reader,
                 browser_session=discover_browser_session,
                 config_name=self.config_name,
             )

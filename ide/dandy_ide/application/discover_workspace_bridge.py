@@ -9,10 +9,38 @@ if TYPE_CHECKING:
 
 from dandy_ide.domain.discover import IdeLink
 from dandy_ide.domain.exceptions import DandyExternalError, DandyUsageError
+from dandy_ide.domain.explorer import EXPLORE_MODE_CHANGES, EXPLORE_MODE_HISTORY
 from dandy_ide.domain.planning import Plan, Specification, WorkStatus
+from dandy_ide.domain.planning.timing import WorkTiming, format_duration, format_local_timestamp
+from dandy_ide.domain.workspace import PANEL_IDS
 
 MAX_CONSOLE_SNAPSHOT_ENTRIES = 40
-MAX_TASK_OUTPUT_CHARS = 1200
+MAX_TASK_OUTPUT_CHARS = 4000
+MAX_EDITOR_UNSAVED_CHARS = 16000
+MAX_EDITOR_SELECTION_CHARS = 4000
+MAX_DIFF_PREVIEW_CHARS = 8000
+MAX_CHAT_SNAPSHOT_COUNT = 25
+MAX_CHAT_MESSAGES_SNAPSHOT = 24
+MAX_CHAT_MESSAGE_CHARS = 600
+MAX_TERMINAL_SNAPSHOT_LINES = 400
+
+
+def _serialize_timing(timing: WorkTiming | None) -> dict[str, Any] | None:
+    if timing is None or not timing.has_data:
+        return None
+    active_secs = timing.effective_active_seconds()
+    wall_secs = timing.wall_seconds()
+    return {
+        'created': format_local_timestamp(timing.created_at) if timing.created_at else '',
+        'started': format_local_timestamp(timing.started_at) if timing.started_at else '',
+        'completed': format_local_timestamp(timing.completed_at) if timing.completed_at else '',
+        'active_seconds': round(active_secs, 1),
+        'active_duration': format_duration(active_secs) if active_secs > 0.0 else '',
+        'wall_seconds': round(wall_secs, 1) if wall_secs is not None else None,
+        'wall_duration': (
+            format_duration(wall_secs) if wall_secs is not None and wall_secs > 0.0 else ''
+        ),
+    }
 
 
 def _relative_or_raw(path: str | None, root: str) -> str | None:
@@ -44,6 +72,7 @@ def _serialize_plan(plan: Plan, *, selected_plan_id: str | None) -> dict[str, An
                 'archived': task.archived,
                 'scouting': task.scouting,
                 'output': output_text,
+                'timing': _serialize_timing(task.timing),
                 'deviations': [
                     {'id': dev.id, 'summary': dev.summary, 'acknowledged': dev.acknowledged}
                     for dev in task.deviations
@@ -66,6 +95,7 @@ def _serialize_plan(plan: Plan, *, selected_plan_id: str | None) -> dict[str, An
         'completed_task_count': plan.completed_task_count,
         'active_task_count': len(plan.active_tasks),
         'unacknowledged_deviation_count': len(plan.unacknowledged_deviations),
+        'timing': _serialize_timing(plan.timing),
         'tasks': tasks_data,
     }
 
@@ -84,6 +114,7 @@ def _serialize_spec(spec: Specification, *, selected_spec_id: str | None) -> dic
         'completion_summary': spec.completion_summary,
         'context': spec.context,
         'source_chat_id': spec.source_chat_id or '',
+        'timing': _serialize_timing(spec.timing),
         'zero_state': list(spec.zero_state),
         'zero_state_ready': spec.zero_state_ready,
         'zero_state_working': spec.zero_state_working,
@@ -132,12 +163,77 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
         _serialize_spec(spec, selected_spec_id=selected_spec_id) for spec in specs_ordered
     ]
 
-    git_changes = ide.explorer.explorer.git_changes
+    explorer = ide.explorer.explorer
+    git_changes = explorer.git_changes
+    repo_state = git_changes.repo_state
     changed_files = [
         {'path': item.path, 'status': item.status_code, 'scope': item.scope}
         for item in git_changes.items[:60]
     ]
-    open_file = _relative_or_raw(ide.explorer.explorer.selected_file, ide.project.root)
+    open_file = _relative_or_raw(explorer.selected_file, ide.project.root)
+
+    cursor_pos = explorer.editor_cursor if explorer.is_editing else explorer.browse_cursor
+    selected_text_raw = explorer.selected_viewer_text()
+    if len(selected_text_raw) > MAX_EDITOR_SELECTION_CHARS:
+        selected_text_raw = (
+            selected_text_raw[: MAX_EDITOR_SELECTION_CHARS - 20] + '\n… (selection truncated)'
+        )
+    unsaved_content = ''
+    if explorer.is_dirty:
+        raw_buffer = explorer.content
+        if len(raw_buffer) > MAX_EDITOR_UNSAVED_CHARS:
+            unsaved_content = (
+                raw_buffer[: MAX_EDITOR_UNSAVED_CHARS - 24] + '\n… (unsaved buffer truncated)'
+            )
+        else:
+            unsaved_content = raw_buffer
+    diff_preview = ''
+    if explorer.is_changes_mode and git_changes.active_diff_raw:
+        raw_diff = git_changes.active_diff_raw
+        diff_preview = (
+            raw_diff[: MAX_DIFF_PREVIEW_CHARS - 20] + '\n… (diff truncated)'
+            if len(raw_diff) > MAX_DIFF_PREVIEW_CHARS
+            else raw_diff
+        )
+    elif explorer.is_history_mode and git_changes.active_commit_header:
+        commit_parts = [git_changes.active_commit_header]
+        if git_changes.active_commit_body:
+            commit_parts.append(git_changes.active_commit_body)
+        if git_changes.active_commit_files:
+            commit_parts.append(
+                'Files:\n'
+                + '\n'.join(
+                    f'  {f.status_code} {f.path} (+{f.additions}/-{f.deletions})'
+                    for f in git_changes.active_commit_files[:40]
+                )
+            )
+        combined_commit = '\n\n'.join(commit_parts)
+        diff_preview = (
+            combined_commit[: MAX_DIFF_PREVIEW_CHARS - 20] + '\n… (commit truncated)'
+            if len(combined_commit) > MAX_DIFF_PREVIEW_CHARS
+            else combined_commit
+        )
+    selected_range = explorer.selected_line_range
+    editor_snapshot: dict[str, Any] = {
+        'open_file': open_file or '',
+        'explorer_mode': explorer.mode,
+        'focus_area': explorer.focus_area,
+        'is_editing': explorer.is_editing,
+        'is_dirty': explorer.is_dirty,
+        'external_conflict': explorer.external_conflict,
+        'cursor_line': cursor_pos.line + 1,
+        'cursor_column': cursor_pos.column + 1,
+        'visible_start_line': max(1, round(explorer.active_scroll_offset) + 1),
+        'total_lines': len(explorer.lines),
+        'selected_line_range': (
+            [selected_range[0] + 1, selected_range[1] + 1] if selected_range is not None else None
+        ),
+        'selected_text': selected_text_raw,
+        'unsaved_content': unsaved_content,
+        'selected_change_key': git_changes.selected_key or '',
+        'selected_commit_sha': git_changes.selected_commit_sha or '',
+        'active_diff_preview': diff_preview,
+    }
 
     active_task_info: dict[str, str] | None = None
     active_ctx = ide.planning.active_task_context()
@@ -155,15 +251,63 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
         for entry in ide.console.console.entries[-MAX_CONSOLE_SNAPSHOT_ENTRIES:]
     ]
 
-    active_chats = [
-        {
-            'id': chat.id,
-            'title': chat.title,
-            'running': chat.running,
-            'message_count': len(chat.messages),
-        }
-        for chat in ide.discover.library.active_chats[:20]
+    selected_chat_id = ide.discover.library.selected_chat_id
+    all_chats = list(ide.discover.library.active_chats) + [
+        c for c in ide.discover.library.chats if c.archived
     ]
+    serialized_chats: list[dict[str, Any]] = []
+    for chat in all_chats[:MAX_CHAT_SNAPSHOT_COUNT]:
+        serialized_messages = [
+            {
+                'role': msg.role,
+                'content': (
+                    msg.content[: MAX_CHAT_MESSAGE_CHARS - 12].rstrip() + '… (trimmed)'
+                    if len(msg.content) > MAX_CHAT_MESSAGE_CHARS
+                    else msg.content
+                ),
+            }
+            for msg in chat.messages[-MAX_CHAT_MESSAGES_SNAPSHOT:]
+        ]
+        serialized_chats.append(
+            {
+                'id': chat.id,
+                'title': chat.title,
+                'running': chat.running,
+                'archived': chat.archived,
+                'selected': chat.id == selected_chat_id,
+                'message_count': len(chat.messages),
+                'messages': serialized_messages,
+            }
+        )
+
+    connection = ide.connection
+    connection_snapshot: dict[str, Any] = {
+        'status': connection.status.value,
+        'label': connection.label,
+        'provider': connection.provider,
+        'host': connection.host,
+        'detail': connection.detail,
+        'models': [{'role': role, 'model': model} for role, model in connection.models],
+        'available_configs': [
+            {'name': cfg_name, 'model': model} for cfg_name, model in connection.available_configs
+        ],
+        'role_overrides': dict(ide.workspace.agent_config_overrides),
+        'mcp_servers': list(connection.mcp_servers),
+        'skills': list(connection.skills),
+    }
+
+    settings_keys = ide.settings.keys()
+    settings_snapshot: list[dict[str, Any]] = [
+        {
+            'key': key,
+            'title': ide.settings.label(key),
+            'value': ide.settings.get(key),
+            'display': ide.settings.display(key),
+        }
+        for key in settings_keys
+        if not key.startswith('keybindings.')
+    ]
+    keybindings_snapshot: dict[str, str] = ide.keymap.keymap.bindings()
 
     open_specs_count = len(library.open_specs)
     completed_specs_count = len(library.completed_specs)
@@ -180,11 +324,18 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
             'behind': git_changes.ahead_behind.behind,
             'dirty_change_count': len(git_changes.items),
             'changed_files': changed_files,
+            'repo_state': {
+                'is_in_operation': repo_state.is_in_operation,
+                'operation_label': repo_state.operation_label,
+                'is_detached': repo_state.is_detached,
+                'stash_count': len(git_changes.stashes) or repo_state.stash_count,
+                'branch_count': len(git_changes.branches),
+            },
         },
         'workspace': {
             'active_panel': ide.workspace.active_panel,
             'open_file': open_file or '',
-            'explorer_mode': ide.explorer.explorer.mode,
+            'explorer_mode': explorer.mode,
             'agent_running': ide.planning.is_agent_running,
             'active_task': active_task_info,
             'queued_task_count': ide.planning.queued_task_count,
@@ -199,10 +350,16 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
             'archived_spec_count': library.archived_spec_count,
             'unanswered_question_count': unanswered_questions,
             'unacknowledged_deviation_count': unack_deviations,
+            'agent_metrics': ide.workspace.agent_metrics.to_dict(),
+            'connection': connection_snapshot,
         },
+        'editor': editor_snapshot,
         'specs': serialized_specs,
         'console': recent_console,
-        'chats': active_chats,
+        'terminal': ide.terminal.snapshot_for_agent(max_lines=MAX_TERMINAL_SNAPSHOT_LINES),
+        'chats': serialized_chats,
+        'settings': settings_snapshot,
+        'keybindings': keybindings_snapshot,
     }
 
     summary_parts = [f'Project: {ide.project.name} ({ide.project.root})']
@@ -391,7 +548,7 @@ def apply_discover_workspace_actions(
                     if located is not None:
                         _spec, plan = located
                         acked_any = False
-                        for dev in list(plan.unacknowledged_deviations):
+                        for _task, dev in list(plan.unacknowledged_deviations):
                             ide.acknowledge_deviation(dev.id)
                             acked_any = True
                         if acked_any:
@@ -424,7 +581,7 @@ def apply_discover_workspace_actions(
                     resolve_plan_reference(ide, item.plan_id) if item.plan_id.strip() else None
                 )
                 target_plan_id = located[1].id if located is not None else None
-                if ide.resume_plan(target_plan_id) > 0:
+                if ide.resume_agent(plan_id=target_plan_id) > 0:
                     applied += 1
                     if located is not None:
                         links.append(
@@ -448,7 +605,42 @@ def apply_discover_workspace_actions(
                 links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
 
             elif kind == 'navigate':
-                if item.file_path.strip():
+                target_view = item.target_view.strip().lower()
+                panel = item.panel.strip().lower()
+                if item.setting_key.strip():
+                    setting_key = item.setting_key.strip()
+                    if ide.open_ide_link(
+                        IdeLink(label=setting_key, kind='setting', target=setting_key)
+                    ):
+                        applied += 1
+                        links.append(IdeLink(label=setting_key, kind='setting', target=setting_key))
+                elif item.deviation_id.strip():
+                    deviation_id = item.deviation_id.strip()
+                    if ide.open_ide_link(
+                        IdeLink(label='Deviation', kind='deviation', target=deviation_id)
+                    ):
+                        applied += 1
+                        links.append(
+                            IdeLink(label='Deviation', kind='deviation', target=deviation_id)
+                        )
+                elif item.chat_id.strip():
+                    chat_id = item.chat_id.strip()
+                    if ide.open_ide_link(IdeLink(label='Chat', kind='chat', target=chat_id)):
+                        applied += 1
+                        links.append(IdeLink(label='Chat', kind='chat', target=chat_id))
+                elif target_view == 'terminal':
+                    ide.toggle_terminal(open_state=True)
+                    applied += 1
+                elif target_view == 'changes':
+                    ide.select_panel('explore')
+                    ide.explorer_set_mode(EXPLORE_MODE_CHANGES)
+                    applied += 1
+                    links.append(IdeLink(label='Changes', kind='changes'))
+                elif target_view == 'history':
+                    ide.select_panel('explore')
+                    ide.explorer_set_mode(EXPLORE_MODE_HISTORY)
+                    applied += 1
+                elif item.file_path.strip():
                     if ide.open_ide_link(
                         IdeLink(
                             label=Path(item.file_path.strip()).name,
@@ -473,6 +665,9 @@ def apply_discover_workspace_actions(
                         ide.select_panel('spec')
                         applied += 1
                         links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+                elif panel in PANEL_IDS:
+                    ide.select_panel(panel)
+                    applied += 1
         except (DandyUsageError, DandyExternalError, ValueError, IndexError):
             continue
 

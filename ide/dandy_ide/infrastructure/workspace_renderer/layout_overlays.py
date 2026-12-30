@@ -352,6 +352,49 @@ def branch_dropdown_widgets(
     tabs_h = metrics.scaled_pixels(22)
     sync_h = metrics.scaled_pixels(24)
     divider_gap = metrics.scaled_pixels(8)
+
+    if not ide.project.git_branch:
+        body_height = metrics.scaled_pixels(46)
+        dropdown_height = (
+            pad * 2 + header_h + divider_gap + body_height + gap + metrics.button_height
+        )
+        rect = pygame.Rect(
+            anchor.left, anchor.bottom + metrics.scaled_pixels(4), dropdown_width, dropdown_height
+        )
+        rect = clamp_to_window(rect, size, pad)
+        inner_x = rect.left + pad
+        inner_w = max(40, rect.width - 2 * pad)
+        refresh_rect = pygame.Rect(inner_x + inner_w - header_h, rect.top + pad, header_h, header_h)
+        init_repo_rect = pygame.Rect(
+            inner_x, rect.bottom - pad - metrics.button_height, inner_w, metrics.button_height
+        )
+        return {
+            'rect': rect,
+            'refresh': refresh_rect,
+            'init_repo': init_repo_rect,
+            'tab_branches': None,
+            'tab_stashes': None,
+            'fetch': None,
+            'pull': None,
+            'pull_rebase': None,
+            'push': None,
+            'filter_input': None,
+            'branch_list_area': None,
+            'branch_rows': [],
+            'branch_row_actions': {},
+            'branch_total': 0,
+            'branch_capacity': 0,
+            'branch_scroll': 0,
+            'stash_rows': [],
+            'stash_row_actions': {},
+            'new_branch_input': None,
+            'create_branch': None,
+            'stash': None,
+            'stash_pop': None,
+            'stash_confirm': None,
+            'stash_cancel': None,
+        }
+
     confirming_stash = changes.pending_stash_switch_branch is not None
     is_stashes_tab = changes.branch_dropdown_tab == 'stashes'
     visible_capacity = 7
@@ -443,6 +486,7 @@ def branch_dropdown_widgets(
         return {
             'rect': rect,
             'refresh': refresh_rect,
+            'init_repo': None,
             'tab_branches': None,
             'tab_stashes': None,
             'fetch': fetch_rect,
@@ -504,6 +548,7 @@ def branch_dropdown_widgets(
         return {
             'rect': rect,
             'refresh': refresh_rect,
+            'init_repo': None,
             'tab_branches': tab_branches,
             'tab_stashes': tab_stashes,
             'fetch': fetch_rect,
@@ -577,6 +622,7 @@ def branch_dropdown_widgets(
     return {
         'rect': rect,
         'refresh': refresh_rect,
+        'init_repo': None,
         'tab_branches': tab_branches,
         'tab_stashes': tab_stashes,
         'fetch': fetch_rect,

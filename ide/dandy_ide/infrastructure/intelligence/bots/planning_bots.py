@@ -144,10 +144,12 @@ class PlansAndTasksBot(_ConfiguredStructuredBot):
     )
     guidelines = (
         'Bias strongly toward minimalism: default to 1 focused plan (1-3 concise tasks) '
-        'whenever one cohesive pass covers the spec. Only split into multiple plans for '
-        'genuinely independent subsystems or checkpoints, and never create standalone '
-        'testing, verification, or polish plans — Sentinel and the Criteria Validator '
-        'handle verification and draft follow-up plans automatically if anything is missed.'
+        'whenever one cohesive pass covers the spec. Keep a single-file rewrite, compression, '
+        'or refactor inside 1 plan (never split one file across multiple plans or create a '
+        'standalone audit/scratch-ledger plan). Only split into multiple plans for genuinely '
+        'independent subsystems or checkpoints, and never create standalone testing, '
+        'verification, or polish plans — Sentinel and the Criteria Validator handle '
+        'verification and draft follow-up plans automatically if anything is missed.'
     )
 
     def process(

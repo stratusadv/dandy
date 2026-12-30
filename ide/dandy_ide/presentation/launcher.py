@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from typing import IO
 
 from dandy_ide import __version__
@@ -211,27 +212,51 @@ def _run_foreground(project_arg: str | None) -> None:
         )
         raise SystemExit(1)
 
+    app: object | None = None
     stuck_workers = False
+    raised_exception: BaseException | None = None
     try:
         from dandy_ide.presentation.workspace_app import WorkspaceApp
 
         app = WorkspaceApp(project_arg=str(target_project), workspace_lock=lock)
         app.run()
-        if app.service is not None and app.service.has_stuck_background_workers():
-            stuck_workers = True
+    except BaseException as error:
+        raised_exception = error
+        raise
     finally:
+        if app is not None:
+            close_fn = getattr(app, 'close', None)
+            if callable(close_fn):
+                # Declared best-effort boundary (verified-live): ensure app teardown runs even on abnormal exit.
+                with contextlib.suppress(Exception):
+                    close_fn()
+            service = getattr(app, 'service', None)
+            if service is not None:
+                with contextlib.suppress(Exception):
+                    stuck_workers = bool(service.has_stuck_background_workers())
         # Declared best-effort boundary (verified-live): thread-pool shutdown must not prevent lock release.
         with contextlib.suppress(Exception):
             from dandy import shutdown_futures
 
-            shutdown_futures(timeout_seconds=1.0)
+            shutdown_futures(timeout_seconds=1.0, permanent=True)
         lock.release()
-
-    if stuck_workers or _has_stuck_non_daemon_threads():
-        with contextlib.suppress(OSError):
-            sys.stdout.flush()
-            sys.stderr.flush()
-        os._exit(0)
+        if stuck_workers or _has_stuck_non_daemon_threads():
+            if raised_exception is not None and not isinstance(raised_exception, SystemExit):
+                traceback.print_exception(
+                    type(raised_exception), raised_exception, raised_exception.__traceback__
+                )
+            with contextlib.suppress(OSError):
+                sys.stdout.flush()
+                sys.stderr.flush()
+            if raised_exception is None:
+                exit_code = 0
+            elif isinstance(raised_exception, SystemExit) and isinstance(
+                raised_exception.code, int
+            ):
+                exit_code = raised_exception.code
+            else:
+                exit_code = 1
+            os._exit(exit_code)
 
 
 def _run_mcp(argv: list[str]) -> None:

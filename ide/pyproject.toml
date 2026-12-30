@@ -28,6 +28,7 @@ dependencies = [
     "moderngl>=5.10",
     "mcp>=2.3,<3",
     "python-dotenv>=1.0",
+    "pywinpty>=2.0; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

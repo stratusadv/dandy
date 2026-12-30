@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 
 from dandy_ide.domain.diagnostics.models import (
+    DEBUG_TAB_CONSOLE,
     DEBUG_TAB_FLIGHT,
     DEBUG_TAB_IDS,
     DEBUG_TAB_LOGS,
@@ -9,10 +10,34 @@ from dandy_ide.domain.diagnostics.models import (
     DEBUG_TAB_STATE,
     DEBUG_TAB_WORKSPACE,
     SUB_FILTERS_BY_TAB,
+    ConsoleDebugItem,
     DebugRowView,
     DebugSnapshot,
     FlightEventItem,
 )
+
+_CONSOLE_KINDS_BY_FILTER: dict[str, frozenset[str]] = {
+    'tools': frozenset({'tool', 'write', 'shell'}),
+    'narration': frozenset({'narration', 'bot'}),
+    'deviations': frozenset({'deviation', 'error'}),
+    'system': frozenset({'task', 'system', 'bot', 'error'}),
+}
+
+
+def _console_item_matches_filter(item: ConsoleDebugItem, active_filter: str) -> bool:
+    if active_filter == 'all':
+        return True
+    allowed = _CONSOLE_KINDS_BY_FILTER.get(active_filter)
+    return True if allowed is None else item.kind in allowed
+
+
+def _severity_for_console(item: ConsoleDebugItem) -> str:
+    if item.kind == 'error':
+        return 'error'
+    if item.kind == 'deviation' or (item.kind == 'shell' and item.is_dangerous):
+        return 'warn'
+    return 'normal'
+
 
 DEFAULT_REFRESH_INTERVAL_SECONDS = 1.0
 
@@ -79,6 +104,7 @@ class DebugInspectorState:
     sub_filters: dict[str, str] = field(
         default_factory=lambda: {
             DEBUG_TAB_LOGS: 'all',
+            DEBUG_TAB_CONSOLE: 'all',
             DEBUG_TAB_PROCESSES: 'all',
             DEBUG_TAB_FLIGHT: 'all',
             DEBUG_TAB_WORKSPACE: 'all',
@@ -243,6 +269,22 @@ class DebugInspectorState:
                         subtitle=record.message,
                         detail=full_detail,
                         severity=_severity_for_log_level(record.level),
+                    )
+                )
+        elif self.active_tab == DEBUG_TAB_CONSOLE:
+            for item in snap.console_items:
+                if not _console_item_matches_filter(item, active_filter):
+                    continue
+                detail_body = item.detail.strip()
+                header = f'[{item.timestamp}] [{item.badge}] {item.source}\n{item.message}'
+                full_detail = detail_body or header
+                rows.append(
+                    DebugRowView(
+                        badge=item.badge[:8],
+                        title=f'{item.timestamp}  {item.source}',
+                        subtitle=item.message,
+                        detail=full_detail,
+                        severity=_severity_for_console(item),
                     )
                 )
         elif self.active_tab == DEBUG_TAB_PROCESSES:
