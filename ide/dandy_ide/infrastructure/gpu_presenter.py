@@ -704,6 +704,9 @@ class OpenGlWindowPresenter:
                     goblin_u, goblin_program, 'u_is_light', 1 if effect.light_mode else 0
                 )
                 self._set_uniform(goblin_u, goblin_program, 'u_intensity', float(preset.intensity))
+                self._set_uniform(
+                    goblin_u, goblin_program, 'u_binary_intensity', float(preset.binary_intensity)
+                )
                 self._set_uniform(goblin_u, goblin_program, 'u_goblin_count', int(goblin_count))
                 self._write_uniform(goblin_u, goblin_program, 'u_goblins', packed_goblins)
                 self._write_uniform(goblin_u, goblin_program, 'u_goblin_meta', packed_goblin_meta)

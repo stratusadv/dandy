@@ -808,7 +808,7 @@ def test_data_goblin_setting_choices_active_flag_and_animated_state() -> None:
     assert settings.data_goblin_active is False
     assert settings.has_animated_effects is False
 
-    for choice in ("scout", "hoarder", "swarm"):
+    for choice in ("prospector", "hoarder", "swarm"):
         settings.data_goblin = choice
         assert settings.data_goblin == choice
         assert settings.data_goblin_active is True

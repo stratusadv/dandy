@@ -121,7 +121,7 @@ def test_shipped_schema_declares_effects_group(tmp_path):
     assert effects["properties"]["agent_climate"]["enum"] == ["off", "subtle", "normal", "intense"]
     assert effects["properties"]["data_goblin"]["title"] == "Data Goblin"
     assert effects["properties"]["data_goblin"]["default"] == "off"
-    assert effects["properties"]["data_goblin"]["enum"] == ["off", "scout", "hoarder", "swarm"]
+    assert effects["properties"]["data_goblin"]["enum"] == ["off", "prospector", "hoarder", "swarm"]
 
 
 def test_shipped_schema_declares_sounds_group(tmp_path):

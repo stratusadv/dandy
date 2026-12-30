@@ -21,31 +21,37 @@ class DataGoblinPreset:
     dig_duration_max: float
     trail_spacing: float
     dig_emit_interval: float
+    particle_lifetime_scale: float
+    binary_intensity: float
     wander_radius: float
     size: float
     intensity: float
 
 
 DATA_GOBLIN_PRESETS: dict[str, DataGoblinPreset] = {
-    'scout': DataGoblinPreset(
+    'prospector': DataGoblinPreset(
         count=1,
-        walk_speed=116.0,
-        dig_duration_min=1.5,
-        dig_duration_max=2.3,
-        trail_spacing=24.0,
-        dig_emit_interval=0.20,
-        wander_radius=128.0,
-        size=1.00,
+        walk_speed=108.0,
+        dig_duration_min=1.0,
+        dig_duration_max=1.6,
+        trail_spacing=46.0,
+        dig_emit_interval=0.36,
+        particle_lifetime_scale=0.68,
+        binary_intensity=0.62,
+        wander_radius=120.0,
+        size=0.96,
         intensity=0.92,
     ),
     'hoarder': DataGoblinPreset(
         count=1,
-        walk_speed=140.0,
-        dig_duration_min=1.8,
-        dig_duration_max=2.8,
-        trail_spacing=18.0,
-        dig_emit_interval=0.13,
-        wander_radius=158.0,
+        walk_speed=142.0,
+        dig_duration_min=1.9,
+        dig_duration_max=2.9,
+        trail_spacing=17.0,
+        dig_emit_interval=0.11,
+        particle_lifetime_scale=1.10,
+        binary_intensity=1.00,
+        wander_radius=162.0,
         size=1.08,
         intensity=1.00,
     ),
@@ -54,8 +60,10 @@ DATA_GOBLIN_PRESETS: dict[str, DataGoblinPreset] = {
         walk_speed=150.0,
         dig_duration_min=1.4,
         dig_duration_max=2.4,
-        trail_spacing=20.0,
+        trail_spacing=21.0,
         dig_emit_interval=0.15,
+        particle_lifetime_scale=0.95,
+        binary_intensity=0.95,
         wander_radius=184.0,
         size=0.96,
         intensity=1.00,
@@ -363,7 +371,9 @@ class DataGoblinTracker:
             actor.dig_emit_elapsed += delta_seconds
             while actor.dig_emit_elapsed >= preset.dig_emit_interval:
                 actor.dig_emit_elapsed -= preset.dig_emit_interval
-                self._spawn_dug_particle(actor, scale=scale)
+                self._spawn_dug_particle(
+                    actor, scale=scale, lifetime_scale=preset.particle_lifetime_scale
+                )
             if actor.dig_remaining <= 0.0:
                 actor.digging = False
                 actor.hop_counter += 1
@@ -420,9 +430,13 @@ class DataGoblinTracker:
         trail_step = preset.trail_spacing * scale
         while actor.step_distance >= trail_step:
             actor.step_distance -= trail_step
-            self._spawn_trail_particle(actor, scale=scale)
+            self._spawn_trail_particle(
+                actor, scale=scale, lifetime_scale=preset.particle_lifetime_scale
+            )
 
-    def _spawn_trail_particle(self, actor: _GoblinActor, *, scale: float) -> None:
+    def _spawn_trail_particle(
+        self, actor: _GoblinActor, *, scale: float, lifetime_scale: float
+    ) -> None:
         self._bit_counter += 1
         seed = _hash_unit(self._bit_counter * 1.6180339)
         bit = 1 if _hash_unit(self._bit_counter * 3.17 + actor.x * 0.03) >= 0.5 else 0
@@ -436,14 +450,16 @@ class DataGoblinTracker:
                 velocity_y=-6.5 * scale,
                 bit=bit,
                 age=0.0,
-                lifetime=2.35 + seed * 0.65,
+                lifetime=(2.35 + seed * 0.65) * lifetime_scale,
                 dug=False,
                 size=0.88 + seed * 0.18,
                 seed=seed * math.tau,
             )
         )
 
-    def _spawn_dug_particle(self, actor: _GoblinActor, *, scale: float) -> None:
+    def _spawn_dug_particle(
+        self, actor: _GoblinActor, *, scale: float, lifetime_scale: float
+    ) -> None:
         self._bit_counter += 1
         seed_a = _hash_unit(self._bit_counter * 2.39 + actor.phase * 0.13)
         seed_b = _hash_unit(self._bit_counter * 5.13 + actor.y * 0.02)
@@ -458,7 +474,7 @@ class DataGoblinTracker:
                 velocity_y=spray_y,
                 bit=bit,
                 age=0.0,
-                lifetime=1.25 + seed_b * 0.45,
+                lifetime=(1.25 + seed_b * 0.45) * lifetime_scale,
                 dug=True,
                 size=1.04 + seed_a * 0.22,
                 seed=seed_a * math.tau,
@@ -604,7 +620,7 @@ def data_goblin_bounds(
     if width <= 0 or height <= 0:
         return None
     resolved_scale = max(0.5, float(scale))
-    goblin_pad = 36.0 * resolved_scale
+    goblin_pad = 38.0 * resolved_scale
     particle_pad = 16.0 * resolved_scale
     min_x = float(width)
     min_y = float(height)
@@ -638,6 +654,7 @@ uniform float u_time;
 uniform float u_scale;
 uniform int u_is_light;
 uniform float u_intensity;
+uniform float u_binary_intensity;
 uniform int u_goblin_count;
 uniform vec4 u_goblins[{MAX_GOBLINS}];
 uniform vec4 u_goblin_meta[{MAX_GOBLINS}];
@@ -708,7 +725,7 @@ void main() {{
         }}
         float p_scale = max(0.55, meta.y) * scale;
         vec2 rel = v_pos - pt.xy;
-        float bound = 9.0 * p_scale;
+        float bound = 10.0 * p_scale;
         if (abs(rel.x) > bound || abs(rel.y) > bound) {{
             continue;
         }}
@@ -717,7 +734,7 @@ void main() {{
         float digit_d = (pt.z > 0.5) ? sd_digit_one(local) : sd_digit_zero(local);
         float fade_in = smoothstep(0.0, 0.09, progress);
         float fade_out = 1.0 - smoothstep(0.52, 1.0, progress);
-        float fade = fade_in * fade_out * u_intensity;
+        float fade = fade_in * fade_out * u_intensity * u_binary_intensity;
         if (fade <= 0.005) {{
             continue;
         }}
@@ -725,7 +742,8 @@ void main() {{
         bool is_dug = meta.x > 0.5;
         float glyph = 1.0 - smoothstep(-0.18, 0.52, digit_d);
         float shimmer = 0.88 + 0.12 * sin(u_time * 4.2 + meta.z);
-        float halo = exp(-max(digit_d, 0.0) / 2.2) * (is_dug ? 0.42 : 0.24) * shimmer;
+        float halo_window = smoothstep(9.2 * p_scale, 3.0 * p_scale, length(rel));
+        float halo = exp(-max(digit_d, 0.0) / 2.2) * (is_dug ? 0.42 : 0.24) * shimmer * halo_window;
         vec3 base_rgb = is_dug ? dug_col : trail_col;
         vec3 glyph_rgb = is_dug ? mix(dug_col, dug_core, glyph * 0.65) : base_rgb;
 
@@ -753,7 +771,7 @@ void main() {{
         vec4 meta = u_goblin_meta[g];
         float g_scale = max(0.6, gob.w) * scale;
         vec2 rel = v_pos - gob.xy;
-        float g_bound = 28.0 * g_scale;
+        float g_bound = 30.0 * g_scale;
         if (abs(rel.x) > g_bound || abs(rel.y) > g_bound) {{
             continue;
         }}
@@ -767,8 +785,15 @@ void main() {{
         float lean = is_digging ? (0.18 + sin(phase * 2.0) * 0.12) : 0.05;
         vec2 p = vec2(rel.x * facing, rel.y - bob * g_scale) / g_scale;
 
-        // Subtle emerald lantern aura behind goblin.
-        float aura = exp(-length(rel) / (18.0 * g_scale)) * (u_is_light != 0 ? 0.14 : 0.24) * u_intensity;
+        // Smooth radial falloff reaches zero well inside g_bound so no square clipping edge appears.
+        float aura_dist = length(rel);
+        float aura_radius = 25.0 * g_scale;
+        float aura_window = smoothstep(aura_radius, aura_radius * 0.18, aura_dist);
+        float aura =
+            exp(-aura_dist / (13.5 * g_scale))
+            * aura_window
+            * (u_is_light != 0 ? 0.14 : 0.24)
+            * u_intensity;
         accum = blend_over(accum, dug_col, aura);
 
         // Glowing dig mound beneath claws while digging.
@@ -1095,7 +1120,7 @@ def render_data_goblin_cpu(
             continue
         fade_in = min(1.0, progress / 0.09) if progress < 0.09 else 1.0
         fade_out = 1.0 - max(0.0, (progress - 0.52) / 0.48) if progress > 0.52 else 1.0
-        fade = fade_in * fade_out * preset.intensity
+        fade = fade_in * fade_out * preset.intensity * preset.binary_intensity
         if fade <= 0.01:
             continue
         color = dug_rgb if particle.dug else trail_rgb

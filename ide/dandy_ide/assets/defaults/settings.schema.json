@@ -227,7 +227,7 @@
         },
         "data_goblin": {
           "type": "string",
-          "enum": ["off", "scout", "hoarder", "swarm"],
+          "enum": ["off", "prospector", "hoarder", "swarm"],
           "default": "off",
           "title": "Data Goblin"
         }

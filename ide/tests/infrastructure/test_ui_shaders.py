@@ -1109,7 +1109,7 @@ def test_shared_focus_target_serves_desk_moths_synapse_and_data_goblin(tmp_path)
     assert resolve_synapse_focus(rects, ide) == resolve_ambient_focus(rects, ide)
 
     ide.settings.desk_moths = 'single'
-    ide.settings.data_goblin = 'scout'
+    ide.settings.data_goblin = 'prospector'
     effects = collect_workspace_shader_effects(rects, ide, time_seconds=2.4)
     by_kind = {effect.kind: effect for effect in effects}
     assert set(by_kind) == {'desk_moths', 'data_goblin'}
@@ -1160,6 +1160,25 @@ def test_data_goblin_tracker_wanders_drops_binary_trail_digs_and_follows_focus()
             focus_b, now=now, level='hoarder', viewport_size=viewport, focus_key=('b',), scale=1.0
         )
     assert snapshot.goblins[0].x > start_x + 200.0
+
+    # Prospector produces noticeably fewer binary particles than Hoarder over the same duration.
+    prospector_tracker = DataGoblinTracker()
+    hoarder_tracker = DataGoblinTracker()
+    prospector_particles = 0
+    hoarder_particles = 0
+    sim_now = 0.0
+    for _step in range(120):
+        sim_now += 0.05
+        p_snap = prospector_tracker.step(
+            focus_a, now=sim_now, level='prospector', viewport_size=viewport, focus_key=('a',)
+        )
+        h_snap = hoarder_tracker.step(
+            focus_a, now=sim_now, level='hoarder', viewport_size=viewport, focus_key=('a',)
+        )
+        prospector_particles += len(p_snap.particles)
+        hoarder_particles += len(h_snap.particles)
+    assert prospector_particles > 0
+    assert hoarder_particles > prospector_particles * 2
 
 
 def test_data_goblin_collect_and_cpu_render_dark_and_light(tmp_path) -> None:
@@ -1255,6 +1274,7 @@ def test_data_goblin_glsl_shader_compiles_and_renders_when_gl_available() -> Non
         prog['u_scale'].value = 1.0
         prog['u_is_light'].value = 0
         prog['u_intensity'].value = float(preset.intensity)
+        prog['u_binary_intensity'].value = float(preset.binary_intensity)
         prog['u_goblin_count'].value = int(goblin_count)
         prog['u_goblins'].write(packed_goblins)
         prog['u_goblin_meta'].write(packed_goblin_meta)
@@ -1265,6 +1285,43 @@ def test_data_goblin_glsl_shader_compiles_and_renders_when_gl_available() -> Non
         raw = fbo.read(components=4)
         lit_pixels = sum(1 for index in range(3, len(raw), 4) if raw[index] > 20)
         assert lit_pixels > 150
+
+        # Verify goblin aura smoothly fades to zero before g_bound (no clipped square edge).
+        from dandy_ide.infrastructure.effects.ambient.data_goblin import (
+            DataGoblinSnapshot,
+            GoblinSprite,
+        )
+
+        solo_snapshot = DataGoblinSnapshot(
+            goblins=(
+                GoblinSprite(
+                    x=160.0, y=100.0, facing=1.0, digging=False, phase=0.0, size=1.0, tint_index=0
+                ),
+            ),
+            particles=(),
+        )
+        (
+            solo_g_count,
+            solo_g,
+            solo_gm,
+            solo_p_count,
+            solo_p,
+            solo_pm,
+        ) = pack_data_goblin_uniforms(solo_snapshot)
+        fbo.clear(0.0, 0.0, 0.0, 0.0)
+        prog['u_goblin_count'].value = int(solo_g_count)
+        prog['u_goblins'].write(solo_g)
+        prog['u_goblin_meta'].write(solo_gm)
+        prog['u_particle_count'].value = int(solo_p_count)
+        prog['u_particles'].write(solo_p)
+        prog['u_particle_meta'].write(solo_pm)
+        vao.render(moderngl.TRIANGLES, vertices=3)
+        solo_raw = fbo.read(components=4)
+        # Pixel at distance 27px from goblin center (inside g_bound=30px, outside aura_radius=25px) must be fully transparent.
+        edge_x = 160 + 27
+        edge_y = 200 - 1 - 100
+        edge_alpha = solo_raw[(edge_y * 320 + edge_x) * 4 + 3]
+        assert edge_alpha == 0
 
         vao.release()
         prog.release()

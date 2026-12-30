@@ -101,7 +101,7 @@ AGENT_CLIMATE_CHOICES = [AGENT_CLIMATE_OFF, 'subtle', 'normal', 'intense']
 
 DATA_GOBLIN_NAME = 'data_goblin'
 DATA_GOBLIN_OFF = 'off'
-DATA_GOBLIN_CHOICES = [DATA_GOBLIN_OFF, 'scout', 'hoarder', 'swarm']
+DATA_GOBLIN_CHOICES = [DATA_GOBLIN_OFF, 'prospector', 'hoarder', 'swarm']
 
 EFFECT_CHOICE_NAMES = (
     TUBE_TV_NAME,
