@@ -418,6 +418,7 @@ class BotResult:
     criteria: tuple[str, ...] = ()
     specs: tuple[GeneratedSpecDraft, ...] = ()
     plans: tuple[GeneratedPlanDraft, ...] = ()
+    already_complete: bool = False
     actions: tuple[DiscoverWorkspaceAction, ...] = ()
     tasks: tuple[str, ...] = ()
     validated_criteria: tuple[int, ...] = ()

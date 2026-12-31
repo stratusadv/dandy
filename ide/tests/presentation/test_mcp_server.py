@@ -337,11 +337,11 @@ async def test_mcp_archive_workflow_preserves_status_and_visibility(tmp_path) ->
 
             toggled = _data(
                 await client.call_tool(
-                    "set_show_archived", {"panel": "task", "visible": True}
+                    "set_show_archived", {"panel": "spec", "visible": True}
                 )
             )
             assert toggled["visible"] is True
-            assert toggled["state"]["planning"]["show_archived_tasks"] is True
+            assert toggled["state"]["planning"]["show_archived_specs"] is True
 
             restored_task = _data(
                 await client.call_tool(

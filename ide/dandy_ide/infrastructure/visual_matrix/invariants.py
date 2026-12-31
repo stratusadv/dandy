@@ -157,7 +157,6 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         ('explore', 'tree_pane'),
         ('discover', 'sidebar_pane'),
         ('spec', 'list_pane'),
-        ('plan', 'list_pane'),
     ):
         p_widgets = rects['widgets'].get(panel_id, {})
         search_rect = p_widgets.get('search')
@@ -494,16 +493,10 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
 
     item_lists: dict[str, list[pygame.Rect]] = {}
     section_dividers_by_panel: dict[str, list[pygame.Rect]] = {}
-    for panel_id in ('spec', 'plan'):
+    for panel_id in ('spec',):
         panel_widgets = rects['widgets'].get(panel_id, {})
         if 'cards' in panel_widgets:
             item_rects = [card_rect for _item_id, card_rect in panel_widgets['cards']]
-        elif 'plan_rows' in panel_widgets:
-            item_rects = [
-                row_rect for _item_id, row_rect, _promote, _demote in panel_widgets['plan_rows']
-            ]
-        elif 'task_rows' in panel_widgets:
-            item_rects = [row_rect for _item_id, row_rect, _run_btn in panel_widgets['task_rows']]
         else:
             item_rects = []
         dividers = [div_rect for _label, div_rect in panel_widgets.get('section_dividers', [])]
@@ -573,15 +566,6 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
                         f'{panel_id}.item[{item_index}] gap {spacing} != shared gap {expected_gap}'
                     )
 
-    plan_widgets = rects['widgets'].get('plan', {})
-    if 'list_pane' in plan_widgets and 'detail_pane' in plan_widgets:
-        plan_list = plan_widgets['list_pane']
-        plan_detail = plan_widgets['detail_pane']
-        _check_rect('plan.list_pane', plan_list)
-        _check_rect('plan.detail_pane', plan_detail)
-        if plan_list.right > plan_detail.left:
-            violations.append(f'plan.list_pane overlaps detail_pane: {plan_list} vs {plan_detail}')
-
     discover_widgets = rects['widgets'].get('discover', {})
     if 'sidebar' in discover_widgets and 'chat_pane' in discover_widgets:
         d_sidebar = discover_widgets['sidebar']
@@ -615,18 +599,16 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         (
             'spec',
             ('toggle_archived', 'new_spec'),
-            ('edit_spec_name', 'status_btn', 'generate_plans', 'remake_btn', 'archive_btn'),
-        ),
-        (
-            'plan',
-            ('toggle_archived', 'new_plan'),
             (
-                'edit_plan_name',
+                'edit_spec_name',
+                'quick_badge',
                 'status_btn',
                 'approve_btn',
                 'cancel_approval_btn',
                 'halt_agent',
-                'generate_tasks',
+                'convert_to_full',
+                'ask_questions',
+                'remake_btn',
                 'archive_btn',
             ),
         ),
@@ -646,6 +628,11 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             'detail_header',
             'detail_viewport',
             'question_banner',
+            'deviation_banner',
+            'rollback_banner',
+            'steer_notes_rect',
+            'steer_input',
+            'steer_send',
             'criterion_field',
             'add_criterion',
         )
@@ -661,6 +648,7 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             'zero_state_box',
             'criteria_box',
             'context_box',
+            'plans_box',
             'timing_box',
         )
         if key in spec_widgets
@@ -672,56 +660,5 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             name_b, rect_b = spec_scrolled_rects[right_index]
             if rect_a.colliderect(rect_b):
                 violations.append(f'spec.detail.{name_a} overlaps {name_b}: {rect_a} vs {rect_b}')
-
-    plan_pinned_rects = [
-        (key, plan_widgets[key])
-        for key in (
-            'detail_header',
-            'detail_viewport',
-            'rollback_banner',
-            'steer_notes_rect',
-            'steer_input',
-            'steer_send',
-            'new_task_input',
-            'add_task',
-        )
-        if key in plan_widgets
-    ]
-    if plan_pinned_rects:
-        _check_non_overlapping('plan.detail_pinned', plan_pinned_rects)
-    task_row_map = {
-        tid: (row_rect, status_rect)
-        for tid, row_rect, status_rect in plan_widgets.get('task_rows', ())
-    }
-    task_dev_acks = plan_widgets.get('task_deviation_acks', {})
-    for tid, dev_rect in plan_widgets.get('task_deviation_banners', {}).items():
-        _check_rect(f'plan.task_deviation[{tid}]', dev_rect, inside=False)
-        if tid in task_row_map:
-            row_rect, status_rect = task_row_map[tid]
-            if not row_rect.contains(dev_rect):
-                violations.append(
-                    f'plan.task_deviation[{tid}] outside task row: {dev_rect} vs {row_rect}'
-                )
-            if dev_rect.bottom > status_rect.top:
-                violations.append(
-                    f'plan.task_deviation[{tid}] overlaps status row: {dev_rect} vs {status_rect}'
-                )
-        ack_rect = task_dev_acks.get(tid)
-        if ack_rect is not None and not dev_rect.contains(ack_rect):
-            violations.append(
-                f'plan.task_deviation_ack[{tid}] outside deviation banner: {ack_rect} vs {dev_rect}'
-            )
-    plan_scrolled_rects = [
-        (key, plan_widgets[key])
-        for key in ('edit_plan_state', 'tasks_list_area')
-        if key in plan_widgets
-    ]
-    for left_index in range(len(plan_scrolled_rects)):
-        name_a, rect_a = plan_scrolled_rects[left_index]
-        _check_rect(f'plan.detail.{name_a}', rect_a, inside=False)
-        for right_index in range(left_index + 1, len(plan_scrolled_rects)):
-            name_b, rect_b = plan_scrolled_rects[right_index]
-            if rect_a.colliderect(rect_b):
-                violations.append(f'plan.detail.{name_a} overlaps {name_b}: {rect_a} vs {rect_b}')
 
     return violations

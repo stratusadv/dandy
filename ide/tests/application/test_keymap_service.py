@@ -22,7 +22,7 @@ def service(chords=None):
 
 def test_defaults_answer_without_a_file():
     keymap_service, file = service()
-    assert keymap_service.command_for(parse_chord("4"), GLOBAL_SCOPE) == "panel_plan"
+    assert keymap_service.command_for(parse_chord("3"), GLOBAL_SCOPE) == "panel_spec"
     assert (
         keymap_service.command_for(parse_chord("ctrl+p"), GLOBAL_SCOPE)
         == "command_palette"
@@ -71,9 +71,9 @@ def test_capture_ignores_unknown_commands_and_empty_chords():
 
 
 def test_reset_restores_the_shipped_defaults():
-    keymap_service, file = service({"panel_plan": "ctrl+t", "keybindings": ""})
+    keymap_service, file = service({"panel_spec": "ctrl+t", "keybindings": ""})
     keymap_service.reset()
-    assert keymap_service.chord_display("panel_plan") == "4"
+    assert keymap_service.chord_display("panel_spec") == "3"
     assert keymap_service.chord_display("keybindings") == "ctrl+k"
     assert keymap_service.chord_display("field_cancel") == "escape"
     assert keymap_service.scope("field_cancel") == FIELD_SCOPE

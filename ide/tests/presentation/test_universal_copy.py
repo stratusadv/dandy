@@ -312,17 +312,6 @@ def test_spec_plan_and_modal_copy_targets_respect_z_order(app_fixture) -> None:
     )
     assert "infrastructure/clipboard.py" in clipboard.get_text()
 
-    service.select_panel("plan")
-    service.tick(1.0)
-    app.run_frame(0.016)
-    plan_targets = {
-        t.notice: t
-        for t in app._last_layout["copy_targets"]
-        if t.scope == "plan"
-    }
-    assert "Copied planned state" in plan_targets
-    assert "Copied tasks" in plan_targets
-
     service.inspect_deviation()
     app.run_frame(0.016)
     dev_targets = [

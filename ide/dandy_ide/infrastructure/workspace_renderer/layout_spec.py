@@ -20,8 +20,11 @@ from dandy_ide.infrastructure.workspace_renderer.markdown_measure import (
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
 from dandy_ide.infrastructure.workspace_renderer.planning_timing_ui import (
     build_spec_timing_rows,
-    format_timing_pill_label,
     measure_timing_box_height,
+)
+from dandy_ide.infrastructure.workspace_renderer.spec_execution_ui import (
+    MeasuredPlansSection,
+    measure_plans_section,
 )
 
 if TYPE_CHECKING:
@@ -186,6 +189,7 @@ def widgets(
     library: SpecificationLibrary,
     metrics: Metrics,
     creating_spec: bool = False,
+    agent_running: bool = False,
     show_archived: bool = False,
     target_panel_width: int | None = None,
     list_scroll: int = 0,
@@ -193,6 +197,9 @@ def widgets(
     active_field: str | None = None,
     painter: 'Painter | None' = None,
     diagram_source_keys: AbstractSet[str] | None = None,
+    plans_expanded: bool = False,
+    steering_open: bool = False,
+    pending_rollback_spec_id: str | None = None,
     timing_expanded: bool = False,
 ) -> PanelWidgets:
     padding = metrics.padding
@@ -394,33 +401,41 @@ def widgets(
             out['ask_questions'] = ask_rect
             right_cursor = ask_rect.left - ctrl_gap
 
-    has_plans = bool(selected.active_plans)
-    if selected.is_quick:
-        if not selected.archived and not any(
-            task.status.value == 'in_progress' for plan in selected.plans for task in plan.tasks
-        ):
-            available_conv = right_cursor - (title_left + title_min_width)
-            if available_conv >= metrics.scaled_pixels(68):
-                conv_width = min(metrics.scaled_pixels(118), available_conv)
-                conv_rect = pygame.Rect(right_cursor - conv_width, ctrl_y, conv_width, ctrl_h)
-                out['convert_to_full'] = conv_rect
-                right_cursor = conv_rect.left - ctrl_gap
-    elif selected.is_valid and not selected.archived and not selected.classifying:
-        if has_plans:
-            regen_width = metrics.scaled_pixels(26)
-            if right_cursor - regen_width >= title_left + title_min_width:
-                out['generate_plans'] = pygame.Rect(
-                    right_cursor - regen_width, ctrl_y, regen_width, ctrl_h
-                )
-                right_cursor = out['generate_plans'].left - ctrl_gap
-        else:
-            available_gen = right_cursor - (title_left + title_min_width)
-            if available_gen >= metrics.scaled_pixels(82):
-                gen_width = min(metrics.scaled_pixels(124), available_gen)
-                out['generate_plans'] = pygame.Rect(
-                    right_cursor - gen_width, ctrl_y, gen_width, ctrl_h
-                )
-                right_cursor = out['generate_plans'].left - ctrl_gap
+    is_running = selected.is_executing or (
+        agent_running and selected.status == WorkStatus.IN_PROGRESS
+    )
+    in_countdown = selected.has_approval_countdown
+
+    if selected.is_quick and not selected.archived and not is_running:
+        available_conv = right_cursor - (title_left + title_min_width)
+        if available_conv >= metrics.scaled_pixels(68):
+            conv_width = min(metrics.scaled_pixels(118), available_conv)
+            conv_rect = pygame.Rect(right_cursor - conv_width, ctrl_y, conv_width, ctrl_h)
+            out['convert_to_full'] = conv_rect
+            right_cursor = conv_rect.left - ctrl_gap
+
+    if is_running:
+        halt_w = metrics.scaled_pixels(58)
+        if right_cursor - halt_w >= title_left + title_min_width:
+            out['halt_agent'] = pygame.Rect(right_cursor - halt_w, ctrl_y, halt_w, ctrl_h)
+            right_cursor = out['halt_agent'].left - ctrl_gap
+    elif in_countdown:
+        cancel_w = metrics.scaled_pixels(96)
+        if right_cursor - cancel_w >= title_left + title_min_width:
+            out['cancel_approval_btn'] = pygame.Rect(
+                right_cursor - cancel_w, ctrl_y, cancel_w, ctrl_h
+            )
+            right_cursor = out['cancel_approval_btn'].left - ctrl_gap
+    elif not selected.archived and selected.status in (WorkStatus.HALTED, WorkStatus.ERRORED):
+        resume_w = metrics.scaled_pixels(70)
+        if right_cursor - resume_w >= title_left + title_min_width:
+            out['approve_btn'] = pygame.Rect(right_cursor - resume_w, ctrl_y, resume_w, ctrl_h)
+            right_cursor = out['approve_btn'].left - ctrl_gap
+    elif selected.can_approve:
+        approve_w = metrics.scaled_pixels(70)
+        if right_cursor - approve_w >= title_left + title_min_width:
+            out['approve_btn'] = pygame.Rect(right_cursor - approve_w, ctrl_y, approve_w, ctrl_h)
+            right_cursor = out['approve_btn'].left - ctrl_gap
 
     pill_h = metrics.scaled_pixels(22)
     pill_w = metrics.scaled_pixels(86)
@@ -438,22 +453,6 @@ def widgets(
             )
             right_cursor = out['quick_badge'].left - ctrl_gap
 
-    duration_label = format_timing_pill_label(selected.timing)
-    if duration_label:
-        duration_w = max(
-            metrics.scaled_pixels(46),
-            (
-                painter._measure_text(painter.hint_font, duration_label) + metrics.scaled_pixels(16)
-                if painter is not None
-                else len(duration_label) * metrics.scaled_pixels(7) + metrics.scaled_pixels(14)
-            ),
-        )
-        if right_cursor - duration_w >= title_left + title_min_width:
-            out['duration_pill'] = pygame.Rect(
-                right_cursor - duration_w, detail_header.centery - pill_h // 2, duration_w, pill_h
-            )
-            right_cursor = out['duration_pill'].left - ctrl_gap
-
     title_width = max(36, right_cursor - title_left)
     out['edit_spec_name'] = pygame.Rect(title_left, ctrl_y, title_width, ctrl_h)
 
@@ -463,6 +462,7 @@ def widgets(
     has_completion_summary = selected.status == WorkStatus.COMPLETE and bool(
         selected.completion_summary.strip()
     )
+    has_plans_section = bool(selected.active_plans) or selected.generating_plans
     timing_rows = build_spec_timing_rows(selected) if selected.timing.has_data else []
     has_timing_section = selected.timing.has_data
     has_context_section = bool(selected.context.strip()) or selected.source_chat_id is not None
@@ -526,7 +526,7 @@ def widgets(
             primary_plan = active_plans[0]
             if primary_plan.approval_countdown > 0.0:
                 lines.append(
-                    'Auto-approved plan · starting soon — open the Plan panel to inspect, steer, or cancel.'
+                    'Auto-approved · starting soon — use Cancel above to stop, or expand Plans & Tasks below.'
                 )
             else:
                 done = primary_plan.completed_task_count
@@ -542,45 +542,106 @@ def widgets(
         return '\n\n'.join(lines)
 
     viewport_top = detail_header.bottom + 1
-    if selected.classifying:
-        viewport_bottom = detail_pane.bottom - padding
-    elif selected.is_quick:
-        viewport_bottom = detail_pane.bottom - padding
-        if selected.questions:
-            banner_h = metrics.scaled_pixels(34)
-            banner_top = viewport_bottom - banner_h
-            banner_rect = pygame.Rect(inner_x, banner_top, inner_width, banner_h)
-            action_w = metrics.scaled_pixels(70)
-            action_h = metrics.scaled_pixels(24)
-            action_rect = pygame.Rect(
-                banner_rect.right - action_w - metrics.scaled_pixels(6),
-                banner_rect.centery - action_h // 2,
-                action_w,
-                action_h,
+    bottom_cursor = detail_pane.bottom - padding
+    if not selected.classifying:
+        if not selected.is_quick and selected.can_revise:
+            criteria_input_height = metrics.input_height
+            criteria_input_top = bottom_cursor - criteria_input_height
+            add_width = metrics.scaled_pixels(58)
+            criteria_input = pygame.Rect(
+                inner_x,
+                criteria_input_top,
+                max(40, inner_width - add_width - gap),
+                criteria_input_height,
             )
-            out['question_banner'] = banner_rect
-            out['question_action'] = action_rect
-            viewport_bottom = banner_top - gap
-    else:
-        criteria_input_height = metrics.input_height
-        criteria_input_top = detail_pane.bottom - padding - criteria_input_height
-        add_width = metrics.scaled_pixels(58)
-        criteria_input = pygame.Rect(
-            inner_x,
-            criteria_input_top,
-            max(40, inner_width - add_width - gap),
-            criteria_input_height,
-        )
-        criteria_add_button = pygame.Rect(
-            criteria_input.right + gap, criteria_input.top, add_width, criteria_input_height
-        )
-        out['criterion_field'] = criteria_input
-        out['add_criterion'] = criteria_add_button
+            criteria_add_button = pygame.Rect(
+                criteria_input.right + gap, criteria_input.top, add_width, criteria_input_height
+            )
+            out['criterion_field'] = criteria_input
+            out['add_criterion'] = criteria_add_button
+            bottom_cursor = criteria_input_top - gap
 
-        banner_bottom_edge = criteria_input_top
+        steering_visible = (
+            not selected.archived
+            and bool(selected.active_plans or is_running or in_countdown)
+            and (
+                steering_open
+                or is_running
+                or in_countdown
+                or bool(selected.active_steering_notes)
+                or active_field == 'spec_steer'
+            )
+        )
+        out['steering_visible'] = steering_visible
+        if steering_visible:
+            steer_send_width = metrics.scaled_pixels(58)
+            steer_input = pygame.Rect(
+                inner_x,
+                bottom_cursor - metrics.input_height,
+                max(40, inner_width - steer_send_width - gap),
+                metrics.input_height,
+            )
+            steer_send = pygame.Rect(
+                steer_input.right + gap, steer_input.top, steer_send_width, metrics.input_height
+            )
+            out['steer_input'] = steer_input
+            out['steer_send'] = steer_send
+            bottom_cursor = steer_input.top - metrics.scaled_pixels(4)
+            if selected.active_steering_notes:
+                notes_h = metrics.scaled_pixels(18)
+                out['steer_notes_rect'] = pygame.Rect(
+                    inner_x, bottom_cursor - notes_h, inner_width, notes_h
+                )
+                bottom_cursor -= notes_h + metrics.scaled_pixels(4)
+            bottom_cursor -= metrics.scaled_pixels(4)
+
+        if (
+            pending_rollback_spec_id == selected.id
+            and selected.first_checkpoint_sha
+            and bottom_cursor - viewport_top >= metrics.scaled_pixels(120)
+        ):
+            rb_h = metrics.scaled_pixels(44)
+            rb_banner = pygame.Rect(inner_x, bottom_cursor - rb_h, inner_width, rb_h)
+            rb_btn_h = metrics.scaled_pixels(22)
+            rb_btn_y = rb_banner.centery - rb_btn_h // 2
+            rb_confirm_w = metrics.scaled_pixels(124)
+            rb_cancel_w = metrics.scaled_pixels(56)
+            rb_gap = metrics.scaled_pixels(6)
+            rb_confirm = pygame.Rect(
+                rb_banner.right - metrics.scaled_pixels(6) - rb_confirm_w,
+                rb_btn_y,
+                rb_confirm_w,
+                rb_btn_h,
+            )
+            rb_cancel = pygame.Rect(
+                rb_confirm.left - rb_gap - rb_cancel_w, rb_btn_y, rb_cancel_w, rb_btn_h
+            )
+            out['rollback_banner'] = rb_banner
+            out['rollback_cancel'] = rb_cancel
+            out['rollback_confirm'] = rb_confirm
+            bottom_cursor = rb_banner.top - gap
+
+        if selected.unacknowledged_deviation_count > 0 or (
+            selected.status == WorkStatus.ATTENTION and selected.all_deviations
+        ):
+            banner_h = metrics.scaled_pixels(34)
+            banner_top = bottom_cursor - banner_h
+            banner_rect = pygame.Rect(inner_x, banner_top, inner_width, banner_h)
+            action_w = metrics.scaled_pixels(70)
+            action_h = metrics.scaled_pixels(24)
+            action_rect = pygame.Rect(
+                banner_rect.right - action_w - metrics.scaled_pixels(6),
+                banner_rect.centery - action_h // 2,
+                action_w,
+                action_h,
+            )
+            out['deviation_banner'] = banner_rect
+            out['deviation_action'] = action_rect
+            bottom_cursor = banner_top - gap
+
         if selected.questions:
             banner_h = metrics.scaled_pixels(34)
-            banner_top = criteria_input_top - gap - banner_h
+            banner_top = bottom_cursor - banner_h
             banner_rect = pygame.Rect(inner_x, banner_top, inner_width, banner_h)
             action_w = metrics.scaled_pixels(70)
             action_h = metrics.scaled_pixels(24)
@@ -592,8 +653,9 @@ def widgets(
             )
             out['question_banner'] = banner_rect
             out['question_action'] = action_rect
-            banner_bottom_edge = banner_top
-        viewport_bottom = banner_bottom_edge - gap
+            bottom_cursor = banner_top - gap
+
+    viewport_bottom = bottom_cursor
 
     detail_viewport = pygame.Rect(
         detail_pane.left, viewport_top, detail_pane.width, max(40, viewport_bottom - viewport_top)
@@ -663,6 +725,7 @@ def widgets(
         MeasuredMarkdown | None,
         MeasuredMarkdown | None,
         MeasuredMarkdown | None,
+        MeasuredPlansSection | None,
     ]:
         summary_md: MeasuredMarkdown | None = None
         summary_box_h = 0
@@ -674,6 +737,16 @@ def widgets(
             summary_section_h = (
                 section_header_height + section_label_gap + summary_box_h + section_gap
             )
+
+        plans_measured: MeasuredPlansSection | None = None
+        plans_section_h = 0
+        if has_plans_section:
+            plans_measured = measure_plans_section(
+                selected, measure_width, metrics, expanded=plans_expanded, painter=painter
+            )
+            plans_section_h = section_gap + section_header_height
+            if plans_expanded:
+                plans_section_h += section_label_gap + plans_measured.box_height
 
         timing_box_h = (
             measure_timing_box_height(metrics, len(timing_rows)) if timing_expanded else 0
@@ -702,6 +775,7 @@ def widgets(
                 + section_header_height
                 + section_label_gap
                 + cls_h
+                + plans_section_h
                 + timing_section_h
                 + viewport_pad_y
             )
@@ -718,6 +792,7 @@ def widgets(
                 end_md,
                 None,
                 None,
+                plans_measured,
             )
 
         if selected.is_quick:
@@ -753,7 +828,7 @@ def widgets(
                     + section_label_gap
                     + metrics.scaled_pixels(28)
                 )
-            total_h += timing_section_h + viewport_pad_y
+            total_h += plans_section_h + timing_section_h + viewport_pad_y
             return (
                 summary_box_h,
                 timing_box_h,
@@ -767,6 +842,7 @@ def widgets(
                 end_md,
                 None,
                 ctx_md,
+                plans_measured,
             )
 
         zero_md: MeasuredMarkdown | None = None
@@ -818,7 +894,7 @@ def widgets(
             total_h += (
                 section_gap + section_header_height + section_label_gap + metrics.scaled_pixels(28)
             )
-        total_h += timing_section_h + viewport_pad_y
+        total_h += plans_section_h + timing_section_h + viewport_pad_y
         return (
             summary_box_h,
             timing_box_h,
@@ -832,18 +908,46 @@ def widgets(
             end_md,
             zero_md,
             ctx_md,
+            plans_measured,
         )
 
     end_editing_flag = active_field == 'spec_edit_end_state'
     ctx_editing_flag = active_field == 'spec_edit_context'
     quick_summary = _quick_summary_text() if selected.is_quick else ''
     diagram_cache_key = frozenset(diagram_source_keys) if diagram_source_keys else ()
+    plans_cache_key = tuple(
+        (
+            plan.id,
+            plan.name,
+            plan.planned_state,
+            plan.status.value,
+            plan.verifying,
+            plan.sentinel_summary,
+            tuple(
+                (
+                    task.id,
+                    task.instructions,
+                    task.status.value,
+                    task.scouting,
+                    task.brief is not None,
+                    len(task.deviations),
+                    len(task.unacknowledged_deviations),
+                )
+                for task in plan.active_tasks
+            ),
+        )
+        for plan in selected.active_plans
+    )
     spec_content_key: tuple[object, ...] = (
         selected.id,
         selected.status.value,
         selected.classifying,
         selected.is_quick,
+        selected.generating_plans,
         selected.completion_summary,
+        has_plans_section,
+        plans_expanded,
+        plans_cache_key,
         has_timing_section,
         timing_expanded,
         tuple(timing_rows),
@@ -877,6 +981,7 @@ def widgets(
         MeasuredMarkdown | None,
         MeasuredMarkdown | None,
         MeasuredMarkdown | None,
+        MeasuredPlansSection | None,
     ]:
         if painter is None:
             return _measure_detail(measure_width)
@@ -906,6 +1011,7 @@ def widgets(
         end_md,
         zero_md,
         ctx_md,
+        plans_measured,
     ) = _measure_detail_cached(scrolled_target_w)
     needs_detail_sb = detail_total > detail_viewport.height
     if needs_detail_sb:
@@ -925,6 +1031,7 @@ def widgets(
             end_md,
             zero_md,
             ctx_md,
+            plans_measured,
         ) = _measure_detail_cached(target_content_w)
         needs_detail_sb = detail_total > detail_viewport.height
     content_width = max(40, inner_width - (scrollbar_lane if needs_detail_sb else 0))
@@ -933,6 +1040,8 @@ def widgets(
     out['end_state_markdown'] = end_md
     out['zero_state_markdown'] = zero_md
     out['context_markdown'] = ctx_md
+    out['plans_measured'] = plans_measured
+    out['plan_deviation_buttons'] = []
     out['timing_rows'] = timing_rows
     out['link_buttons'] = []
     out['diagram_toggle_buttons'] = []
@@ -960,6 +1069,41 @@ def widgets(
         content_y = summary_top_offset + summary_box_h
         out['divider_summary_end_y'] = origin_y + content_y + section_gap // 2
         content_y += section_gap
+
+    def _place_plans_section(current_y: int) -> int:
+        if not has_plans_section:
+            return current_y
+        out['divider_plans_y'] = origin_y + current_y + section_gap // 2
+        current_y += section_gap
+        plans_header_rect = pygame.Rect(
+            inner_x, origin_y + current_y, content_width, section_header_height
+        )
+        out['plans_header'] = plans_header_rect
+        if selected.first_checkpoint_sha and not selected.archived:
+            chk_btn_h = max(metrics.scaled_pixels(18), section_header_height)
+            chk_btn_y = plans_header_rect.centery - chk_btn_h // 2
+            chk_gap = metrics.scaled_pixels(4)
+            rb_w = metrics.scaled_pixels(62)
+            diff_w = metrics.scaled_pixels(44)
+            chk_right = plans_header_rect.right
+            if (
+                chk_right - rb_w - diff_w - chk_gap
+                >= plans_header_rect.left + metrics.scaled_pixels(140)
+            ):
+                rb_rect = pygame.Rect(chk_right - rb_w, chk_btn_y, rb_w, chk_btn_h)
+                diff_rect = pygame.Rect(
+                    rb_rect.left - chk_gap - diff_w, chk_btn_y, diff_w, chk_btn_h
+                )
+                out['checkpoint_rollback'] = rb_rect
+                out['checkpoint_diff'] = diff_rect
+        current_y += section_header_height
+        if plans_expanded and plans_measured is not None:
+            current_y += section_label_gap
+            out['plans_box'] = pygame.Rect(
+                inner_x, origin_y + current_y, content_width, plans_measured.box_height
+            )
+            current_y += plans_measured.box_height
+        return current_y
 
     def _place_timing_section(current_y: int) -> int:
         if not has_timing_section:
@@ -995,7 +1139,7 @@ def widgets(
         )
         cls_top = content_y + section_header_height + section_label_gap
         out['classifying_box'] = pygame.Rect(inner_x, origin_y + cls_top, content_width, second_h)
-        _place_timing_section(cls_top + second_h)
+        _place_timing_section(_place_plans_section(cls_top + second_h))
         return out
 
     if selected.is_quick:
@@ -1030,7 +1174,7 @@ def widgets(
                 inner_x, origin_y + images_top, content_width, metrics.scaled_pixels(28)
             )
             content_y = images_top + metrics.scaled_pixels(28)
-        _place_timing_section(content_y)
+        _place_timing_section(_place_plans_section(content_y))
         return out
 
     zero_header_rect = pygame.Rect(
@@ -1150,5 +1294,5 @@ def widgets(
         )
         content_y = images_top + metrics.scaled_pixels(28)
 
-    _place_timing_section(content_y)
+    _place_timing_section(_place_plans_section(content_y))
     return out

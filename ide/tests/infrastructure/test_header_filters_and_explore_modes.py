@@ -102,25 +102,14 @@ def test_header_filter_inputs_align_with_lists_and_filter_spec_and_plan(tmp_path
         assert [s.id for s in service.planning.library.visible_specs()] == [s2.id]
         service.set_spec_search('')
 
-        # 3. Plan titlebar filter via '/' hotkey.
-        service.select_spec(s1.id)
-        p1 = service.create_plan('Alpha Plan', 'Alpha state', spec_id=s1.id)
-        p2 = service.create_plan('Beta Plan', 'Beta state', spec_id=s1.id)
-        service.select_panel('plan')
-        service.tick(1.0)
-        app.run_frame(0.016)
-        rects = layout(app.screen.get_size(), service)
-        ph = rects['headers']['plan']
-        pw = rects['widgets']['plan']
-        assert ph.contains(pw['search'])
-        assert pw['search'].width == pw['list_pane'].width
-
+        # 3. Spec titlebar filter via '/' hotkey after blurring.
+        app.active_field = None
         _post_key(pygame.K_SLASH, '/')
         app.run_frame(0.016)
-        assert app.active_field == 'plan_search'
-        _post_text('Beta')
+        assert app.active_field == 'spec_search'
+        _post_text('Shortcuts')
         app.run_frame(0.016)
-        assert [p.id for p in s1.visible_plans()] == [p2.id]
-        assert p1.id not in [p.id for p in s1.visible_plans()]
+        assert [s.id for s in service.planning.library.visible_specs()] == [s1.id]
+        assert s2.id not in [s.id for s in service.planning.library.visible_specs()]
     finally:
         pygame.quit()

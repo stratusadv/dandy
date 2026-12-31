@@ -25,7 +25,7 @@ def test_navigation_history_records_dedupes_caps_and_pops():
     a = NavigationLocation(panel="explore", file_path="/p/a.py")
     b = NavigationLocation(panel="discover", chat_id="c-1")
     c = NavigationLocation(panel="spec", spec_id="s-1")
-    d = NavigationLocation(panel="plan", spec_id="s-1", plan_id="p-1")
+    d = NavigationLocation(panel="spec", spec_id="s-2")
     e = NavigationLocation(panel="explore", file_path="/p/b.py")
 
     assert history.can_go_back is False

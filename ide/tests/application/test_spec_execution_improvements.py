@@ -35,7 +35,6 @@ from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.infrastructure.sqlite_state import SqliteStateRepository
 from dandy_ide.infrastructure.system_stats import ProcStatsRepository
 from dandy_ide.infrastructure.workspace_renderer.layout import layout
-from dandy_ide.presentation.input_routing.plan import handle_click as handle_plan_click
 from dandy_ide.presentation.input_routing.spec import handle_click as handle_spec_click
 
 
@@ -453,7 +452,7 @@ def test_spec_and_plan_ui_toggles_completion_summary_and_timing_sections(tmp_pat
         spec_w = scene['widgets']['spec']
         assert 'completion_summary_header' in spec_w
         assert 'completion_summary_box' in spec_w
-        assert 'duration_pill' in spec_w
+        assert 'duration_pill' not in spec_w
         assert 'timing_header' in spec_w
         assert 'timing_box' not in spec_w
 
@@ -469,18 +468,19 @@ def test_spec_and_plan_ui_toggles_completion_summary_and_timing_sections(tmp_pat
         scene_expanded = layout((1280, 800), service)
         assert 'timing_box' in scene_expanded['widgets']['spec']
 
-        # Switch to Plan panel and toggle Plan TIMING header.
-        service.select_panel('plan')
-        service.tick(1.0)
-        plan_scene = layout((1280, 800), service)
-        plan_w = plan_scene['widgets']['plan']
-        assert 'duration_pill' in plan_w
-        assert 'timing_header' in plan_w
-        assert 'timing_box' not in plan_w
-        handle_plan_click(plan_w['timing_header'].center, plan_w, service)
-        assert service.workspace.plan_timing_expanded is True
-        plan_scene_open = layout((1280, 800), service)
-        assert 'timing_box' in plan_scene_open['widgets']['plan']
+        # Toggle PLANS & TASKS dropdown directly above TIMING in Spec panel.
+        assert 'plans_header' in scene_expanded['widgets']['spec']
+        assert 'plans_box' not in scene_expanded['widgets']['spec']
+        plans_hdr = scene_expanded['widgets']['spec']['plans_header']
+        assert plans_hdr.bottom < scene_expanded['widgets']['spec']['timing_header'].top
+        handle_spec_click(plans_hdr.center, scene_expanded['widgets']['spec'], service)
+        assert service.workspace.spec_plans_expanded is True
+        scene_plans_open = layout((1280, 800), service)
+        assert 'plans_box' in scene_plans_open['widgets']['spec']
+        assert (
+            scene_plans_open['widgets']['spec']['plans_box'].bottom
+            < scene_plans_open['widgets']['spec']['timing_header'].top
+        )
     finally:
         pygame.quit()
 
@@ -520,6 +520,7 @@ def test_zero_state_fused_criteria_skips_redundant_suggest_criteria_call(tmp_pat
         def __init__(self) -> None:
             super().__init__()
             self.suggest_calls = 0
+            self.plans_calls = 0
 
         def start_zero_state(
             self,
@@ -547,6 +548,21 @@ def test_zero_state_fused_criteria_skips_redundant_suggest_criteria_call(tmp_pat
             self.pending[f'sug-{self.suggest_calls}'] = None
             return f'sug-{self.suggest_calls}'
 
+        def start_plans_and_tasks(
+            self,
+            end_state: str,
+            criteria: list[str],
+            zero_state: list[str],
+            project_root: str,
+            *,
+            decisions: list[tuple[str, str]] | None = None,
+            spec_context: str = '',
+            image_paths: tuple[str, ...] = (),
+        ) -> str:
+            self.plans_calls += 1
+            self.pending[f'plans-{self.plans_calls}'] = None
+            return f'plans-{self.plans_calls}'
+
     bot = _ZeroStateBot()
     planning = PlanningService(
         agent_runner=_RecordingAgent(), bot_runner=bot, console=AgentConsole()
@@ -558,7 +574,17 @@ def test_zero_state_fused_criteria_skips_redundant_suggest_criteria_call(tmp_pat
     assert spec.zero_state_ready is True
     assert spec.criteria == ['Users can sign in', 'Invalid passwords fail cleanly']
     assert bot.suggest_calls == 0
+    assert bot.plans_calls == 0
+    assert spec.generating_plans is False
+    assert spec.status == WorkStatus.REVIEWING
+    assert spec.can_revise is True
+    assert spec.can_approve is True
     assert '2 criteria' in (summary.notice or '')
+    assert 'Approve' in (summary.notice or '')
+
+    planning.approve_spec(str(tmp_path), spec.id)
+    assert bot.plans_calls == 1
+    assert spec.generating_plans is True
 
 
 def test_zero_state_recon_agent_tools_guard_and_task_brief_seeding(tmp_path: Path) -> None:
@@ -744,3 +770,229 @@ def test_project_snapshot_reuses_32kb_agents_md_loader_and_readonly_agents_avoid
             completed_plans=['Plan 1'],
         ).to_str()
     )
+
+
+def test_placeholder_na_plans_are_filtered_and_trigger_criteria_validation(tmp_path: Path) -> None:
+    from dandy_ide.domain.console import AgentConsole
+    from dandy_ide.infrastructure.intelligence.bot_extractors import extract_bot_result
+    from dandy_ide.infrastructure.intelligence.intel.planning import (
+        PlanDraftIntel,
+        PlansAndTasksIntel,
+    )
+
+    na_extracted = extract_bot_result(
+        'plans_and_tasks',
+        PlansAndTasksIntel(
+            plans=[PlanDraftIntel(name='N/A', planned_state='n/a', tasks=['None'])],
+        ),
+    )
+    assert na_extracted.success is True
+    assert na_extracted.plans == ()
+    assert na_extracted.already_complete is True
+
+    explicit_done = extract_bot_result(
+        'plans_and_tasks',
+        PlansAndTasksIntel(plans=[], already_complete=True),
+    )
+    assert explicit_done.success is True
+    assert explicit_done.plans == ()
+    assert explicit_done.already_complete is True
+
+    class _AlreadyDoneBot(_RecordingBot):
+        def __init__(self) -> None:
+            super().__init__()
+            self.validate_calls = 0
+
+        def start_plans_and_tasks(self, *args, **kwargs) -> str:
+            self.pending['plans-1'] = na_extracted
+            return 'plans-1'
+
+        def start_validate_criteria(self, *args, **kwargs) -> str:
+            self.validate_calls += 1
+            self.pending['val-1'] = BotResult(
+                success=True,
+                kind='validate_criteria',
+                validated_criteria=(0,),
+                reply='Verified: already implemented in codebase.',
+            )
+            return 'val-1'
+
+    bot = _AlreadyDoneBot()
+    planning = PlanningService(
+        agent_runner=_RecordingAgent(), bot_runner=bot, console=AgentConsole()
+    )
+    spec = planning.create_spec('Already shipped feature', project_root=str(tmp_path), mode='full')
+    planning._prep.zero_state_jobs.clear()
+    spec.complete_zero_state(['Feature already implemented in app.py'])
+    spec.add_criterion('Feature works cleanly')
+
+    planning.generate_plans_and_tasks(str(tmp_path), spec.id)
+    planning.poll(str(tmp_path))
+
+    assert spec.plans == []
+    assert bot.validate_calls == 1
+    assert spec.status == WorkStatus.COMPLETE
+    assert 'already implemented' in spec.completion_summary.lower()
+    assert spec.can_approve is False
+    assert planning._mark_spec_ready_for_approval(spec) is False
+
+
+def test_approve_spec_generates_chains_multiple_plans_and_auto_runs_validation_followups(
+    tmp_path: Path,
+) -> None:
+    from dandy_ide.domain.agent import GeneratedPlanDraft
+
+    class _PipelineBot(NoopBotRunner):
+        def __init__(self) -> None:
+            super().__init__(prefix='pipe')
+            self.pending: dict[str, BotResult | None] = {}
+            self.validate_calls = 0
+
+        def poll(self, job_id: str) -> BotResult | None:
+            return self.pending.pop(job_id, None)
+
+        def start_plans_and_tasks(self, *args, **kwargs) -> str:
+            self.pending['gen-1'] = BotResult(
+                success=True,
+                kind='plans_and_tasks',
+                plans=(
+                    GeneratedPlanDraft(
+                        name='Plan Alpha',
+                        planned_state='Core logic ready',
+                        tasks=('Implement alpha',),
+                    ),
+                    GeneratedPlanDraft(
+                        name='Plan Beta',
+                        planned_state='Tests passing',
+                        tasks=('Add beta tests',),
+                    ),
+                ),
+            )
+            return 'gen-1'
+
+        def start_validate_criteria(self, *args, **kwargs) -> str:
+            self.validate_calls += 1
+            job_id = f'val-{self.validate_calls}'
+            if self.validate_calls == 1:
+                self.pending[job_id] = BotResult(
+                    success=True,
+                    kind='validate_criteria',
+                    validated_criteria=(0,),
+                    plans=(
+                        GeneratedPlanDraft(
+                            name='Follow-up Gamma',
+                            planned_state='Finish remaining criterion',
+                            tasks=('Cover edge case',),
+                        ),
+                    ),
+                    reply='Criterion 2 still missing edge case.',
+                )
+            else:
+                self.pending[job_id] = BotResult(
+                    success=True,
+                    kind='validate_criteria',
+                    validated_criteria=(0, 1),
+                    reply='All criteria verified.',
+                )
+            return job_id
+
+    agent = _RecordingAgent()
+    bot = _PipelineBot()
+    planning = PlanningService(agent_runner=agent, bot_runner=bot, console=AgentConsole())
+    spec = planning.create_spec('Full auto pipeline', project_root=str(tmp_path), mode='full')
+    planning._prep.zero_state_jobs.clear()
+    spec.complete_zero_state(['Fact 1'])
+    spec.add_criterion('Core logic works')
+    spec.add_criterion('Edge case covered')
+    spec.status = WorkStatus.REVIEWING
+
+    planning.approve_spec(str(tmp_path), spec.id)
+    assert spec.generating_plans is True
+
+    # Polling finishes plan gen and immediately launches Plan Alpha's task
+    planning.poll(str(tmp_path))
+    assert len(spec.active_plans) == 2
+    assert len(agent.prompts) == 1
+    assert spec.active_plans[0].status == WorkStatus.IN_PROGRESS
+
+    # Completing Plan Alpha automatically chains Plan Beta without re-approval
+    agent.pending['run-1'] = AgentResult(success=True, output='Alpha done')
+    planning.poll(str(tmp_path))
+    assert spec.active_plans[0].status == WorkStatus.COMPLETE
+    assert len(agent.prompts) == 2
+    assert spec.active_plans[1].status == WorkStatus.IN_PROGRESS
+
+    # Completing Plan Beta runs Criteria Validation -> auto-runs Follow-up Gamma
+    agent.pending['run-2'] = AgentResult(success=True, output='Beta done')
+    planning.poll(str(tmp_path))
+    assert bot.validate_calls == 1
+    planning.poll(str(tmp_path))
+    assert len(spec.active_plans) == 3
+    assert len(agent.prompts) == 3
+    assert spec.active_plans[2].status == WorkStatus.IN_PROGRESS
+
+    # Completing Follow-up Gamma re-validates and completes Spec
+    agent.pending['run-3'] = AgentResult(success=True, output='Gamma done')
+    planning.poll(str(tmp_path))
+    assert bot.validate_calls == 2
+    planning.poll(str(tmp_path))
+    assert spec.status == WorkStatus.COMPLETE
+    assert spec.all_criteria_complete is True
+
+
+def test_approve_spec_edge_cases_double_approve_failure_halt_and_archive(tmp_path: Path) -> None:
+    class _EdgeBot(_RecordingBot):
+        def __init__(self) -> None:
+            super().__init__()
+            self.plan_gen_calls = 0
+
+        def poll(self, job_id: str) -> BotResult | None:
+            return self.pending.pop(job_id, None)
+
+        def start_plans_and_tasks(self, *args, **kwargs) -> str:
+            self.plan_gen_calls += 1
+            return f'gen-{self.plan_gen_calls}'
+
+    agent = _RecordingAgent()
+    bot = _EdgeBot()
+    planning = PlanningService(agent_runner=agent, bot_runner=bot, console=AgentConsole())
+
+    spec = planning.create_spec('Resilient approval', project_root=str(tmp_path), mode='full')
+    planning._prep.zero_state_jobs.clear()
+    spec.complete_zero_state(['Ready'])
+    spec.add_criterion('Handles retries cleanly')
+    spec.status = WorkStatus.REVIEWING
+
+    # 1. Double-approve while plan generation is in flight does not spawn a duplicate bot job.
+    planning.approve_spec(str(tmp_path), spec.id)
+    planning.approve_spec(str(tmp_path), spec.id)
+    assert bot.plan_gen_calls == 1
+    assert spec.generating_plans is True
+
+    # 2. Failed plan generation resets status back to Reviewing and pauses timer so user can retry.
+    bot.pending['gen-1'] = BotResult(
+        success=False, kind='plans_and_tasks', error='Temporary 503 error'
+    )
+    planning.poll(str(tmp_path))
+    assert spec.generating_plans is False
+    assert spec.status == WorkStatus.REVIEWING
+    assert spec.can_approve is True
+    assert spec.timing.active_since is None
+
+    # 3. Halting while plan generation is in flight cancels generation and returns spec to Reviewing.
+    planning.approve_spec(str(tmp_path), spec.id)
+    assert bot.plan_gen_calls == 2
+    assert spec.generating_plans is True
+    assert planning.halt_agent() is True
+    assert spec.generating_plans is False
+    assert spec.status == WorkStatus.REVIEWING
+    assert spec.can_approve is True
+
+    # 4. Archiving a quick spec during approval countdown clears countdown so it never auto-starts.
+    quick = planning.create_spec('Quick archived spec', project_root=str(tmp_path), mode='quick')
+    assert quick.has_approval_countdown is True
+    planning.set_spec_archived(True, quick.id)
+    assert quick.archived is True
+    assert quick.has_approval_countdown is False
+    planning.tick_approvals(10.0, str(tmp_path))
+    assert len(agent.prompts) == 0

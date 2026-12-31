@@ -15,6 +15,7 @@ from dandy_ide.domain.animation import (
     EXPLORE_WHEEL_LINES_PER_NOTCH,
     smooth_damp,
 )
+from dandy_ide.domain.console import ConsoleEntryKind
 from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.domain.keymap import GLOBAL_SCOPE
@@ -40,6 +41,7 @@ from dandy_ide.infrastructure.gpu_presenter import WindowPresenter, create_windo
 from dandy_ide.infrastructure.key_input import chord_of
 from dandy_ide.infrastructure.effects.retro_neon import resolve_retro_neon_focus_rect
 from dandy_ide.infrastructure.scale import DEFAULT_WINDOW_SIZE, scaled_window_size
+from dandy_ide.infrastructure.system_wake import SystemWakeDetector
 from dandy_ide.infrastructure.effects.screen_effects import map_tube_tv_pointer
 from dandy_ide.infrastructure.effects.ui_shaders import (
     ShaderEffect,
@@ -121,7 +123,6 @@ from dandy_ide.presentation.input_routing import (
     SelectAllField,
     SelectAllSurface,
     StartConsoleSplitterDrag,
-    StartCreatePlan,
     StartCreateSpec,
     StartDiagramPanDrag,
     StartHorizontalScrollDrag,
@@ -140,7 +141,6 @@ from dandy_ide.presentation.input_routing import (
     explorer,
     overlays,
     page_step_for_capacity,
-    plan,
     spec,
     terminal,
     text_entry,
@@ -163,15 +163,7 @@ _PANEL_BY_FIELD: dict[str, str] = {
     'spec_edit_end_state': 'spec',
     'spec_edit_context': 'spec',
     'spec_criterion': 'spec',
-    'plan_search': 'plan',
-    'plan_new_name': 'plan',
-    'plan_new_state': 'plan',
-    'plan_edit_name': 'plan',
-    'plan_edit_state': 'plan',
-    'plan_steer': 'plan',
-    'plan_task_input': 'plan',
-    'plan_edit_task': 'plan',
-    'task_instructions': 'plan',
+    'spec_steer': 'spec',
 }
 
 _REDRAW_EVENT_NAMES: tuple[str, ...] = (
@@ -281,6 +273,7 @@ class WorkspaceApp:
             self.screen = self.presenter.surface
             self.renderer = WorkspaceRenderer(self.screen, message_blocks=BlockCache())
             self._frame_perf_samples: deque[tuple[float, float, bool]] = deque(maxlen=120)
+            self._wake_detector = SystemWakeDetector()
             self.service.set_debug_runtime_metrics_provider(self._collect_runtime_debug_metrics)
             self.clock = pygame.time.Clock()
             self._fps_override: int | None = fps
@@ -292,25 +285,16 @@ class WorkspaceApp:
             self._last_inspected_question_id: str | None = (
                 self.service.workspace.inspected_question_id
             )
-            self._last_plan_task_focus_key: (
-                tuple[str | None, str | None, int | None, bool, bool] | None
-            ) = self._plan_task_focus_key()
             self._last_spec_list_key: tuple[str | None, int | None, str | None] | None = (
                 self._spec_list_focus_key()
-            )
-            self._last_plan_list_key: tuple[str | None, str | None, int | None] | None = (
-                self._plan_list_focus_key()
             )
             self._last_discover_chat_key: tuple[str | None, int | None] | None = (
                 self._discover_chat_focus_key()
             )
             self.creating_spec: bool = False
-            self.creating_plan: bool = False
             self.service.set_window_focused(bool(pygame.key.get_focused()))
             self._spec_draft_name: str = ''
             self._spec_draft_end_state: str = ''
-            self._plan_draft_name: str = ''
-            self._plan_draft_state: str = ''
             self._discover_drafts: dict[str | None, str] = {}
             self._last_discover_draft_key: str | None = self._discover_draft_key()
             self._last_project_root: str = self.service.project.root
@@ -571,15 +555,9 @@ class WorkspaceApp:
         self._spec_draft_end_state = ''
         self.service.clear_spec_pending_images()
 
-    def _clear_plan_create_draft(self) -> None:
-        self.creating_plan = False
-        self._plan_draft_name = ''
-        self._plan_draft_state = ''
-
     def _clear_all_drafts(self) -> None:
         self._discover_drafts.clear()
         self._clear_spec_create_draft()
-        self._clear_plan_create_draft()
 
     def _blur_field(self) -> None:
         if self.active_field in ('explore_new_file', 'explore_rename'):
@@ -762,17 +740,6 @@ class WorkspaceApp:
             spec = service.planning.library.selected_spec
             if spec is not None and (spec.end_state or spec.title):
                 return self._copy_payload(spec.end_state or spec.title, 'Copied spec to clipboard')
-        elif panel == 'plan':
-            spec = service.planning.library.selected_spec
-            plan = spec.selected_plan if spec is not None else None
-            if plan is not None:
-                task = plan.selected_task
-                if service.workspace.plan_focus_area == 'tasks' and task is not None:
-                    return self._copy_payload(task.instructions, 'Copied task to clipboard')
-                if plan.planned_state or plan.name:
-                    return self._copy_payload(
-                        plan.planned_state or plan.name, 'Copied plan to clipboard'
-                    )
         return False
 
     def _viewport_lines(self, surface: str) -> tuple[str, ...]:
@@ -800,11 +767,6 @@ class WorkspaceApp:
             spec_obj = self.service.planning.library.selected_spec
             return (
                 spec_obj.id if (workspace.active_panel == 'spec' and spec_obj is not None) else None
-            )
-        if surface == 'plan':
-            plan_obj = self.service.planning.library.selected_plan
-            return (
-                plan_obj.id if (workspace.active_panel == 'plan' and plan_obj is not None) else None
             )
         if surface == 'explore_markdown':
             explorer_state = self.service.explorer.explorer
@@ -847,7 +809,7 @@ class WorkspaceApp:
             and self.service.explorer.explorer.is_reading_markdown
         ):
             preferred_surface = 'explore_markdown'
-        elif workspace.active_panel in ('discover', 'spec', 'plan'):
+        elif workspace.active_panel in ('discover', 'spec'):
             preferred_surface = workspace.active_panel
         if preferred_surface is None:
             return False
@@ -893,7 +855,7 @@ class WorkspaceApp:
             on_text = any(line.rect.collidepoint(position) for line in document.lines)
             if not on_text:
                 return False
-        elif document.surface in ('spec', 'plan'):
+        elif document.surface == 'spec':
             on_text = any(line.rect.inflate(4, 2).collidepoint(position) for line in document.lines)
             if not on_text:
                 return False
@@ -1021,7 +983,7 @@ class WorkspaceApp:
             self._scroll_active_view('discover_chat', delta_steps=step)
         elif scroll_target == 'explore_markdown':
             self._scroll_active_view('explore_viewer', delta_steps=step)
-        elif scroll_target in ('spec_detail', 'plan_detail'):
+        elif scroll_target == 'spec_detail':
             self._scroll_active_view(scroll_target, delta_steps=step)
         elif scroll_target == 'deviation_inspector':
             self.service.scroll_deviation_inspector(step)
@@ -1178,12 +1140,6 @@ class WorkspaceApp:
             self.service.discover.set_search(self.buffer)
         elif self.active_field == 'spec_search':
             self.service.set_spec_search(self.buffer)
-        elif self.active_field == 'plan_search':
-            self.service.set_plan_search(self.buffer)
-        elif self.active_field == 'plan_new_name':
-            self._plan_draft_name = self.buffer
-        elif self.active_field == 'plan_new_state':
-            self._plan_draft_state = self.buffer
         elif self.active_field == 'spec_end_state':
             self._spec_draft_end_state = self.buffer
         elif self.active_field == 'spec_new_name':
@@ -1351,31 +1307,6 @@ class WorkspaceApp:
         viewport_width = max(1, code_area.width - left_pad - right_pad)
         return max(1, viewport_width // character_width)
 
-    def _plan_task_focus_key(self) -> tuple[str | None, str | None, int | None, bool, bool] | None:
-        if self.service.workspace.active_panel != 'plan':
-            return None
-        spec = self.service.planning.library.selected_spec
-        plan = spec.selected_plan if spec is not None else None
-        if plan is None:
-            return None
-        selected_task = plan.selected_task
-        editing_state = self.active_field == 'plan_edit_state'
-        if selected_task is None:
-            return (plan.id, None, None, False, editing_state)
-        visible_tasks = plan.visible_tasks(
-            include_archived=self.service.workspace.show_archived_tasks
-        )
-        task_index = next(
-            (index for index, item in enumerate(visible_tasks) if item.id == selected_task.id), None
-        )
-        return (
-            plan.id,
-            selected_task.id,
-            task_index,
-            self.active_field == 'plan_edit_task',
-            editing_state,
-        )
-
     def _spec_list_focus_key(self) -> tuple[str | None, int | None, str | None] | None:
         if self.service.workspace.active_panel != 'spec':
             return None
@@ -1394,23 +1325,6 @@ class WorkspaceApp:
             else None
         )
         return (selected_spec.id, spec_index, active_spec_editor)
-
-    def _plan_list_focus_key(self) -> tuple[str | None, str | None, int | None] | None:
-        if self.service.workspace.active_panel != 'plan':
-            return None
-        spec = self.service.planning.library.selected_spec
-        if spec is None:
-            return None
-        plan = spec.selected_plan
-        if plan is None:
-            return (spec.id, None, None)
-        visible_plans = spec.visible_plans(
-            include_archived=self.service.workspace.show_archived_plans
-        )
-        plan_index = next(
-            (index for index, item in enumerate(visible_plans) if item.id == plan.id), None
-        )
-        return (spec.id, plan.id, plan_index)
 
     def _discover_chat_focus_key(self) -> tuple[str | None, int | None] | None:
         if self.service.workspace.active_panel != 'discover':
@@ -1454,76 +1368,24 @@ class WorkspaceApp:
             )
 
     def _ensure_selected_items_visible(self) -> None:
-        plan_task_key = self._plan_task_focus_key()
-        plan_list_key = self._plan_list_focus_key()
         spec_list_key = self._spec_list_focus_key()
         discover_chat_key = self._discover_chat_focus_key()
 
-        need_plan_task = (
-            plan_task_key is not None and plan_task_key != self._last_plan_task_focus_key
-        )
-        need_plan_list = plan_list_key is not None and plan_list_key != self._last_plan_list_key
         need_spec_list = spec_list_key is not None and spec_list_key != self._last_spec_list_key
         need_discover_list = (
             discover_chat_key is not None and discover_chat_key != self._last_discover_chat_key
         )
-        if not (need_plan_task or need_plan_list or need_spec_list or need_discover_list):
+        if not (need_spec_list or need_discover_list):
             return
 
         rects = layout(
             self.screen.get_size(),
             self.service,
             creating_spec=self.creating_spec,
-            creating_plan=self.creating_plan,
             active_field=self.active_field,
             painter=self.renderer.painter,
         )
         animated = self.service.settings.animations
-
-        if need_plan_task and plan_task_key is not None:
-            previous_key = self._last_plan_task_focus_key
-            self._last_plan_task_focus_key = plan_task_key
-            plan_widgets = rects['widgets'].get('plan', {})
-            detail_total = int(plan_widgets.get('detail_total', 0))
-            detail_capacity = int(plan_widgets.get('detail_capacity', 0))
-            if plan_task_key[4]:
-                self._scroll_span_into_view(
-                    'plan_detail',
-                    plan_widgets.get('edit_state_span'),
-                    detail_total,
-                    detail_capacity,
-                    scroll_to=self.service.scroll_plan_detail_to,
-                )
-            elif plan_task_key[1] is not None:
-                switched_plan = previous_key is not None and previous_key[0] != plan_task_key[0]
-                if not switched_plan or (plan_task_key[2] is not None and plan_task_key[2] > 0):
-                    self._scroll_span_into_view(
-                        'plan_detail',
-                        plan_widgets.get('selected_task_span'),
-                        detail_total,
-                        detail_capacity,
-                        scroll_to=self.service.scroll_plan_detail_to,
-                    )
-
-        if need_plan_list and plan_list_key is not None:
-            self._last_plan_list_key = plan_list_key
-            plan_index = plan_list_key[2]
-            plan_widgets = rects['widgets'].get('plan', {})
-            list_total = int(plan_widgets.get('list_total', 0))
-            list_capacity = int(plan_widgets.get('list_capacity', 0))
-            if plan_index is not None and list_capacity > 0 and list_total > list_capacity:
-                current = self.service.workspace.smooth_scroll_target('plan_list')
-                max_scroll = max(0, list_total - list_capacity)
-                if plan_index < current:
-                    self.service.scroll_plan_list_to(
-                        float(plan_index), max_scroll=max_scroll, animated=animated
-                    )
-                elif plan_index >= current + list_capacity:
-                    self.service.scroll_plan_list_to(
-                        float(plan_index - list_capacity + 1),
-                        max_scroll=max_scroll,
-                        animated=animated,
-                    )
 
         if need_spec_list and spec_list_key is not None:
             self._last_spec_list_key = spec_list_key
@@ -1626,7 +1488,6 @@ class WorkspaceApp:
             self.screen.get_size(),
             self.service,
             creating_spec=self.creating_spec,
-            creating_plan=self.creating_plan,
             active_field=self.active_field,
             painter=painter,
         )
@@ -1740,10 +1601,6 @@ class WorkspaceApp:
             panel_widgets = rects['widgets'].get('spec', {})
             scroll_by = self.service.scroll_spec_detail
             scroll_to = self.service.scroll_spec_detail_to
-        elif target == 'plan_detail':
-            panel_widgets = rects['widgets'].get('plan', {})
-            scroll_by = self.service.scroll_plan_detail
-            scroll_to = self.service.scroll_plan_detail_to
         else:
             return
 
@@ -1772,7 +1629,6 @@ class WorkspaceApp:
             self.screen.get_size(),
             self.service,
             creating_spec=self.creating_spec,
-            creating_plan=self.creating_plan,
             active_field=self.active_field,
         )
         if self._last_layout is not None:
@@ -1788,7 +1644,7 @@ class WorkspaceApp:
     def _carry_discover_hit_targets(self, rects: SceneLayout) -> None:
         if self._last_layout is None:
             return
-        for panel_id in ('explore', 'discover', 'spec', 'plan'):
+        for panel_id in ('explore', 'discover', 'spec'):
             if panel_id not in rects['widgets']:
                 continue
             last_panel = self._last_layout['widgets'].get(panel_id, {})
@@ -1815,6 +1671,8 @@ class WorkspaceApp:
                 target_panel['remove_spec_file_buttons'] = list(
                     last_panel['remove_spec_file_buttons']
                 )
+            if 'plan_deviation_buttons' in last_panel:
+                target_panel['plan_deviation_buttons'] = list(last_panel['plan_deviation_buttons'])
             if panel_id == 'explore':
                 for key in (
                     'markdown_checkboxes',
@@ -1836,7 +1694,6 @@ class WorkspaceApp:
             self.screen.get_size(),
             self.service,
             creating_spec=self.creating_spec,
-            creating_plan=self.creating_plan,
             active_field=self.active_field,
         )
         self._carry_discover_hit_targets(rects)
@@ -2053,10 +1910,8 @@ class WorkspaceApp:
 
         if (
             global_command == 'escape'
-            and (
-                (self.creating_spec and self.service.workspace.active_panel == 'spec')
-                or (self.creating_plan and self.service.workspace.active_panel == 'plan')
-            )
+            and self.creating_spec
+            and self.service.workspace.active_panel == 'spec'
             and not self.service.keymap_open
             and not self.service.workspace.project_dropdown_open
             and not self.service.workspace.branch_dropdown_open
@@ -2064,8 +1919,7 @@ class WorkspaceApp:
             and not self.service.workspace.system_dropdown_open
             and not self.service.settings.open
         ):
-            cancel_target = 'spec' if self.service.workspace.active_panel == 'spec' else 'plan'
-            return HandledClick() if repeated else ClearField(cancel_create=cancel_target)
+            return HandledClick() if repeated else ClearField(cancel_create='spec')
 
         return commands.handle_global_key(event, chord, self.service, is_repeat=repeated)
 
@@ -2074,7 +1928,6 @@ class WorkspaceApp:
             self.screen.get_size(),
             self.service,
             creating_spec=self.creating_spec,
-            creating_plan=self.creating_plan,
             active_field=self.active_field,
             painter=self.renderer.painter,
             buffer=self.buffer,
@@ -2152,13 +2005,6 @@ class WorkspaceApp:
                         return ActivateField(
                             'spec_search', self.service.planning.library.search_query
                         )
-                    if panel_id == 'plan':
-                        self.service.set_plan_focus_area('plans')
-                        selected_spec = self.service.planning.library.selected_spec
-                        plan_q = (
-                            selected_spec.plan_search_query if selected_spec is not None else ''
-                        )
-                        return ActivateField('plan_search', plan_q)
                 if (
                     panel_id == 'explore'
                     and panel_widgets.get('mode_files') is not None
@@ -2191,7 +2037,7 @@ class WorkspaceApp:
                     self.service.explorer_toggle_history()
                     return HandledClick()
                 if (
-                    panel_id in ('discover', 'spec', 'plan')
+                    panel_id in ('discover', 'spec')
                     and 'toggle_archived' in panel_widgets
                     and panel_widgets['toggle_archived'].collidepoint(position)
                 ):
@@ -2210,16 +2056,6 @@ class WorkspaceApp:
                     and panel_widgets['new_spec'].collidepoint(position)
                 ):
                     return StartCreateSpec()
-                if panel_id == 'plan':
-                    if 'new_plan' in panel_widgets and panel_widgets['new_plan'].collidepoint(
-                        position
-                    ):
-                        return StartCreatePlan()
-                    if 'halt_agent' in panel_widgets and panel_widgets['halt_agent'].collidepoint(
-                        position
-                    ):
-                        self.service.halt_agent()
-                        return HandledClick()
                 self.service.select_panel(panel_id)
                 return HandledClick()
 
@@ -2240,8 +2076,6 @@ class WorkspaceApp:
                     return discover.handle_click(position, panel_widgets, self.service)
                 if panel_id == 'spec':
                     return spec.handle_click(position, panel_widgets, self.service)
-                if panel_id == 'plan':
-                    return plan.handle_click(position, panel_widgets, self.service)
         return None
 
     def _wheel_scroll_pixels(self) -> float:
@@ -2274,7 +2108,6 @@ class WorkspaceApp:
             self.screen.get_size(),
             self.service,
             creating_spec=self.creating_spec,
-            creating_plan=self.creating_plan,
             active_field=self.active_field,
             painter=self.renderer.painter,
             buffer=self.buffer,
@@ -2487,30 +2320,25 @@ class WorkspaceApp:
                     -delta_y * base_px, max_scroll=max_scroll, animated=animated
                 )
                 return
-        if delta_y != 0:
-            for side_panel, scroll_fn in (
-                ('spec', self.service.scroll_spec_list),
-                ('plan', self.service.scroll_plan_list),
+        if delta_y != 0 and self.service.workspace.active_panel != 'spec':
+            side_widgets = rects['widgets'].get('spec', {})
+            side_area = side_widgets.get('list_area')
+            side_total = int(side_widgets.get('list_total', 0))
+            side_cap = int(side_widgets.get('list_capacity', 0))
+            if (
+                side_area is not None
+                and side_cap > 0
+                and side_total > side_cap
+                and side_area.collidepoint(mouse_pos)
             ):
-                if self.service.workspace.active_panel != side_panel:
-                    side_widgets = rects['widgets'].get(side_panel, {})
-                    side_area = side_widgets.get('list_area')
-                    side_total = int(side_widgets.get('list_total', 0))
-                    side_cap = int(side_widgets.get('list_capacity', 0))
-                    if (
-                        side_area is not None
-                        and side_cap > 0
-                        and side_total > side_cap
-                        and side_area.collidepoint(mouse_pos)
-                    ):
-                        card_rects = [r for _item_id, r in side_widgets.get('cards', [])]
-                        card_stride = self._row_stride_pixels(card_rects, painter.scaled_pixels(56))
-                        scroll_fn(
-                            -delta_y * (base_px / card_stride),
-                            max_scroll=side_total - side_cap,
-                            animated=animated,
-                        )
-                        return
+                card_rects = [r for _item_id, r in side_widgets.get('cards', [])]
+                card_stride = self._row_stride_pixels(card_rects, painter.scaled_pixels(56))
+                self.service.scroll_spec_list(
+                    -delta_y * (base_px / card_stride),
+                    max_scroll=side_total - side_cap,
+                    animated=animated,
+                )
+                return
         if self.service.workspace.active_panel == 'spec' and delta_y != 0:
             spec_widgets = rects['widgets']['spec']
             spec_list_pane = spec_widgets.get('list_pane')
@@ -2537,34 +2365,6 @@ class WorkspaceApp:
                             -delta_y * base_px, max_scroll=d_total - d_cap, animated=animated
                         )
                     return
-        if self.service.workspace.active_panel == 'plan' and delta_y != 0:
-            plan_widgets = rects['widgets']['plan']
-            plan_list_pane = plan_widgets.get('list_pane')
-            if plan_list_pane is not None and plan_list_pane.collidepoint(mouse_pos):
-                total = int(plan_widgets.get('list_total', 0))
-                cap = int(plan_widgets.get('list_capacity', 0))
-                if cap > 0 and total > cap:
-                    row_rects = [
-                        row_rect for _id, row_rect, _p, _d in plan_widgets.get('plan_rows', [])
-                    ]
-                    card_stride = self._row_stride_pixels(row_rects, painter.scaled_pixels(56))
-                    self.service.scroll_plan_list(
-                        -delta_y * (base_px / card_stride),
-                        max_scroll=total - cap,
-                        animated=animated,
-                    )
-                return
-            selected_plan = self.service.planning.library.selected_plan
-            if selected_plan is not None:
-                detail_viewport = plan_widgets.get('detail_viewport')
-                if detail_viewport is not None and detail_viewport.collidepoint(mouse_pos):
-                    d_total = int(plan_widgets.get('detail_total', 0))
-                    d_cap = int(plan_widgets.get('detail_capacity', 0))
-                    if d_cap > 0 and d_total > d_cap:
-                        self.service.scroll_plan_detail(
-                            -delta_y * base_px, max_scroll=d_total - d_cap, animated=animated
-                        )
-                    return
 
     def _sync_hover_cursor(self, rects: SceneLayout | None = None) -> None:
         desired = 'arrow'
@@ -2588,7 +2388,6 @@ class WorkspaceApp:
                     self.screen.get_size(),
                     self.service,
                     creating_spec=self.creating_spec,
-                    creating_plan=self.creating_plan,
                     active_field=self.active_field,
                     painter=self.renderer.painter,
                     buffer=self.buffer,
@@ -2655,7 +2454,7 @@ class WorkspaceApp:
                         if link_rect.collidepoint(self._mouse_pos):
                             desired = 'hand'
                             break
-            elif self.service.workspace.active_panel in ('explore', 'discover', 'spec', 'plan'):
+            elif self.service.workspace.active_panel in ('explore', 'discover', 'spec'):
                 active_panel_id = self.service.workspace.active_panel
                 panel_hit_widgets = resolved_rects['widgets'].get(active_panel_id, {})
                 if (
@@ -2664,6 +2463,7 @@ class WorkspaceApp:
                     and not panel_hit_widgets.get('link_buttons')
                     and not panel_hit_widgets.get('diagram_toggle_buttons')
                     and not panel_hit_widgets.get('diagram_expand_buttons')
+                    and not panel_hit_widgets.get('plan_deviation_buttons')
                     and not panel_hit_widgets.get('markdown_checkboxes')
                     and not panel_hit_widgets.get('markdown_outline_rows')
                     and not panel_hit_widgets.get('inline_hunk_buttons')
@@ -2687,8 +2487,8 @@ class WorkspaceApp:
                         if expand_rect.collidepoint(self._mouse_pos):
                             desired = 'hand'
                             break
-                if desired == 'arrow' and active_panel_id == 'plan':
-                    for dev_rect in panel_hit_widgets.get('task_deviation_banners', {}).values():
+                if desired == 'arrow' and active_panel_id == 'spec':
+                    for _dev_id, dev_rect in panel_hit_widgets.get('plan_deviation_buttons', ()):
                         if dev_rect.collidepoint(self._mouse_pos):
                             desired = 'hand'
                             break
@@ -2825,10 +2625,6 @@ class WorkspaceApp:
                     self.active_field = field_name
                     if field_name == 'discover_input' and not initial:
                         self.buffer = self._current_discover_draft()
-                    elif field_name == 'plan_new_name' and not initial:
-                        self.buffer = self._plan_draft_name
-                    elif field_name == 'plan_new_state' and not initial:
-                        self.buffer = self._plan_draft_state
                     elif field_name == 'spec_end_state' and not initial:
                         self.buffer = self._spec_draft_end_state
                     elif field_name == 'spec_new_name' and not initial:
@@ -2855,15 +2651,9 @@ class WorkspaceApp:
                     'spec_end_state',
                     'spec_new_name',
                 )
-                leaving_plan_create = cancel_create == 'plan' or self.active_field in (
-                    'plan_new_name',
-                    'plan_new_state',
-                )
                 self._blur_field()
                 if leaving_spec_create:
                     self._clear_spec_create_draft()
-                if leaving_plan_create:
-                    self._clear_plan_create_draft()
                 if leaving_discover_input:
                     self.service.discover.set_focus_area('sidebar')
                 if leaving_find and self.service.explorer.explorer.in_file_search.open:
@@ -3092,8 +2882,7 @@ class WorkspaceApp:
                     keep_focus_after_commit = self.active_field in (
                         'discover_input',
                         'spec_criterion',
-                        'plan_task_input',
-                        'plan_steer',
+                        'spec_steer',
                         'question_answer',
                     )
                     committed_file_action = self.active_field in (
@@ -3105,17 +2894,15 @@ class WorkspaceApp:
                         self._discover_draft_key() if committing_discover else None
                     )
                     try:
-                        clear_spec, clear_plan = text_entry.commit_field_value(
+                        clear_spec = text_entry.commit_field_value(
                             self.active_field,
                             self.buffer,
                             self.service,
-                            plan_draft_name=self._plan_draft_name,
-                            plan_draft_state=self._plan_draft_state,
                             spec_draft_name=self._spec_draft_name,
                             spec_draft_end_state=self._spec_draft_end_state,
                         )
                     except (DandyUsageError, ValueError):
-                        clear_spec, clear_plan = False, False
+                        clear_spec = False
                     if (
                         committed_file_action
                         and self.service.explorer.explorer.file_action_mode is not None
@@ -3128,10 +2915,6 @@ class WorkspaceApp:
                         self.creating_spec = False
                         self._spec_draft_name = ''
                         self._spec_draft_end_state = ''
-                    if clear_plan:
-                        self.creating_plan = False
-                        self._plan_draft_name = ''
-                        self._plan_draft_state = ''
                     if keep_focus_after_commit:
                         self.buffer = ''
                         self.cursor = 0
@@ -3159,7 +2942,7 @@ class WorkspaceApp:
                     )
                 ) and self._spec_draft_end_state.strip():
                     try:
-                        clear_spec, _ = text_entry.commit_field_value(
+                        clear_spec = text_entry.commit_field_value(
                             'spec_end_state',
                             self._spec_draft_end_state,
                             self.service,
@@ -3172,21 +2955,6 @@ class WorkspaceApp:
                         self.creating_spec = False
                         self._spec_draft_name = ''
                         self._spec_draft_end_state = ''
-                elif self.creating_plan and self._plan_draft_name.strip():
-                    try:
-                        _, clear_plan = text_entry.commit_field_value(
-                            'plan_new_name',
-                            self._plan_draft_name,
-                            self.service,
-                            plan_draft_name=self._plan_draft_name,
-                            plan_draft_state=self._plan_draft_state,
-                        )
-                    except (DandyUsageError, ValueError):
-                        clear_plan = False
-                    if clear_plan:
-                        self.creating_plan = False
-                        self._plan_draft_name = ''
-                        self._plan_draft_state = ''
                 return True
             case StartCreateSpec(initial_end_state=initial_end_state, initial_name=initial_name):
                 self.creating_spec = True
@@ -3214,13 +2982,6 @@ class WorkspaceApp:
                     self.service.workspace.add_pending_spec_image(image_path)
                 for file_path in removed.file_paths:
                     self.service.workspace.add_pending_spec_file(file_path)
-                return True
-            case StartCreatePlan():
-                self.creating_plan = True
-                self.active_field = 'plan_new_name'
-                self.buffer = self._plan_draft_name
-                self.cursor = len(self.buffer)
-                self.selection_anchor = None
                 return True
             case StartSplitterDrag():
                 self._dragging_splitter = True
@@ -3467,14 +3228,7 @@ class WorkspaceApp:
                 click_outcome = self.route_click(mapped_pos)
                 if self.active_field is not None and not isinstance(
                     click_outcome,
-                    (
-                        ActivateField,
-                        CommitField,
-                        PickImageAttachment,
-                        StartCreateSpec,
-                        StartCreatePlan,
-                        RemakeSpec,
-                    ),
+                    (ActivateField, CommitField, PickImageAttachment, StartCreateSpec, RemakeSpec),
                 ):
                     self._blur_field()
                 if not self.apply_outcome(click_outcome):
@@ -3528,7 +3282,6 @@ class WorkspaceApp:
                                     CommitField,
                                     PickImageAttachment,
                                     StartCreateSpec,
-                                    StartCreatePlan,
                                     RemakeSpec,
                                 ),
                             ):
@@ -3707,6 +3460,22 @@ class WorkspaceApp:
         self, dt: float | None = None, *, pending_events: list[pygame.event.Event] | None = None
     ) -> bool:
         frame_started = time.perf_counter()
+        wake_event = self._wake_detector.check()
+        active_workers = (
+            self.service.planning.active_worker_count + self.service.discover.active_worker_count
+        )
+        if wake_event is not None and (
+            wake_event.interrupted_connections > 0 or active_workers > 0
+        ):
+            self.service.console.log(
+                ConsoleEntryKind.SYSTEM,
+                'System',
+                (
+                    f'Woke from sleep (~{round(wake_event.slept_seconds)}s) — '
+                    f'reset {wake_event.interrupted_connections} stalled connection(s) to resume'
+                ),
+            )
+            self._needs_redraw = True
         elapsed = self.clock.tick(self.fps) / 1000.0 if dt is None else dt
         self._apply_key_repeat()
         events = list(pending_events) if pending_events else []
@@ -3756,14 +3525,11 @@ class WorkspaceApp:
                 buffer=self.buffer,
                 cursor=self.cursor,
                 creating_spec=self.creating_spec,
-                creating_plan=self.creating_plan,
                 mouse_pos=self._mouse_pos,
                 dragging_splitter=self._dragging_splitter,
                 dragging_console_splitter=self._dragging_console_splitter,
                 spec_draft_name=self._spec_draft_name,
                 spec_draft_end_state=self._spec_draft_end_state,
-                plan_draft_name=self._plan_draft_name,
-                plan_draft_state=self._plan_draft_state,
                 discover_draft=self._current_discover_draft(),
                 selection=text_entry.selection_range(
                     self.buffer, self.selection_anchor, self.cursor

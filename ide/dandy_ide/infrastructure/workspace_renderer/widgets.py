@@ -217,7 +217,6 @@ class Painter:
         self._scaled_cache_scale: float = scale
         self._chat_layout_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
         self._spec_layout_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
-        self._plan_layout_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
         self._markdown_parse_cache: OrderedDict[str, object] = OrderedDict()
         self._markdown_measure_cache: OrderedDict[tuple[object, ...], object] = OrderedDict()
         self._token_cache: OrderedDict[tuple[str, str], list[Token]] = OrderedDict()
@@ -288,7 +287,6 @@ class Painter:
         self._scaled_cache.clear()
         self._chat_layout_cache.clear()
         self._spec_layout_cache.clear()
-        self._plan_layout_cache.clear()
         self._markdown_parse_cache.clear()
         self._markdown_measure_cache.clear()
         self._token_cache.clear()

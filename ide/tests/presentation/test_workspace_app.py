@@ -188,12 +188,16 @@ def test_panel_hotkeys_and_command_palette(workspace_app: WorkspaceApp) -> None:
     assert workspace_app.run_frame(0.016) is True
     assert workspace_app.service.palette.palette.open
 
-    _post_text("Focus Plan")
+    _post_text("Focus Explore")
     workspace_app.run_frame(0.016)
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
     assert not workspace_app.service.palette.palette.open
-    assert workspace_app.service.workspace.active_panel == "plan"
+    assert workspace_app.service.workspace.active_panel == "explore"
+
+    _post_key(pygame.K_4, "4")
+    workspace_app.run_frame(0.016)
+    assert workspace_app.service.workspace.active_panel == "explore"
 
 
 def test_hands_first_keyboard_flow_across_panels(workspace_app: WorkspaceApp) -> None:
@@ -257,37 +261,8 @@ def test_hands_first_keyboard_flow_across_panels(workspace_app: WorkspaceApp) ->
     spec = workspace_app.service.planning.library.selected_spec
     assert spec is not None and spec.is_valid
 
-    _post_key(pygame.K_RIGHTBRACKET, "]")
-    workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == "plan"
-
-    _post_key(pygame.K_n, "n")
-    workspace_app.run_frame(0.016)
-    _post_text("Core")
-    _post_key(pygame.K_TAB)
-    workspace_app.run_frame(0.016)
-    assert workspace_app.active_field == "plan_new_state"
-    _post_text("Clean domain")
-    _post_key(pygame.K_RETURN)
-    workspace_app.run_frame(0.016)
-    plan = workspace_app.service.planning.library.selected_plan
-    assert (
-        plan is not None
-        and plan.name == "Core"
-        and plan.planned_state == "Clean domain"
-    )
-
-    _post_key(pygame.K_t, "t")
-    workspace_app.run_frame(0.016)
-    _post_text("Write tests")
-    _post_key(pygame.K_RETURN)
-    workspace_app.run_frame(0.016)
-    assert workspace_app.active_field == "plan_task_input"
-    _post_key(pygame.K_ESCAPE)
-    workspace_app.run_frame(0.016)
-    task = workspace_app.service.planning.library.selected_task
-    assert task is not None and task.instructions == "Write tests"
-
+    plan = workspace_app.service.create_plan("Core", "Clean domain", spec_id=spec.id)
+    task = workspace_app.service.create_task("Write tests", plan_id=plan.id)
     workspace_app.service.record_deviation("Minor lint drift", task.id)
     assert len(task.unacknowledged_deviations) == 1
     _post_key(pygame.K_y, "y")
@@ -372,9 +347,13 @@ def test_spec_text_field_blurs_on_outside_click_and_restores_hotkeys(
     assert workspace_app.service.workspace.active_panel == "discover"
     assert workspace_app.active_field is None
 
+    _post_key(pygame.K_3, "3")
+    workspace_app.run_frame(0.016)
+    assert workspace_app.service.workspace.active_panel == "spec"
+
     _post_key(pygame.K_4, "4")
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == "plan"
+    assert workspace_app.service.workspace.active_panel == "spec"
 
 
 def test_spec_submit_button_commits_and_background_click_blurs_criterion(
@@ -421,7 +400,7 @@ def test_programmatic_panel_switch_clears_stale_field_focus(
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == "spec_end_state"
 
-    workspace_app.service.select_panel("plan")
+    workspace_app.service.select_panel("discover")
     _post_key(pygame.K_1, "1")
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field is None
@@ -468,37 +447,35 @@ def test_clicking_generating_spec_preview_card_returns_to_spec_panel(
         pygame.quit()
 
 
-def test_clicking_info_cards_opens_plan_and_task_panels(
+def test_clicking_info_cards_opens_spec_and_discover_panels(
     workspace_app: WorkspaceApp,
 ) -> None:
     service = workspace_app.service
+    chat = service.create_discover_chat("Design thread")
     spec = service.create_spec("End state")
     workspace_app.run_frame(0.016)
     service.add_criterion("Criterion passes", spec.id)
-    plan = service.create_plan("Core Plan", "Planned state", spec.id)
-    task = service.create_task("Implement core", plan.id)
 
-    service.select_panel("spec")
+    service.select_panel("discover")
     workspace_app.run_frame(0.016)
-    assert service.workspace.view_state("plan") == PanelViewState.INFO
-
-    rects = layout(workspace_app.screen.get_size(), service)
-    plan_cards = rects["widgets"]["plan"]["cards"]
-    assert len(plan_cards) == 1
-    _post_click(plan_cards[0][1].center)
-    workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == "plan"
-    assert service.planning.library.selected_plan is plan
     assert service.workspace.view_state("spec") == PanelViewState.INFO
 
     rects = layout(workspace_app.screen.get_size(), service)
-    task_rows = rects["widgets"]["plan"]["task_rows"]
-    assert len(task_rows) == 1
-    _post_click(task_rows[0][1].center)
+    spec_cards = rects["widgets"]["spec"]["cards"]
+    assert len(spec_cards) == 1
+    _post_click(spec_cards[0][1].center)
     workspace_app.run_frame(0.016)
-    assert service.planning.library.selected_task is task
-    assert service.workspace.active_panel == "plan"
-    assert service.planning.library.selected_task is task
+    assert service.workspace.active_panel == "spec"
+    assert service.planning.library.selected_spec is spec
+    assert service.workspace.view_state("discover") == PanelViewState.INFO
+
+    rects = layout(workspace_app.screen.get_size(), service)
+    chat_rows = rects["widgets"]["discover"]["chat_rows"]
+    assert len(chat_rows) >= 1
+    _post_click(chat_rows[0][1].center)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.active_panel == "discover"
+    assert service.discover.library.selected_chat is chat
 
 
 def test_clicking_existing_spec_card_or_pressing_escape_exits_create_form(
@@ -841,13 +818,13 @@ def test_deviation_inspector_click_scroll_step_acknowledge_and_escape(
     )
     dev_one = service.record_deviation(long_text, task_id=task.id)
     dev_two = service.record_deviation("Second deviation note", task_id=task.id)
-    service.select_panel("plan")
+    service.select_panel("spec")
     workspace_app.run_frame(0.016)
 
     rects = layout(workspace_app.screen.get_size(), service)
-    plan_widgets = rects["widgets"]["plan"]
-    assert "deviation_banner" not in plan_widgets
-    dev_banner = plan_widgets["task_deviation_banners"][task.id]
+    spec_widgets = rects["widgets"]["spec"]
+    dev_banner = spec_widgets["deviation_banner"]
+    assert dev_banner is not None
     _post_click((dev_banner.left + 24, dev_banner.centery))
     workspace_app.run_frame(0.016)
     assert service.workspace.inspected_deviation_id == dev_one.id
@@ -1316,7 +1293,7 @@ def test_compact_explore_changes_footer_opens_changes_mode(
     assert workspace_app.service.explorer.explorer.is_changes_mode is False
 
 
-def test_s_hotkey_cycles_status_across_spec_plan_and_task(
+def test_m_hotkey_cycles_spec_status(
     workspace_app: WorkspaceApp,
 ) -> None:
     from dandy_ide.domain.planning import WorkStatus
@@ -1325,29 +1302,16 @@ def test_s_hotkey_cycles_status_across_spec_plan_and_task(
     spec = service.create_spec("Status hotkey regression")
     service.add_criterion("Cycles cleanly", spec.id)
     service.tick(0.1)
-    plan = service.create_plan("Status Plan", "Ready", spec_id=spec.id)
-    task = service.create_task("Status Task", plan_id=plan.id)
+    assert spec.status == WorkStatus.REVIEWING
 
     service.select_panel("spec")
     workspace_app.run_frame(0.016)
     _post_key(pygame.K_m, "m")
     workspace_app.run_frame(0.016)
-    assert spec.status == WorkStatus.REVIEWING
-
-    service.select_panel("plan")
-    workspace_app.run_frame(0.016)
-    _post_key(pygame.K_m, "m")
-    workspace_app.run_frame(0.016)
-    assert plan.status == WorkStatus.REVIEWING
-
-    plan_widgets = layout(workspace_app.screen.get_size(), service)["widgets"]["plan"]
-    _task_id, _row_rect, status_rect = plan_widgets["task_rows"][0]
-    _post_click(status_rect.center)
-    workspace_app.run_frame(0.016)
-    assert task.status == WorkStatus.REVIEWING
+    assert spec.status == WorkStatus.APPROVED
 
 
-def test_archive_workflow_hotkeys_and_buttons_across_spec_plan_and_task(
+def test_archive_workflow_hotkeys_and_buttons_in_spec(
     workspace_app: WorkspaceApp,
 ) -> None:
     from dandy_ide.domain.planning import WorkStatus
@@ -1356,6 +1320,7 @@ def test_archive_workflow_hotkeys_and_buttons_across_spec_plan_and_task(
     spec = service.create_spec("Archive GUI Spec")
     service.add_criterion("Preserves everything", spec.id)
     service.tick(0.1)
+    spec.plans.clear()
     service.set_spec_status(WorkStatus.APPROVED, spec.id)
     plan = service.create_plan("Archive GUI Plan", "State ready", spec_id=spec.id)
     service.set_plan_status(WorkStatus.REVIEWING, plan.id)
@@ -1363,45 +1328,14 @@ def test_archive_workflow_hotkeys_and_buttons_across_spec_plan_and_task(
     service.set_task_status(WorkStatus.HALTED, task.id)
     deviation = service.record_deviation("Keep me intact", task_id=task.id)
 
-    service.select_panel("plan")
+    service.select_panel("spec")
     workspace_app.run_frame(0.016)
-    plan_widgets = layout(workspace_app.screen.get_size(), service)["widgets"]["plan"]
-    assert "deviation_banner" not in plan_widgets
-    _post_click(plan_widgets["task_deviation_acks"][task.id].center)
+    _post_key(pygame.K_y, "y")
     workspace_app.run_frame(0.016)
     assert deviation.acknowledged is True
     assert task.archived is False
 
-    service.set_task_archived(True, task.id)
-    assert task.archived is True
-    assert task.status == WorkStatus.HALTED
-    assert len(task.deviations) == 1
-    service.set_task_archived(False, task.id)
-    assert task.archived is False
-
-    plan_widgets = layout(workspace_app.screen.get_size(), service)["widgets"]["plan"]
-    _post_click(plan_widgets["archive_btn"].center)
-    workspace_app.run_frame(0.016)
-    assert plan.archived is True
-    assert plan.status == WorkStatus.REVIEWING
-
-    plan_widgets = layout(workspace_app.screen.get_size(), service)["widgets"]["plan"]
-    assert plan_widgets.get("all_archived") is True
-    _post_click(plan_widgets["toggle_archived"].center)
-    workspace_app.run_frame(0.016)
-    assert service.workspace.show_archived_plans is True
-    assert spec.selected_plan is plan
-
-    _post_key(pygame.K_a, "a", mod=pygame.KMOD_CTRL | pygame.KMOD_SHIFT)
-    workspace_app.run_frame(0.016)
-    assert plan.archived is False
-    assert plan.status == WorkStatus.REVIEWING
-
-    _post_key(pygame.K_h, "h", mod=pygame.KMOD_ALT)
-    workspace_app.run_frame(0.016)
-    assert service.workspace.show_archived_plans is False
-
-    service.select_panel("spec")
+    service.set_spec_status(WorkStatus.APPROVED, spec.id)
     workspace_app.run_frame(0.016)
     _post_key(pygame.K_a, "a")
     workspace_app.run_frame(0.016)
@@ -1423,43 +1357,38 @@ def test_archive_workflow_hotkeys_and_buttons_across_spec_plan_and_task(
     assert spec.archived is False
     assert spec.status == WorkStatus.APPROVED
 
+    _post_key(pygame.K_h, "h", mod=pygame.KMOD_ALT)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.show_archived_specs is False
 
-def test_plan_shows_inline_deviations_on_each_task_card_above_status(
+
+def test_spec_plans_dropdown_shows_deviation_badges_and_opens_inspector(
     workspace_app: WorkspaceApp,
 ) -> None:
     service = workspace_app.service
     spec = service.create_spec("Inline Task Deviations")
-    service.add_criterion("Every task shows its own deviation inline", spec.id)
+    service.add_criterion("Every task shows its own deviation badge in dropdown", spec.id)
     service.tick(0.1)
     plan = service.create_plan("Multi-Task Plan", "Render deviations per task", spec_id=spec.id)
     task_a = service.create_task("First task with warning", plan_id=plan.id)
     task_b = service.create_task("Second task with warning", plan_id=plan.id)
-    task_c = service.create_task("Clean task without deviation", plan_id=plan.id)
+    service.create_task("Clean task without deviation", plan_id=plan.id)
     dev_a = service.record_deviation("Adjusted retry timeout on task A", task_id=task_a.id)
     dev_b = service.record_deviation("Skipped optional cache migration on task B", task_id=task_b.id)
-    service.select_task(task_a.id)
-    service.select_panel("plan")
+    service.select_panel("spec")
+    service.workspace.spec_plans_expanded = True
     workspace_app.run_frame(0.016)
 
-    plan_widgets = layout(workspace_app.screen.get_size(), service)["widgets"]["plan"]
-    assert "deviation_banner" not in plan_widgets
-    banners = plan_widgets["task_deviation_banners"]
-    acks = plan_widgets["task_deviation_acks"]
-    assert task_a.id in banners
-    assert task_b.id in banners
-    assert task_c.id not in banners
+    assert workspace_app._last_layout is not None
+    spec_widgets = workspace_app._last_layout["widgets"]["spec"]
+    assert spec_widgets["deviation_banner"] is not None
+    badge_map = dict(spec_widgets["plan_deviation_buttons"])
+    assert dev_a.id in badge_map
+    assert dev_b.id in badge_map
 
-    row_map = {tid: (row_r, status_r) for tid, row_r, status_r in plan_widgets["task_rows"]}
-    for tid in (task_a.id, task_b.id):
-        row_rect, status_rect = row_map[tid]
-        assert row_rect.contains(banners[tid])
-        assert banners[tid].bottom <= status_rect.top
-
-    _post_click(acks[task_b.id].center)
+    _post_click(badge_map[dev_b.id].center)
     workspace_app.run_frame(0.016)
-    assert dev_b.acknowledged is True
-    assert dev_a.acknowledged is False
-    assert plan.selected_task is task_b
+    assert service.workspace.inspected_deviation_id == dev_b.id
 
 
 def test_compact_explore_shows_recent_changes_in_changes_mode_scrolls_and_opens_clicked_change(
@@ -1658,7 +1587,8 @@ def test_clicking_discover_chat_link_chips_navigates_ide(
 
     _post_click(_chip_center("plan"))
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == "plan"
+    assert service.workspace.active_panel == "spec"
+    assert service.workspace.spec_plans_expanded is True
     assert service.planning.library.selected_plan is plan
 
     _post_click(_chip_center("deviation"))
@@ -1933,7 +1863,8 @@ def test_render_fingerprint_redraws_when_non_selected_plan_or_task_halts(
     task_two = service.create_task("Task Two", plan_one.id)
     service.select_plan(plan_one.id)
     service.select_task(task_one.id)
-    service.select_panel("plan")
+    service.select_panel("spec")
+    service.workspace.spec_plans_expanded = True
     service.tick(6.0)
     workspace_app.run_frame(0.016)
     settled_renders = workspace_app.frames_rendered
@@ -2539,81 +2470,55 @@ def test_project_title_dropdown_reset_workspace_confirmation_flow(
 
 
 
-def test_plan_tab_focus_task_controls_approve_cancel_and_two_way_drafts(
+def test_spec_approve_cancel_countdown_steer_and_plans_dropdown(
     workspace_app: WorkspaceApp,
 ) -> None:
     from dandy_ide.domain.planning import WorkStatus
 
     service = workspace_app.service
     spec = service.create_spec("Unified planning ergonomics")
-    service.add_criterion("Tasks are keyboard navigable", spec.id)
+    service.add_criterion("Tasks are visible in Spec dropdown", spec.id)
     spec.complete_zero_state(["Pure Python domain"])
     service.planning._zero_state_jobs.clear()
     plan = service.create_plan("Alpha", "First planned state", spec_id=spec.id)
-    first = service.create_task("First task", plan_id=plan.id)
-    second = service.create_task("Second task", plan_id=plan.id)
-    service.select_task(first.id)
+    service.create_task("First task", plan_id=plan.id)
+    service.create_task("Second task", plan_id=plan.id)
 
     service.select_panel("spec")
     service.set_spec_focus_area("detail")
     service.tick(1.0)
     workspace_app.run_frame(0.016)
+    assert service.workspace.spec_plans_expanded is False
+
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == "plan"
+    assert service.workspace.spec_plans_expanded is True
 
-    service.tick(1.0)
-    _post_key(pygame.K_SPACE, " ")
+    _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
-    assert plan.status == WorkStatus.APPROVED
-    assert plan.approval_countdown > 0.0
+    assert service.workspace.spec_plans_expanded is False
+
+    # Countdown cancel via Space
+    spec.status = WorkStatus.APPROVED
+    plan.status = WorkStatus.APPROVED
+    plan.approval_countdown = 4.0
+    workspace_app.run_frame(0.016)
     _post_key(pygame.K_SPACE, " ")
     workspace_app.run_frame(0.016)
     assert plan.status == WorkStatus.PLANNING
     assert plan.approval_countdown == 0.0
 
-    _post_key(pygame.K_TAB)
+    # Live steering via 'i' hotkey while running
+    plan.status = WorkStatus.IN_PROGRESS
+    spec.status = WorkStatus.IN_PROGRESS
     workspace_app.run_frame(0.016)
-    assert service.workspace.plan_focus_area == "tasks"
-    _post_key(pygame.K_DOWN)
+    _post_key(pygame.K_i, "i")
     workspace_app.run_frame(0.016)
-    assert plan.selected_task is second
-    _post_key(pygame.K_u, "u")
-    workspace_app.run_frame(0.016)
-    assert workspace_app.active_field == "plan_edit_task"
-    _post_text(" updated")
+    assert workspace_app.active_field == "spec_steer"
+    _post_text("Keep helpers pure")
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
-    assert second.instructions == "Second task updated"
-    _post_key(pygame.K_UP, mod=pygame.KMOD_CTRL)
-    workspace_app.run_frame(0.016)
-    assert plan.tasks[0].id == second.id
-    _post_key(pygame.K_a, "a")
-    workspace_app.run_frame(0.016)
-    assert second.archived is False
-    _post_key(pygame.K_a, "A", mod=pygame.KMOD_SHIFT)
-    workspace_app.run_frame(0.016)
-    assert second.archived is True
-    assert plan.archived is False
-    _post_key(pygame.K_ESCAPE)
-    workspace_app.run_frame(0.016)
-    assert service.workspace.plan_focus_area == "plans"
-
-    _post_key(pygame.K_n, "n")
-    workspace_app.run_frame(0.016)
-    _post_text("Beta")
-    _post_key(pygame.K_TAB)
-    workspace_app.run_frame(0.016)
-    assert workspace_app.active_field == "plan_new_state"
-    _post_text("Beta state")
-    _post_key(pygame.K_TAB)
-    workspace_app.run_frame(0.016)
-    assert workspace_app.active_field == "plan_new_name"
-    assert workspace_app.buffer == "Beta"
-    _post_key(pygame.K_RETURN)
-    workspace_app.run_frame(0.016)
-    created = spec.selected_plan
-    assert created is not None and created.name == "Beta" and created.planned_state == "Beta state"
+    assert "Keep helpers pure" in plan.steering_notes
 
 
 
@@ -2694,21 +2599,29 @@ def test_deviation_inspector_slide_animation_on_step_and_acknowledge(
     assert slide.active is False
 
 
-def test_plan_panel_q_hotkey_opens_deviation_inspector_and_v_no_longer_opens_it(
+def test_spec_panel_shift_d_and_q_open_deviation_inspector_and_v_does_not(
     workspace_app: WorkspaceApp,
 ) -> None:
     service = workspace_app.service
-    spec = service.create_spec("Q hotkey deviations")
-    service.add_criterion("Deviations open on q", spec.id)
-    spec.complete_zero_state(["Plan panel ready"])
+    spec = service.create_spec("Deviation hotkey in Spec")
+    service.add_criterion("Deviations open on Shift+D and q", spec.id)
+    spec.complete_zero_state(["Spec panel ready"])
     service.planning._zero_state_jobs.clear()
-    plan = service.create_plan("Hotkeys", "Deviations on q", spec_id=spec.id)
+    plan = service.create_plan("Hotkeys", "Deviations in Spec", spec_id=spec.id)
     task = service.create_task("Record deviations", plan_id=plan.id)
-    recorded = service.record_deviation("Shifted binding from v to q", task_id=task.id)
-    service.select_panel("plan")
+    recorded = service.record_deviation("Shifted binding into Spec panel", task_id=task.id)
+    service.select_panel("spec")
     workspace_app.run_frame(0.016)
 
     _post_key(pygame.K_v, "v")
+    workspace_app.run_frame(0.016)
+    assert service.workspace.inspected_deviation_id is None
+
+    _post_key(pygame.K_d, "D", mod=pygame.KMOD_SHIFT)
+    workspace_app.run_frame(0.016)
+    assert service.workspace.inspected_deviation_id == recorded.id
+
+    _post_key(pygame.K_ESCAPE)
     workspace_app.run_frame(0.016)
     assert service.workspace.inspected_deviation_id is None
 
@@ -2870,7 +2783,7 @@ def test_clicking_side_panel_footer_focuses_that_panel(
     service.select_panel("explore")
     workspace_app.run_frame(0.016)
 
-    for target_panel in ("discover", "spec", "plan"):
+    for target_panel in ("discover", "spec"):
         service.select_panel("explore")
         service.tick(1.0)
         workspace_app.run_frame(0.016)
@@ -2903,7 +2816,7 @@ def test_agent_console_halt_and_resume_button_restarts_plan(
 
     spec = service.create_spec("Tighten sidebar spacing", mode="quick")
     plan = spec.plans[0]
-    service.select_panel("plan")
+    service.select_panel("spec")
     service.run_plan(plan.id)
     workspace_app.run_frame(0.016)
 
@@ -2974,8 +2887,8 @@ def test_command_palette_category_chips_scroll_and_task_focus(
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
     assert service.palette.palette.open is False
-    assert service.workspace.active_panel == "plan"
-    assert service.workspace.plan_focus_area == "tasks"
+    assert service.workspace.active_panel == "spec"
+    assert service.workspace.spec_plans_expanded is True
 
 
 def test_command_palette_tab_double_ctrl_p_and_ctrl_shift_p_filtering(
@@ -3068,7 +2981,7 @@ def test_panel_letter_hotkeys_switch_panels_and_ignore_modifiers_fields_and_over
 
     _post_key(pygame.K_p, "p")
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == "plan"
+    assert service.workspace.active_panel == "spec"
 
     _post_key(pygame.K_e, "e")
     workspace_app.run_frame(0.016)
@@ -3077,7 +2990,6 @@ def test_panel_letter_hotkeys_switch_panels_and_ignore_modifiers_fields_and_over
     for key, expected in (
         (pygame.K_2, "discover"),
         (pygame.K_3, "spec"),
-        (pygame.K_4, "plan"),
         (pygame.K_1, "explore"),
     ):
         _post_key(key)
@@ -3172,24 +3084,16 @@ def test_g_toggles_explore_changes_and_shift_g_runs_generate_actions(
     spec = service.create_spec("Build feature")
     service.add_criterion("Works cleanly")
     service.tick(0.1)
+    # Completing a spec awaits explicit approval (or Shift+G) before generating plans.
     assert len(spec.plans) == 0
     service.select_panel("spec")
     workspace_app.run_frame(0.016)
     _post_key(pygame.K_g, "G", mod=pygame.KMOD_SHIFT)
     workspace_app.run_frame(0.016)
+    workspace_app.run_frame(0.016)
     assert service.workspace.active_panel == "spec"
     assert service.explorer.explorer.mode == "files"
-    assert len(spec.plans) > 0
-
-    plan = service.create_plan("Plan A", "Deliver Plan A")
-    assert len(plan.tasks) == 0
-    service.select_panel("plan")
-    workspace_app.run_frame(0.016)
-    _post_key(pygame.K_g, "G", mod=pygame.KMOD_SHIFT)
-    workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == "plan"
-    assert service.explorer.explorer.mode == "files"
-    assert len(plan.tasks) > 0
+    assert len(spec.plans) == 1
 
 
 def test_spec_question_inspector_keyboard_and_click_flow(
@@ -3526,73 +3430,15 @@ def test_alt_left_right_switches_panels_while_ctrl_left_right_does_not(
     workspace_app.run_frame(0.016)
     assert service.workspace.active_panel == "explore"
 
-    for expected in ("discover", "spec", "plan"):
+    for expected in ("discover", "spec"):
         _post_key(pygame.K_RIGHT, mod=pygame.KMOD_ALT)
         workspace_app.run_frame(0.016)
         assert service.workspace.active_panel == expected
 
-    for expected in ("spec", "discover", "explore"):
+    for expected in ("discover", "explore"):
         _post_key(pygame.K_LEFT, mod=pygame.KMOD_ALT)
         workspace_app.run_frame(0.016)
         assert service.workspace.active_panel == expected
-
-
-def test_plan_panel_alt_up_down_switches_selected_spec_and_ctrl_reorders_plans(
-    workspace_app: WorkspaceApp,
-) -> None:
-    service = workspace_app.service
-    service.planning.library.specifications.clear()
-    service.planning.library.selected_spec_id = None
-
-    spec_one = service.create_spec("First spec end state", name="Spec One")
-    spec_one.complete_zero_state(["Fact 1"])
-    service.add_criterion("Criterion 1", spec_one.id)
-    service.create_plan("Plan One", "State 1", spec_id=spec_one.id)
-
-    spec_two = service.create_spec("Second spec end state", name="Spec Two")
-    spec_two.complete_zero_state(["Fact 2"])
-    service.add_criterion("Criterion 2", spec_two.id)
-    plan_a = service.create_plan("Plan Two A", "State 2A", spec_id=spec_two.id)
-    plan_b = service.create_plan("Plan Two B", "State 2B", spec_id=spec_two.id)
-
-    spec_draft = service.create_spec("Draft spec end state", name="Spec Draft")
-
-    visible_order = [spec.id for spec in service.planning.library.visible_specs()]
-    assert visible_order == [spec_draft.id, spec_two.id, spec_one.id]
-
-    service.select_panel("plan")
-    service.select_spec(spec_draft.id)
-    service.workspace.plan_detail_scroll = 120
-    workspace_app.run_frame(0.016)
-
-    _post_key(pygame.K_DOWN, mod=pygame.KMOD_ALT)
-    workspace_app.run_frame(0.016)
-    assert service.planning.library.selected_spec_id == spec_two.id
-    assert service.workspace.plan_detail_scroll == 0
-
-    service.select_plan(plan_b.id)
-    workspace_app.run_frame(0.016)
-    _post_key(pygame.K_UP, mod=pygame.KMOD_CTRL)
-    workspace_app.run_frame(0.016)
-    assert service.planning.library.selected_spec_id == spec_two.id
-    assert [plan.id for plan in spec_two.active_plans] == [plan_b.id, plan_a.id]
-
-    service.set_plan_focus_area("tasks")
-    _post_key(pygame.K_DOWN, mod=pygame.KMOD_ALT)
-    workspace_app.run_frame(0.016)
-    assert service.planning.library.selected_spec_id == spec_one.id
-
-    _post_key(pygame.K_UP, mod=pygame.KMOD_ALT)
-    workspace_app.run_frame(0.016)
-    assert service.planning.library.selected_spec_id == spec_two.id
-
-    _post_key(pygame.K_DOWN, mod=pygame.KMOD_ALT | pygame.KMOD_SHIFT)
-    workspace_app.run_frame(0.016)
-    assert service.planning.library.selected_spec_id == spec_two.id
-
-    _post_key(pygame.K_DOWN, mod=pygame.KMOD_CTRL | pygame.KMOD_ALT)
-    workspace_app.run_frame(0.016)
-    assert service.planning.library.selected_spec_id == spec_two.id
 
 
 def test_back_hotkey_jumps_to_previous_panel_and_item_and_yields_to_typing(
@@ -3631,82 +3477,6 @@ def test_back_hotkey_jumps_to_previous_panel_and_item_and_yields_to_typing(
     assert workspace_app.buffer == "b"
     assert service.workspace.active_panel == "spec"
     assert service.planning.library.selected_spec_id == spec_a.id
-
-
-def test_plan_task_keyboard_navigation_auto_scrolls_into_view(
-    workspace_app: WorkspaceApp,
-) -> None:
-    service = workspace_app.service
-    service.settings.set("animations", False)
-    spec = service.create_spec("Scrollable tasks spec", name="Task Scroll Spec")
-    spec.complete_zero_state(["Verified fact"])
-    service.add_criterion("Tasks scroll cleanly", spec.id)
-    plan = service.create_plan("Scroll Plan", "Planned state", spec_id=spec.id)
-    tasks = [
-        service.create_task(f"Task {index}: verify keyboard auto-scroll behavior", plan.id)
-        for index in range(18)
-    ]
-
-    service.select_panel("plan")
-    service.select_plan(plan.id)
-    service.select_task(tasks[0].id)
-    service.set_plan_focus_area("tasks")
-    workspace_app.run_frame(0.016)
-
-    rects = layout(workspace_app.screen.get_size(), service, painter=workspace_app.renderer.painter)
-    plan_widgets = rects["widgets"]["plan"]
-    assert plan_widgets["detail_total"] > plan_widgets["detail_capacity"]
-    assert service.workspace.plan_detail_scroll == 0
-
-    for step in range(1, len(tasks)):
-        _post_key(pygame.K_DOWN)
-        workspace_app.run_frame(0.016)
-        assert plan.selected_task_id == tasks[step].id
-        rects = layout(
-            workspace_app.screen.get_size(), service, painter=workspace_app.renderer.painter
-        )
-        plan_widgets = rects["widgets"]["plan"]
-        viewport = plan_widgets["detail_viewport"]
-        rows_by_id = {task_id: row_rect for task_id, row_rect, _status in plan_widgets["task_rows"]}
-        assert tasks[step].id in rows_by_id
-        selected_rect = rows_by_id[tasks[step].id]
-        assert selected_rect.top >= viewport.top
-        assert selected_rect.bottom <= viewport.bottom
-
-    assert service.workspace.plan_detail_scroll > 0
-
-    _post_key(pygame.K_HOME)
-    workspace_app.run_frame(0.016)
-    assert service.workspace.plan_detail_scroll == 0
-
-    _post_key(pygame.K_END)
-    workspace_app.run_frame(0.016)
-    assert service.workspace.plan_detail_scroll > 0
-
-    _post_key(pygame.K_DOWN)
-    workspace_app.run_frame(0.016)
-    assert plan.selected_task_id == tasks[0].id
-    rects = layout(workspace_app.screen.get_size(), service, painter=workspace_app.renderer.painter)
-    first_rect = dict(
-        (task_id, row_rect) for task_id, row_rect, _status in rects["widgets"]["plan"]["task_rows"]
-    )[tasks[0].id]
-    assert first_rect.top >= rects["widgets"]["plan"]["detail_viewport"].top
-
-    _post_key(pygame.K_UP)
-    workspace_app.run_frame(0.016)
-    assert plan.selected_task_id == tasks[-1].id
-    assert service.workspace.plan_detail_scroll > 0
-
-    saved_scroll = service.workspace.plan_detail_scroll
-    service.workspace.plan_detail_scroll = 0
-    workspace_app.run_frame(0.016)
-    assert service.workspace.plan_detail_scroll == 0
-    assert saved_scroll > 0
-
-    _post_key(pygame.K_UP)
-    workspace_app.run_frame(0.016)
-    assert plan.selected_task_id == tasks[-2].id
-    assert service.workspace.plan_detail_scroll > 0
 
 
 def test_discover_chat_keyboard_scrolling_and_composer_page_keys(
@@ -4216,7 +3986,7 @@ def test_deviation_inspector_plan_fix_button_and_shift_p_hotkey(tmp_path) -> Non
     plan = service.create_plan("Envelope Tuning", "Zero click pops", spec_id=spec.id)
     task = service.create_task("Adjust attack ramp", plan_id=plan.id)
     dev = service.record_deviation("Used linear ramp instead of cosine ramp", task_id=task.id)
-    service.select_panel("plan")
+    service.select_panel("spec")
     service.inspect_deviation(dev.id)
 
     app = WorkspaceApp(fps=0, service=service)
@@ -4265,7 +4035,7 @@ def test_deviation_inspector_explain_button_and_e_hotkey(tmp_path) -> None:
         "Clamped gain ceiling at 0.9 instead of 1.0", task_id=task.id
     )
     service.discover.library.add_pending_file(".dandy/attachments/user_note.txt")
-    service.select_panel("plan")
+    service.select_panel("spec")
     service.inspect_deviation(first_deviation.id)
 
     app = WorkspaceApp(fps=0, service=service)
@@ -4285,7 +4055,7 @@ def test_deviation_inspector_explain_button_and_e_hotkey(tmp_path) -> None:
         assert first_deviation.summary in first_chat.messages[0].content
         assert service.discover.library.pending_files == [".dandy/attachments/user_note.txt"]
 
-        service.select_panel("plan")
+        service.select_panel("spec")
         service.inspect_deviation(second_deviation.id)
         app.run_frame(0.016)
         _post_key(pygame.K_e, unicode="e")
@@ -4352,22 +4122,6 @@ def test_drafts_and_attachments_preserved_across_panel_switches(tmp_path) -> Non
         service.workspace.add_pending_spec_file(".dandy/attachments/notes.txt")
         app.run_frame(0.016)
 
-        # 3. Plan creation draft survives switching panels.
-        service.select_panel("plan")
-        app.run_frame(0.016)
-        _post_key(pygame.K_n, unicode="n")
-        app.run_frame(0.016)
-        assert app.creating_plan is True
-        assert app.active_field == "plan_new_name"
-        for ch in "Draft Plan":
-            _post_key(ord(ch.lower()) if ch.isalpha() else pygame.K_SPACE, unicode=ch)
-        _post_key(pygame.K_TAB)
-        app.run_frame(0.016)
-        assert app.active_field == "plan_new_state"
-        for ch in "Draft state":
-            _post_key(ord(ch.lower()) if ch.isalpha() else pygame.K_SPACE, unicode=ch)
-        app.run_frame(0.016)
-
         # Switch back to Discover -> verify Discover draft & attachment intact, and clicking input restores it.
         service.select_panel("discover")
         app.run_frame(0.016)
@@ -4378,7 +4132,7 @@ def test_drafts_and_attachments_preserved_across_panel_switches(tmp_path) -> Non
         app.run_frame(0.016)
         assert app.active_field == "discover_input"
         assert app.buffer == "Keep this draft"
-        # Pressing Escape blurs discover_input without discarding draft or Spec/Plan drafts.
+        # Pressing Escape blurs discover_input without discarding draft or Spec draft.
         _post_key(pygame.K_ESCAPE)
         app.run_frame(0.016)
         assert app.active_field is None
@@ -4393,19 +4147,10 @@ def test_drafts_and_attachments_preserved_across_panel_switches(tmp_path) -> Non
         assert service.workspace.pending_spec_images == [".dandy/attachments/mock.png"]
         assert service.workspace.pending_spec_files == [".dandy/attachments/notes.txt"]
 
-        # Switch back to Plan -> creating_plan and both fields are intact.
-        service.select_panel("plan")
-        app.run_frame(0.016)
-        assert app.creating_plan is True
-        assert app._plan_draft_name == "Draft Plan"
-        assert app._plan_draft_state == "Draft state"
-
-        # Explicit Escape on Plan cancels only Plan creation, leaving Spec & Discover drafts intact.
+        # Explicit Escape on Spec cancels only Spec creation, leaving Discover draft intact.
         _post_key(pygame.K_ESCAPE)
         app.run_frame(0.016)
-        assert app.creating_plan is False
-        assert app.creating_spec is True
-        assert app._spec_draft_end_state == "Draft end state"
+        assert app.creating_spec is False
         assert app._current_discover_draft() == "Keep this draft"
     finally:
         app.close()

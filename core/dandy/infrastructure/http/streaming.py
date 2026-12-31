@@ -31,7 +31,7 @@ def assemble_streamed_completion_body(
     envelope = {}
     choices = {}
     accumulated_characters = 0
-    ignored_lines = 0
+    consecutive_ignored_lines = 0
 
     for line in lines:
         check_cancelled()
@@ -46,11 +46,13 @@ def assemble_streamed_completion_body(
         data = _sse_data(line)
 
         if data is None:
-            ignored_lines += 1
-            if ignored_lines > _MAX_IGNORED_SSE_LINES:
+            consecutive_ignored_lines += 1
+            if consecutive_ignored_lines > _MAX_IGNORED_SSE_LINES:
                 message = 'The streamed LLM response sent too many empty or keep-alive frames.'
                 raise HttpConnectorError(message)
             continue
+
+        consecutive_ignored_lines = 0
 
         if data == DONE_MARKER:
             break

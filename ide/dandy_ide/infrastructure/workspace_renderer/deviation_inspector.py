@@ -204,9 +204,9 @@ def draw(
     border_color = resolve_animated_border_color(status_color, outgoing_color, slide)
 
     rect = widgets['rect']
-    unack_plan = len(plan.unacknowledged_deviations)
+    unack_spec = spec.unacknowledged_deviation_count
     title_parts = [f'Deviation {position + 1} of {total}']
-    title_parts.append(f'{unack_plan} unacknowledged' if unack_plan else 'all acknowledged')
+    title_parts.append(f'{unack_spec} unacknowledged' if unack_spec else 'all acknowledged')
     close_btn = widgets['close']
     copy_reserve = close_btn.width + painter.scaled_pixels(6) if deviation.summary else 0
     header_rect = draw_modal_shell(

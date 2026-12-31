@@ -216,7 +216,7 @@ def test_live_file_reload_preserves_scroll(ide_fixture) -> None:
     assert service.explorer.explorer.reloaded_notice_remaining > 0.0
 
 
-def test_plan_checkpoint_diff_and_two_step_rollback(ide_fixture) -> None:
+def test_spec_checkpoint_diff_and_two_step_rollback(ide_fixture) -> None:
     _app, service, _clip, proj_a, _b, _llm = ide_fixture
     spec = service.create_spec("Improve greeting")
     spec.complete_zero_state(["main.py returns 42"])
@@ -227,14 +227,14 @@ def test_plan_checkpoint_diff_and_two_step_rollback(ide_fixture) -> None:
     plan.checkpoint_sha = sha
 
     (proj_a / "main.py").write_text("modified = True\n", encoding="utf-8")
-    assert service.view_plan_checkpoint_diff(plan.id) is True
+    assert service.view_spec_checkpoint_diff(spec.id) is True
     assert service.workspace.active_panel == "explore"
     assert service.explorer.explorer.is_showing_diff is True
 
-    assert service.arm_plan_rollback(plan.id) is True
-    assert service.workspace.pending_plan_rollback_id == plan.id
-    assert service.confirm_plan_rollback(plan.id) is True
-    assert service.workspace.pending_plan_rollback_id is None
+    assert service.arm_spec_rollback(spec.id) is True
+    assert service.workspace.pending_spec_rollback_id == spec.id
+    assert service.confirm_spec_rollback(spec.id) is True
+    assert service.workspace.pending_spec_rollback_id is None
     assert "def target_fn():" in (proj_a / "main.py").read_text(encoding="utf-8")
 
 

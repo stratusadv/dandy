@@ -151,8 +151,8 @@ class PaletteService:
                         plan_priority += 35
                     elif plan.status == WorkStatus.COMPLETE:
                         plan_priority += _COMPLETED_PENALTY
-                    if active_panel == 'plan':
-                        plan_priority += 20
+                    if active_panel == 'spec':
+                        plan_priority += 10
                 items.append(
                     PaletteItem(
                         id=plan_item_id,

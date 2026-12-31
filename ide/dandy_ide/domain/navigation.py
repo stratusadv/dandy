@@ -16,9 +16,6 @@ class NavigationLocation:
     discover_focus_area: str = 'list'
     spec_id: str | None = None
     spec_focus_area: str = 'list'
-    plan_id: str | None = None
-    task_id: str | None = None
-    plan_focus_area: str = 'plans'
 
     def target_key(self) -> tuple[object, ...]:
         """Identity of the logical panel + item target (ignoring transient scroll offsets)."""
@@ -32,13 +29,6 @@ class NavigationLocation:
             return ('discover', self.chat_id)
         if self.panel == 'spec':
             return ('spec', self.spec_id)
-        if self.panel == 'plan':
-            return (
-                'plan',
-                self.spec_id,
-                self.plan_id,
-                self.task_id if self.plan_focus_area == 'tasks' else None,
-            )
         return (self.panel,)
 
     def same_target(self, other: 'NavigationLocation') -> bool:

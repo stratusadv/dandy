@@ -109,7 +109,7 @@ def build_server(
     def ide_state() -> dict[str, Any]:
         return ide.snapshot()
 
-    @server.tool(description='Switch active panel: explore, discover, spec, or plan.')
+    @server.tool(description='Switch active panel: explore, discover, or spec.')
     def switch_panel(panel: str) -> dict[str, Any]:
         ide.select_panel(panel)
         return ide.snapshot()
@@ -309,6 +309,21 @@ def build_server(
         return spec.to_dict()
 
     @server.tool(
+        description='Approve a valid Specification to generate plans/tasks and run execution automatically.'
+    )
+    def approve_spec(spec_id: str | None = None) -> dict[str, Any]:
+        _require_writable('approve_spec')
+        spec = ide.approve_spec(spec_id=spec_id)
+        return spec.to_dict()
+
+    @server.tool(
+        description='Send live steering guidance to the active execution plan of a Specification.'
+    )
+    def steer_spec(note: str, spec_id: str | None = None) -> dict[str, Any]:
+        cleaned = ide.steer_spec(note, spec_id=spec_id)
+        return {'note': cleaned}
+
+    @server.tool(
         description='Generate Plans and Tasks simultaneously (Back Planning) for a valid Specification.'
     )
     def generate_plans_and_tasks(spec_id: str | None = None) -> dict[str, Any]:
@@ -385,7 +400,7 @@ def build_server(
         task = ide.set_task_archived(archived, task_id=task_id)
         return task.to_dict()
 
-    @server.tool(description='Show or hide archived items inline in the spec, plan, or task panel.')
+    @server.tool(description='Show or hide archived items inline in the discover or spec panel.')
     def set_show_archived(panel: str, visible: bool) -> dict[str, Any]:
         actual = ide.set_show_archived(panel, visible)
         return {'panel': panel, 'visible': actual, 'state': ide.snapshot()}

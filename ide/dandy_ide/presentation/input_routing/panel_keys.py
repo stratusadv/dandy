@@ -13,7 +13,6 @@ from dandy_ide.presentation.input_routing.outcome import (
     RemakeSpec,
     RoutingOutcome,
     ScrollActiveView,
-    StartCreatePlan,
     StartCreateSpec,
 )
 from dandy_ide.presentation.input_routing.text_entry import delete_previous_word_at_cursor
@@ -506,11 +505,41 @@ def handle_spec_keys(
     if spec is None:
         return None
     if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-        if service.workspace.spec_focus_area == 'detail' and spec.active_plans:
-            service.select_panel('plan')
+        if service.workspace.spec_focus_area == 'detail' and (
+            spec.active_plans or spec.generating_plans
+        ):
+            service.workspace.spec_plans_expanded = not service.workspace.spec_plans_expanded
+            service.emit(FeedbackEvent.NAVIGATE)
             return HandledClick()
         service.set_spec_focus_area('detail')
         service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick()
+    if event.key == pygame.K_SPACE:
+        if spec.has_approval_countdown:
+            service.cancel_spec_approval(spec.id)
+        elif not spec.archived and spec.status.value in ('halted', 'errored'):
+            service.resume_spec(spec.id)
+        elif spec.can_approve:
+            with contextlib.suppress(DandyUsageError):
+                service.approve_spec(spec.id)
+        return HandledClick()
+    if event.key == pygame.K_x and not shift:
+        if spec.has_approval_countdown:
+            service.cancel_spec_approval(spec.id)
+        else:
+            service.halt_agent()
+        return HandledClick()
+    if event.key == pygame.K_i and not shift:
+        if not spec.archived and (spec.active_plans or spec.is_executing):
+            service.workspace.spec_steering_open = True
+            service.set_spec_focus_area('detail')
+            return ActivateField('spec_steer', '')
+        return HandledClick()
+    if event.key == pygame.K_d and shift:
+        service.inspect_deviation()
+        return HandledClick()
+    if event.key == pygame.K_y and not shift:
+        service.acknowledge_next_deviation()
         return HandledClick()
     if event.key == pygame.K_a and shift:
         with contextlib.suppress(DandyUsageError):
@@ -555,7 +584,9 @@ def handle_spec_keys(
             return HandledClick()
         return RemakeSpec()
     if event.key == pygame.K_c:
-        return ActivateField('spec_criterion', '')
+        if spec.can_revise and not spec.is_quick:
+            return ActivateField('spec_criterion', '')
+        return HandledClick()
     if event.key == pygame.K_v and not shift:
         service.validate_spec_criteria(spec.id)
         return HandledClick()
@@ -575,7 +606,11 @@ def handle_spec_keys(
             with contextlib.suppress(DandyUsageError):
                 service.ask_spec_questions(spec.id)
             return HandledClick()
-        if spec.questions:
+        if spec.questions and (spec.has_unanswered_questions or not spec.unacknowledged_deviations):
+            service.inspect_spec_question(spec_id=spec.id)
+        elif spec.all_deviations:
+            service.inspect_deviation()
+        elif spec.questions:
             service.inspect_spec_question(spec_id=spec.id)
         elif spec.can_revise:
             service.show_notice('No spec questions yet — press Shift+Q to ask')
@@ -596,10 +631,9 @@ def handle_spec_keys(
             service.show_notice('Checking answers for follow-up questions — wait a moment')
             service.emit(FeedbackEvent.ERROR)
         elif spec.is_valid and not spec.generating_plans:
-            with contextlib.suppress(DandyUsageError):
-                service.generate_plans_and_tasks(spec.id)
+            service.generate_plans_and_tasks(spec.id)
         else:
-            service.show_notice('Spec needs criteria and completed zero state first')
+            service.show_notice('Spec needs end state, criteria, and zero state first')
             service.emit(FeedbackEvent.ERROR)
         return HandledClick()
     return None
@@ -663,156 +697,5 @@ def handle_discover_keys(
         return HandledClick()
     if event.key == pygame.K_a and shift:
         service.toggle_archive_selected()
-        return HandledClick()
-    return None
-
-
-def handle_plan_keys(
-    event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
-) -> RoutingOutcome:
-    ctrl = bool(event.mod & pygame.KMOD_CTRL)
-    alt = bool(event.mod & pygame.KMOD_ALT)
-    shift = bool(event.mod & pygame.KMOD_SHIFT)
-    meta = bool(event.mod & (pygame.KMOD_META | getattr(pygame, 'KMOD_GUI', 0)))
-    if alt and not ctrl and not shift and not meta:
-        if event.key == pygame.K_UP:
-            service.step_spec(-1)
-            return ClearField(cancel_create='plan')
-        if event.key == pygame.K_DOWN:
-            service.step_spec(1)
-            return ClearField(cancel_create='plan')
-    if ctrl or alt:
-        return None
-    spec = service.planning.library.selected_spec
-    if spec is None or not spec.is_valid:
-        return None
-    tasks_focused = service.workspace.plan_focus_area == 'tasks'
-    if event.key in (pygame.K_UP, pygame.K_k):
-        if tasks_focused:
-            service.step_task(-1)
-        else:
-            service.step_plan(-1)
-        return ClearField(cancel_create='plan')
-    if event.key in (pygame.K_DOWN, pygame.K_j):
-        if tasks_focused:
-            service.step_task(1)
-        else:
-            service.step_plan(1)
-        return ClearField(cancel_create='plan')
-    if tasks_focused:
-        if event.key == pygame.K_PAGEUP:
-            return ScrollActiveView('plan_detail', page_delta=-1.0)
-        if event.key == pygame.K_PAGEDOWN:
-            return ScrollActiveView('plan_detail', page_delta=1.0)
-        if event.key == pygame.K_HOME:
-            return ScrollActiveView('plan_detail', edge='top')
-        if event.key == pygame.K_END:
-            return ScrollActiveView('plan_detail', edge='bottom')
-    if is_repeat:
-        return None
-    if event.key == pygame.K_TAB:
-        service.toggle_plan_focus_area()
-        return HandledClick()
-    if event.key == pygame.K_RIGHT and not tasks_focused:
-        service.set_plan_focus_area('tasks')
-        service.emit(FeedbackEvent.NAVIGATE)
-        return HandledClick()
-    if event.key == pygame.K_LEFT and tasks_focused:
-        service.set_plan_focus_area('plans')
-        service.emit(FeedbackEvent.NAVIGATE)
-        return HandledClick()
-    if event.key == pygame.K_SLASH:
-        service.set_plan_focus_area('plans')
-        return ActivateField('plan_search', spec.plan_search_query)
-    if event.key == pygame.K_n:
-        return StartCreatePlan()
-    if event.key == pygame.K_h:
-        service.toggle_show_archived('task' if tasks_focused else 'plan')
-        return HandledClick()
-    plan = spec.selected_plan
-    if plan is None:
-        return None
-    if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-        if not tasks_focused:
-            service.set_plan_focus_area('tasks')
-            service.emit(FeedbackEvent.NAVIGATE)
-            return HandledClick()
-        task = plan.selected_task
-        if task is not None:
-            if task.deviations:
-                service.inspect_deviation()
-                return HandledClick()
-            if not task.archived:
-                return ActivateField('plan_edit_task', task.instructions)
-        return HandledClick()
-    if event.key == pygame.K_SPACE:
-        if plan.status.value == 'approved' and plan.approval_countdown > 0.0:
-            service.cancel_plan_approval(plan.id)
-        elif not plan.archived and plan.status.value in ('halted', 'errored'):
-            service.resume_agent(plan.id)
-        elif not plan.archived and plan.status.value not in ('in_progress', 'complete'):
-            with contextlib.suppress(DandyUsageError):
-                service.approve_plan(plan.id)
-        return HandledClick()
-    if event.key == pygame.K_x:
-        if plan.status.value == 'approved' and plan.approval_countdown > 0.0:
-            service.cancel_plan_approval(plan.id)
-        else:
-            service.halt_agent()
-        return HandledClick()
-    if event.key == pygame.K_t:
-        service.set_plan_focus_area('tasks')
-        return ActivateField('plan_task_input', '')
-    if event.key == pygame.K_i:
-        service.workspace.plan_steering_open = True
-        return ActivateField('plan_steer', '')
-    if event.key == pygame.K_g and shift:
-        if plan.archived:
-            service.show_notice('Restore plan before generating tasks')
-            service.emit(FeedbackEvent.ERROR)
-        elif plan.is_valid and not plan.generating_tasks:
-            service.generate_plan_tasks(plan.id)
-        else:
-            service.show_notice('Plan needs Name and Planned State before generating tasks')
-            service.emit(FeedbackEvent.ERROR)
-        return HandledClick()
-    if event.key == pygame.K_q:
-        service.inspect_deviation()
-        return HandledClick()
-    if event.key == pygame.K_y:
-        service.acknowledge_next_deviation()
-        return HandledClick()
-    if event.key == pygame.K_a and shift:
-        if tasks_focused:
-            task = plan.selected_task
-            if task is not None:
-                with contextlib.suppress(DandyUsageError):
-                    service.set_task_archived(not task.archived, task.id)
-            return ClearField(cancel_create='plan')
-        with contextlib.suppress(DandyUsageError):
-            service.set_plan_archived(not plan.archived, plan.id)
-        return ClearField(cancel_create='plan')
-    if event.key == pygame.K_r and not tasks_focused:
-        if plan.archived:
-            service.show_notice('Restore plan before renaming')
-            service.emit(FeedbackEvent.ERROR)
-            return HandledClick()
-        return ActivateField('plan_edit_name', plan.name)
-    if event.key == pygame.K_u:
-        if tasks_focused:
-            task = plan.selected_task
-            if task is not None and not task.archived:
-                return ActivateField('plan_edit_task', task.instructions)
-            return HandledClick()
-        if plan.archived:
-            service.show_notice('Restore plan before editing planned state')
-            service.emit(FeedbackEvent.ERROR)
-            return HandledClick()
-        return ActivateField('plan_edit_state', plan.planned_state)
-    if event.key == pygame.K_m:
-        if tasks_focused:
-            service.cycle_task_status()
-        else:
-            service.cycle_plan_status()
         return HandledClick()
     return None

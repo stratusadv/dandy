@@ -1,6 +1,7 @@
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.planning import WorkStatus
 from dandy_ide.domain.settings.defaults import (
     DEFAULT_CODE_FONT_SIZE,
     DEFAULT_FONT_FAMILY,
@@ -32,7 +33,6 @@ from dandy_ide.infrastructure.workspace_renderer.panel_footer import (
     draw_side_footer,
     summarize_side_footer,
 )
-from dandy_ide.infrastructure.workspace_renderer.plan import draw as draw_plan
 from dandy_ide.infrastructure.workspace_renderer.question_inspector import (
     draw as draw_question_inspector,
 )
@@ -55,7 +55,9 @@ WORKSPACE_HEADING_FONT_SIZE = 16
 WORKSPACE_SUBHEADING_FONT_SIZE = 14
 
 EXPLORE_CHANGES_HINT = 'Space stage · S/U all · x discard · c commit · G AI msg · s split · n/N hunks · v view · H history'
-EXPLORE_HISTORY_HINT = '↑↓ commits · s split · Tab list/diff · / filter · f files · g changes · H back · e/d/s/p panels'
+EXPLORE_HISTORY_HINT = (
+    '↑↓ commits · s split · Tab list/diff · / filter · f files · g changes · H back · e/d/s panels'
+)
 EXPLORE_EDIT_HINT = (
     'Ctrl+S save · Ctrl+Z/Y undo · Tab indent · Ctrl+F find · Ctrl+L line · Esc done'
 )
@@ -71,10 +73,9 @@ EXPLORE_SVG_IMAGE_HINT = (
 )
 
 PANEL_HINTS: dict[str, str] = {
-    'explore': '↑↓ navigate · n new · F2 rename · x del · Tab tree/viewer · i edit · / filter · g changes · H history · e/d/s/p',
-    'discover': '↑↓ chats · Enter chat · n new · / filter · A archive · b back · e/d/s/p panels',
-    'spec': '↑↓ specs · n new · u edit · r rename · c criterion · G plans · b back · e/d/s/p panels',
-    'plan': '↑↓ plans · Tab tasks · Ctrl+↑↓ move · Space approve · t task · G gen · b back · e/d/s/p',
+    'explore': '↑↓ navigate · n new · F2 rename · x del · Tab tree/viewer · i edit · / filter · g changes · H history · e/d/s',
+    'discover': '↑↓ chats · Enter chat · n new · / filter · A archive · b back · e/d/s panels',
+    'spec': '↑↓ specs · Space approve · x halt · n new · u edit · r rename · c criterion · b back · e/d/s panels',
 }
 
 
@@ -216,14 +217,11 @@ class WorkspaceRenderer:
         buffer: str = '',
         cursor: int | None = None,
         creating_spec: bool = False,
-        creating_plan: bool = False,
         mouse_pos: tuple[int, int] | None = None,
         dragging_splitter: bool = False,
         dragging_console_splitter: bool = False,
         spec_draft_name: str = '',
         spec_draft_end_state: str = '',
-        plan_draft_name: str = '',
-        plan_draft_state: str = '',
         discover_draft: str = '',
         selection: tuple[int, int] | None = None,
         ui_selection: UiTextSelection | None = None,
@@ -259,7 +257,6 @@ class WorkspaceRenderer:
             self.surface.get_size(),
             ide,
             creating_spec=creating_spec,
-            creating_plan=creating_plan,
             active_field=active_field,
             painter=self.painter,
             buffer=buffer,
@@ -288,7 +285,6 @@ class WorkspaceRenderer:
                 cursor=cursor,
                 mouse_pos=mouse_pos,
                 creating_spec=creating_spec,
-                creating_plan=creating_plan,
             )
             self._draw_panel_body(
                 panel_id,
@@ -302,19 +298,11 @@ class WorkspaceRenderer:
                 dragging_splitter=dragging_splitter,
                 spec_draft_name=spec_draft_name,
                 spec_draft_end_state=spec_draft_end_state,
-                plan_draft_name=plan_draft_name,
-                plan_draft_state=plan_draft_state,
                 discover_draft=discover_draft,
             )
             if footer_rect is not None:
                 if state == PanelViewState.FULL:
-                    self._draw_panel_footer(
-                        footer_rect,
-                        panel_id,
-                        ide,
-                        creating_spec=creating_spec,
-                        creating_plan=creating_plan,
-                    )
+                    self._draw_panel_footer(footer_rect, panel_id, ide, creating_spec=creating_spec)
                 else:
                     draw_side_footer(
                         self.painter,
@@ -565,7 +553,6 @@ class WorkspaceRenderer:
         cursor: int | None = None,
         mouse_pos: tuple[int, int] | None = None,
         creating_spec: bool = False,
-        creating_plan: bool = False,
     ) -> None:
         theme = self.painter.theme
         header_color = theme.panel_header
@@ -617,10 +604,6 @@ class WorkspaceRenderer:
                 )
             elif panel_id == 'spec':
                 search_spec = ('spec_search', ide.planning.library.search_query, 'Filter specs...')
-            elif panel_id == 'plan':
-                sel_spec = ide.planning.library.selected_spec
-                plan_q = sel_spec.plan_search_query if sel_spec is not None else ''
-                search_spec = ('plan_search', plan_q, 'Filter plans...')
             if search_spec is not None:
                 field_name, stored_query, placeholder = search_spec
                 is_search_active = active_field == field_name
@@ -674,14 +657,7 @@ class WorkspaceRenderer:
                 left_bound = max(left_bound, btn_rect.right + self.painter.scaled_pixels(10))
 
         right_bound = header_rect.right - self.painter.scaled_pixels(10)
-        for btn_key in (
-            'new_file',
-            'toggle_archived',
-            'new_chat',
-            'new_spec',
-            'new_plan',
-            'halt_agent',
-        ):
+        for btn_key in ('new_file', 'toggle_archived', 'new_chat', 'new_spec', 'halt_agent'):
             btn_rect = widgets.get(btn_key)
             if btn_rect is not None and header_rect.collidepoint(btn_rect.center):
                 right_bound = min(right_bound, btn_rect.left - self.painter.scaled_pixels(8))
@@ -717,7 +693,6 @@ class WorkspaceRenderer:
             ('new_file', ide.explorer.explorer.file_action_mode == 'create'),
             ('new_chat', False),
             ('new_spec', creating_spec),
-            ('new_plan', creating_plan),
         ):
             if create_key in widgets:
                 create_rect = widgets[create_key]
@@ -738,7 +713,6 @@ class WorkspaceRenderer:
         ide: IdeService,
         *,
         creating_spec: bool = False,
-        creating_plan: bool = False,
     ) -> None:
         theme = self.painter.theme
         pygame.draw.rect(self.surface, theme.surface, footer_rect)
@@ -770,9 +744,9 @@ class WorkspaceRenderer:
             hint = EXPLORE_CHANGES_HINT
         elif panel_id == 'discover':
             if ide.discover.library.focus_area == 'chat':
-                hint = '↑↓/PgUp/PgDn scroll · o block · i/Enter compose · ←/Tab chats · n new · e/d/s/p panels'
+                hint = '↑↓/PgUp/PgDn scroll · o block · i/Enter compose · ←/Tab chats · n new · e/d/s panels'
             else:
-                hint = '↑↓ chats · →/Tab scroll chat · Enter compose · n new · / filter · A archive · b back · e/d/s/p panels'
+                hint = '↑↓ chats · →/Tab scroll chat · Enter compose · n new · / filter · A archive · b back · e/d/s panels'
         elif panel_id == 'spec':
             selected_spec = ide.planning.library.selected_spec
             if creating_spec or (
@@ -780,60 +754,39 @@ class WorkspaceRenderer:
             ):
                 hint = 'Enter create · Shift+Enter newline · Tab name · Esc cancel'
             elif selected_spec is None:
-                hint = 'n new · h show archived · e/d/s/p panels'
+                hint = 'n new · h show archived · e/d/s panels'
             elif ide.workspace.spec_focus_area == 'detail':
+                exec_part = ''
+                if selected_spec.is_executing or (
+                    ide.planning.is_agent_running and selected_spec.status == WorkStatus.IN_PROGRESS
+                ):
+                    exec_part = 'x halt · i steer · '
+                elif selected_spec.has_approval_countdown:
+                    exec_part = 'Space cancel · '
+                elif selected_spec.status in (WorkStatus.HALTED, WorkStatus.ERRORED):
+                    exec_part = 'Space resume · '
+                elif selected_spec.can_approve:
+                    exec_part = 'Space approve · '
+                dev_part = 'Shift+D dev · ' if selected_spec.all_deviations else ''
                 q_part = 'q questions · ' if selected_spec.questions else ''
                 val_part = 'v validate · ' if selected_spec.can_validate_criteria else ''
-                hint = f'↑↓/PgUp/PgDn scroll · ←/Tab specs · u edit · {val_part}{q_part}c criterion · G plans · e/d/s/p panels'
-            elif selected_spec.active_plans:
-                q_part = 'q questions · ' if selected_spec.questions else ''
-                val_part = 'v validate · ' if selected_spec.can_validate_criteria else ''
-                move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
-                hint = f'↑↓ specs · →/Tab detail · {move_part}Enter plans · {val_part}{q_part}c criterion · r rename · G regen · A archive'
+                crit_part = 'c criterion · ' if selected_spec.can_revise else ''
+                hint = f'↑↓/PgUp/PgDn scroll · ←/Tab specs · {exec_part}{dev_part}{val_part}{q_part}{crit_part}e/d/s panels'
+            elif selected_spec.is_executing or (
+                ide.planning.is_agent_running and selected_spec.status == WorkStatus.IN_PROGRESS
+            ):
+                dev_part = 'Shift+D dev · ' if selected_spec.all_deviations else ''
+                hint = f'↑↓ specs · →/Tab detail · x halt · i steer · {dev_part}n new · r rename · A archive'
             elif selected_spec.has_unanswered_questions:
                 hint = '↑↓ specs · →/Tab detail · q answer questions · Q ask · u edit · r rename · c criterion · A archive'
+            elif selected_spec.can_approve:
+                move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
+                hint = f'↑↓ specs · →/Tab detail · {move_part}Space approve · u edit · c criterion · n new · A archive'
             else:
                 q_part = 'q decisions · ' if selected_spec.questions else ''
+                dev_part = 'Shift+D dev · ' if selected_spec.all_deviations else ''
                 move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
-                hint = f'↑↓ specs · →/Tab detail · {move_part}n new · u edit · {q_part}Q ask · c criterion · G plans · Shift+R zero'
-        elif panel_id == 'plan':
-            selected_spec = ide.planning.library.selected_spec
-            has_multiple_specs = (
-                len(
-                    ide.planning.library.visible_specs(
-                        include_archived=ide.workspace.show_archived_specs
-                    )
-                )
-                > 1
-            )
-            spec_step_part = 'Alt+↑↓ spec · ' if has_multiple_specs else ''
-            if selected_spec is None or not selected_spec.is_valid:
-                hint = f'{spec_step_part}Press s, 3, or [ to finish Spec · Ctrl+P palette'
-            elif creating_plan or (
-                selected_spec.selected_plan is None and selected_spec.archived_plan_count == 0
-            ):
-                hint = 'Enter create · Shift+Enter newline · Tab switch field · Esc cancel'
-            elif ide.workspace.plan_focus_area == 'tasks':
-                hint = f'↑↓ tasks · PgUp/PgDn/Home scroll · {spec_step_part}Tab plans · Ctrl+↑↓ move · u edit · m status · t task · y ack · q dev'
-            else:
-                selected_plan = selected_spec.selected_plan
-                if ide.planning.is_agent_running or (
-                    selected_plan is not None and selected_plan.status.value == 'in_progress'
-                ):
-                    exec_hint = 'x halt'
-                elif (
-                    selected_plan is not None
-                    and selected_plan.status.value == 'approved'
-                    and selected_plan.approval_countdown > 0.0
-                ):
-                    exec_hint = 'Space cancel'
-                elif selected_plan is not None and selected_plan.status.value == 'halted':
-                    exec_hint = 'Space resume'
-                elif selected_plan is not None and selected_plan.status.value == 'errored':
-                    exec_hint = 'Space retry'
-                else:
-                    exec_hint = 'Space approve'
-                hint = f'↑↓ plans · {spec_step_part}Tab tasks · Ctrl+↑↓ move · {exec_hint} · t task · G gen · i guide · A archive'
+                hint = f'↑↓ specs · →/Tab detail · {move_part}n new · u edit · {q_part}{dev_part}r rename · A archive'
         else:
             hint = PANEL_HINTS.get(panel_id, '')
         if hint:
@@ -859,8 +812,6 @@ class WorkspaceRenderer:
         dragging_splitter: bool = False,
         spec_draft_name: str = '',
         spec_draft_end_state: str = '',
-        plan_draft_name: str = '',
-        plan_draft_state: str = '',
         discover_draft: str = '',
     ) -> None:
         if panel_id == 'explore':
@@ -912,27 +863,9 @@ class WorkspaceRenderer:
                 spec_create_mode=ide.workspace.spec_create_mode,
                 pending_spec_images=tuple(ide.workspace.pending_spec_images),
                 pending_spec_files=tuple(ide.workspace.pending_spec_files),
+                plans_expanded=ide.workspace.spec_plans_expanded,
+                agent_running=ide.planning.is_agent_running,
                 timing_expanded=ide.workspace.spec_timing_expanded,
-            )
-        elif panel_id == 'plan':
-            draw_plan(
-                self.painter,
-                body_rect,
-                widgets,
-                ide.planning.library,
-                active_field=active_field,
-                buffer=buffer,
-                cursor=cursor,
-                pulse_clock=ide.workspace.pulse_clock,
-                mouse_pos=mouse_pos,
-                show_archived=ide.workspace.shows_archived('plan'),
-                show_archived_tasks=ide.workspace.shows_archived('task'),
-                list_scroll=ide.workspace.plan_list_scroll,
-                detail_scroll=ide.workspace.plan_detail_scroll,
-                focus_area=ide.workspace.plan_focus_area,
-                plan_draft_name=plan_draft_name,
-                plan_draft_state=plan_draft_state,
-                timing_expanded=ide.workspace.plan_timing_expanded,
             )
 
     def _draw_notice(self, text: str, alpha: float, console_top: int) -> None:

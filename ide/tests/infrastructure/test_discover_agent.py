@@ -695,10 +695,11 @@ def test_discover_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navi
         _upd, _mgr, trigger_cls = build_ide_action_tools(action_sink, snapshot)
         assert "Queued" in trigger_cls().handle(action="navigate", target_view="terminal")
         assert "Queued" in trigger_cls().handle(action="navigate", target_view="changes")
-        assert "Queued" in trigger_cls().handle(action="navigate", panel="plan")
+        assert "Queued" in trigger_cls().handle(action="navigate", panel="spec")
         assert "Queued" in trigger_cls().handle(action="navigate", chat_id=chat_one.id)
         assert "Queued" in trigger_cls().handle(action="navigate", deviation_id=dev.id)
         assert "Queued" in trigger_cls().handle(action="navigate", setting_key="appearance.theme")
+        assert "Error" in trigger_cls().handle(action="navigate", panel="plan")
         assert "Error" in trigger_cls().handle(action="navigate", panel="nonexistent")
 
         ide.terminal.collapse(animated=False)

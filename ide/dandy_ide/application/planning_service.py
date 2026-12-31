@@ -48,6 +48,7 @@ from dandy_ide.domain.planning import (
 from dandy_ide.domain.repositories import AgentRunner, BotRunner, SentinelRunner
 
 MAX_ACTIVITY_LOG = 12
+MAX_VALIDATION_FOLLOWUP_ROUNDS = 3
 
 
 @dataclass
@@ -93,6 +94,8 @@ class PlanningService:
         self._pending_spec_briefs: dict[str, TaskBrief] = {}
         self._warm_spec_sessions: set[str] = set()
         self._warm_spec_last_plan: dict[str, str] = {}
+        self._auto_run_specs: set[str] = set()
+        self._validation_followup_rounds: dict[str, int] = {}
         self._active_task: tuple[str, str, str, str] | None = None
         self._last_halted_plan_id: str | None = None
         self._task_queue: list[tuple[str, str, str]] = []
@@ -205,12 +208,58 @@ class PlanningService:
 
     def _drop_spec_jobs(self, spec_id: str) -> None:
         self._prep.drop_spec_jobs(spec_id)
+        self._auto_run_specs.discard(spec_id)
+        self._validation_followup_rounds.pop(spec_id, None)
         for job_id in [
             candidate
             for candidate, owner_id in self._criteria_validation_jobs.items()
             if owner_id == spec_id
         ]:
             del self._criteria_validation_jobs[job_id]
+
+    def _consume_auto_run_spec(self, spec_id: str) -> bool:
+        if spec_id in self._auto_run_specs:
+            self._auto_run_specs.discard(spec_id)
+            return True
+        return False
+
+    def _mark_spec_ready_for_approval(self, spec: Specification) -> bool:
+        if (
+            spec.archived
+            or spec.is_quick
+            or spec.status == WorkStatus.COMPLETE
+            or spec.classifying
+            or spec.asking_questions
+            or spec.suggesting_criteria
+            or spec.generating_plans
+            or spec.has_unanswered_questions
+            or not spec.is_valid
+            or spec.plans
+        ):
+            return False
+        spec.status = WorkStatus.REVIEWING
+        return True
+
+    def _next_incomplete_plan(self, spec: Specification) -> Plan | None:
+        for plan in spec.active_plans:
+            if plan.status == WorkStatus.COMPLETE:
+                continue
+            has_runnable = any(
+                task.status not in (WorkStatus.COMPLETE, WorkStatus.IN_PROGRESS)
+                for task in plan.active_tasks
+            )
+            if has_runnable:
+                return plan
+        return None
+
+    def _start_next_incomplete_plan(self, spec: Specification, project_root: str) -> int:
+        if spec.archived or not project_root:
+            return 0
+        next_plan = self._next_incomplete_plan(spec)
+        if next_plan is None:
+            return 0
+        spec.selected_plan_id = next_plan.id
+        return self.run_plan(project_root, next_plan.id)
 
     @staticmethod
     def build_seeded_task_brief(
@@ -573,6 +622,9 @@ class PlanningService:
             raise InvalidSpecificationUsageError(error_message)
         spec.set_archived(archived)
         if archived:
+            self._auto_run_specs.discard(spec.id)
+            for plan in spec.plans:
+                plan.approval_countdown = 0.0
             self._task_queue = [queued for queued in self._task_queue if queued[0] != spec.id]
         return spec
 
@@ -609,15 +661,106 @@ class PlanningService:
         )
         return job_id
 
-    def _finalize_answered_spec(self, spec: Specification, project_root: str) -> tuple[bool, bool]:
+    def _finalize_answered_spec(
+        self, spec: Specification, project_root: str
+    ) -> tuple[bool, bool, bool]:
         if spec.pending_quick_approval and spec.is_quick and not spec.archived:
             self._activate_quick_spec(spec)
-            return True, False
+            return True, False, False
         self._reconcile_spec_attention(spec)
         criteria_suggested = False
         if spec.can_revise and not spec.is_quick:
             criteria_suggested = self._start_suggest_criteria_job(spec, project_root) is not None
-        return False, criteria_suggested
+        ready_for_approval = False
+        if not criteria_suggested:
+            ready_for_approval = self._mark_spec_ready_for_approval(spec)
+        return False, criteria_suggested, ready_for_approval
+
+    def approve_spec(self, project_root: str, spec_id: str | None = None) -> Specification:
+        spec = self._resolve_spec(spec_id)
+        if spec.archived:
+            error_message = 'Restore specification before approving'
+            raise InvalidSpecificationUsageError(error_message)
+        if spec.has_unanswered_questions:
+            count = spec.unanswered_question_count
+            error_message = (
+                f'Answer {count} spec question{"s" if count != 1 else ""} before approving (q)'
+            )
+            raise SpecQuestionsUnansweredUsageError(error_message)
+        if spec.asking_questions:
+            error_message = (
+                'Checking answers for follow-up questions — wait a moment before approving'
+            )
+            raise SpecQuestionsUnansweredUsageError(error_message)
+        if not spec.is_valid:
+            error_message = 'Specification requires end state, criteria, and completed zero state before approving'
+            raise InvalidSpecificationUsageError(error_message)
+        self._validation_followup_rounds[spec.id] = 0
+        if spec.generating_plans:
+            self._auto_run_specs.add(spec.id)
+            return spec
+        if not spec.active_plans:
+            spec.status = WorkStatus.APPROVED
+            spec.timing.mark_started()
+            self._auto_run_specs.add(spec.id)
+            self.generate_plans_and_tasks(project_root, spec_id=spec.id)
+            return spec
+        for plan in spec.active_plans:
+            plan.approval_countdown = 0.0
+        started = self._start_next_incomplete_plan(spec, project_root)
+        if started == 0 and spec.can_validate_criteria:
+            self.start_criteria_validation(spec, project_root)
+        elif started == 0 and spec.all_plans_complete and spec.unacknowledged_deviation_count == 0:
+            self._finish_or_validate_spec(spec, project_root)
+        return spec
+
+    def cancel_spec_approval(self, spec_id: str | None = None) -> Specification:
+        spec = self._resolve_spec(spec_id)
+        cancelled = False
+        for plan in spec.active_plans:
+            if plan.status == WorkStatus.APPROVED and plan.approval_countdown > 0.0:
+                plan.approval_countdown = 0.0
+                plan.set_status(WorkStatus.PLANNING)
+                cancelled = True
+        if cancelled:
+            spec.status = WorkStatus.PLANNING
+            self._log_console(
+                ConsoleEntryKind.SYSTEM,
+                spec.title,
+                'Approval countdown cancelled — returned to Planning',
+            )
+        return spec
+
+    def resume_spec(self, project_root: str, spec_id: str | None = None) -> int:
+        spec = self._resolve_spec(spec_id)
+        if spec.archived:
+            error_message = 'Restore specification before resuming'
+            raise InvalidSpecificationUsageError(error_message)
+        if not spec.active_plans:
+            self.approve_spec(project_root, spec.id)
+            return 1
+        self._validation_followup_rounds[spec.id] = 0
+        for plan in spec.active_plans:
+            if plan.status in (WorkStatus.HALTED, WorkStatus.ERRORED):
+                started = self.resume_plan(project_root, plan.id)
+                if started > 0:
+                    return started
+        return self._start_next_incomplete_plan(spec, project_root)
+
+    def steer_spec(self, note: str, spec_id: str | None = None) -> str:
+        spec = self._resolve_spec(spec_id)
+        target_plan: Plan | None = None
+        if self._active_task is not None and self._active_task[0] == spec.id:
+            try:
+                target_plan = spec.find_plan(self._active_task[1])
+            except EntityNotFoundUsageError:
+                target_plan = None
+        if target_plan is None:
+            target_plan = self._next_incomplete_plan(spec) or spec.selected_plan
+        if target_plan is None:
+            error_message = 'No active plan available to steer on this specification'
+            raise InvalidPlanUsageError(error_message)
+        return self.steer_plan(note, plan_id=target_plan.id)
 
     def ask_spec_questions(self, project_root: str, spec_id: str | None = None) -> str | None:
         spec = self._resolve_spec(spec_id)
@@ -699,8 +842,8 @@ class PlanningService:
                     followup_checking = True
                     self._reconcile_spec_attention(spec)
                 else:
-                    quick_activated, criteria_suggested = self._finalize_answered_spec(
-                        spec, project_root
+                    quick_activated, criteria_suggested, _plans_started = (
+                        self._finalize_answered_spec(spec, project_root)
                     )
             else:
                 self._reconcile_spec_attention(spec)
@@ -979,8 +1122,22 @@ class PlanningService:
                 return True
         return False
 
-    def start_criteria_validation(self, spec: Specification, project_root: str) -> str | None:
-        if not spec.can_validate_criteria:
+    def start_criteria_validation(
+        self, spec: Specification, project_root: str, *, allow_empty_plans: bool = False
+    ) -> str | None:
+        can_validate = (
+            spec.can_validate_criteria
+            if not allow_empty_plans
+            else (
+                not spec.archived
+                and not spec.is_quick
+                and not spec.validating_criteria
+                and bool(spec.criteria)
+                and not spec.all_criteria_complete
+                and spec.unacknowledged_deviation_count == 0
+            )
+        )
+        if not can_validate:
             return None
         baseline_sha = next(
             (plan.checkpoint_sha for plan in spec.active_plans if plan.checkpoint_sha.strip()), ''
@@ -1191,6 +1348,7 @@ class PlanningService:
         ):
             if plan.status != WorkStatus.COMPLETE:
                 plan.status = WorkStatus.COMPLETE
+                plan.timing.mark_completed()
                 self._log_console(
                     ConsoleEntryKind.TASK,
                     plan.name,
@@ -1198,7 +1356,10 @@ class PlanningService:
                     plan_id=plan.id,
                     session_key=f'plan-{plan.id}',
                 )
-            self._finish_or_validate_spec(spec, project_root)
+            if not spec.all_plans_complete and project_root and not spec.archived:
+                self._start_next_incomplete_plan(spec, project_root)
+            else:
+                self._finish_or_validate_spec(spec, project_root)
             self._reconcile_spec_attention(spec)
         return deviation
 
@@ -1363,12 +1524,44 @@ class PlanningService:
                     pass
             self._sentinel_jobs.clear()
             halted = True
+        if self._prep.plans_gen_jobs:
+            for spec_id in list(self._prep.plans_gen_jobs.values()):
+                try:
+                    spec = self.library.find_spec(spec_id)
+                    spec.generating_plans = False
+                    spec.timing.pause()
+                    if spec.status in (WorkStatus.APPROVED, WorkStatus.IN_PROGRESS):
+                        spec.status = (
+                            WorkStatus.HALTED
+                            if spec.active_plans
+                            else (WorkStatus.REVIEWING if spec.is_valid else WorkStatus.PLANNING)
+                        )
+                except EntityNotFoundUsageError:
+                    pass
+            self._prep.plans_gen_jobs.clear()
+            halted = True
+        if self._auto_run_specs:
+            for spec_id in list(self._auto_run_specs):
+                try:
+                    spec = self.library.find_spec(spec_id)
+                    if spec.status in (WorkStatus.APPROVED, WorkStatus.IN_PROGRESS):
+                        spec.status = (
+                            WorkStatus.HALTED
+                            if spec.active_plans
+                            else (WorkStatus.REVIEWING if spec.is_valid else WorkStatus.PLANNING)
+                        )
+                except EntityNotFoundUsageError:
+                    pass
+            self._auto_run_specs.clear()
+            halted = True
         for spec in self.library.specifications:
             for plan in spec.plans:
                 if plan.approval_countdown > 0.0:
                     plan.approval_countdown = 0.0
                     plan.status = WorkStatus.HALTED
                     self._last_halted_plan_id = plan.id
+                    if spec.status in (WorkStatus.APPROVED, WorkStatus.IN_PROGRESS):
+                        spec.status = WorkStatus.HALTED
                     halted = True
         return halted
 
@@ -1386,6 +1579,8 @@ class PlanningService:
         self._pending_spec_briefs.clear()
         self._warm_spec_sessions.clear()
         self._warm_spec_last_plan.clear()
+        self._auto_run_specs.clear()
+        self._validation_followup_rounds.clear()
         self._task_queue.clear()
         self.activity.clear()
         self.library = SpecificationLibrary()
@@ -1394,7 +1589,7 @@ class PlanningService:
         summary = PollSummary()
         self._drain_bot_crew_activity()
         self._prep.poll_all(summary, project_root)
-        self._poll_criteria_validation_jobs(summary)
+        self._poll_criteria_validation_jobs(project_root, summary)
         self._poll_scout_jobs(summary)
         self._poll_sentinel_jobs(project_root, summary)
         self._poll_agent(project_root, summary)
@@ -1572,7 +1767,7 @@ class PlanningService:
         )
         summary.notice = f'Deviation recorded on task: {summary_text[:60]}'
 
-    def _poll_criteria_validation_jobs(self, summary: PollSummary) -> None:
+    def _poll_criteria_validation_jobs(self, project_root: str, summary: PollSummary) -> None:
         for job_id, spec_id in list(self._criteria_validation_jobs.items()):
             result = self._bot.poll(job_id)
             if result is None:
@@ -1591,20 +1786,46 @@ class PlanningService:
                 if result.plans:
                     spec.completion_summary = ''
                     spec.timing.reset_completion()
-                    spec.timing.pause()
+                    created_plans: list[Plan] = []
                     for draft in result.plans:
                         new_plan = spec.add_plan(draft.name, draft.planned_state)
                         for instructions in draft.tasks:
                             if instructions.strip():
                                 new_plan.add_task(instructions)
-                    if not any(plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans):
-                        spec.status = WorkStatus.REVIEWING
-                    summary.events.append(FeedbackEvent.CREATE)
-                    summary.notice = f'Criteria validation added {len(result.plans)} follow-up plan(s) for approval'
+                        created_plans.append(new_plan)
+                    rounds = self._validation_followup_rounds.get(spec.id, 0)
+                    if (
+                        created_plans
+                        and project_root
+                        and not spec.archived
+                        and rounds < MAX_VALIDATION_FOLLOWUP_ROUNDS
+                    ):
+                        self._validation_followup_rounds[spec.id] = rounds + 1
+                        started = self.run_plan(project_root, created_plans[0].id)
+                        summary.events.append(FeedbackEvent.CREATE)
+                        if started > 0:
+                            summary.notice = f'Criteria validation added {len(created_plans)} follow-up plan(s) — running automatically'
+                        else:
+                            spec.timing.pause()
+                            spec.status = WorkStatus.REVIEWING
+                            summary.notice = (
+                                f'Criteria validation added {len(created_plans)} follow-up plan(s)'
+                            )
+                    else:
+                        spec.timing.pause()
+                        if not any(
+                            plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans
+                        ):
+                            spec.status = WorkStatus.ATTENTION
+                        summary.events.append(FeedbackEvent.CREATE)
+                        summary.notice = (
+                            f'Criteria validation added {len(created_plans)} follow-up plan(s) '
+                            '(auto-run limit reached — click Approve to continue)'
+                        )
                     self._log_console(
                         ConsoleEntryKind.BOT,
                         'Validator',
-                        f"Created {len(result.plans)} follow-up plan(s) for '{spec.title}'",
+                        f"Created {len(created_plans)} follow-up plan(s) for '{spec.title}'",
                     )
                 elif spec.all_criteria_complete:
                     spec.status = WorkStatus.COMPLETE
@@ -1741,11 +1962,17 @@ class PlanningService:
 
     def _maybe_start_scout_ahead(
         self,
-        current_spec: Specification,  # noqa: ARG002
+        current_spec: Specification,
         current_plan: Plan,
         current_task_id: str,  # noqa: ARG002
         project_root: str,
     ) -> None:
+        if not current_spec.is_quick and not current_spec.archived:
+            for plan in current_spec.active_plans:
+                if plan.id == current_plan.id or plan.status == WorkStatus.COMPLETE:
+                    continue
+                if self._maybe_start_scout_for_plan(current_spec, plan, project_root):
+                    return
         for spec in self.library.active_specs:
             if spec.is_quick:
                 continue
@@ -1943,6 +2170,13 @@ class PlanningService:
                 plan_id=plan.id,
                 session_key=f'plan-{plan.id}',
             )
+            if not spec.all_plans_complete and project_root and not spec.archived:
+                started = self._start_next_incomplete_plan(spec, project_root)
+                if started > 0:
+                    next_plan = spec.selected_plan
+                    next_name = next_plan.name if next_plan is not None else 'next plan'
+                    summary.notice = f"Plan '{plan.name}' complete — starting '{next_name}'"
+                    return
             self._finish_or_validate_spec(spec, project_root, summary=summary)
 
     def _update_plan_after_task(

@@ -426,12 +426,7 @@ _MULTILINE_FIELDS: frozenset[str] = frozenset(
         'spec_end_state',
         'spec_edit_end_state',
         'spec_edit_context',
-        'plan_new_state',
-        'plan_edit_state',
-        'plan_steer',
-        'plan_task_input',
-        'plan_edit_task',
-        'task_instructions',
+        'spec_steer',
         'discover_input',
         'question_answer',
         'git_commit_message',
@@ -531,16 +526,6 @@ def handle_field_key(
             return HandledClick()
         service.emit(FeedbackEvent.NAVIGATE)
         return ActivateField('spec_end_state', '')
-    if event.key == pygame.K_TAB and active_field == 'plan_new_name':
-        if is_repeat:
-            return HandledClick()
-        service.emit(FeedbackEvent.NAVIGATE)
-        return ActivateField('plan_new_state', '')
-    if event.key == pygame.K_TAB and active_field == 'plan_new_state':
-        if is_repeat:
-            return HandledClick()
-        service.emit(FeedbackEvent.NAVIGATE)
-        return ActivateField('plan_new_name', '')
     if event.key == pygame.K_TAB and active_field == 'llm_host':
         if is_repeat:
             return HandledClick()
@@ -654,13 +639,6 @@ def handle_field_key(
             service.explorer.explorer.git_changes.move_branch_dropdown_selection(-1)
             service.emit(FeedbackEvent.NAVIGATE)
             return HandledClick()
-    if active_field == 'plan_search':
-        if event.key == pygame.K_DOWN:
-            service.step_plan(1)
-            return HandledClick()
-        if event.key == pygame.K_UP:
-            service.step_plan(-1)
-            return HandledClick()
     character = typed_character if typed_character is not None else getattr(event, 'unicode', '')
     if character and character.isprintable() and not ctrl and not alt:
         return AppendTypedText(character)
@@ -671,48 +649,43 @@ def commit_field_value(
     field_name: str,
     buffer: str,
     service: IdeService,
-    plan_draft_name: str = '',
-    plan_draft_state: str = '',
     spec_draft_name: str = '',
     spec_draft_end_state: str = '',
-) -> tuple[bool, bool]:
+) -> bool:
     text = buffer.strip()
     if field_name == 'terminal_search':
         service.terminal.set_search_query(buffer)
         service.terminal.step_search(1)
-        return False, False
+        return False
     if field_name == 'explore_find':
         service.explorer_set_find_query(buffer)
         service.explorer_step_find(1)
-        return False, False
+        return False
     if field_name == 'explore_goto_line':
         service.explorer_submit_goto_line(buffer)
-        return False, False
+        return False
     if field_name == 'repo_search_query':
         service.activate_repo_search_match()
-        return False, False
+        return False
     if field_name == 'explore_search':
         service.explorer.set_search(buffer)
         kind = service.explorer_activate_selected()
         if kind in ('file', 'change'):
             service.explorer.explorer.focus_area = 'viewer'
             service.emit(FeedbackEvent.SELECT)
-        return False, False
+        return False
     if field_name == 'explore_new_file':
         service.explorer_commit_create_entry(buffer)
-        return False, False
+        return False
     if field_name == 'explore_rename':
         service.explorer_commit_rename_entry(buffer)
-        return False, False
+        return False
     if field_name == 'discover_search':
         service.discover.set_search(buffer)
-        return False, False
+        return False
     if field_name == 'spec_search':
         service.set_spec_search(buffer)
-        return False, False
-    if field_name == 'plan_search':
-        service.set_plan_search(buffer)
-        return False, False
+        return False
     if field_name == 'discover_input':
         if (
             text
@@ -720,84 +693,50 @@ def commit_field_value(
             or service.discover.library.pending_files
         ):
             service.send_discover_message(text)
-        return False, False
-    if field_name == 'plan_steer':
+        return False
+    if field_name == 'spec_steer':
         if text:
-            service.steer_plan(text)
-        return False, False
-    if field_name == 'plan_task_input':
-        if text:
-            service.create_task(text)
-        return False, False
-    if field_name == 'plan_edit_task':
-        if text:
-            service.update_task(text)
-        return False, False
+            service.steer_spec(text)
+        return False
     if field_name == 'spec_end_state':
         if text:
             service.create_spec(
                 text, name=spec_draft_name.strip(), mode=service.workspace.spec_create_mode
             )
-            return True, False
-        return False, False
+            return True
+        return False
     if field_name == 'spec_new_name':
         end_state = spec_draft_end_state.strip()
         if end_state:
             service.create_spec(end_state, name=text, mode=service.workspace.spec_create_mode)
-            return True, False
-        return False, False
+            return True
+        return False
     if field_name == 'spec_edit_name':
         service.update_spec(name=text)
-        return False, False
+        return False
     if field_name == 'spec_edit_end_state':
         if text:
             service.update_spec(end_state=text)
-        return False, False
+        return False
     if field_name == 'spec_edit_context':
         service.update_spec(context=text)
-        return False, False
+        return False
     if field_name == 'spec_criterion':
         if text:
             service.add_criterion(text)
-        return False, False
+        return False
     if field_name == 'question_answer':
         if text:
             context = service.inspected_question_context()
             if context is not None:
                 spec, question, _pos, _total = context
                 service.answer_spec_question(question.id, text, spec_id=spec.id, advance=True)
-        return False, False
-    if field_name == 'plan_new_name':
-        if (
-            text
-            and service.planning.library.selected_spec is not None
-            and service.planning.library.selected_spec.is_valid
-        ):
-            service.create_plan(text, plan_draft_state.strip())
-            return False, True
-        return False, False
-    if field_name == 'plan_new_state':
-        name = plan_draft_name.strip() or 'New Plan'
-        if (
-            text
-            and service.planning.library.selected_spec is not None
-            and service.planning.library.selected_spec.is_valid
-        ):
-            service.create_plan(name, text)
-            return False, True
-        return False, False
-    if field_name == 'plan_edit_name':
-        if text:
-            service.update_plan(name=text)
-        return False, False
-    if field_name == 'plan_edit_state':
-        service.update_plan(planned_state=text)
-        return False, False
+        return False
     if field_name == 'git_commit_message':
         service.git_set_commit_message(buffer)
         if text:
             service.git_commit(text)
-        return False, False
+        return False
     if field_name == 'git_branch_filter':
         changes = service.explorer.explorer.git_changes
         changes.branch_filter = buffer
@@ -810,21 +749,17 @@ def commit_field_value(
                 non_current = [branch for branch in matches if not branch.is_current]
                 chosen = non_current[0] if non_current else matches[0]
             service.git_checkout_branch(chosen.name)
-        return False, False
+        return False
     if field_name in ('llm_host', 'llm_api_key', 'llm_default_model', 'llm_thinking_model'):
         service.save_llm_config()
-        return False, False
+        return False
     if field_name == 'project_open_path':
         if text:
             service.switch_project(text)
-        return False, False
+        return False
     if field_name == 'git_new_branch':
         if text:
             service.git_create_branch(text)
-        return False, False
-    if field_name == 'task_instructions':
-        if text:
-            service.create_task(text)
-        return False, False
+        return False
     service.emit(FeedbackEvent.NAVIGATE)
-    return False, False
+    return False

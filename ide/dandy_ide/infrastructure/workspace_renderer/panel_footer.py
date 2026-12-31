@@ -21,8 +21,6 @@ def summarize_side_footer(panel_id: str, ide: IdeService) -> SideFooterSummary:
         return _summarize_discover(ide)
     if panel_id == 'spec':
         return replace(_summarize_spec(ide), tone_role=None, dot_role=None)
-    if panel_id == 'plan':
-        return replace(_summarize_plan(ide), tone_role=None, dot_role=None)
     return SideFooterSummary(label='', value='')
 
 
@@ -116,17 +114,33 @@ def _summarize_spec(ide: IdeService) -> SideFooterSummary:
             dot_role='status_attention',
         )
 
-    attention_specs = sum(
-        1
-        for spec in active_specs
-        if spec.status == WorkStatus.ATTENTION or spec.unacknowledged_deviation_count > 0
-    )
+    unack_deviations = sum(spec.unacknowledged_deviation_count for spec in active_specs)
+    if unack_deviations > 0:
+        return SideFooterSummary(
+            label='Deviations',
+            value=str(unack_deviations),
+            tone_role='status_attention',
+            dot_role='status_attention',
+        )
+
+    attention_specs = sum(1 for spec in active_specs if spec.status == WorkStatus.ATTENTION)
     if attention_specs > 0:
         return SideFooterSummary(
             label='Attention',
             value=str(attention_specs),
             tone_role='status_attention',
             dot_role='status_attention',
+        )
+
+    countdown_specs = [spec for spec in active_specs if spec.has_approval_countdown]
+    if countdown_specs:
+        soonest = min(spec.active_countdown_seconds for spec in countdown_specs)
+        seconds = max(1, round(soonest))
+        return SideFooterSummary(
+            label='Starting',
+            value=f'{seconds}s',
+            tone_role='status_approved',
+            dot_role='status_approved',
         )
 
     errored = sum(1 for spec in active_specs if spec.status == WorkStatus.ERRORED)
@@ -153,11 +167,16 @@ def _summarize_spec(ide: IdeService) -> SideFooterSummary:
 
     total_specs = len(active_specs)
     complete_specs = sum(1 for spec in active_specs if spec.status == WorkStatus.COMPLETE)
-    in_progress = sum(1 for spec in active_specs if spec.status == WorkStatus.IN_PROGRESS)
-    if in_progress > 0:
+    in_progress_specs = [spec for spec in active_specs if spec.status == WorkStatus.IN_PROGRESS]
+    if ide.planning.is_agent_running or in_progress_specs:
+        running_spec = in_progress_specs[0] if in_progress_specs else library.selected_spec
+        if running_spec is not None and running_spec.total_task_count > 0:
+            ratio = f'{running_spec.completed_task_count}/{running_spec.total_task_count}'
+        else:
+            ratio = f'{complete_specs}/{total_specs}'
         return SideFooterSummary(
-            label='In Progress',
-            value=f'{complete_specs}/{total_specs}',
+            label='Running',
+            value=ratio,
             tone_role='status_in_progress',
             dot_role='status_in_progress',
         )
@@ -188,111 +207,6 @@ def _summarize_spec(ide: IdeService) -> SideFooterSummary:
         value=f'{complete_specs}/{total_specs}',
         tone_role='status_complete' if complete_specs == total_specs else None,
     )
-
-
-def _summarize_plan(ide: IdeService) -> SideFooterSummary:
-    spec = ide.planning.library.selected_spec
-    if spec is None or not spec.is_valid:
-        return SideFooterSummary(label='Locked', value='0')
-
-    if spec.generating_plans:
-        return SideFooterSummary(
-            label='Drafting',
-            value='…',
-            tone_role='status_in_progress',
-            dot_role='status_in_progress',
-        )
-
-    active_plans = spec.active_plans
-    if not active_plans:
-        archived_plans = spec.archived_plan_count
-        if archived_plans > 0:
-            return SideFooterSummary(label='Archived', value=str(archived_plans))
-        return SideFooterSummary(label='No plans', value='0')
-
-    generating = sum(1 for plan in active_plans if plan.generating_tasks)
-    if generating > 0:
-        return SideFooterSummary(
-            label='Drafting',
-            value=str(generating),
-            tone_role='status_in_progress',
-            dot_role='status_in_progress',
-        )
-
-    total_tasks = sum(len(plan.active_tasks) for plan in active_plans)
-    done_tasks = sum(plan.completed_task_count for plan in active_plans)
-    task_ratio = f'{done_tasks}/{total_tasks}' if total_tasks > 0 else str(len(active_plans))
-
-    running_plans = [plan for plan in active_plans if plan.status == WorkStatus.IN_PROGRESS]
-    if ide.planning.is_agent_running or running_plans:
-        return SideFooterSummary(
-            label='Running',
-            value=task_ratio,
-            tone_role='status_in_progress',
-            dot_role='status_in_progress',
-        )
-
-    countdown_plans = [
-        plan
-        for plan in active_plans
-        if plan.status == WorkStatus.APPROVED and plan.approval_countdown > 0.0
-    ]
-    if countdown_plans:
-        soonest = min(plan.approval_countdown for plan in countdown_plans)
-        seconds = max(1, round(soonest))
-        return SideFooterSummary(
-            label='Starting',
-            value=f'{seconds}s',
-            tone_role='status_approved',
-            dot_role='status_approved',
-        )
-
-    unack_deviations = sum(len(plan.unacknowledged_deviations) for plan in active_plans)
-    if unack_deviations > 0:
-        return SideFooterSummary(
-            label='Deviations',
-            value=str(unack_deviations),
-            tone_role='status_attention',
-            dot_role='status_attention',
-        )
-
-    attention_plans = sum(1 for plan in active_plans if plan.status == WorkStatus.ATTENTION)
-    if attention_plans > 0:
-        return SideFooterSummary(
-            label='Attention',
-            value=str(attention_plans),
-            tone_role='status_attention',
-            dot_role='status_attention',
-        )
-
-    errored = sum(1 for plan in active_plans if plan.status == WorkStatus.ERRORED)
-    if errored > 0:
-        return SideFooterSummary(
-            label='Errored', value=task_ratio, tone_role='status_errored', dot_role='status_errored'
-        )
-    halted = sum(1 for plan in active_plans if plan.status == WorkStatus.HALTED)
-    if halted > 0:
-        return SideFooterSummary(
-            label='Halted', value=task_ratio, tone_role='status_halted', dot_role='status_halted'
-        )
-    approved = sum(1 for plan in active_plans if plan.status == WorkStatus.APPROVED)
-    if approved > 0:
-        return SideFooterSummary(
-            label='Approved',
-            value=task_ratio,
-            tone_role='status_approved',
-            dot_role='status_approved',
-        )
-    if all(plan.status == WorkStatus.COMPLETE for plan in active_plans):
-        return SideFooterSummary(
-            label='Complete',
-            value=f'{len(active_plans)}/{len(active_plans)}',
-            tone_role='status_complete',
-        )
-
-    if total_tasks > 0:
-        return SideFooterSummary(label='Tasks', value=task_ratio)
-    return SideFooterSummary(label='Plans', value=str(len(active_plans)))
 
 
 def draw_side_footer(

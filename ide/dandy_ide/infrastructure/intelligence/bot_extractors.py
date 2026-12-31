@@ -128,6 +128,36 @@ def _extract_questions(raw: object, *, limit: int = 4) -> tuple[GeneratedQuestio
     return _extract_question_items(raw_questions, limit=limit)
 
 
+_PLACEHOLDER_PLAN_VALUES: frozenset[str] = frozenset(
+    {
+        'n/a',
+        'na',
+        'none',
+        'null',
+        'nil',
+        '-',
+        '--',
+        'no changes',
+        'no changes needed',
+        'no changes required',
+        'no plan',
+        'no plan needed',
+        'no plans needed',
+        'no work needed',
+        'nothing to do',
+        'already complete',
+        'already completed',
+        'already done',
+        'already implemented',
+    }
+)
+
+
+def _is_placeholder_plan_text(text: str) -> bool:
+    normalized = ' '.join(text.strip().lower().strip(' .,:;!?-').split())
+    return not normalized or normalized in _PLACEHOLDER_PLAN_VALUES
+
+
 def _extract_plan_items(items: Sequence[object]) -> tuple[GeneratedPlanDraft, ...]:
     drafts: list[GeneratedPlanDraft] = []
     for item in items:
@@ -140,13 +170,19 @@ def _extract_plan_items(items: Sequence[object]) -> tuple[GeneratedPlanDraft, ..
             planned_state = str(getattr(item, 'planned_state', '') or '').strip()
             maybe_tasks = getattr(item, 'tasks', None)
             raw_tasks = maybe_tasks if isinstance(maybe_tasks, list) else ()
-        if name:
-            tasks = tuple(str(task).strip() for task in raw_tasks if str(task).strip())
-            drafts.append(
-                GeneratedPlanDraft(
-                    name=name, planned_state=planned_state or f'Complete {name}', tasks=tasks
-                )
-            )
+        if not name or _is_placeholder_plan_text(name):
+            continue
+        tasks = tuple(
+            cleaned
+            for raw_task in raw_tasks
+            if (cleaned := str(raw_task).strip()) and not _is_placeholder_plan_text(cleaned)
+        )
+        if _is_placeholder_plan_text(planned_state) and not tasks:
+            continue
+        resolved_state = (
+            f'Complete {name}' if _is_placeholder_plan_text(planned_state) else planned_state
+        )
+        drafts.append(GeneratedPlanDraft(name=name, planned_state=resolved_state, tasks=tasks))
     return tuple(drafts)
 
 
@@ -308,15 +344,25 @@ def _extract_suggest_criteria(kind: str, raw: object) -> BotResult:
 
 
 def _extract_plans_and_tasks(kind: str, raw: object) -> BotResult:
+    already_complete = False
+    had_raw_items = False
     if isinstance(raw, PlansAndTasksIntel):
+        already_complete = bool(raw.already_complete)
+        had_raw_items = bool(raw.plans)
         plans = _extract_plan_items(raw.plans)
     else:
-        raw_plans = getattr(raw, 'plans', None)
-        plans = (
-            _extract_plan_items(raw_plans)
-            if isinstance(raw_plans, list)
-            else parse_plans_and_tasks(_raw_text(raw))
+        raw_already_complete = getattr(raw, 'already_complete', False)
+        already_complete = (
+            bool(raw_already_complete) if isinstance(raw_already_complete, bool) else False
         )
+        raw_plans = getattr(raw, 'plans', None)
+        if isinstance(raw_plans, list):
+            had_raw_items = bool(raw_plans)
+            plans = _extract_plan_items(raw_plans)
+        else:
+            plans = parse_plans_and_tasks(_raw_text(raw))
+    if not plans and (already_complete or had_raw_items):
+        return BotResult(success=True, kind=kind, plans=(), already_complete=True)
     return BotResult(
         success=bool(plans), kind=kind, plans=plans, error='' if plans else 'No plans parsed'
     )

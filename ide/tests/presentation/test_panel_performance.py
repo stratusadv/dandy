@@ -143,14 +143,14 @@ def test_panel_switching_stays_within_60fps_frame_budget_and_skips_idle_redraws(
 ) -> None:
     app, _code_repo = _build_populated_app(tmp_path)
     try:
-        for panel in ("discover", "spec", "plan", "explore"):
+        for panel in ("discover", "spec", "explore"):
             app.service.select_panel(panel)
             for _ in range(4):
                 app.run_frame(0.016)
 
         rasterize_calls_before = len(app.renderer.painter.icons._surface_cache)
         frame_times_ms: list[float] = []
-        for panel in ("discover", "spec", "plan", "explore"):
+        for panel in ("discover", "spec", "explore"):
             app.service.select_panel(panel)
             for _ in range(18):
                 started = time.perf_counter()
@@ -186,7 +186,6 @@ def test_hopping_between_non_explore_panels_does_not_run_synchronous_git_refresh
 
         app.service.select_panel("discover")
         app.service.select_panel("spec")
-        app.service.select_panel("plan")
         app.service.step_panel(-1)
         assert code_repo.status_calls == status_after_changes
 
@@ -211,7 +210,7 @@ def test_panel_slide_avoids_per_row_pathlib_relative_to_allocations(
             return original_relative_to(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "relative_to", _counting_relative_to)
-        for panel in ("discover", "spec", "plan", "explore"):
+        for panel in ("discover", "spec", "explore"):
             app.service.select_panel(panel)
             for _ in range(6):
                 app.run_frame(0.016)

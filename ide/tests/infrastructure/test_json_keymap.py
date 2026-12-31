@@ -33,11 +33,11 @@ def test_defaults_file_alone_loads_the_shipped_map(tmp_path):
 
 def test_user_file_overrides_the_defaults_file(tmp_path):
     write(keymap_defaults_path(tmp_path), json.dumps(default_chords()))
-    write(keymap_path(tmp_path), json.dumps({"panel_plan": "ctrl+t"}))
+    write(keymap_path(tmp_path), json.dumps({"panel_spec": "ctrl+t"}))
     chords = repository(tmp_path).load()
-    assert chords["panel_plan"] == "ctrl+t"
+    assert chords["panel_spec"] == "ctrl+t"
     assert chords["panel_explore"] == "1"
-    assert Keymap.from_mapping(chords).chord_text("panel_plan") == "ctrl+t"
+    assert Keymap.from_mapping(chords).chord_text("panel_spec") == "ctrl+t"
 
 
 def test_missing_files_load_empty(tmp_path):

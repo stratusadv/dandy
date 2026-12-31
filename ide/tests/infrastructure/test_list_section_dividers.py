@@ -88,16 +88,12 @@ def test_discover_spec_and_plan_order_active_complete_archived_with_dividers(
     assert spec_cards[1][1].bottom <= arch_div.top
     assert arch_div.bottom <= spec_cards[2][1].top
 
-    # 3. Plan: Active > Complete > Archived with COMPLETED and ARCHIVED dividers
+    # 3. Specification domain ordering still keeps Active > Complete > Archived
     plan_done = service.create_plan('Done Plan', 'Already done', spec_id=spec_open.id)
     plan_arch = service.create_plan('Archived Plan', 'Retired', spec_id=spec_open.id)
     plan_open = service.create_plan('Open Plan', 'In progress', spec_id=spec_open.id)
     plan_done.status = WorkStatus.COMPLETE
     service.set_plan_archived(True, plan_arch.id)
-    service.set_show_archived('plan', True)
-    service.select_plan(plan_open.id, spec_id=spec_open.id)
-    service.select_panel('plan')
-    service.tick(1.0)
 
     assert [p.id for p in spec_open.visible_plans(include_archived=True)] == [
         plan_open.id,
@@ -108,14 +104,3 @@ def test_discover_spec_and_plan_order_active_complete_archived_with_dividers(
     assert spec_open.promote_plan(plan_done.id) is False
     assert spec_open.demote_plan(plan_done.id) is False
     assert spec_open.promote_plan(plan_arch.id) is False
-
-    rects_plan = layout((1440, 900), service)
-    plan_w = rects_plan['widgets']['plan']
-    assert [label for label, _r in plan_w['section_dividers']] == ['COMPLETED', 'ARCHIVED']
-    plan_rows = plan_w['plan_rows']
-    assert [pid for pid, _r, _p, _d in plan_rows] == [plan_open.id, plan_done.id, plan_arch.id]
-    p_comp_div, p_arch_div = plan_w['section_dividers'][0][1], plan_w['section_dividers'][1][1]
-    assert plan_rows[0][1].bottom <= p_comp_div.top
-    assert p_comp_div.bottom <= plan_rows[1][1].top
-    assert plan_rows[1][1].bottom <= p_arch_div.top
-    assert p_arch_div.bottom <= plan_rows[2][1].top

@@ -100,7 +100,8 @@ def _s09_plan_locked(root: Path) -> RenderContext:
     ide = _make_ide(root)
     spec = ide.create_spec('Incomplete spec without completed zero state yet.')
     spec.begin_zero_state()
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -108,27 +109,30 @@ def _s09_plan_locked(root: Path) -> RenderContext:
 def _s10_plan_new_form(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(
         ide=ide,
-        active_field='plan_new_name',
+        active_field='spec_new_name',
         buffer='Visual Regression Harness',
-        creating_plan=True,
+        creating_spec=True,
     )
 
 
 def _s11_plan_populated(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
 
 def _s12_task_locked(root: Path) -> RenderContext:
     ide = _make_ide(root)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -137,7 +141,8 @@ def _s13_task_live_running(root: Path) -> RenderContext:
     ide = _make_ide(root)
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.select_task(t4_id)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(0.45)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'live-run')
     ide.planning.activity.append(
@@ -152,7 +157,8 @@ def _s14_task_completed(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _spec_id, _plan_id, t3_id, _t4_id = _seed_rich_workspace(ide, root)
     ide.select_task(t3_id)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -160,7 +166,8 @@ def _s14_task_completed(root: Path) -> RenderContext:
 def _s15_palette_empty_query(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     ide.open_command_palette()
     ide.tick(0.25)
@@ -170,7 +177,8 @@ def _s15_palette_empty_query(root: Path) -> RenderContext:
 def _s16_palette_filtered_matches(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     ide.open_command_palette()
     ide.palette_set_query('plan')
@@ -192,7 +200,8 @@ def _s17_palette_no_matches(root: Path) -> RenderContext:
 def _s18_palette_impact_pulse(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     ide.open_command_palette()
     ide.palette_set_query('plan')
@@ -251,7 +260,8 @@ def _s25_light_explore_populated(root: Path) -> RenderContext:
 def _s26_light_palette_overlay(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     ide.open_command_palette()
     ide.palette_set_query('plan')
@@ -263,7 +273,8 @@ def _s26_light_palette_overlay(root: Path) -> RenderContext:
 def _s27_crt_effect(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -271,7 +282,8 @@ def _s27_crt_effect(root: Path) -> RenderContext:
 def _s28_hidpi_150_scale(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark', ui_scale=1.5)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -280,7 +292,8 @@ def _s29_compact_viewport(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark', ui_scale=1.0)
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.select_task(t4_id)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(0.6)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'compact-run')
     ide.planning.activity.append(
@@ -297,7 +310,8 @@ def _s30_task_errored(root: Path) -> RenderContext:
     task = ide.planning.library.selected_task
     assert task is not None
     task.output = 'AssertionError: expected pulse intensity > 0.0 after tick(0.05)'
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -305,7 +319,8 @@ def _s30_task_errored(root: Path) -> RenderContext:
 def _s37_settings_app_controls(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.toggle_settings()
     ide.settings.open_group('app_controls')
     ide.tick(1.0)
@@ -315,7 +330,8 @@ def _s37_settings_app_controls(root: Path) -> RenderContext:
 def _s38_settings_app_controls_repeat_off(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.toggle_settings()
     ide.settings.open_group('app_controls')
     ide.settings.toggle('key_repeat')
@@ -327,21 +343,23 @@ def _s38_settings_app_controls_repeat_off(root: Path) -> RenderContext:
 def _s55_text_editor_mid_cursor_wrapped(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     text = (
         'All text editors support held-key repeat for characters, Backspace, Delete, '
         'and word navigation while keeping Escape, Enter, and toggles debounced.'
     )
     return RenderContext(
-        ide=ide, active_field='plan_edit_state', buffer=text, cursor=text.index('Delete')
+        ide=ide, active_field='spec_edit_end_state', buffer=text, cursor=text.index('Delete')
     )
 
 
 def _s56_text_editor_scrolled_field_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     long_instructions = (
         'Verify held-key repeat across single-line fields, command palette queries, '
@@ -472,7 +490,8 @@ def _s32_console_expanded_empty(root: Path) -> RenderContext:
 def _s33_console_live_stream(root: Path) -> RenderContext:
     ide = _make_ide(root)
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
-    ide.workspace.select('plan', animate=False)
+    ide.workspace.spec_plans_expanded = True
+    ide.workspace.select('spec', animate=False)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-live-demo')
     ide.planning._task_queue = [(spec_id, plan_id, t4_id)]
     _seed_console_entries(ide, plan_id, t4_id)
@@ -485,7 +504,8 @@ def _s34_console_filtered_deviations(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     _seed_console_entries(ide, plan_id, t4_id)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.console.expand(animated=False)
     ide.set_agent_console_filter('deviations')
     ide.tick(1.0)
@@ -505,7 +525,8 @@ def _s35_console_light_theme(root: Path) -> RenderContext:
 def _s36_console_compact_viewport(root: Path) -> RenderContext:
     ide = _make_ide(root)
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
-    ide.workspace.select('plan', animate=False)
+    ide.workspace.spec_plans_expanded = True
+    ide.workspace.select('spec', animate=False)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-compact')
     _seed_console_entries(ide, plan_id, t4_id)
     ide.console.expand(animated=False)
@@ -722,7 +743,8 @@ _LONG_DEVIATION_TEXT = (
 def _s47_deviation_inspector_long_text(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     task = ide.planning.library.selected_task
     assert task is not None
     long_dev = ide.record_deviation(_LONG_DEVIATION_TEXT, task_id=task.id)
@@ -738,7 +760,8 @@ def _s47_deviation_inspector_long_text(root: Path) -> RenderContext:
 def _s48_deviation_inspector_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     task = ide.planning.library.selected_task
     assert task is not None
     long_dev = ide.record_deviation(_LONG_DEVIATION_TEXT, task_id=task.id)
@@ -772,7 +795,8 @@ def _seed_multi_spec_alignment_workspace(ide: IdeService, root: Path) -> None:
 def _s49_panel_vertical_alignment_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_multi_spec_alignment_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -931,7 +955,8 @@ def _s58_explore_compact_recent_scrolled_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     _seed_recent_files(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     initial_rects = layout((1024, 640), ide)
     capacity = initial_rects['widgets']['explore'].get('compact_recent_capacity')
@@ -999,9 +1024,10 @@ def _s62_plan_archived_inline_light(root: Path) -> RenderContext:
     assert spec is not None
     first_plan = spec.plans[0]
     ide.set_plan_archived(True, first_plan.id)
-    ide.set_show_archived('plan', True)
+    ide.set_show_archived('spec', True)
     ide.select_plan(first_plan.id, spec_id=spec_id)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -1012,9 +1038,10 @@ def _s63_task_archived_inline(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _spec_id, _plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.set_task_archived(True, t4_id)
-    ide.set_show_archived('task', True)
+    ide.set_show_archived('spec', True)
     ide.select_task(t4_id)
-    ide.select_panel('task')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -1028,7 +1055,8 @@ def _s64_plan_toolbar_compact(root: Path) -> RenderContext:
     assert spec is not None
     ide.set_plan_archived(True, spec.plans[0].id)
     ide.select_plan(p2_id, spec_id=spec_id)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -1233,13 +1261,14 @@ def _s74_plan_unified_countdown_steering(root: Path) -> RenderContext:
     plan.approval_countdown = 3.4
     plan.add_steering_note('Keep row heights aligned with Spec INFO cards')
 
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     plan.approval_countdown = 3.4
     ide.notice = ''
     ide._notice_remaining = 0.0
     return RenderContext(
-        ide=ide, active_field='plan_steer', buffer='Prefer theme.accent for countdown pill'
+        ide=ide, active_field='spec_steer', buffer='Prefer theme.accent for countdown pill'
     )
 
 
@@ -1582,7 +1611,8 @@ def _s87_settings_scrollable_overflow(root: Path) -> RenderContext:
 def _s88_settings_compact_viewport(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.toggle_settings()
     ide.select_setting('app_controls')
     ide.tick(1.0)
@@ -1878,7 +1908,8 @@ def _s100_changes_mode_async(root: Path) -> RenderContext:
 def _s101_plan_tasks_focused_output(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     plan = ide.planning.library.selected_plan
     if plan is not None and plan.active_tasks:
         first_task = plan.active_tasks[0]
@@ -1887,7 +1918,7 @@ def _s101_plan_tasks_focused_output(root: Path) -> RenderContext:
             'verified 0 clipping across 12 feedback events.'
         )
         ide.select_task(first_task.id)
-    ide.set_plan_focus_area('tasks')
+    ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -1895,13 +1926,14 @@ def _s101_plan_tasks_focused_output(root: Path) -> RenderContext:
 def _s102_plan_steering_notes_queued(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.steer_plan('Keep secondary header buttons neutral ghost style')
     ide.steer_plan('Prefer ui/warning SVG over ASCII [!]')
-    ide.workspace.plan_steering_open = True
+    ide.workspace.spec_steering_open = True
     ide.tick(1.0)
     return RenderContext(
-        ide=ide, active_field='plan_steer', buffer='Also verify light mode contrast', cursor=31
+        ide=ide, active_field='spec_steer', buffer='Also verify light mode contrast', cursor=31
     )
 
 
@@ -1917,7 +1949,8 @@ def _s103_spec_detail_focused_light(root: Path) -> RenderContext:
 def _s104_deviation_inspector_slide_transition(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     task = ide.planning.library.selected_task
     assert task is not None
     first_dev = ide.record_deviation(
@@ -2112,7 +2145,8 @@ def _s113_explore_git_history_dark(root: Path) -> RenderContext:
 def _s114_palette_category_filtered_scrolled(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.open_command_palette()
     ide.palette_set_category(PaletteCategory.COMMAND)
     for _ in range(11):
@@ -2172,7 +2206,8 @@ def _s118_side_panel_footers_aligned_strip_dark(root: Path) -> RenderContext:
     assert spec is not None
     if spec.criteria:
         spec.completed_criteria = [spec.criteria[0]]
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2187,7 +2222,8 @@ def _s119_agent_console_halted_resume_dark(root: Path) -> RenderContext:
     ide.run_plan(plan.id)
     ide.halt_agent()
     ide.toggle_agent_console(open_state=True)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2201,7 +2237,8 @@ def _s120_agent_console_halted_resume_light_compact(root: Path) -> RenderContext
     assert plan is not None
     ide.run_plan(plan.id)
     ide.halt_agent()
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2388,11 +2425,13 @@ def _s130_explore_goto_line_light_compact(root: Path) -> RenderContext:
 def _s131_plan_checkpoint_rollback_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
+    spec = ide.planning.library.selected_spec
     plan = ide.planning.library.selected_plan
-    if plan is not None:
+    if spec is not None and plan is not None:
         plan.checkpoint_sha = 'a1b2c3d4e5f60718293a4b5c'
-        ide.arm_plan_rollback(plan.id)
+        ide.arm_spec_rollback(spec.id)
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2506,7 +2545,8 @@ def _seed_plan_attention_deviations(ide: IdeService) -> None:
 def _s137_plan_attention_deviations_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_plan_attention_deviations(ide)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2514,7 +2554,8 @@ def _s137_plan_attention_deviations_dark(root: Path) -> RenderContext:
 def _s138_plan_attention_deviations_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_plan_attention_deviations(ide)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2606,7 +2647,8 @@ def _s145_plan_pit_crew_active_dark(root: Path) -> RenderContext:
 
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     plan = ide.planning.library.selected_plan
     assert plan is not None
     tasks = plan.active_tasks
@@ -2630,7 +2672,8 @@ def _s145_plan_pit_crew_active_dark(root: Path) -> RenderContext:
 def _s146_plan_sentinel_verifying_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     plan = ide.planning.library.selected_plan
     assert plan is not None
     for task in plan.active_tasks:
@@ -2803,7 +2846,8 @@ def _s151_spec_completed_divider_light_compact(root: Path) -> RenderContext:
     )
     ide.create_task('Insert new specs at index 0', plan.id)
     ide.create_task('Add COMPLETED divider in INFO and FULL views', plan.id)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2890,8 +2934,9 @@ def _seed_plan_wrapped_tasks(root: Path, *, theme_mode: str = 'dark') -> RenderC
     ide.select_spec(spec.id)
     ide.select_plan(plan.id, spec_id=spec.id)
     ide.select_task(t2.id)
-    ide.select_panel('plan')
-    ide.set_plan_focus_area('tasks')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -3100,7 +3145,8 @@ def _s167_tube_tv_vintage_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.tube_tv = 'vintage'
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -3111,8 +3157,9 @@ def _s168_desk_moths_flock_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.desk_moths = 'flock'
-    ide.select_panel('plan')
-    ide.set_plan_focus_area('tasks')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -3335,7 +3382,8 @@ def _s178_universal_copy_spec_plan_headers_light_compact(root: Path) -> RenderCo
 def _s179_universal_copy_deviation_modal_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_plan_attention_deviations(ide)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.inspect_deviation()
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -3471,7 +3519,8 @@ def _s188_plan_full_generating_plans_dark(root: Path) -> RenderContext:
     ide.add_criterion('Plans and tasks draft asynchronously', spec.id)
     spec.generating_plans = True
     ide.select_spec(spec.id)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 1.6
     ide.notice = ''
@@ -3482,7 +3531,8 @@ def _s188_plan_full_generating_plans_dark(root: Path) -> RenderContext:
 def _s192_deviation_inspector_acknowledged_unack_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     plan = ide.planning.library.selected_plan
     assert plan is not None
     task = plan.active_tasks[1]
@@ -3575,7 +3625,8 @@ def _s208_synapse_pulse_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.synapse = 'pulse'
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     bolts = (
         SynapseBolt(
@@ -3613,7 +3664,8 @@ def _s210_synapse_surge_rose_pine(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='rose_pine')
     _seed_rich_workspace(ide, root)
     ide.settings.synapse = 'surge'
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     bolts = (
         SynapseBolt(
@@ -3770,11 +3822,12 @@ def _s198_plan_scrollbar_hovered_light(root: Path) -> RenderContext:
             f'Scrollable task {index + 1}: confirm active scrollbar matches Explore and Discover accent.',
             plan_id=plan.id,
         )
-    ide.select_panel('plan')
-    ide.set_plan_focus_area('tasks')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     rects = layout((1440, 900), ide)
-    detail_viewport = rects['widgets']['plan']['detail_viewport']
+    detail_viewport = rects['widgets']['spec']['detail_viewport']
     return RenderContext(ide=ide, mouse_pos=detail_viewport.center)
 
 
@@ -4026,10 +4079,11 @@ def _s215_plan_unified_scroll_detail_dark(root: Path) -> RenderContext:
             plan.id,
         )
     ide.select_plan(plan.id)
-    ide.select_panel('plan')
-    ide.set_plan_focus_area('tasks')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
     ide.tick(1.0)
-    ide.scroll_plan_detail(110)
+    ide.scroll_spec_detail(110)
     ide.notice = ''
     ide._notice_remaining = 0.0
     return RenderContext(ide=ide)
@@ -4340,7 +4394,8 @@ def _s224_plan_markdown_rich_light(root: Path) -> RenderContext:
         plan.id,
     )
     ide.select_plan(plan.id)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -4552,7 +4607,8 @@ def _build_plan_inline_task_deviations(root: Path, *, theme_mode: str) -> Render
     )
     ide.select_plan(plan.id)
     ide.select_task(t3.id)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -4621,8 +4677,9 @@ def _s239_plan_complete_and_archived_dividers_light(root: Path) -> RenderContext
     assert spec is not None
     archived_plan = ide.create_plan('Deprecated Prototype', 'Old approach retired', spec_id=spec_id)
     ide.set_plan_archived(True, archived_plan.id)
-    ide.set_show_archived('plan', True)
-    ide.select_panel('plan')
+    ide.set_show_archived('spec', True)
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -4647,12 +4704,13 @@ def _s240_header_filter_spec_active_dark(root: Path) -> RenderContext:
 def _s241_header_filter_plan_active_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.set_plan_search('Tactile')
-    ide.select_panel('plan')
+    ide.set_spec_search('Tactile')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
-    return RenderContext(ide=ide, active_field='plan_search', buffer='Tactile', cursor=7)
+    return RenderContext(ide=ide, active_field='spec_search', buffer='Tactile', cursor=7)
 
 
 def _s242_explore_tree_scrollbar_dark(root: Path) -> RenderContext:
@@ -5288,7 +5346,8 @@ def _s264_new_spec_mixed_file_and_image_attachments_light(root: Path) -> RenderC
 def _s265_deviation_inspector_plan_fix_planning_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     spec = ide.planning.library.selected_spec
     plan = ide.planning.library.selected_plan
     assert spec is not None
@@ -5382,15 +5441,17 @@ def _s269_emoji_and_selection_plan_light(root: Path) -> RenderContext:
     plan.planned_state = 'Ship packed Twemoji 🚀 rendering and cross-panel drag-to-select ✨.'
     if plan.active_tasks:
         plan.active_tasks[0].instructions = 'Add lazy `twemoji.zip` loader ✅ with NanoSVG cache'
-    ide.select_panel('plan')
-    ide.set_plan_focus_area('tasks')
+    spec = ide.planning.library.selected_spec
+    assert spec is not None
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
     ide.tick(1.0)
-    focus_item = f'plan:task:{plan.active_tasks[0].id}' if plan.active_tasks else 'plan:state'
     selection = UiTextSelection(
-        surface='plan',
-        scope_id=plan.id,
-        anchor=UiTextPoint('plan:state', 5),
-        focus=UiTextPoint(focus_item, 32),
+        surface='spec',
+        scope_id=spec.id,
+        anchor=UiTextPoint('spec:end_state', 0),
+        focus=UiTextPoint('spec:end_state', 24),
     )
     return RenderContext(ide=ide, ui_selection=selection)
 
@@ -5441,7 +5502,8 @@ def _s273_terminal_climate_frozen_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.terminal_climate = 'normal'
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide, terminal_climate_temperature=-0.96)
 
@@ -5463,7 +5525,8 @@ def _s275_terminal_climate_warming_igniting_dark(root: Path) -> RenderContext:
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-climate-warm')
     _seed_console_entries(ide, plan_id, t4_id)
     ide.settings.terminal_climate = 'normal'
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide, terminal_climate_temperature=0.38)
 
@@ -5474,7 +5537,8 @@ def _s276_terminal_climate_rising_blaze_dark(root: Path) -> RenderContext:
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-climate-blaze')
     _seed_console_entries(ide, plan_id, t4_id)
     ide.settings.terminal_climate = 'intense'
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide, terminal_climate_temperature=0.96)
 
@@ -5595,9 +5659,10 @@ def _s280_plan_timing_drawer_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     _seed_completed_spec_with_summary_and_timing(ide)
-    ide.workspace.plan_timing_expanded = True
-    ide.workspace.plan_detail_scroll = 260
-    ide.select_panel('plan')
+    ide.workspace.spec_timing_expanded = True
+    ide.workspace.spec_detail_scroll = 260
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -5612,7 +5677,8 @@ def _s281_data_goblin_hoarder_digging_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.data_goblin = 'hoarder'
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     snapshot = DataGoblinSnapshot(
         goblins=(
@@ -5913,7 +5979,8 @@ def _seed_debug_inspector_snapshot(ide: IdeService, root: Path) -> None:
 def _s283_debug_inspector_overview_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(1.0)
     _seed_debug_inspector_snapshot(ide, root)
     return RenderContext(ide=ide)
@@ -6014,7 +6081,8 @@ def _s289_terminal_collapsed_running_agent_dark(root: Path) -> RenderContext:
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-terminal-collapsed')
     _seed_terminal_output(ide, split=False)
     ide.terminal.collapse(animated=False)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(0.5)
     return RenderContext(ide=ide)
 
@@ -6023,7 +6091,8 @@ def _s290_debug_inspector_agent_console_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     _seed_console_entries(ide, plan_id, t4_id)
-    ide.select_panel('plan')
+    ide.workspace.spec_plans_expanded = True
+    ide.select_panel('spec')
     ide.tick(0.5)
     _seed_debug_inspector_snapshot(ide, root)
     assert ide.workspace.debug_inspector is not None
@@ -6061,6 +6130,133 @@ def _s291_discover_flowchart_bypass_lanes_light(root: Path) -> RenderContext:
     ide.tick(1.0)
     ide.open_diagram_inspector(bypass_source, 'Flowchart · TD')
     ide.zoom_diagram_inspector(-0.45)
+    return RenderContext(ide=ide)
+
+
+def _s292_spec_ready_approve_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    spec = ide.create_spec(
+        'Retire the standalone Plan panel and render read-only Plans & Tasks inside a collapsible dropdown above Timing in Spec.',
+        name='Unified Spec Execution',
+        mode='full',
+    )
+    spec.complete_zero_state(
+        [
+            'Workspace panels are Explore, Discover, and Spec with 10% / 18% / 72% widths when Spec is active.',
+            'Plans and tasks persist in SQLite tables and execute sequentially with Sentinel and Criteria Validation.',
+        ]
+    )
+    ide.add_criterion(
+        'Full specs stay editable in Reviewing until the user clicks Approve.', spec.id
+    )
+    ide.add_criterion(
+        'Plans & Tasks appear as a read-only dropdown above Timing inside Spec.', spec.id
+    )
+    ide.add_criterion(
+        'Live Steering and Checkpoint Diff/Rollback remain accessible on Spec.', spec.id
+    )
+    spec.status = WorkStatus.REVIEWING
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _seed_spec_dropdown_execution(
+    ide: IdeService, *, expanded: bool, theme_mode: str = 'dark'
+) -> None:
+    import time
+
+    _ = theme_mode
+    now = time.time()
+    spec = ide.create_spec(
+        'Approve a spec once and let Dandy generate plans, run tasks sequentially with Sentinel, and validate all criteria.',
+        name='Spec Auto-Execution Pipeline',
+        mode='full',
+    )
+    spec.complete_zero_state(
+        [
+            'PlanningService chains incomplete plans automatically after Sentinel verification.',
+            'Spec detail shows read-only Plans & Tasks above Timing with clickable deviation badges.',
+        ]
+    )
+    ide.add_criterion('Approving a spec generates plans and immediately starts execution.', spec.id)
+    ide.add_criterion('Follow-up plans from Criteria Validation run automatically.', spec.id)
+    spec.mark_criterion_complete(0, True)
+    spec.timing.mark_started(now - 145.0)
+
+    plan_one = spec.add_plan(
+        'Wire Approve-and-Go Orchestration',
+        'Defer plan generation until Spec Approve and chain plans automatically.',
+    )
+    plan_one.checkpoint_sha = 'a1b2c3d4e5f67890'
+    plan_one.sentinel_summary = 'All 42 unit & smoke checks passed'
+    plan_one.timing.mark_started(now - 140.0)
+    plan_one.timing.mark_completed(now - 73.0)
+    task_one = plan_one.add_task('Add PlanningService.approve_spec and automatic plan chaining.')
+    task_one.status = WorkStatus.COMPLETE
+    task_two = plan_one.add_task('Auto-run Criteria Validation follow-up plans up to 3 rounds.')
+    task_two.status = WorkStatus.COMPLETE
+    plan_one.status = WorkStatus.COMPLETE
+
+    plan_two = spec.add_plan(
+        'Render Plans & Tasks Dropdown in Spec',
+        'Display read-only plans and tasks above Timing with clickable deviations and checkpoint controls.',
+    )
+    plan_two.timing.mark_started(now - 70.0)
+    task_three = plan_two.add_task('Add collapsible PLANS & TASKS section above TIMING.')
+    task_three.status = WorkStatus.COMPLETE
+    task_three.record_deviation(
+        'Adjusted compact viewport header widths so Diff and Rollback never overlap the toggle label.'
+    )
+    task_four = plan_two.add_task('Wire live steering input and deviation review banner on Spec.')
+    task_four.status = WorkStatus.IN_PROGRESS
+    task_five = plan_two.add_task('Update visual matrix scenarios and verify PNG captures.')
+    task_five.scouting = True
+    plan_two.status = WorkStatus.IN_PROGRESS
+    plan_two.add_steering_note('Keep chevron styling identical to the Timing dropdown.')
+
+    spec.status = WorkStatus.IN_PROGRESS
+    ide.planning._active_task = (spec.id, plan_two.id, task_four.id, 'live-spec-run')
+    ide.select_spec(spec.id)
+    ide.workspace.spec_plans_expanded = expanded
+    ide.workspace.spec_timing_expanded = False
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+
+
+def _s293_spec_plans_dropdown_expanded_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_spec_dropdown_execution(ide, expanded=True)
+    ide.scroll_spec_detail(240)
+    return RenderContext(ide=ide)
+
+
+def _s294_spec_plans_dropdown_expanded_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_spec_dropdown_execution(ide, expanded=True, theme_mode='light')
+    ide.scroll_spec_detail(240)
+    return RenderContext(ide=ide)
+
+
+def _s295_spec_plans_dropdown_compact_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_spec_dropdown_execution(ide, expanded=True)
+    ide.scroll_spec_detail(220)
+    return RenderContext(ide=ide)
+
+
+def _s296_spec_plans_dropdown_collapsed_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_spec_dropdown_execution(ide, expanded=False)
+    ide.workspace.spec_timing_expanded = True
+    ide.scroll_spec_detail(220)
     return RenderContext(ide=ide)
 
 
@@ -7449,7 +7645,7 @@ SCENARIOS: tuple[VisualScenario, ...] = (
     ),
     VisualScenario(
         '278_spec_completion_summary_dark',
-        'Dark theme completed Spec FULL showing standard Completion Summary section at top, muted header duration pill, and collapsed Timing section',
+        'Dark theme completed Spec FULL showing standard Completion Summary section at top and collapsed Timing section',
         _s278_spec_completion_summary_dark,
     ),
     VisualScenario(
@@ -7459,7 +7655,7 @@ SCENARIOS: tuple[VisualScenario, ...] = (
     ),
     VisualScenario(
         '280_plan_timing_drawer_dark',
-        'Dark theme completed Plan FULL showing muted duration pills on Plan header, list rows, and Task rows plus expanded Timing breakdown',
+        'Dark theme completed Plan FULL showing muted duration pills on Plan list rows and Task rows plus expanded Timing breakdown',
         _s280_plan_timing_drawer_dark,
     ),
     VisualScenario(
@@ -7517,5 +7713,31 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '291_discover_flowchart_bypass_lanes_light',
         'Light theme Diagram Inspector rendering a multi-bypass-edge flowchart TD with balanced obstacle-clearing corridors and non-overlapping edge labels',
         _s291_discover_flowchart_bypass_lanes_light,
+    ),
+    VisualScenario(
+        '292_spec_ready_approve_dark',
+        'Dark theme 3-panel layout with Discover INFO (18%) and Spec FULL (72%) ready in Reviewing with solid Approve button in detail header',
+        _s292_spec_ready_approve_dark,
+    ),
+    VisualScenario(
+        '293_spec_plans_dropdown_expanded_dark',
+        'Dark theme running Spec FULL with expanded read-only Plans & Tasks dropdown above Timing, Diff/Rollback buttons, deviation banner, and live steering bar',
+        _s293_spec_plans_dropdown_expanded_dark,
+    ),
+    VisualScenario(
+        '294_spec_plans_dropdown_expanded_light',
+        'Light theme running Spec FULL with expanded read-only Plans & Tasks dropdown above Timing, deviation pill, and live steering bar',
+        _s294_spec_plans_dropdown_expanded_light,
+    ),
+    VisualScenario(
+        '295_spec_plans_dropdown_compact_dark',
+        'Compact 1024x640 Dark theme running Spec FULL with expanded Plans & Tasks dropdown, deviation banner, and live steering bar',
+        _s295_spec_plans_dropdown_compact_dark,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '296_spec_plans_dropdown_collapsed_dark',
+        'Dark theme running Spec FULL with collapsed Plans & Tasks summary dropdown directly above expanded Timing breakdown',
+        _s296_spec_plans_dropdown_collapsed_dark,
     ),
 )

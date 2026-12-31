@@ -135,16 +135,12 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         )
         if workspace.question_slide.active
         else None,
-        workspace.task_deviations_scroll,
         workspace.spec_list_scroll,
         workspace.spec_detail_scroll,
         workspace.spec_focus_area,
-        workspace.plan_list_scroll,
-        workspace.plan_detail_scroll,
-        workspace.plan_focus_area,
-        workspace.plan_steering_open,
+        workspace.spec_plans_expanded,
+        workspace.spec_steering_open,
         workspace.spec_timing_expanded,
-        workspace.plan_timing_expanded,
         round(workspace.spinner.angle_degrees, 1),
         round(service.stats.pressure * 200),
         (
@@ -232,7 +228,8 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
                 selected_spec.pending_quick_approval,
                 len(selected_spec.questions),
                 selected_spec.unanswered_question_count,
-                selected_spec.plan_search_query,
+                len(selected_spec.active_steering_notes),
+                selected_spec.first_checkpoint_sha,
             )
             if selected_spec is not None
             else None
@@ -363,9 +360,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
             service.project.git_branch,
         ),
         workspace.show_archived_specs,
-        workspace.show_archived_plans,
-        workspace.show_archived_tasks,
-        workspace.pending_plan_rollback_id,
+        workspace.pending_spec_rollback_id,
         workspace.spec_create_mode,
         tuple(workspace.pending_spec_images),
         tuple(workspace.pending_spec_files),
@@ -406,12 +401,26 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
                 tuple(
                     (
                         plan.id,
+                        plan.name,
                         plan.status,
                         plan.archived,
+                        plan.verifying,
+                        plan.sentinel_summary,
                         round(plan.approval_countdown, 1),
                         plan.completed_task_count,
                         len(plan.active_tasks),
                         len(plan.unacknowledged_deviations),
+                        tuple(
+                            (
+                                task.id,
+                                task.status,
+                                task.scouting,
+                                task.brief is not None,
+                                len(task.deviations),
+                                len(task.unacknowledged_deviations),
+                            )
+                            for task in plan.active_tasks
+                        ),
                     )
                     for plan in selected_spec.plans
                 ),
@@ -535,11 +544,8 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         ),
         app._ui_text_selection,
         app.creating_spec,
-        app.creating_plan,
         app._spec_draft_name,
         app._spec_draft_end_state,
-        app._plan_draft_name,
-        app._plan_draft_state,
         app._current_discover_draft(),
         app._mouse_pos,
         app._dragging_splitter,

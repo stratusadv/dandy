@@ -290,6 +290,8 @@ def test_full_spec_to_plan_to_task_and_deviation_workflow(tmp_path: Path) -> Non
     ide.tick(0.1)
     assert spec.zero_state_ready
     assert spec.is_valid
+    assert spec.status == WorkStatus.REVIEWING
+    assert spec.plans == []
 
     ide.generate_plans_and_tasks()
     ide.tick(0.1)
@@ -328,7 +330,9 @@ def test_full_spec_to_plan_to_task_and_deviation_workflow(tmp_path: Path) -> Non
     dev_id = plan_alpha.tasks[0].deviations[0].id
     ide.acknowledge_deviation(dev_id)
     assert plan_alpha.status == WorkStatus.COMPLETE
-    assert spec.status == WorkStatus.PLANNING
+    # Acknowledging the last deviation auto-chains into the remaining incomplete plan.
+    assert spec.status == WorkStatus.IN_PROGRESS
+    assert spec.plans[1].status == WorkStatus.IN_PROGRESS
     ide.set_plan_status(WorkStatus.COMPLETE, plan_alpha.id)
     assert plan_alpha.status == WorkStatus.COMPLETE
 
@@ -383,7 +387,8 @@ def test_command_palette_search_and_execution(tmp_path: Path) -> None:
     chosen = ide.palette.selected_item()
     assert chosen is not None and chosen.category == PaletteCategory.PLAN
     ide.execute_palette_item(chosen)
-    assert ide.workspace.active_panel == "plan"
+    assert ide.workspace.active_panel == "spec"
+    assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_plan is not None
     assert ide.planning.library.selected_plan.name == "Plan Beta"
 
@@ -414,7 +419,8 @@ def test_agent_console_records_lifecycle_and_jumps_to_task(tmp_path: Path) -> No
     ide.select_panel("explore")
     task_entry = next(entry for entry in entries if entry.task_id == task.id)
     assert ide.jump_to_console_entry(task_entry) is True
-    assert ide.workspace.active_panel == "plan"
+    assert ide.workspace.active_panel == "spec"
+    assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_task is task
 
     ide.set_agent_console_height(300)
@@ -552,8 +558,9 @@ def test_cycle_status_methods_advance_spec_plan_and_task(tmp_path: Path) -> None
     plan = ide.create_plan("Status Plan", "Ready")
     task = ide.create_task("Status Task", plan_id=plan.id)
 
-    assert ide.cycle_spec_status() is spec
     assert spec.status == WorkStatus.REVIEWING
+    assert ide.cycle_spec_status() is spec
+    assert spec.status == WorkStatus.APPROVED
     assert ide.cycle_plan_status() is plan
     assert plan.status == WorkStatus.REVIEWING
     assert ide.cycle_task_status() is task
@@ -567,6 +574,7 @@ def test_archive_workflow_preserves_state_guards_running_and_reveals_from_palett
     spec_one = ide.create_spec("Primary Spec")
     ide.add_criterion("Primary ready", spec_one.id)
     ide.tick(0.1)
+    spec_one.plans.clear()
     plan_one = ide.create_plan("Active Plan", "Active state", spec_id=spec_one.id)
     plan_two = ide.create_plan("Backup Plan", "Backup state", spec_id=spec_one.id)
     ide.select_plan(plan_one.id, spec_id=spec_one.id)
@@ -600,12 +608,10 @@ def test_archive_workflow_preserves_state_guards_running_and_reveals_from_palett
     ide.tick(0.1)
     assert task_one.status == WorkStatus.COMPLETE
 
-    ide.set_show_archived("task", True)
-    assert ide.step_task(1) is task_two
-    assert plan_one.selected_task_id == task_two.id
+    from dandy_ide.domain.exceptions import UnknownPanelUsageError
 
-    ide.set_show_archived("task", False)
-    assert plan_one.selected_task_id == task_one.id
+    with pytest.raises(UnknownPanelUsageError):
+        ide.set_show_archived("plan", True)
 
     ide.set_plan_status(WorkStatus.REVIEWING, plan_two.id)
     ide.set_plan_archived(True, plan_two.id)
@@ -618,8 +624,8 @@ def test_archive_workflow_preserves_state_guards_running_and_reveals_from_palett
     assert chosen is not None and chosen.category == PaletteCategory.PLAN
     assert "Archived" in chosen.subtitle
     ide.execute_palette_item(chosen)
-    assert ide.workspace.active_panel == "plan"
-    assert ide.workspace.show_archived_plans is True
+    assert ide.workspace.active_panel == "spec"
+    assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_plan is plan_two
 
     ide.set_plan_archived(False, plan_two.id)
@@ -722,6 +728,7 @@ def test_spec_auto_validates_criteria_and_creates_followup_plan_when_missing(
     ide.add_criterion("API returns 200", spec.id)
     ide.add_criterion("Metrics exported", spec.id)
     ide.tick(0.1)
+    spec.plans.clear()
 
     plan = ide.create_plan("Initial Plan", "Implement API", spec.id)
     ide.create_task("Build endpoint", plan.id)
@@ -744,28 +751,24 @@ def test_spec_auto_validates_criteria_and_creates_followup_plan_when_missing(
     assert plan.status == WorkStatus.COMPLETE
     assert spec.validating_criteria is True
 
-    ide.tick(0.1)
-    assert spec.validating_criteria is False
-    assert spec.is_criterion_complete(0) is True
-    assert spec.is_criterion_complete(1) is False
-    assert spec.status != WorkStatus.COMPLETE
-    assert FeedbackEvent.SPEC_COMPLETE not in sound.events
-    assert len(spec.plans) == 2
-    followup = spec.plans[1]
-    assert followup.name == "Export Metrics"
-    assert followup.status == WorkStatus.PLANNING
-    assert len(followup.tasks) == 1
-
+    # Follow-up plan created by criteria validation auto-runs immediately and triggers the next validation round.
     bot.next_validation_result = BotResult(
         success=True,
         kind="validate_criteria",
         validated_criteria=(0, 1),
     )
-    ide.set_plan_status(WorkStatus.APPROVED, followup.id)
-    ide.tick(5.1)
+    ide.tick(0.1)
+    assert spec.is_criterion_complete(0) is True
+    assert len(spec.plans) == 2
+    followup = spec.plans[1]
+    assert followup.name == "Export Metrics"
+    assert len(followup.tasks) == 1
     assert followup.status == WorkStatus.COMPLETE
+    assert spec.validating_criteria is True
+
     sound.events.clear()
     ide.tick(0.1)
+    assert spec.validating_criteria is False
     assert spec.all_criteria_complete is True
     assert spec.status == WorkStatus.COMPLETE
     assert FeedbackEvent.SPEC_COMPLETE in sound.events
@@ -819,6 +822,7 @@ def test_partial_criteria_validation_without_follow_up_plans_logs_notice_and_sum
     ide.add_criterion("First check", spec.id)
     ide.add_criterion("Second check", spec.id)
     ide.tick(0.1)
+    spec.plans.clear()
 
     plan = ide.create_plan("Only Plan", "Implement first check", spec.id)
     bot.next_validation_result = BotResult(
@@ -862,6 +866,7 @@ def test_concurrent_approved_plans_and_deviation_review_triggers_validation(
     spec = ide.create_spec("Concurrent approved plans")
     ide.add_criterion("Both plans finish cleanly", spec.id)
     ide.tick(0.1)
+    spec.plans.clear()
 
     p1 = ide.create_plan("Plan One", "First", spec.id)
     ide.create_task("Task one", p1.id)
@@ -911,7 +916,8 @@ def test_discover_chat_read_only_links_and_spec_plan_creation(
 
     created_plan = ide.create_plan_from_discover(chat.id, created_spec.id)
     assert created_plan is not None
-    assert ide.workspace.active_panel == "plan"
+    assert ide.workspace.active_panel == "spec"
+    assert ide.workspace.spec_plans_expanded is True
 
     from dandy_ide.domain.discover import IdeLink
 
@@ -1057,11 +1063,13 @@ def test_discover_in_chat_links_open_every_ide_destination(
     assert ide.planning.library.selected_spec is spec
 
     assert ide.open_ide_link(by_kind["plan"]) is True
-    assert ide.workspace.active_panel == "plan"
+    assert ide.workspace.active_panel == "spec"
+    assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_plan is plan
 
     assert ide.open_ide_link(by_kind["task"]) is True
-    assert ide.workspace.active_panel == "plan"
+    assert ide.workspace.active_panel == "spec"
+    assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_task is task
 
     assert ide.open_ide_link(by_kind["deviation"]) is True
@@ -1197,15 +1205,15 @@ def test_git_changes_refresh_on_enter_mode_switch_and_four_second_interval(
     assert code_repo.porcelain_calls == after_spec_switch + 2
     assert len(ide.explorer.explorer.git_changes.items) == 1
 
-    ide.select_panel("plan")
-    after_plan_switch = code_repo.porcelain_calls
+    ide.select_panel("discover")
+    after_discover_switch = code_repo.porcelain_calls
     code_repo.porcelain = " M main.py\n?? added.py\n"
     assert ide.explorer_open_recent_change("untracked:added.py") is True
     assert ide.workspace.active_panel == "explore"
     assert ide.explorer.explorer.is_changes_mode is True
     assert ide.explorer.explorer.git_changes.selected_key == "untracked:added.py"
     assert ide.explorer.explorer.focus_area == "viewer"
-    assert code_repo.porcelain_calls == after_plan_switch + 1
+    assert code_repo.porcelain_calls == after_discover_switch + 1
 
     ide.explorer_set_mode("files")
     calls_in_files = code_repo.porcelain_calls
@@ -1474,6 +1482,7 @@ def test_stopped_agent_result_notifies_user_logs_error_and_close_saves_halt(
     spec = ide.create_spec("Surface halted runs loudly")
     ide.add_criterion("Halts notify the user", spec.id)
     ide.tick(0.1)
+    spec.plans.clear()
     plan = ide.create_plan("Icon Sweep", "Normalize icons", spec.id)
     first_task = ide.create_task("Update manifest", plan.id)
     second_task = ide.create_task("Run lint", plan.id)
@@ -1556,7 +1565,7 @@ def test_reset_workspace_clears_project_state_and_persists_clean_entry(
     ide.toggle_agent_console(open_state=True)
     ide.set_agent_console_height(320)
     ide.explorer_set_tree_width(340)
-    ide.select_panel("plan")
+    ide.select_panel("spec")
 
     ide.toggle_project_dropdown()
     assert ide.workspace.project_dropdown_open is True
@@ -2235,12 +2244,14 @@ def test_spec_questions_gate_plans_suggest_criteria_and_hold_ambiguous_quick_spe
     assert ide.workspace.inspected_question_id is None
     assert full_spec.asking_questions is False
     assert full_spec.unanswered_question_count == 0
-    assert full_spec.status == WorkStatus.PLANNING
+    assert full_spec.status == WorkStatus.REVIEWING
     assert len(bot.suggest_criteria_calls) == 1
     ide.tick(0.1)
     assert "Three-way merge resolves concurrent spec edits cleanly" in full_spec.criteria
-
-    ide.generate_plans_and_tasks(full_spec.id)
+    # Once criteria land, spec awaits explicit approval before generating plans.
+    assert full_spec.status == WorkStatus.REVIEWING
+    assert len(bot.plans_decisions) == 0
+    ide.approve_spec(full_spec.id)
     assert len(bot.plans_decisions) == 1
     assert len(bot.plans_decisions[0]) == 3
     ide.tick(0.1)
@@ -2427,6 +2438,7 @@ def test_partial_and_failed_validation_transition_out_of_in_progress_and_allow_r
     ide.add_criterion("Criterion B", spec.id)
     ide.add_criterion("Criterion C", spec.id)
     ide.tick(0.1)
+    spec.plans.clear()
 
     plan1 = ide.create_plan("Initial Plan", "Implement A", spec.id)
     ide.create_task("Implement A", plan1.id)
@@ -2447,21 +2459,18 @@ def test_partial_and_failed_validation_transition_out_of_in_progress_and_allow_r
     assert plan1.status == WorkStatus.COMPLETE
     assert spec.validating_criteria is True
 
-    ide.tick(0.1)
-    assert spec.validating_criteria is False
-    assert spec.status == WorkStatus.REVIEWING
-    assert len(spec.active_plans) == 2
-    plan2 = spec.active_plans[1]
-
+    # Follow-up plan auto-runs on creation and triggers the next validation round, which fails.
     bot.next_validation_result = BotResult(
         success=False,
         kind="validate_criteria",
         error="Temporary LLM timeout",
     )
-    ide.set_plan_status(WorkStatus.APPROVED, plan2.id)
-    ide.tick(5.1)
+    ide.tick(0.1)
+    assert len(spec.active_plans) == 2
+    plan2 = spec.active_plans[1]
     assert plan2.status == WorkStatus.COMPLETE
     assert spec.validating_criteria is True
+
     ide.tick(0.1)
     assert spec.validating_criteria is False
     assert spec.status == WorkStatus.ATTENTION
@@ -2732,6 +2741,8 @@ def test_zero_state_without_questions_auto_suggests_criteria_and_manual_suggest_
     assert spec.suggesting_criteria is False
     assert len(spec.criteria) == 2
     assert spec.is_valid is True
+    assert spec.status == WorkStatus.REVIEWING
+    assert spec.generating_plans is False
 
     spec.criteria.clear()
     assert spec.can_suggest_criteria is True
@@ -2743,6 +2754,9 @@ def test_zero_state_without_questions_auto_suggests_criteria_and_manual_suggest_
     assert spec.suggesting_criteria is False
     assert len(spec.criteria) == 2
     assert spec.is_valid is True
+    assert spec.status == WorkStatus.REVIEWING
+    ide.approve_spec(spec.id)
+    assert spec.generating_plans is True
 
 
 def test_specification_from_dict_normalizes_in_progress_to_halted() -> None:
@@ -2831,7 +2845,7 @@ def test_restart_resumes_ui_surface_and_announces_halted_plan(tmp_path: Path) ->
     plan = ide.create_plan("Resume Plan", "Ship it")
     task = ide.create_task("Do the work", plan_id=plan.id)
     ide.run_task(task.id)
-    ide.select_panel("plan")
+    ide.select_panel("spec")
     ide.toggle_agent_console()
     assert ide.console.console.open is True
 
@@ -2846,11 +2860,31 @@ def test_restart_resumes_ui_surface_and_announces_halted_plan(tmp_path: Path) ->
         bot_runner=FakeBotRunner(),
         state_repository=state_repo,
     )
-    assert restarted.workspace.active_panel == "plan"
+    assert restarted.workspace.active_panel == "spec"
     assert restarted.console.console.open is True
     assert restarted.planning.resumable_plan_id == plan.id
     assert "Resume Plan" in restarted.notice
     assert "resume" in restarted.notice.lower()
+
+
+def test_legacy_saved_plan_panel_migrates_to_spec_on_load(tmp_path: Path) -> None:
+    state_repo = InMemoryStateRepo()
+    state_repo.data["projects"] = {
+        str(tmp_path): {
+            "active_panel": "plan",
+            "specifications": [],
+        }
+    }
+    ide = IdeService(
+        project_root=tmp_path,
+        stats_repository=FakeStatsRepo(),
+        tree_repository=FakeTreeRepo(),
+        document_repository=FakeDocRepo(),
+        agent_runner=FakeAgentRunner(),
+        bot_runner=FakeBotRunner(),
+        state_repository=state_repo,
+    )
+    assert ide.workspace.active_panel == "spec"
 
 
 def test_debounced_saves_coalesce_high_frequency_churn_and_flush_on_close(
@@ -3314,7 +3348,9 @@ def test_plan_deviation_fix_creates_plan_or_raises_and_reports_error_when_nothin
         "Add jitter spread test",
     ]
     assert spec.selected_plan_id == fix_plan.id
+    assert fix_plan.status == WorkStatus.IN_PROGRESS
     assert "Fix Retry Jitter RNG" in ide.notice
+    ide.halt_agent()
 
     # 2. Bot reports nothing to fix -> emits ERROR feedback, notice, and console error (no new plan).
     bot.next_job_id = "fix-job-2"

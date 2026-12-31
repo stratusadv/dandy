@@ -207,16 +207,11 @@ def test_spec_plan_and_palette_scrollbars_support_click_to_drag(tmp_path: Path) 
             app.service.create_task(f"Implement step #{index + 1}", plan.id)
 
         app.service.select_panel("spec")
+        app.service.workspace.spec_plans_expanded = True
         app.run_frame(1.0)
         detail_bar = _find_scrollbar(app, "spec_detail")
         _drag(app, detail_bar.thumb.center, (detail_bar.track.centerx, detail_bar.track.bottom))
         assert app.service.workspace.spec_detail_scroll > 0
-
-        app.service.select_panel("plan")
-        app.run_frame(1.0)
-        plan_bar = _find_scrollbar(app, "plan_detail")
-        _drag(app, plan_bar.thumb.center, (plan_bar.track.centerx, plan_bar.track.bottom))
-        assert app.service.workspace.plan_detail_scroll > 0
 
         app.service.open_command_palette()
         app.run_frame(1.0)

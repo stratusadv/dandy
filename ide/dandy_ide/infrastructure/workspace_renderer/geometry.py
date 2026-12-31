@@ -186,6 +186,13 @@ class SpecWidgets(TypedDict, total=False):
     spec_images_header: pygame.Rect
     spec_images_box: pygame.Rect
     divider_spec_images_y: int
+    divider_plans_y: int
+    plans_header: pygame.Rect
+    plans_box: pygame.Rect
+    plans_measured: object | None
+    checkpoint_diff: pygame.Rect
+    checkpoint_rollback: pygame.Rect
+    plan_deviation_buttons: list[tuple[str, pygame.Rect]]
     divider_timing_y: int
     timing_header: pygame.Rect
     timing_box: pygame.Rect
@@ -195,9 +202,11 @@ class SpecWidgets(TypedDict, total=False):
     remake_btn: pygame.Rect
     ask_questions: pygame.Rect
     convert_to_full: pygame.Rect
-    generate_plans: pygame.Rect
+    halt_agent: pygame.Rect
+    cancel_approval_btn: pygame.Rect
+    approve_btn: pygame.Rect
+    toggle_steer: pygame.Rect
     status_btn: pygame.Rect
-    duration_pill: pygame.Rect
     quick_badge: pygame.Rect
     edit_spec_name: pygame.Rect
     source_chat_btn: pygame.Rect
@@ -213,6 +222,15 @@ class SpecWidgets(TypedDict, total=False):
     classifying_box: pygame.Rect
     question_banner: pygame.Rect
     question_action: pygame.Rect
+    deviation_banner: pygame.Rect
+    deviation_action: pygame.Rect
+    steering_visible: bool
+    steer_input: pygame.Rect
+    steer_send: pygame.Rect
+    steer_notes_rect: pygame.Rect
+    rollback_banner: pygame.Rect
+    rollback_cancel: pygame.Rect
+    rollback_confirm: pygame.Rect
     context_header: pygame.Rect
     context_box: pygame.Rect
     divider_context_next_y: int
@@ -242,83 +260,7 @@ class SpecWidgets(TypedDict, total=False):
     add_criterion: pygame.Rect
 
 
-class PlanWidgets(TypedDict, total=False):
-    view_state: PanelViewState
-    compact_area: pygame.Rect
-    compact_rows: list[tuple[str, pygame.Rect]]
-    locked: bool
-    open_spec: pygame.Rect
-    new_plan: pygame.Rect
-    toggle_archived: pygame.Rect
-    search: pygame.Rect
-    list_pane: pygame.Rect
-    detail_pane: pygame.Rect
-    detail_viewport: pygame.Rect
-    detail_total: int
-    detail_capacity: int
-    detail_scroll: int
-    edit_state_span: tuple[int, int] | None
-    target_inner_width: int
-    target_card_width: int
-    plan_rows: list[tuple[str, pygame.Rect]]
-    section_dividers: list[tuple[str, pygame.Rect]]
-    plan_list_area: pygame.Rect
-    plan_list_total: int
-    plan_list_capacity: int
-    plan_list_scroll: int
-    detail_header: pygame.Rect
-    new_plan_name_header: pygame.Rect
-    new_plan_state_header: pygame.Rect
-    new_plan_name: pygame.Rect
-    new_plan_state: pygame.Rect
-    submit_plan: pygame.Rect
-    all_archived: bool
-    archive_btn: pygame.Rect
-    generate_tasks: pygame.Rect
-    halt_agent: pygame.Rect
-    cancel_approval_btn: pygame.Rect
-    approve_btn: pygame.Rect
-    status_btn: pygame.Rect
-    duration_pill: pygame.Rect
-    edit_plan_name: pygame.Rect
-    plan_state_header: pygame.Rect
-    checkpoint_rollback: pygame.Rect
-    checkpoint_diff: pygame.Rect
-    edit_plan_state: pygame.Rect
-    divider_state_tasks_y: int
-    divider_timing_y: int
-    timing_header: pygame.Rect
-    timing_box: pygame.Rect
-    timing_rows: list[tuple[str, str]]
-    new_task_input: pygame.Rect
-    add_task: pygame.Rect
-    steering_visible: bool
-    steer_input: pygame.Rect
-    steer_send: pygame.Rect
-    steer_notes_rect: pygame.Rect
-    rollback_banner: pygame.Rect
-    rollback_cancel: pygame.Rect
-    rollback_confirm: pygame.Rect
-    task_deviation_banners: dict[str, pygame.Rect]
-    task_deviation_acks: dict[str, pygame.Rect]
-    tasks_header: pygame.Rect
-    toggle_archived_tasks: pygame.Rect
-    toggle_steer: pygame.Rect
-    tasks_list_area: pygame.Rect
-    task_rows: list[tuple[str, pygame.Rect]]
-    task_row_lines: dict[str, list[str]]
-    task_markdown: dict[str, object]
-    plan_state_markdown: object | None
-    link_buttons: list[tuple[object, pygame.Rect]]
-    diagram_toggle_buttons: list[tuple[str, pygame.Rect]]
-    diagram_expand_buttons: list[tuple[str, str, pygame.Rect]]
-    tasks_total: int
-    tasks_capacity: int
-    tasks_scroll: int
-    selected_task_span: tuple[int, int] | None
-
-
-PanelWidgets = ExploreWidgets | DiscoverWidgets | SpecWidgets | PlanWidgets
+PanelWidgets = ExploreWidgets | DiscoverWidgets | SpecWidgets
 
 
 @dataclass(frozen=True)

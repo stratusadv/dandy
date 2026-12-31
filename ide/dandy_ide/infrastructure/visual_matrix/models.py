@@ -20,13 +20,10 @@ class RenderContext:
     buffer: str = ''
     cursor: int | None = None
     creating_spec: bool = False
-    creating_plan: bool = False
     mouse_pos: tuple[int, int] | None = None
     dragging_splitter: bool = False
     spec_draft_name: str = ''
     spec_draft_end_state: str = ''
-    plan_draft_name: str = ''
-    plan_draft_state: str = ''
     discover_draft: str = ''
     ui_selection: UiTextSelection | None = None
     synapse_bolts: tuple[SynapseBolt, ...] = ()

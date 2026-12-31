@@ -21,7 +21,6 @@ from dandy_ide.infrastructure.workspace_renderer.layout_overlays import (
     repo_search_widgets,
     system_dropdown_widgets,
 )
-from dandy_ide.infrastructure.workspace_renderer.layout_plan import widgets as plan_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_settings import widgets as settings_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_spec import widgets as spec_widgets
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
@@ -34,7 +33,6 @@ def layout(
     size: tuple[int, int],
     ide: IdeService,
     creating_spec: bool = False,
-    creating_plan: bool = False,
     active_field: str | None = None,
     painter: 'Painter | None' = None,
     buffer: str = '',
@@ -141,7 +139,7 @@ def layout(
         )
         view_state = ide.workspace.view_state(panel_id)
         available_body_height = max(0, window_height - metrics.panel_header_height - 1)
-        has_footer = view_state == PanelViewState.FULL or panel_id in ('discover', 'spec', 'plan')
+        has_footer = view_state == PanelViewState.FULL or panel_id in ('discover', 'spec')
         if has_footer and available_body_height > footer_height * 3:
             body_height = available_body_height - footer_height - 1
             body_rect = pygame.Rect(
@@ -192,6 +190,7 @@ def layout(
                 ide.planning.library,
                 metrics,
                 creating_spec=creating_spec,
+                agent_running=ide.planning.is_agent_running,
                 show_archived=ide.workspace.show_archived_specs,
                 target_panel_width=usable_target_width,
                 list_scroll=ide.workspace.spec_list_scroll,
@@ -199,28 +198,10 @@ def layout(
                 active_field=active_field,
                 painter=painter,
                 diagram_source_keys=ide.discover.library.diagram_source_keys,
+                plans_expanded=ide.workspace.spec_plans_expanded,
+                steering_open=ide.workspace.spec_steering_open,
+                pending_rollback_spec_id=ide.workspace.pending_spec_rollback_id,
                 timing_expanded=ide.workspace.spec_timing_expanded,
-            )
-        elif panel_id == 'plan':
-            widgets[panel_id] = plan_widgets(
-                body_rect,
-                header_rect,
-                view_state,
-                ide.planning.library,
-                metrics,
-                creating_plan=creating_plan,
-                agent_running=ide.planning.is_agent_running,
-                show_archived=ide.workspace.show_archived_plans,
-                show_archived_tasks=ide.workspace.show_archived_tasks,
-                target_panel_width=usable_target_width,
-                list_scroll=ide.workspace.plan_list_scroll,
-                detail_scroll=ide.workspace.plan_detail_scroll,
-                steering_open=ide.workspace.plan_steering_open,
-                active_field=active_field,
-                pending_rollback_plan_id=ide.workspace.pending_plan_rollback_id,
-                painter=painter,
-                diagram_source_keys=ide.discover.library.diagram_source_keys,
-                timing_expanded=ide.workspace.plan_timing_expanded,
             )
         cursor_x += panel_width
 

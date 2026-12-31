@@ -170,12 +170,9 @@ def extract_rain_ledges(
                     ('criterion_input', 0.58),
                     ('add_criterion', 0.56),
                     ('add_criterion_button', 0.56),
-                    ('generate_plans', 0.58),
                     ('approve_btn', 0.62),
                     ('approve_button', 0.62),
                     ('steer_input', 0.58),
-                    ('new_task_input', 0.58),
-                    ('task_input', 0.58),
                     ('commit_input', 0.56),
                     ('commit_btn', 0.60),
                     ('changes_btn', 0.48),
@@ -191,9 +188,7 @@ def extract_rain_ledges(
                 for list_key, max_items, base_w in (
                     ('cards', 6, 0.52),
                     ('spec_rows', 6, 0.52),
-                    ('plan_rows', 6, 0.52),
                     ('chat_rows', 5, 0.44),
-                    ('task_rows', 5, 0.44),
                     ('compact_rows', 4, 0.36),
                 ):
                     items = panel_map.get(list_key)

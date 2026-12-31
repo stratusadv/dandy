@@ -65,7 +65,6 @@ def test_defaults_from_schema():
         "keybindings.panel_explore",
         "keybindings.panel_discover",
         "keybindings.panel_spec",
-        "keybindings.panel_plan",
         "keybindings.navigate_back",
         "keybindings.explore_changes",
         "keybindings.find_in_file",

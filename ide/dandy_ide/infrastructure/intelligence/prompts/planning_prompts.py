@@ -182,6 +182,12 @@ def plans_and_tasks_prompt(
         .list(
             [
                 (
+                    'If the Zero State facts show the desired End State and every Completion '
+                    'Criterion are ALREADY completely satisfied in the codebase with no '
+                    'remaining work, return `plans: []` and `already_complete: true`. NEVER '
+                    'emit a placeholder plan such as "N/A", "None", or "No changes needed".'
+                ),
+                (
                     'Bias strongly toward minimalism: default to a SINGLE focused plan (1-3 '
                     'concrete tasks) whenever one cohesive pass can cleanly take the project '
                     'from the Zero State to the End State. Fewer, tighter plans are strictly '

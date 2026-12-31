@@ -116,6 +116,26 @@ def handle_click(
         service.cycle_spec_status()
         return HandledClick()
 
+    if 'halt_agent' in widgets and widgets['halt_agent'].collidepoint(position):
+        service.halt_agent()
+        return HandledClick()
+
+    if 'cancel_approval_btn' in widgets and widgets['cancel_approval_btn'].collidepoint(position):
+        spec = service.planning.library.selected_spec
+        if spec is not None:
+            service.cancel_spec_approval(spec.id)
+        return HandledClick()
+
+    if 'approve_btn' in widgets and widgets['approve_btn'].collidepoint(position):
+        spec = service.planning.library.selected_spec
+        if spec is not None:
+            if spec.status.value in ('halted', 'errored'):
+                service.resume_spec(spec.id)
+            else:
+                with contextlib.suppress(DandyUsageError):
+                    service.approve_spec(spec.id)
+        return HandledClick()
+
     if 'archive_btn' in widgets and widgets['archive_btn'].collidepoint(position):
         spec = service.planning.library.selected_spec
         if spec is not None:
@@ -143,13 +163,6 @@ def handle_click(
             return RemakeSpec()
         return HandledClick()
 
-    if 'generate_plans' in widgets and widgets['generate_plans'].collidepoint(position):
-        spec = service.planning.library.selected_spec
-        if spec is not None and spec.is_valid and not spec.archived and not spec.generating_plans:
-            with contextlib.suppress(DandyUsageError):
-                service.generate_plans_and_tasks()
-        return HandledClick()
-
     if 'detail_viewport' in widgets:
         in_viewport = widgets['detail_viewport'].collidepoint(position)
     else:
@@ -170,6 +183,27 @@ def handle_click(
         ):
             service.inspect_spec_question(spec_id=spec.id)
             return HandledClick()
+
+        if (
+            'deviation_action' in widgets and widgets['deviation_action'].collidepoint(position)
+        ) or ('deviation_banner' in widgets and widgets['deviation_banner'].collidepoint(position)):
+            service.inspect_deviation()
+            return HandledClick()
+
+        if 'rollback_cancel' in widgets and widgets['rollback_cancel'].collidepoint(position):
+            service.cancel_spec_rollback()
+            return HandledClick()
+
+        if 'rollback_confirm' in widgets and widgets['rollback_confirm'].collidepoint(position):
+            service.confirm_spec_rollback(spec.id)
+            return ClearField(cancel_create='spec')
+
+        if 'steer_send' in widgets and widgets['steer_send'].collidepoint(position):
+            return CommitField()
+
+        if 'steer_input' in widgets and widgets['steer_input'].collidepoint(position):
+            service.set_spec_focus_area('detail')
+            return ActivateField('spec_steer', '')
 
         if 'criterion_field' in widgets and widgets['criterion_field'].collidepoint(position):
             service.set_spec_focus_area('detail')
@@ -193,6 +227,26 @@ def handle_click(
                 if expand_rect.collidepoint(position):
                     service.open_diagram_inspector(source_text, title_text)
                     return HandledClick()
+
+            if 'checkpoint_diff' in widgets and widgets['checkpoint_diff'].collidepoint(position):
+                service.view_spec_checkpoint_diff(spec.id)
+                return HandledClick()
+
+            if 'checkpoint_rollback' in widgets and widgets['checkpoint_rollback'].collidepoint(
+                position
+            ):
+                service.arm_spec_rollback(spec.id)
+                return HandledClick()
+
+            for dev_id, dev_rect in widgets.get('plan_deviation_buttons', []):
+                if dev_rect.collidepoint(position):
+                    service.inspect_deviation(dev_id)
+                    return HandledClick()
+
+            if 'plans_header' in widgets and widgets['plans_header'].collidepoint(position):
+                service.workspace.spec_plans_expanded = not service.workspace.spec_plans_expanded
+                service.emit(FeedbackEvent.NAVIGATE)
+                return HandledClick()
 
             if 'timing_header' in widgets and widgets['timing_header'].collidepoint(position):
                 service.workspace.spec_timing_expanded = not service.workspace.spec_timing_expanded

@@ -664,7 +664,7 @@ def _collect_state_rows(
             ),
             detail=(
                 f'Spec focus: {getattr(workspace, "spec_focus_area", "?")}\n'
-                f'Plan focus: {getattr(workspace, "plan_focus_area", "?")}\n'
+                f'Spec plans expanded: {getattr(workspace, "spec_plans_expanded", False)}\n'
                 f'Active effects: {", ".join(frame_perf.active_effects) or "none"}\n'
                 f'Diagram modal: {getattr(workspace, "inspected_diagram", None) is not None}\n'
                 f'Question modal: {getattr(workspace, "inspected_question_id", None)}\n'

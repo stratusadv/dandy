@@ -48,7 +48,6 @@ def test_default_keymap_covers_the_whole_registry():
     assert keymap.chord_text("panel_explore") == "1"
     assert keymap.chord_text("panel_discover") == "2"
     assert keymap.chord_text("panel_spec") == "3"
-    assert keymap.chord_text("panel_plan") == "4"
     assert keymap.chord_text("command_palette") == "ctrl+p"
     assert keymap.chord_text("command_palette_commands") == "ctrl+shift+p"
     assert keymap.chord_text("keybindings") == "ctrl+k"
@@ -62,9 +61,9 @@ def test_default_keymap_covers_the_whole_registry():
 
 def test_override_wins_and_unknown_entries_are_ignored():
     keymap = Keymap.from_mapping(
-        {"panel_plan": "ctrl+t", "panel_nonsense": "ctrl+x", "bogus": "+"}
+        {"panel_spec": "ctrl+t", "panel_nonsense": "ctrl+x", "bogus": "+"}
     )
-    assert keymap.chord_text("panel_plan") == "ctrl+t"
+    assert keymap.chord_text("panel_spec") == "ctrl+t"
     assert keymap.chord_text("panel_explore") == "1"
     assert keymap.bindings().keys() == set(COMMANDS)
 
@@ -88,10 +87,10 @@ def test_command_for_only_answers_in_its_own_scope():
 
 def test_rebind_steals_the_chord_from_the_command_that_had_it():
     keymap = Keymap()
-    assert keymap.rebind("panel_explore", KeyChord(key="4")) is True
-    assert keymap.chord_text("panel_explore") == "4"
-    assert keymap.chord_text("panel_plan") == ""
-    assert keymap.command_for(KeyChord(key="4"), GLOBAL_SCOPE) == "panel_explore"
+    assert keymap.rebind("panel_explore", KeyChord(key="3")) is True
+    assert keymap.chord_text("panel_explore") == "3"
+    assert keymap.chord_text("panel_spec") == ""
+    assert keymap.command_for(KeyChord(key="3"), GLOBAL_SCOPE) == "panel_explore"
 
 
 def test_rebind_across_scopes_keeps_both_commands():

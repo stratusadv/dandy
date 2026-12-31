@@ -216,3 +216,34 @@ class TestAssembleStreamedCompletionBody(TestCase):
             assemble_streamed_completion_body(chunks, max_characters=100)
 
         self.assertIn('exceeded the maximum size', str(caught.exception))
+
+    def test_long_healthy_stream_resets_ignored_line_counter_between_data_frames(self) -> None:
+        from dandy.infrastructure.http.streaming import _MAX_IGNORED_SSE_LINES
+
+        chunk_count = _MAX_IGNORED_SSE_LINES + 50
+        chunk_line = f'data: {json.dumps(content_chunk("a"))}'
+
+        def _long_stream():
+            for _ in range(chunk_count):
+                yield chunk_line
+                yield ''
+            yield 'data: [DONE]'
+            yield ''
+
+        body = assemble_streamed_completion_body(_long_stream())
+
+        self.assertEqual(len(body['choices'][0]['message']['content']), chunk_count)
+
+    def test_too_many_consecutive_ignored_lines_raises(self) -> None:
+        from dandy.infrastructure.http.streaming import _MAX_IGNORED_SSE_LINES
+
+        def _flood_stream():
+            for _ in range(_MAX_IGNORED_SSE_LINES + 1):
+                yield ': keep-alive'
+            yield f'data: {json.dumps(content_chunk("late"))}'
+            yield 'data: [DONE]'
+
+        with self.assertRaises(HttpConnectorError) as caught:
+            assemble_streamed_completion_body(_flood_stream())
+
+        self.assertIn('empty or keep-alive frames', str(caught.exception))

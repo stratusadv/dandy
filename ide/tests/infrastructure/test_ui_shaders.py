@@ -61,7 +61,7 @@ def test_collect_workspace_shader_effects_is_empty_by_default(tmp_path) -> None:
     ide = _make_ide(tmp_path)
     ide.create_discover_chat('Shader test')
 
-    for panel in ('explore', 'discover', 'spec', 'plan'):
+    for panel in ('explore', 'discover', 'spec'):
         ide.select_panel(panel)
         rects = layout((1280, 800), ide)
         assert collect_workspace_shader_effects(rects, ide) == ()
@@ -330,19 +330,6 @@ def test_desk_moths_follow_keyboard_selected_list_items(tmp_path) -> None:
     assert target_a is not None and target_b is not None
     assert target_a[1] > target_b[1]
 
-    ide.select_spec(spec_b.id)
-    ide.select_panel('plan')
-    ide.set_plan_focus_area('tasks')
-    ide.select_task(task_1.id)
-    rects_t1 = layout((1280, 800), ide)
-    target_t1 = resolve_moth_focus_target(rects_t1, ide)
-
-    ide.select_task(task_2.id)
-    rects_t2 = layout((1280, 800), ide)
-    target_t2 = resolve_moth_focus_target(rects_t2, ide)
-    assert target_t1 is not None and target_t2 is not None
-    assert target_t2[1] > target_t1[1]
-
 
 def test_all_new_effect_glsl_shaders_compile_and_render() -> None:
     from dandy_ide.infrastructure.effects.ambient import (
@@ -550,19 +537,17 @@ def test_desk_moths_resolve_focus_targets_and_smooth_edge_orbits(tmp_path) -> No
     )
 
     ide = _make_ide(tmp_path)
-    spec = ide.create_spec('Smooth desk moths', name='Moths')
-    spec.complete_zero_state(['Ready'])
-    ide.add_criterion('Moths fly smoothly', spec.id)
-    plan_a = ide.create_plan('Plan A', 'First plan', spec_id=spec.id)
-    plan_b = ide.create_plan('Plan B', 'Second plan', spec_id=spec.id)
-    ide.select_spec(spec.id)
-    ide.select_plan(plan_b.id)
+    spec_a = ide.create_spec('Smooth desk moths A', name='Moths A')
+    spec_b = ide.create_spec('Smooth desk moths B', name='Moths B')
+    spec_b.complete_zero_state(['Ready'])
+    ide.add_criterion('Moths fly smoothly', spec_b.id)
+    ide.select_spec(spec_b.id)
 
     search_rect = pygame.Rect(10, 40, 200, 28)
     criterion_rect = pygame.Rect(300, 600, 400, 28)
-    task_input_rect = pygame.Rect(420, 640, 400, 28)
-    plan_a_rect = pygame.Rect(240, 80, 180, 42)
-    plan_b_rect = pygame.Rect(240, 130, 180, 42)
+    steer_input_rect = pygame.Rect(420, 640, 400, 28)
+    spec_a_rect = pygame.Rect(240, 80, 180, 42)
+    spec_b_rect = pygame.Rect(240, 130, 180, 42)
 
     ide.select_panel('explore')
     assert resolve_moth_focus_target(
@@ -575,28 +560,25 @@ def test_desk_moths_resolve_focus_targets_and_smooth_edge_orbits(tmp_path) -> No
         ide,
         active_field='spec_criterion',
     ) == (float(criterion_rect.centerx), float(criterion_rect.centery))
-
-    ide.select_panel('plan')
-    ide.set_plan_focus_area('plans')
+    assert resolve_moth_focus_target(
+        {'widgets': {'spec': {'steer_input': steer_input_rect}}},
+        ide,
+        active_field='spec_steer',
+    ) == (float(steer_input_rect.centerx), float(steer_input_rect.centery))
+    ide.set_spec_focus_area('list')
     assert resolve_moth_focus_target(
         {
             'widgets': {
-                'plan': {
-                    'new_task_input': task_input_rect,
-                    'plan_rows': [
-                        (plan_a.id, plan_a_rect, pygame.Rect(0, 0, 1, 1), pygame.Rect(0, 0, 1, 1)),
-                        (plan_b.id, plan_b_rect, pygame.Rect(0, 0, 1, 1), pygame.Rect(0, 0, 1, 1)),
+                'spec': {
+                    'cards': [
+                        (spec_a.id, spec_a_rect),
+                        (spec_b.id, spec_b_rect),
                     ],
                 }
             }
         },
         ide,
-    ) == (float(plan_b_rect.centerx), float(plan_b_rect.centery))
-    assert resolve_moth_focus_target(
-        {'widgets': {'plan': {'new_task_input': task_input_rect}}},
-        ide,
-        active_field='plan_task_input',
-    ) == (float(task_input_rect.centerx), float(task_input_rect.centery))
+    ) == (float(spec_b_rect.centerx), float(spec_b_rect.centery))
 
     # Near the top-left corner, soft anchor padding prevents moths from flattening on x=edge.
     edge_xs = [
@@ -637,18 +619,16 @@ def test_rain_ledges_include_current_spec_plan_widgets_and_cache_unchanged_layou
 
     criterion_rect = pygame.Rect(300, 620, 400, 30)
     approve_rect = pygame.Rect(780, 70, 90, 24)
-    new_task_rect = pygame.Rect(420, 680, 380, 30)
-    plan_row_rect = pygame.Rect(240, 140, 180, 42)
+    steer_rect = pygame.Rect(420, 680, 380, 30)
+    spec_card_rect = pygame.Rect(240, 140, 180, 42)
     rects: dict[str, object] = {
-        'panels': {'plan': pygame.Rect(0, 0, 1280, 800)},
+        'panels': {'spec': pygame.Rect(0, 0, 1280, 800)},
         'widgets': {
-            'spec': {'criterion_field': criterion_rect},
-            'plan': {
+            'spec': {
+                'criterion_field': criterion_rect,
                 'approve_btn': approve_rect,
-                'new_task_input': new_task_rect,
-                'plan_rows': [
-                    ('p1', plan_row_rect, pygame.Rect(0, 0, 1, 1), pygame.Rect(0, 0, 1, 1))
-                ],
+                'steer_input': steer_rect,
+                'cards': [('s1', spec_card_rect)],
             },
         },
     }
@@ -788,8 +768,8 @@ def test_synapse_panel_slide_fires_single_bolt_to_settled_position_without_chasi
     assert pos0 is not None
     assert tracker.step(pos0, now=1.0, level='pulse', focus_key=key0) == ()
 
-    # Switch panel to Plan with slide animation active: frame 1 spawns ONE bolt to resting target.
-    ide.select_panel('plan')
+    # Switch panel to Spec with slide animation active: frame 1 spawns ONE bolt to resting target.
+    ide.select_panel('spec')
     assert ide.workspace.is_panel_transitioning is True
     rects_slide_1 = layout((1440, 900), ide)
     key1, pos1 = resolve_synapse_focus(rects_slide_1, ide)

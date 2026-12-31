@@ -137,11 +137,6 @@ class RemakeSpec:
 
 
 @dataclass(frozen=True)
-class StartCreatePlan:
-    pass
-
-
-@dataclass(frozen=True)
 class StartSplitterDrag:
     pass
 
@@ -242,7 +237,6 @@ RoutingOutcome = (
     | CommitField
     | StartCreateSpec
     | RemakeSpec
-    | StartCreatePlan
     | StartSplitterDrag
     | StartHorizontalScrollDrag
     | StartScrollbarDrag

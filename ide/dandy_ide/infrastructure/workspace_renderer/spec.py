@@ -7,14 +7,13 @@ from dandy_ide.domain.discover.links import IdeLink
 from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.planning import Specification, SpecificationLibrary, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
-from dandy_ide.infrastructure.workspace_renderer.constants import ICON_BUTTON_PX, ICON_INLINE_PX
+from dandy_ide.infrastructure.workspace_renderer.constants import ICON_INLINE_PX
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     PanelWidgets,
     SelectableDocumentGeometry,
     SelectableLineHit,
     hovered_vertical_row_index,
 )
-from dandy_ide.infrastructure.workspace_renderer.icons import draw_spinner_icon
 from dandy_ide.infrastructure.workspace_renderer.layout_spec import wrap_criterion_text
 from dandy_ide.infrastructure.workspace_renderer.markdown import (
     MeasuredMarkdown,
@@ -39,6 +38,13 @@ from dandy_ide.infrastructure.workspace_renderer.planning_timing_ui import (
     draw_completion_summary_section,
     draw_timing_section,
     format_timing_pill_label,
+)
+from dandy_ide.infrastructure.workspace_renderer.spec_execution_ui import (
+    MeasuredPlansSection,
+    draw_deviation_banner,
+    draw_plans_section,
+    draw_rollback_banner,
+    draw_steering_bar,
 )
 from dandy_ide.infrastructure.workspace_renderer.widgets import EDGE_STROKE_WIDTH, Painter
 
@@ -718,6 +724,8 @@ def draw(
     spec_create_mode: str = 'auto',
     pending_spec_images: tuple[str, ...] = (),
     pending_spec_files: tuple[str, ...] = (),
+    plans_expanded: bool = False,
+    agent_running: bool = False,
     timing_expanded: bool = False,
 ) -> None:
     view_state: PanelViewState = widgets['view_state']
@@ -1013,11 +1021,6 @@ def draw(
         title_color = theme.muted if selected.archived else theme.text
         painter.clipped(display_title, name_rect, title_color, small=True, pad=0)
 
-    if 'duration_pill' in widgets:
-        duration_label = format_timing_pill_label(selected.timing)
-        if duration_label:
-            painter.pill(widgets['duration_pill'], duration_label, theme.muted)
-
     if 'quick_badge' in widgets:
         painter.pill(widgets['quick_badge'], 'Quick', accent)
 
@@ -1025,9 +1028,36 @@ def draw(
         status_rect: pygame.Rect = widgets['status_btn']
         if selected.validating_criteria:
             painter.pill(status_rect, 'Validating', accent)
+        elif selected.is_verifying_plan:
+            dots = '.' * ((int(pulse_clock * 2.5) % 3) + 1)
+            painter.pill(status_rect, f'Verifying{dots}', accent)
+        elif selected.generating_plans:
+            dots = '.' * ((int(pulse_clock * 2.5) % 3) + 1)
+            painter.pill(status_rect, f'Drafting{dots}', accent)
         else:
             status_color = theme.status(selected.status.value)
             painter.pill(status_rect, selected.status.label, status_color)
+
+    if 'halt_agent' in widgets:
+        halt_rect: pygame.Rect = widgets['halt_agent']
+        halt_hovered = mouse_pos is not None and halt_rect.collidepoint(mouse_pos)
+        draw_theme_button(painter, halt_rect, 'Halt', solid=False, hovered=halt_hovered)
+
+    if 'cancel_approval_btn' in widgets:
+        cancel_rect: pygame.Rect = widgets['cancel_approval_btn']
+        cancel_hovered = mouse_pos is not None and cancel_rect.collidepoint(mouse_pos)
+        seconds = max(1, math.ceil(selected.active_countdown_seconds))
+        draw_theme_button(
+            painter, cancel_rect, f'Cancel ({seconds}s)', solid=False, hovered=cancel_hovered
+        )
+
+    if 'approve_btn' in widgets:
+        approve_rect: pygame.Rect = widgets['approve_btn']
+        approve_hovered = mouse_pos is not None and approve_rect.collidepoint(mouse_pos)
+        approve_label = (
+            'Resume' if selected.status in (WorkStatus.HALTED, WorkStatus.ERRORED) else 'Approve'
+        )
+        draw_theme_button(painter, approve_rect, approve_label, solid=True, hovered=approve_hovered)
 
     if 'convert_to_full' in widgets:
         conv_rect: pygame.Rect = widgets['convert_to_full']
@@ -1036,80 +1066,6 @@ def draw(
             'Convert to Full' if conv_rect.width >= painter.scaled_pixels(98) else 'To Full'
         )
         draw_theme_button(painter, conv_rect, conv_label, solid=False, hovered=conv_hovered)
-
-    has_plans = bool(selected.active_plans)
-    if 'generate_plans' in widgets:
-        gen_rect: pygame.Rect = widgets['generate_plans']
-        gen_hovered = mouse_pos is not None and gen_rect.collidepoint(mouse_pos)
-        if selected.generating_plans:
-            spin_angle = -round(((pulse_clock * 240.0) % 360.0) / 6.0) * 6.0
-            radius = painter.scaled_pixels(ROW_CORNER_RADIUS)
-            painter.box(gen_rect, border=accent, fill=theme.surface, radius=radius)
-            if has_plans:
-                draw_spinner_icon(
-                    painter,
-                    gen_rect.center,
-                    painter.scaled_pixels(ICON_BUTTON_PX),
-                    spin_angle,
-                    accent,
-                    active=True,
-                )
-            else:
-                inset = max(2, painter.scaled_pixels(3))
-                track_w = max(8, gen_rect.width - 2 * inset)
-                sweep_w = max(painter.scaled_pixels(22), track_w // 3)
-                phase = 0.5 - 0.5 * math.cos(pulse_clock * 3.6)
-                sweep_x = gen_rect.left + inset + int(phase * max(0, track_w - sweep_w))
-                pygame.draw.rect(
-                    painter.surface,
-                    accent,
-                    (sweep_x, gen_rect.bottom - EDGE_STROKE_WIDTH - 1, sweep_w, EDGE_STROKE_WIDTH),
-                    border_radius=1,
-                )
-                dots = '.' * ((int(pulse_clock * 3.0) % 3) + 1)
-                base_word = 'Drafting' if gen_rect.width >= painter.scaled_pixels(94) else 'Gen'
-                working_label = f'{base_word}{dots}'
-                spin_size = painter.scaled_pixels(13)
-                icon_gap = painter.scaled_pixels(5)
-                stable_w = painter.text_width(f'{base_word}...', small=True)
-                label_surf = painter.glyphs(painter.small_font, working_label, accent)
-                content_w = spin_size + icon_gap + stable_w
-                start_x = max(
-                    gen_rect.left + painter.scaled_pixels(6), gen_rect.centerx - content_w // 2
-                )
-                draw_spinner_icon(
-                    painter,
-                    (start_x + spin_size // 2, gen_rect.centery - 1),
-                    spin_size,
-                    spin_angle,
-                    accent,
-                    active=True,
-                )
-                painter.surface.blit(
-                    label_surf,
-                    (
-                        start_x + spin_size + icon_gap,
-                        gen_rect.centery - label_surf.get_height() // 2 - 1,
-                    ),
-                )
-        elif has_plans:
-            draw_ghost_button(
-                painter,
-                gen_rect,
-                '',
-                color=theme.icon_active if gen_hovered else theme.icon,
-                hovered=gen_hovered,
-                icon_name='ui/refresh',
-            )
-        else:
-            if gen_rect.width >= painter.scaled_pixels(110):
-                label = 'Generate Plans'
-            else:
-                label = 'Gen Plans'
-            blocked = selected.asking_questions or selected.has_unanswered_questions
-            draw_theme_button(
-                painter, gen_rect, label, solid=not blocked, hovered=gen_hovered, disabled=blocked
-            )
 
     if 'ask_questions' in widgets:
         ask_rect: pygame.Rect = widgets['ask_questions']
@@ -1423,7 +1379,7 @@ def draw(
                 if primary_plan.approval_countdown > 0.0:
                     seconds_left = max(1, math.ceil(primary_plan.approval_countdown))
                     lines.append(
-                        f'Auto-approved plan · starting in {seconds_left}s — open the Plan panel to inspect, steer, or cancel.'
+                        f'Auto-approved · starting in {seconds_left}s — expand Plans & Tasks below, press Space to cancel, or i to steer.'
                     )
                 else:
                     done = primary_plan.completed_task_count
@@ -1906,6 +1862,29 @@ def draw(
                 clip_rect=effective_clip,
                 link_buttons=link_buttons,
             )
+        plan_deviation_buttons: list[tuple[str, pygame.Rect]] = []
+        widgets['plan_deviation_buttons'] = plan_deviation_buttons
+        if 'plans_header' in widgets:
+            if 'divider_plans_y' in widgets:
+                draw_section_divider(painter, inner_x, inner_right, widgets['divider_plans_y'])
+            plans_measured = widgets.get('plans_measured')
+            draw_plans_section(
+                painter,
+                widgets['plans_header'],
+                widgets.get('plans_box'),
+                spec=selected,
+                measured=plans_measured
+                if isinstance(plans_measured, MeasuredPlansSection)
+                else None,
+                expanded=plans_expanded,
+                mouse_pos=mouse_pos,
+                accent=accent,
+                in_viewport=in_viewport,
+                clip_rect=effective_clip,
+                checkpoint_diff_rect=widgets.get('checkpoint_diff'),
+                checkpoint_rollback_rect=widgets.get('checkpoint_rollback'),
+                deviation_buttons=plan_deviation_buttons,
+            )
         if 'timing_header' in widgets:
             if 'divider_timing_y' in widgets:
                 draw_section_divider(painter, inner_x, inner_right, widgets['divider_timing_y'])
@@ -1952,6 +1931,47 @@ def draw(
 
     if 'question_banner' in widgets:
         _draw_question_banner(painter, widgets, selected, mouse_pos=mouse_pos)
+
+    if 'deviation_banner' in widgets and 'deviation_action' in widgets:
+        draw_deviation_banner(
+            painter,
+            widgets['deviation_banner'],
+            widgets['deviation_action'],
+            selected,
+            mouse_pos=mouse_pos,
+        )
+
+    if (
+        'rollback_banner' in widgets
+        and 'rollback_cancel' in widgets
+        and 'rollback_confirm' in widgets
+    ):
+        draw_rollback_banner(
+            painter,
+            widgets['rollback_banner'],
+            widgets['rollback_cancel'],
+            widgets['rollback_confirm'],
+            selected.first_checkpoint_sha,
+            mouse_pos=mouse_pos,
+        )
+
+    if 'steer_input' in widgets and 'steer_send' in widgets:
+        steer_active = active_field == 'spec_steer'
+        spec_running = selected.is_executing or (
+            agent_running and selected.status == WorkStatus.IN_PROGRESS
+        )
+        draw_steering_bar(
+            painter,
+            widgets['steer_input'],
+            widgets['steer_send'],
+            widgets.get('steer_notes_rect'),
+            selected,
+            active=steer_active,
+            buffer=buffer,
+            cursor=cursor if steer_active else None,
+            is_running=spec_running,
+            mouse_pos=mouse_pos,
+        )
 
     if 'criterion_field' in widgets and 'add_criterion' in widgets:
         criteria_active = active_field == 'spec_criterion'

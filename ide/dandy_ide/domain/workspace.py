@@ -19,7 +19,7 @@ from dandy_ide.domain.exceptions import UnknownPanelUsageError
 if TYPE_CHECKING:
     from dandy_ide.domain.diagnostics.state import DebugInspectorState
 
-PANEL_IDS: tuple[str, ...] = ('explore', 'discover', 'spec', 'plan')
+PANEL_IDS: tuple[str, ...] = ('explore', 'discover', 'spec')
 
 INSPECTOR_ADVANCE_DELAY_SECONDS: float = 0.5
 
@@ -45,25 +45,16 @@ PANEL_RULES: dict[str, dict[str, PanelViewState]] = {
         'explore': PanelViewState.FULL,
         'discover': PanelViewState.COMPACT,
         'spec': PanelViewState.COMPACT,
-        'plan': PanelViewState.COMPACT,
     },
     'discover': {
         'explore': PanelViewState.COMPACT,
         'discover': PanelViewState.FULL,
         'spec': PanelViewState.INFO,
-        'plan': PanelViewState.COMPACT,
     },
     'spec': {
         'explore': PanelViewState.COMPACT,
-        'discover': PanelViewState.COMPACT,
+        'discover': PanelViewState.INFO,
         'spec': PanelViewState.FULL,
-        'plan': PanelViewState.INFO,
-    },
-    'plan': {
-        'explore': PanelViewState.COMPACT,
-        'discover': PanelViewState.COMPACT,
-        'spec': PanelViewState.INFO,
-        'plan': PanelViewState.FULL,
     },
 }
 
@@ -394,25 +385,19 @@ class Workspace:
         self.pending_question_advance: PendingInspectorAdvance | None = None
         self.inspected_diagram: DiagramModalState | None = None
         self.debug_inspector: DebugInspectorState | None = None
-        self.task_deviations_scroll: int = 0
         self._smooth_scrolls: dict[str, SmoothScroll] = {
             'deviation_inspector': SmoothScroll(),
             'question_inspector': SmoothScroll(),
             'spec_list': SmoothScroll(),
             'spec_detail': SmoothScroll(),
-            'plan_list': SmoothScroll(),
-            'plan_detail': SmoothScroll(),
         }
         self.spec_focus_area: str = 'list'
-        self.plan_focus_area: str = 'plans'
-        self.plan_steering_open: bool = False
+        self.spec_plans_expanded: bool = False
+        self.spec_steering_open: bool = False
         self.spec_timing_expanded: bool = False
-        self.plan_timing_expanded: bool = False
-        self.pending_plan_rollback_id: str | None = None
+        self.pending_spec_rollback_id: str | None = None
         self.show_archived_chats: bool = False
         self.show_archived_specs: bool = False
-        self.show_archived_plans: bool = False
-        self.show_archived_tasks: bool = False
         self.pulse_clock = 0.0
 
     def add_pending_spec_image(self, image_path: str) -> bool:
@@ -454,10 +439,6 @@ class Workspace:
             return self.show_archived_chats
         if panel_id == 'spec':
             return self.show_archived_specs
-        if panel_id == 'plan':
-            return self.show_archived_plans
-        if panel_id == 'task':
-            return self.show_archived_tasks
         return False
 
     def set_show_archived(self, panel_id: str, visible: bool) -> bool:
@@ -467,12 +448,6 @@ class Workspace:
         if panel_id == 'spec':
             self.show_archived_specs = visible
             return self.show_archived_specs
-        if panel_id == 'plan':
-            self.show_archived_plans = visible
-            return self.show_archived_plans
-        if panel_id == 'task':
-            self.show_archived_tasks = visible
-            return self.show_archived_tasks
         error_message = f'panel does not support archives: {panel_id}'
         raise UnknownPanelUsageError(error_message)
 
@@ -510,22 +485,6 @@ class Workspace:
     @spec_detail_scroll.setter
     def spec_detail_scroll(self, value: float) -> None:
         self._smooth_scrolls['spec_detail'].snap(value)
-
-    @property
-    def plan_list_scroll(self) -> int:
-        return self._smooth_scrolls['plan_list'].int_value
-
-    @plan_list_scroll.setter
-    def plan_list_scroll(self, value: float) -> None:
-        self._smooth_scrolls['plan_list'].snap(value)
-
-    @property
-    def plan_detail_scroll(self) -> int:
-        return self._smooth_scrolls['plan_detail'].int_value
-
-    @plan_detail_scroll.setter
-    def plan_detail_scroll(self, value: float) -> None:
-        self._smooth_scrolls['plan_detail'].snap(value)
 
     def smooth_scroll_by(
         self, key: str, delta: float, *, max_scroll: float | None = None, animated: bool = False

@@ -103,9 +103,9 @@ class SpecPrepCoordinator:
         self.poll_zero_state_jobs(summary, project_root)
         self.poll_question_jobs(summary, project_root)
         self.poll_criteria_suggest_jobs(summary)
-        self.poll_plans_gen_jobs(summary)
+        self.poll_plans_gen_jobs(summary, project_root)
         self.poll_tasks_gen_jobs(summary)
-        self.poll_deviation_fix_jobs(summary)
+        self.poll_deviation_fix_jobs(summary, project_root)
 
     def poll_classification_jobs(self, summary: PollSummary, project_root: str) -> None:
         planning = self._planning
@@ -167,6 +167,13 @@ class SpecPrepCoordinator:
                         'Triage',
                         f"Classified '{spec.title}' as Full — using {len(spec.zero_state)} pre-verified fact(s) from Discover",
                     )
+                    if not spec.has_unanswered_questions:
+                        if not spec.criteria and spec.can_suggest_criteria:
+                            planning._start_suggest_criteria_job(spec, project_root)
+                        elif planning._mark_spec_ready_for_approval(spec):
+                            summary.notice = (
+                                f"Spec '{spec.title}' ready — review criteria and click Approve"
+                            )
                 else:
                     detail = (
                         f"Classified '{spec.title}' as Full ({reason}) — gathering zero state"
@@ -271,7 +278,15 @@ class SpecPrepCoordinator:
                         criteria_suggested = (
                             planning._start_suggest_criteria_job(spec, project_root) is not None
                         )
-                    if added_criteria > 0:
+                    ready_for_approval = False
+                    if not criteria_suggested:
+                        ready_for_approval = planning._mark_spec_ready_for_approval(spec)
+                    if added_criteria > 0 and ready_for_approval:
+                        summary.notice = (
+                            f'Zero state ready ({len(spec.zero_state)} facts · '
+                            f'{added_criteria} criteria) — click Approve to start'
+                        )
+                    elif added_criteria > 0:
                         summary.notice = (
                             f'Zero state ready ({len(spec.zero_state)} facts · '
                             f'{added_criteria} criteria)'
@@ -281,6 +296,8 @@ class SpecPrepCoordinator:
                             f'Zero state ready ({len(spec.zero_state)} facts)'
                             ' — suggesting completion criteria...'
                         )
+                    elif ready_for_approval:
+                        summary.notice = f'Zero state ready ({len(spec.zero_state)} facts) — click Approve to start'
                     else:
                         summary.notice = f'Zero state ready ({len(spec.zero_state)} facts)'
                 planning._log_console(
@@ -342,16 +359,20 @@ class SpecPrepCoordinator:
                         f"Added {added} {kind_label} question{'s' if added != 1 else ''} for '{spec.title}'",
                     )
                 elif is_followup and not spec.has_unanswered_questions and not spec.archived:
-                    quick_activated, criteria_suggested = planning._finalize_answered_spec(
-                        spec, project_root
+                    quick_activated, criteria_suggested, ready_for_approval = (
+                        planning._finalize_answered_spec(spec, project_root)
                     )
                     summary.events.append(FeedbackEvent.COMPLETE)
                     if quick_activated:
                         summary.notice = f"Answers clear — quick spec '{spec.title}' auto-approved"
                     elif criteria_suggested:
                         summary.notice = 'Answers clear — suggesting completion criteria...'
+                    elif ready_for_approval:
+                        summary.notice = (
+                            f"Spec '{spec.title}' ready — review criteria and click Approve"
+                        )
                     else:
-                        summary.notice = 'All spec questions answered — review then press Shift+G'
+                        summary.notice = 'All spec questions answered'
                     planning._log_console(
                         ConsoleEntryKind.BOT,
                         'Questions',
@@ -399,11 +420,17 @@ class SpecPrepCoordinator:
                         existing_lower.add(cleaned.casefold())
                         added += 1
                 if added > 0:
+                    ready_for_approval = planning._mark_spec_ready_for_approval(spec)
                     summary.events.append(FeedbackEvent.COMPLETE)
-                    summary.notice = (
-                        f'Suggested {added} completion criteri'
-                        f'{"on" if added == 1 else "a"} — review then press Shift+G'
-                    )
+                    if ready_for_approval:
+                        summary.notice = (
+                            f'Suggested {added} completion criteri'
+                            f'{"on" if added == 1 else "a"} — review and click Approve to start'
+                        )
+                    else:
+                        summary.notice = (
+                            f'Suggested {added} completion criteri{"on" if added == 1 else "a"}'
+                        )
                     planning._log_console(
                         ConsoleEntryKind.BOT,
                         'Criteria',
@@ -413,7 +440,7 @@ class SpecPrepCoordinator:
             elif not result.success and result.error:
                 planning._log_console(ConsoleEntryKind.ERROR, 'Criteria', result.error)
 
-    def poll_plans_gen_jobs(self, summary: PollSummary) -> None:
+    def poll_plans_gen_jobs(self, summary: PollSummary, project_root: str) -> None:
         planning = self._planning
         for job_id, spec_id in list(self.plans_gen_jobs.items()):
             result = planning._bot.poll(job_id)
@@ -427,16 +454,48 @@ class SpecPrepCoordinator:
             except EntityNotFoundUsageError:
                 continue
             spec.generating_plans = False
+            should_auto_run = planning._consume_auto_run_spec(spec.id)
             if result.success and result.plans:
                 planning._apply_generated_plans(spec, result)
                 summary.events.append(FeedbackEvent.COMPLETE)
-                summary.notice = f'Generated {len(result.plans)} plan(s) and tasks'
+                if should_auto_run and not spec.archived:
+                    started = planning._start_next_incomplete_plan(spec, project_root)
+                    if started > 0:
+                        summary.notice = (
+                            f'Generated {len(result.plans)} plan(s) — starting execution'
+                        )
+                    else:
+                        summary.notice = f'Generated {len(result.plans)} plan(s) and tasks'
+                else:
+                    summary.notice = f'Generated {len(result.plans)} plan(s) and tasks'
                 planning._log_console(
                     ConsoleEntryKind.BOT,
                     'Planner',
                     f"Generated {len(result.plans)} plan(s) for '{spec.title}'",
                 )
+            elif result.success and result.already_complete:
+                validation_job = planning.start_criteria_validation(
+                    spec, project_root, allow_empty_plans=True
+                )
+                summary.events.append(FeedbackEvent.COMPLETE)
+                if validation_job is not None:
+                    summary.notice = f"'{spec.title}' looks already satisfied — validating completion criteria..."
+                    planning._log_console(
+                        ConsoleEntryKind.BOT,
+                        'Planner',
+                        f"No new plans needed for '{spec.title}' — handed off to Criteria Validator",
+                    )
+                else:
+                    summary.notice = f"No additional plans needed for '{spec.title}'"
+                    planning._log_console(
+                        ConsoleEntryKind.BOT, 'Planner', f"No new plans needed for '{spec.title}'"
+                    )
             else:
+                if should_auto_run or (
+                    spec.status == WorkStatus.APPROVED and not spec.active_plans
+                ):
+                    spec.status = WorkStatus.REVIEWING if spec.is_valid else WorkStatus.PLANNING
+                    spec.timing.pause()
                 summary.events.append(FeedbackEvent.ERROR)
                 error_text = result.error or 'Failed to generate plans'
                 summary.notice = error_text
@@ -477,7 +536,7 @@ class SpecPrepCoordinator:
                     ConsoleEntryKind.ERROR, 'Planner', error_text, plan_id=plan.id
                 )
 
-    def poll_deviation_fix_jobs(self, summary: PollSummary) -> None:
+    def poll_deviation_fix_jobs(self, summary: PollSummary, project_root: str = '') -> None:
         planning = self._planning
         for job_id, (spec_id, plan_id, task_id, _deviation_id) in list(
             self.deviation_fix_jobs.items()
@@ -502,10 +561,22 @@ class SpecPrepCoordinator:
                     created_plans.append(new_plan)
                 if created_plans:
                     spec.selected_plan_id = created_plans[0].id
-                    if not any(plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans):
-                        spec.status = WorkStatus.REVIEWING
+                    started = (
+                        planning.run_plan(project_root, created_plans[0].id)
+                        if not spec.archived and project_root
+                        else 0
+                    )
                     summary.events.append(FeedbackEvent.CREATE)
-                    summary.notice = f"Created fix plan '{created_plans[0].name}' in '{spec.title}'"
+                    if started > 0:
+                        summary.notice = f"Created & running fix plan '{created_plans[0].name}' in '{spec.title}'"
+                    else:
+                        if not any(
+                            plan.status == WorkStatus.IN_PROGRESS for plan in spec.active_plans
+                        ):
+                            spec.status = WorkStatus.REVIEWING
+                        summary.notice = (
+                            f"Created fix plan '{created_plans[0].name}' in '{spec.title}'"
+                        )
                     planning._log_console(
                         ConsoleEntryKind.BOT,
                         'Planner',

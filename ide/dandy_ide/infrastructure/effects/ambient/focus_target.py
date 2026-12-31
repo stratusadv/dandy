@@ -163,9 +163,15 @@ def _resolve_spec_focus_target(
         return _rect_center(panel_widgets.get('criterion_field')) or _rect_center(
             panel_widgets.get('criterion_input')
         )
+    if active_field == 'spec_steer':
+        return _rect_center(panel_widgets.get('steer_input'))
     if ide.workspace.spec_focus_area == 'detail' and selected_spec is not None:
         if selected_spec.has_unanswered_questions:
             center = _rect_center(panel_widgets.get('question_banner'))
+            if center is not None:
+                return center
+        if selected_spec.unacknowledged_deviation_count > 0:
+            center = _rect_center(panel_widgets.get('deviation_banner'))
             if center is not None:
                 return center
         return _rect_center(panel_widgets.get('end_state_box')) or _rect_center(
@@ -182,44 +188,6 @@ def _resolve_spec_focus_target(
     if selected_spec is not None and isinstance(cards, list):
         for spec_id, card_rect in cards:
             if spec_id == selected_spec.id:
-                center = _rect_center(card_rect)
-                if center is not None:
-                    return center
-    return None
-
-
-def _resolve_plan_focus_target(
-    panel_widgets: Mapping[str, object], ide: IdeService, active_field: str | None
-) -> tuple[float, float] | None:
-    selected_plan = ide.planning.library.selected_plan
-    if active_field == 'plan_search':
-        return _rect_center(panel_widgets.get('search'))
-    if active_field == 'plan_steer':
-        return _rect_center(panel_widgets.get('steer_input'))
-    if active_field == 'plan_task_input':
-        return _rect_center(panel_widgets.get('new_task_input')) or _rect_center(
-            panel_widgets.get('task_input')
-        )
-    if ide.workspace.plan_focus_area == 'tasks' and selected_plan is not None:
-        selected_task_id = selected_plan.selected_task_id
-        task_rows = panel_widgets.get('task_rows')
-        if selected_task_id is not None and isinstance(task_rows, list):
-            for task_id, row_rect, *_rest in task_rows:
-                if task_id == selected_task_id:
-                    center = _rect_center(row_rect)
-                    if center is not None:
-                        return center
-    plan_rows = panel_widgets.get('plan_rows')
-    if selected_plan is not None and isinstance(plan_rows, list):
-        for plan_id, row_rect, *_rest in plan_rows:
-            if plan_id == selected_plan.id:
-                center = _rect_center(row_rect)
-                if center is not None:
-                    return center
-    cards = panel_widgets.get('cards')
-    if selected_plan is not None and isinstance(cards, list):
-        for plan_id, card_rect in cards:
-            if plan_id == selected_plan.id:
                 center = _rect_center(card_rect)
                 if center is not None:
                     return center
@@ -246,7 +214,6 @@ def resolve_ambient_focus_target(
             'explore': _resolve_explore_focus_target,
             'discover': _resolve_discover_focus_target,
             'spec': _resolve_spec_focus_target,
-            'plan': _resolve_plan_focus_target,
         }
         resolver = panel_resolvers.get(active_panel)
         if resolver is not None:
@@ -311,17 +278,6 @@ def _semantic_focus_key(
             ide.workspace.spec_focus_area,
             selected_spec.id if selected_spec is not None else None,
         )
-    if active_panel == 'plan':
-        if active_field:
-            return ('plan', 'field', active_field)
-        selected_plan = ide.planning.library.selected_plan
-        selected_task = selected_plan.selected_task_id if selected_plan is not None else None
-        return (
-            'plan',
-            ide.workspace.plan_focus_area,
-            selected_plan.id if selected_plan is not None else None,
-            selected_task if ide.workspace.plan_focus_area == 'tasks' else None,
-        )
     return (active_panel, active_field)
 
 
@@ -368,7 +324,6 @@ def _project_into_settled_panel(
         (active_panel == 'explore' and ide.explorer.explorer.focus_area == 'viewer')
         or (active_panel == 'discover' and ide.discover.library.focus_area == 'chat')
         or (active_panel == 'spec' and ide.workspace.spec_focus_area == 'detail')
-        or (active_panel == 'plan' and ide.workspace.plan_focus_area == 'tasks')
     )
     if is_panel_center or in_detail_pane:
         ratio = max(0.0, min(1.0, relative_x / max(1.0, float(current_rect.width))))

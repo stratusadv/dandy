@@ -20,7 +20,6 @@ COMMANDS: dict[str, CommandSpec] = {
         CommandSpec('panel_explore', 'Focus Explore panel', GLOBAL_SCOPE, '1'),
         CommandSpec('panel_discover', 'Focus Discover panel', GLOBAL_SCOPE, '2'),
         CommandSpec('panel_spec', 'Focus Spec panel', GLOBAL_SCOPE, '3'),
-        CommandSpec('panel_plan', 'Focus Plan panel', GLOBAL_SCOPE, '4'),
         CommandSpec('navigate_back', 'Go back to last panel / item', GLOBAL_SCOPE, 'b'),
         CommandSpec('explore_changes', 'Toggle Explore Git Changes', GLOBAL_SCOPE, 'g'),
         CommandSpec('find_in_file', 'Find in current file', GLOBAL_SCOPE, 'ctrl+f'),
@@ -37,8 +36,8 @@ COMMANDS: dict[str, CommandSpec] = {
             GLOBAL_SCOPE,
             'ctrl+shift+p',
         ),
-        CommandSpec('promote_plan', 'Promote selected spec / plan / task', GLOBAL_SCOPE, 'ctrl+up'),
-        CommandSpec('demote_plan', 'Demote selected spec / plan / task', GLOBAL_SCOPE, 'ctrl+down'),
+        CommandSpec('promote_plan', 'Promote selected spec', GLOBAL_SCOPE, 'ctrl+up'),
+        CommandSpec('demote_plan', 'Demote selected spec', GLOBAL_SCOPE, 'ctrl+down'),
         CommandSpec(
             'archive_item', 'Archive or restore selected item', GLOBAL_SCOPE, 'ctrl+shift+a'
         ),

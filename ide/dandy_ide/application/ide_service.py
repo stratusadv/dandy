@@ -519,9 +519,10 @@ class IdeService:
         self.workspace.inspected_question_id = None
         self.workspace.inspected_diagram = None
         self.workspace.show_archived_specs = False
-        self.workspace.show_archived_plans = False
-        self.workspace.show_archived_tasks = False
         self.workspace.show_archived_chats = False
+        self.workspace.spec_plans_expanded = False
+        self.workspace.spec_steering_open = False
+        self.workspace.pending_spec_rollback_id = None
         self.workspace.agent_config_overrides = {}
         self.workspace.connection_role_picker = None
         self.console.collapse(animated=False)
@@ -587,8 +588,6 @@ class IdeService:
         explorer = self.explorer.explorer
         discover_lib = self.discover.library
         spec = self.planning.library.selected_spec
-        plan = spec.selected_plan if spec is not None else None
-        task = plan.selected_task if plan is not None else None
         viewer_line = max(0, round(explorer.active_scroll_offset))
         return NavigationLocation(
             panel=self.workspace.active_panel,
@@ -602,9 +601,6 @@ class IdeService:
             discover_focus_area=discover_lib.focus_area,
             spec_id=spec.id if spec is not None else None,
             spec_focus_area=self.workspace.spec_focus_area,
-            plan_id=plan.id if plan is not None else None,
-            task_id=task.id if task is not None else None,
-            plan_focus_area=self.workspace.plan_focus_area,
         )
 
     @contextmanager
@@ -679,44 +675,6 @@ class IdeService:
             self.select_panel('spec')
             return True
 
-        if target.panel == 'plan':
-            restored_item = False
-            if target.task_id is not None and target.plan_focus_area == 'tasks':
-                try:
-                    spec, plan, task = self.planning.library.locate_task(target.task_id)
-                except DandyUsageError:
-                    pass
-                else:
-                    self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
-                    self.planning.select_task(target.task_id)
-                    restored_item = True
-            if not restored_item and target.plan_id is not None:
-                try:
-                    spec, plan = self.planning.library.locate_plan(target.plan_id)
-                except DandyUsageError:
-                    pass
-                else:
-                    self._reveal_archived_ancestors(spec=spec, plan=plan)
-                    self.planning.select_plan(target.plan_id)
-                    restored_item = True
-            if not restored_item and target.spec_id is not None:
-                try:
-                    spec = self.planning.select_spec(target.spec_id)
-                except DandyUsageError:
-                    pass
-                else:
-                    self._reveal_archived_ancestors(spec=spec)
-                    restored_item = True
-            if (
-                not restored_item
-                and current_panel == 'plan'
-                and (target.task_id or target.plan_id or target.spec_id)
-            ):
-                return False
-            self.workspace.plan_focus_area = target.plan_focus_area
-            self.select_panel('plan')
-            return True
-
         return False
 
     def navigate_back(self) -> bool:
@@ -745,13 +703,12 @@ class IdeService:
 
     def select_panel(self, panel: str) -> bool:
         with self.navigation_transaction():
-            target = 'plan' if panel == 'task' else panel
-            changed = self.workspace_service.select_panel(target)
-            if target == 'discover' and self.discover.library.selected_chat is not None:
+            changed = self.workspace_service.select_panel(panel)
+            if panel == 'discover' and self.discover.library.selected_chat is not None:
                 self.discover.library.selected_chat.mark_read()
             if changed:
                 self._git_changes_elapsed = 0.0
-                if target == 'explore':
+                if panel == 'explore':
                     self.explorer.refresh_tree()
                     if self._should_auto_refresh_git_changes():
                         self.explorer_refresh_git_changes()
@@ -832,16 +789,15 @@ class IdeService:
         self.workspace.question_slide.clear()
         self.workspace.pending_question_advance = None
         self.workspace.inspected_diagram = None
-        self.workspace.task_deviations_scroll = 0
         self.workspace.spec_detail_scroll = 0
-        self.workspace.plan_detail_scroll = 0
+        self.workspace.spec_plans_expanded = False
+        self.workspace.spec_steering_open = False
+        self.workspace.pending_spec_rollback_id = None
         self.workspace.spec_create_mode = SPEC_MODE_AUTO
         self.clear_spec_pending_images()
         self.workspace.reset_count += 1
         self.workspace.show_archived_chats = False
         self.workspace.show_archived_specs = False
-        self.workspace.show_archived_plans = False
-        self.workspace.show_archived_tasks = False
         self.workspace.agent_metrics.reset()
         if self._usage_monitor is not None:
             self._usage_monitor.reset_cursor()
@@ -1823,12 +1779,9 @@ class IdeService:
         plan: Plan | None = None,
         task: Task | None = None,
     ) -> None:
+        _ = (plan, task)
         if spec is not None and spec.archived:
             self.workspace.show_archived_specs = True
-        if plan is not None and plan.archived:
-            self.workspace.show_archived_plans = True
-        if task is not None and task.archived:
-            self.workspace.show_archived_tasks = True
 
     def jump_to_console_entry(self, entry: ConsoleEntry) -> bool:
         try:
@@ -1836,14 +1789,18 @@ class IdeService:
                 spec, plan, task = self.planning.library.locate_task(entry.task_id)
                 self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
                 self.planning.select_task(entry.task_id)
-                self.select_panel('plan')
+                self.workspace.spec_plans_expanded = True
+                self.select_panel('spec')
+                self.set_spec_focus_area('detail')
                 self.emit(FeedbackEvent.SELECT)
                 return True
             if entry.plan_id is not None:
                 spec, plan = self.planning.library.locate_plan(entry.plan_id)
                 self._reveal_archived_ancestors(spec=spec, plan=plan)
                 self.planning.select_plan(entry.plan_id)
-                self.select_panel('plan')
+                self.workspace.spec_plans_expanded = True
+                self.select_panel('spec')
+                self.set_spec_focus_area('detail')
                 self.emit(FeedbackEvent.SELECT)
                 return True
         except DandyUsageError:
@@ -1969,19 +1926,21 @@ class IdeService:
                 spec, plan = self.planning.library.locate_plan(chosen.target_id)
                 self._reveal_archived_ancestors(spec=spec, plan=plan)
                 self.planning.select_plan(chosen.target_id)
-                self.select_panel('plan')
-                self.set_plan_focus_area('plans')
+                self.workspace.spec_plans_expanded = True
+                self.select_panel('spec')
+                self.set_spec_focus_area('detail')
             return f'Selected plan: {chosen.title}'
         if chosen.category == PaletteCategory.TASK:
             with self.navigation_transaction():
                 spec, plan, task = self.planning.library.locate_task(chosen.target_id)
                 self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
                 self.planning.select_task(chosen.target_id)
-                self.select_panel('plan')
-                self.set_plan_focus_area('tasks')
+                self.workspace.spec_plans_expanded = True
+                self.select_panel('spec')
+                self.set_spec_focus_area('detail')
             return f'Selected task: {chosen.title}'
         if chosen.category == PaletteCategory.DEVIATION:
-            self.select_panel('plan')
+            self.select_panel('spec')
             self.inspect_deviation(chosen.target_id)
             return 'Opened deviation inspector'
         if chosen.category == PaletteCategory.SETTING:
@@ -2001,9 +1960,6 @@ class IdeService:
         if command_id == 'panel_spec':
             self.select_panel('spec')
             return 'Focused Spec'
-        if command_id == 'panel_plan':
-            self.select_panel('plan')
-            return 'Focused Plan'
         if command_id == 'navigate_back':
             if self.navigate_back():
                 return f'Back to {self.workspace.active_panel.title()}'
@@ -2036,35 +1992,19 @@ class IdeService:
             self.open_command_palette(category=PaletteCategory.COMMAND)
             return 'Opened Command Palette (Commands)'
         if command_id == 'promote_plan':
-            if self.workspace.active_panel == 'spec':
-                if self.promote_spec():
-                    return 'Promoted spec'
-                return None
-            if self.workspace.active_panel == 'plan' and self.workspace.plan_focus_area == 'tasks':
-                if self.promote_task():
-                    return 'Promoted task'
-                return None
-            if self.promote_plan():
-                return 'Promoted plan'
+            if self.promote_spec():
+                return 'Promoted spec'
             return None
         if command_id == 'demote_plan':
-            if self.workspace.active_panel == 'spec':
-                if self.demote_spec():
-                    return 'Demoted spec'
-                return None
-            if self.workspace.active_panel == 'plan' and self.workspace.plan_focus_area == 'tasks':
-                if self.demote_task():
-                    return 'Demoted task'
-                return None
-            if self.demote_plan():
-                return 'Demoted plan'
+            if self.demote_spec():
+                return 'Demoted spec'
             return None
         if command_id == 'archive_item':
             if self.toggle_archive_selected():
                 return self.notice or 'Updated archive state'
             return None
         if command_id == 'toggle_archived':
-            if self.workspace.active_panel in ('discover', 'spec', 'plan'):
+            if self.workspace.active_panel in ('discover', 'spec'):
                 showing = self.toggle_show_archived(self.workspace.active_panel)
                 return 'Showing archived items' if showing else 'Hid archived items'
             return None
@@ -3492,9 +3432,8 @@ class IdeService:
         with self.navigation_transaction():
             spec = self.planning.select_spec(spec_id)
             self.workspace.spec_detail_scroll = 0
-            self.workspace.plan_list_scroll = 0
-            self.workspace.plan_detail_scroll = 0
-            self._reconcile_archive_selection('plan')
+            self.workspace.spec_steering_open = False
+            self.workspace.pending_spec_rollback_id = None
             self._save_state()
             self.emit(FeedbackEvent.NAVIGATE)
             return spec
@@ -3612,15 +3551,57 @@ class IdeService:
         self.show_notice('Back-planning: generating plans and tasks...')
         return job_id
 
+    def approve_spec(self, spec_id: str | None = None) -> Specification:
+        try:
+            spec = self.planning.approve_spec(self.project.root, spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            raise
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        if spec.generating_plans:
+            self.show_notice(f"Approved '{spec.title[:36]}' — generating plans and starting...")
+        else:
+            self.show_notice(f"Approved '{spec.title[:36]}' — running execution")
+        return spec
+
+    def cancel_spec_approval(self, spec_id: str | None = None) -> Specification:
+        spec = self.planning.cancel_spec_approval(spec_id=spec_id)
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        self.show_notice(f"Cancelled approval for '{spec.title[:36]}'")
+        return spec
+
+    def resume_spec(self, spec_id: str | None = None) -> int:
+        try:
+            started = self.planning.resume_spec(self.project.root, spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return 0
+        if started:
+            self._save_state()
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice('Resumed spec execution')
+        return started
+
+    def steer_spec(self, note: str, spec_id: str | None = None) -> str:
+        try:
+            cleaned = self.planning.steer_spec(note, spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return ''
+        if cleaned:
+            self._save_state()
+            self.emit(FeedbackEvent.CREATE)
+            self.show_notice(f'Guidance sent: {cleaned[:54]}')
+        return cleaned
+
     def set_spec_search(self, query: str) -> None:
         self.planning.library.search_query = query
         self.workspace.spec_list_scroll = 0
-
-    def set_plan_search(self, query: str) -> None:
-        spec = self.planning.library.selected_spec
-        if spec is not None:
-            spec.plan_search_query = query
-        self.workspace.plan_list_scroll = 0
 
     def create_plan(self, name: str, planned_state: str = '', spec_id: str | None = None) -> Plan:
         plan = self.planning.create_plan(name, planned_state, spec_id=spec_id)
@@ -3631,10 +3612,6 @@ class IdeService:
     def select_plan(self, plan_id: str, spec_id: str | None = None) -> Plan:
         with self.navigation_transaction():
             plan = self.planning.select_plan(plan_id, spec_id=spec_id)
-            self.workspace.plan_detail_scroll = 0
-            self.workspace.plan_steering_open = False
-            self.workspace.pending_plan_rollback_id = None
-            self._reconcile_archive_selection('task')
             self._save_state()
             self.emit(FeedbackEvent.NAVIGATE)
             return plan
@@ -3643,7 +3620,7 @@ class IdeService:
         spec = self.planning.library.selected_spec
         if spec is None:
             return None
-        plans = spec.visible_plans(include_archived=self.workspace.show_archived_plans)
+        plans = spec.visible_plans(include_archived=False)
         if not plans:
             return None
         current = spec.selected_plan
@@ -3715,29 +3692,28 @@ class IdeService:
         self.show_notice(f"Cancelled approval for '{plan.name[:36]}'")
         return plan
 
-    def _resolve_plan_for_checkpoint(self, plan_id: str | None = None) -> Plan | None:
-        if plan_id is not None:
+    def _resolve_spec_for_checkpoint(self, spec_id: str | None = None) -> Specification | None:
+        if spec_id is not None:
             try:
-                _spec, plan = self.planning.library.locate_plan(plan_id)
+                return self.planning.library.find_spec(spec_id)
             except DandyUsageError:
                 return None
-            else:
-                return plan
-        return self.planning.library.selected_plan
+        return self.planning.library.selected_spec
 
-    def view_plan_checkpoint_diff(self, plan_id: str | None = None) -> bool:
-        plan = self._resolve_plan_for_checkpoint(plan_id)
-        if plan is None or not plan.checkpoint_sha:
-            self.show_notice('No checkpoint recorded for this plan')
+    def view_spec_checkpoint_diff(self, spec_id: str | None = None) -> bool:
+        spec = self._resolve_spec_for_checkpoint(spec_id)
+        checkpoint_sha = spec.first_checkpoint_sha if spec is not None else ''
+        if spec is None or not checkpoint_sha:
+            self.show_notice('No checkpoint recorded for this spec')
             self.emit(FeedbackEvent.ERROR)
             return False
         if self.code is None:
             self.show_notice('Git repository unavailable')
             self.emit(FeedbackEvent.ERROR)
             return False
-        short_sha = plan.checkpoint_sha[:7]
+        short_sha = checkpoint_sha[:7]
         try:
-            raw_diff = self.code.diff_since(plan.checkpoint_sha)
+            raw_diff = self.code.diff_since(checkpoint_sha)
         except (DandyUsageError, DandyExternalError) as error:
             self.show_notice(str(error))
             self.emit(FeedbackEvent.ERROR)
@@ -3752,31 +3728,32 @@ class IdeService:
         self.explorer.explorer.git_changes.set_diff(parse_unified_diff(raw_diff), 'diff')
         self.select_panel('explore')
         self.explorer.explorer.focus_area = 'viewer'
-        self.show_notice(f'Plan diff since checkpoint {short_sha}')
+        self.show_notice(f'Spec diff since checkpoint {short_sha}')
         self.emit(FeedbackEvent.SELECT)
         return True
 
-    def arm_plan_rollback(self, plan_id: str | None = None) -> bool:
-        plan = self._resolve_plan_for_checkpoint(plan_id)
-        if plan is None or not plan.checkpoint_sha:
-            self.show_notice('No checkpoint recorded for this plan')
+    def arm_spec_rollback(self, spec_id: str | None = None) -> bool:
+        spec = self._resolve_spec_for_checkpoint(spec_id)
+        if spec is None or not spec.first_checkpoint_sha:
+            self.show_notice('No checkpoint recorded for this spec')
             self.emit(FeedbackEvent.ERROR)
             return False
-        self.workspace.pending_plan_rollback_id = plan.id
+        self.workspace.pending_spec_rollback_id = spec.id
         self.emit(FeedbackEvent.NAVIGATE)
         return True
 
-    def cancel_plan_rollback(self) -> None:
-        if self.workspace.pending_plan_rollback_id is not None:
-            self.workspace.pending_plan_rollback_id = None
+    def cancel_spec_rollback(self) -> None:
+        if self.workspace.pending_spec_rollback_id is not None:
+            self.workspace.pending_spec_rollback_id = None
             self.emit(FeedbackEvent.CLOSE_OVERLAY)
 
-    def confirm_plan_rollback(self, plan_id: str | None = None) -> bool:
-        target_id = plan_id if plan_id is not None else self.workspace.pending_plan_rollback_id
-        plan = self._resolve_plan_for_checkpoint(target_id)
-        self.workspace.pending_plan_rollback_id = None
-        if plan is None or not plan.checkpoint_sha:
-            self.show_notice('No checkpoint recorded for this plan')
+    def confirm_spec_rollback(self, spec_id: str | None = None) -> bool:
+        target_id = spec_id if spec_id is not None else self.workspace.pending_spec_rollback_id
+        spec = self._resolve_spec_for_checkpoint(target_id)
+        self.workspace.pending_spec_rollback_id = None
+        checkpoint_sha = spec.first_checkpoint_sha if spec is not None else ''
+        if spec is None or not checkpoint_sha:
+            self.show_notice('No checkpoint recorded for this spec')
             self.emit(FeedbackEvent.ERROR)
             return False
         if self.code is None:
@@ -3785,23 +3762,31 @@ class IdeService:
             return False
         if self.planning.is_agent_running:
             self.halt_agent()
-        short_sha = plan.checkpoint_sha[:7]
+        short_sha = checkpoint_sha[:7]
         try:
-            self.code.rollback_to(plan.checkpoint_sha)
+            self.code.rollback_to(checkpoint_sha)
         except (DandyUsageError, DandyExternalError) as error:
             self.show_notice(f'Rollback failed: {error}')
             self.emit(FeedbackEvent.ERROR)
             return False
-        plan.status = WorkStatus.PLANNING
-        plan.approval_countdown = 0.0
-        for task in plan.tasks:
-            if not task.archived:
-                task.status = WorkStatus.PLANNING
+        spec.completed_criteria.clear()
+        spec.completion_summary = ''
+        spec.timing.reset_completion()
+        spec.timing.pause()
+        if spec.is_quick:
+            for plan in spec.active_plans:
+                plan.checkpoint_sha = ''
+                plan.status = WorkStatus.PLANNING
+                plan.approval_countdown = 0.0
+                for task in plan.active_tasks:
+                    task.status = WorkStatus.PLANNING
+            spec.status = WorkStatus.PLANNING
+        else:
+            spec.plans.clear()
+            spec.selected_plan_id = None
+            spec.status = WorkStatus.REVIEWING if spec.is_valid else WorkStatus.PLANNING
         self.console.log(
-            ConsoleEntryKind.SYSTEM,
-            'Plan',
-            f"Rolled back '{plan.name}' to checkpoint {short_sha}",
-            plan_id=plan.id,
+            ConsoleEntryKind.SYSTEM, 'Spec', f"Rolled back '{spec.title}' to checkpoint {short_sha}"
         )
         self.explorer.refresh()
         self.trigger_git_refresh()
@@ -3821,7 +3806,10 @@ class IdeService:
             raise
         spec, _ = self.planning.library.locate_plan(plan.id)
         if archived:
-            self._reconcile_archive_selection('plan')
+            spec.reconcile_selection(include_archived=False)
+            selected_plan = self.planning.library.selected_plan
+            if selected_plan is not None:
+                selected_plan.reconcile_selection(include_archived=False)
             self.show_notice(f"Archived plan '{plan.name[:36]}' ({plan.status.label} preserved)")
         else:
             spec.selected_plan_id = plan.id
@@ -3891,7 +3879,6 @@ class IdeService:
     def select_task(self, task_id: str) -> Task:
         with self.navigation_transaction():
             task = self.planning.select_task(task_id)
-            self.workspace.task_deviations_scroll = 0
             self._save_state()
             self.emit(FeedbackEvent.NAVIGATE)
             return task
@@ -3900,7 +3887,7 @@ class IdeService:
         plan = self.planning.library.selected_plan
         if plan is None:
             return None
-        tasks = plan.visible_tasks(include_archived=self.workspace.show_archived_tasks)
+        tasks = plan.visible_tasks(include_archived=False)
         if not tasks:
             return None
         current = plan.selected_task
@@ -3957,7 +3944,7 @@ class IdeService:
             raise
         _spec, plan, _ = self.planning.library.locate_task(task.id)
         if archived:
-            plan.reconcile_selection(include_archived=self.workspace.show_archived_tasks)
+            plan.reconcile_selection(include_archived=False)
             self.show_notice(f'Archived task ({task.status.label} preserved)')
         else:
             plan.selected_task_id = task.id
@@ -3998,23 +3985,6 @@ class IdeService:
                     return False
                 self.set_spec_archived(not spec.archived, spec.id)
                 return True
-            if active_panel == 'plan':
-                if self.workspace.plan_focus_area == 'tasks':
-                    task = self.planning.library.selected_task
-                    if task is not None:
-                        self.set_task_archived(not task.archived, task.id)
-                        return True
-                plan = self.planning.library.selected_plan
-                if plan is None:
-                    return False
-                self.set_plan_archived(not plan.archived, plan.id)
-                return True
-            if active_panel == 'task':
-                task = self.planning.library.selected_task
-                if task is None:
-                    return False
-                self.set_task_archived(not task.archived, task.id)
-                return True
         except DandyUsageError:
             return False
         return False
@@ -4027,13 +3997,7 @@ class IdeService:
 
     def toggle_show_archived(self, panel_id: str | None = None) -> bool:
         target_panel = panel_id if panel_id is not None else self.workspace.active_panel
-        if (
-            panel_id is None
-            and target_panel == 'plan'
-            and self.workspace.plan_focus_area == 'tasks'
-        ):
-            target_panel = 'task'
-        if target_panel not in ('discover', 'spec', 'plan', 'task'):
+        if target_panel not in ('discover', 'spec'):
             return False
         actual = self.workspace.toggle_show_archived(target_panel)
         self._reconcile_archive_selection(target_panel)
@@ -4052,21 +4016,10 @@ class IdeService:
             )
             spec = self.planning.library.selected_spec
             if spec is not None:
-                spec.reconcile_selection(include_archived=self.workspace.show_archived_plans)
+                spec.reconcile_selection(include_archived=False)
             plan = self.planning.library.selected_plan
             if plan is not None:
-                plan.reconcile_selection(include_archived=self.workspace.show_archived_tasks)
-        elif panel_id == 'plan':
-            spec = self.planning.library.selected_spec
-            if spec is not None:
-                spec.reconcile_selection(include_archived=self.workspace.show_archived_plans)
-            plan = self.planning.library.selected_plan
-            if plan is not None:
-                plan.reconcile_selection(include_archived=self.workspace.show_archived_tasks)
-        elif panel_id == 'task':
-            plan = self.planning.library.selected_plan
-            if plan is not None:
-                plan.reconcile_selection(include_archived=self.workspace.show_archived_tasks)
+                plan.reconcile_selection(include_archived=False)
 
     def run_task(self, task_id: str | None = None) -> Task:
         task = self.planning.run_task(self.project.root, task_id=task_id)
@@ -4206,16 +4159,17 @@ class IdeService:
         return dev
 
     def acknowledge_next_deviation(self) -> Deviation | None:
-        task = self.planning.library.selected_task
-        if task is None:
+        spec = self.planning.library.selected_spec
+        if spec is None:
             return None
-        pending = task.unacknowledged_deviations
+        pending = spec.unacknowledged_deviations
         if not pending:
             return None
-        dev = self.acknowledge_deviation(pending[0].id)
-        remaining = len(task.unacknowledged_deviations)
+        _plan, _task, next_dev = pending[0]
+        dev = self.acknowledge_deviation(next_dev.id)
+        remaining = spec.unacknowledged_deviation_count
         if remaining == 0:
-            self.show_notice('All deviations on task acknowledged')
+            self.show_notice('All deviations on spec acknowledged')
         else:
             self.show_notice(f'Deviation acknowledged ({remaining} remaining)')
         return dev
@@ -4231,19 +4185,14 @@ class IdeService:
             self.planning.select_task(task.id)
             target_deviation = next((dev for dev in task.deviations if dev.id == found_id), None)
         else:
-            task = self.planning.library.selected_task
-            if task is not None and task.deviations:
-                pending = task.unacknowledged_deviations
-                target_deviation = pending[0] if pending else task.deviations[0]
-            else:
-                plan = self.planning.library.selected_plan
-                if plan is not None and plan.all_deviations:
-                    pending_pairs = plan.unacknowledged_deviations
-                    chosen_task, chosen_dev = (
-                        pending_pairs[0] if pending_pairs else plan.all_deviations[0]
-                    )
-                    self.planning.select_task(chosen_task.id)
-                    target_deviation = chosen_dev
+            spec = self.planning.library.selected_spec
+            if spec is not None and spec.all_deviations:
+                pending = spec.unacknowledged_deviations
+                _chosen_plan, chosen_task, chosen_dev = (
+                    pending[0] if pending else spec.all_deviations[0]
+                )
+                self.planning.select_task(chosen_task.id)
+                target_deviation = chosen_dev
         if target_deviation is None:
             self.show_notice('No deviations to inspect')
             return None
@@ -4274,6 +4223,13 @@ class IdeService:
         self.workspace.deviation_slide.clear()
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
 
+    def _spec_deviation_entries(
+        self, spec: Specification, plan: Plan, task: Task
+    ) -> list[tuple[Plan, Task, Deviation]]:
+        if task.archived or plan.archived:
+            return [(plan, task, dev) for dev in task.deviations]
+        return spec.all_deviations
+
     def deviation_context_for(
         self, deviation_id: str
     ) -> tuple[Specification, Plan, Task, Deviation, int, int] | None:
@@ -4284,18 +4240,16 @@ class IdeService:
         deviation = next((dev for dev in task.deviations if dev.id == found_id), None)
         if deviation is None:
             return None
-        all_pairs = (
-            [(task, dev) for dev in task.deviations] if task.archived else plan.all_deviations
-        )
+        all_entries = self._spec_deviation_entries(spec, plan, task)
         position = next(
             (
                 index
-                for index, (_pair_task, pair_dev) in enumerate(all_pairs)
+                for index, (_pair_plan, _pair_task, pair_dev) in enumerate(all_entries)
                 if pair_dev.id == deviation.id
             ),
             0,
         )
-        return spec, plan, task, deviation, position, len(all_pairs)
+        return spec, plan, task, deviation, position, len(all_entries)
 
     def inspected_deviation_context(
         self,
@@ -4314,13 +4268,11 @@ class IdeService:
         context = self.inspected_deviation_context()
         if context is None:
             return None
-        _spec, plan, task, current_deviation, position, total = context
+        spec, plan, task, current_deviation, position, total = context
         if total <= 1:
             return current_deviation
-        all_pairs = (
-            [(task, dev) for dev in task.deviations] if task.archived else plan.all_deviations
-        )
-        next_task, next_deviation = all_pairs[(position + delta) % total]
+        all_entries = self._spec_deviation_entries(spec, plan, task)
+        _next_plan, next_task, next_deviation = all_entries[(position + delta) % total]
         if next_deviation.id != current_deviation.id:
             self.workspace.deviation_slide.start(
                 outgoing_id=current_deviation.id,
@@ -4339,23 +4291,23 @@ class IdeService:
         context = self.inspected_deviation_context()
         if context is None:
             return None
-        _spec, plan, task, deviation, position, _total = context
+        spec, plan, task, deviation, position, _total = context
         if not deviation.acknowledged:
             self.acknowledge_deviation(deviation.id)
-        all_pairs = (
-            [(task, dev) for dev in task.deviations] if task.archived else plan.all_deviations
-        )
-        remaining_pairs = [
-            (pair_task, pair_dev) for pair_task, pair_dev in all_pairs if not pair_dev.acknowledged
+        all_entries = self._spec_deviation_entries(spec, plan, task)
+        remaining_entries = [
+            (entry_plan, entry_task, entry_dev)
+            for entry_plan, entry_task, entry_dev in all_entries
+            if not entry_dev.acknowledged
         ]
-        if not remaining_pairs:
-            self.show_notice('All deviations on plan acknowledged')
+        if not remaining_entries:
+            self.show_notice('All deviations on spec acknowledged')
             return deviation
-        self.show_notice(f'Deviation acknowledged ({len(remaining_pairs)} remaining on plan)')
+        self.show_notice(f'Deviation acknowledged ({len(remaining_entries)} remaining on spec)')
         if advance:
-            total = len(all_pairs)
+            total = len(all_entries)
             for offset in range(1, total + 1):
-                candidate_task, candidate_dev = all_pairs[(position + offset) % total]
+                _cand_plan, candidate_task, candidate_dev = all_entries[(position + offset) % total]
                 if not candidate_dev.acknowledged:
                     self.workspace.pending_deviation_advance = PendingInspectorAdvance(
                         source_id=deviation.id,
@@ -4370,11 +4322,11 @@ class IdeService:
         context = self.inspected_deviation_context()
         if context is None:
             return None
-        _spec, plan, _task, deviation, _position, _total = context
+        spec, _plan, _task, deviation, _position, _total = context
         if deviation.acknowledged:
             self.unacknowledge_deviation(deviation.id)
-        unack_count = len(plan.unacknowledged_deviations)
-        self.show_notice(f'Deviation unacknowledged ({unack_count} unacknowledged on plan)')
+        unack_count = spec.unacknowledged_deviation_count
+        self.show_notice(f'Deviation unacknowledged ({unack_count} unacknowledged on spec)')
         return deviation
 
     def toggle_inspected_deviation_acknowledged(self, *, advance: bool = True) -> Deviation | None:
@@ -4457,16 +4409,6 @@ class IdeService:
         if self.workspace.inspected_deviation_id is None:
             return
         self.workspace.smooth_scroll_by('deviation_inspector', delta_lines, animated=animated)
-
-    def scroll_task_deviations(self, delta_rows: int) -> None:
-        task = self.planning.library.selected_task
-        if task is None or not task.deviations:
-            self.workspace.task_deviations_scroll = 0
-            return
-        max_scroll = max(0, len(task.deviations) - 1)
-        self.workspace.task_deviations_scroll = max(
-            0, min(max_scroll, self.workspace.task_deviations_scroll + delta_rows)
-        )
 
     def inspect_spec_question(
         self, question_id: str | None = None, spec_id: str | None = None
@@ -4604,8 +4546,10 @@ class IdeService:
                 )
             elif criteria_suggested:
                 self.show_notice('All questions answered — suggesting completion criteria...')
+            elif spec.generating_plans:
+                self.show_notice('All questions answered — generating plans...')
             else:
-                self.show_notice('All spec questions answered — review then press Shift+G')
+                self.show_notice('All spec questions answered')
             if advance and self.workspace.inspected_question_id == question.id:
                 self.workspace.pending_question_advance = PendingInspectorAdvance(
                     source_id=question.id, target_id=None
@@ -4691,61 +4635,12 @@ class IdeService:
             animated=animated,
         )
 
-    def scroll_plan_list(
-        self, delta: float, *, max_scroll: int | None = None, animated: bool = False
-    ) -> int:
-        return self.workspace.smooth_scroll_by(
-            'plan_list',
-            delta,
-            max_scroll=float(max_scroll) if max_scroll is not None else None,
-            animated=animated,
-        )
-
-    def scroll_plan_list_to(
-        self, offset: float, *, max_scroll: int | None = None, animated: bool = False
-    ) -> int:
-        return self.workspace.smooth_scroll_to(
-            'plan_list',
-            offset,
-            max_scroll=float(max_scroll) if max_scroll is not None else None,
-            animated=animated,
-        )
-
-    def scroll_plan_detail(
-        self, delta: float, *, max_scroll: int | None = None, animated: bool = False
-    ) -> int:
-        return self.workspace.smooth_scroll_by(
-            'plan_detail',
-            delta,
-            max_scroll=float(max_scroll) if max_scroll is not None else None,
-            animated=animated,
-        )
-
-    def scroll_plan_detail_to(
-        self, offset: float, *, max_scroll: int | None = None, animated: bool = False
-    ) -> int:
-        return self.workspace.smooth_scroll_to(
-            'plan_detail',
-            offset,
-            max_scroll=float(max_scroll) if max_scroll is not None else None,
-            animated=animated,
-        )
-
     def set_spec_focus_area(self, area: str) -> None:
         self.workspace.spec_focus_area = 'detail' if area == 'detail' else 'list'
 
     def toggle_spec_focus_area(self) -> str:
         next_area = 'detail' if self.workspace.spec_focus_area == 'list' else 'list'
         self.workspace.spec_focus_area = next_area
-        self.emit(FeedbackEvent.NAVIGATE)
-        return next_area
-
-    def set_plan_focus_area(self, area: str) -> None:
-        self.workspace.plan_focus_area = 'tasks' if area == 'tasks' else 'plans'
-
-    def toggle_plan_focus_area(self) -> str:
-        next_area = 'tasks' if self.workspace.plan_focus_area == 'plans' else 'plans'
-        self.workspace.plan_focus_area = next_area
         self.emit(FeedbackEvent.NAVIGATE)
         return next_area
 
@@ -4854,7 +4749,9 @@ class IdeService:
             else f'Implement outcomes discussed in {chat.title}'
         )
         plan = self.create_plan(chat.title[:60], planned_state, spec_id=spec.id)
-        self.select_panel('plan')
+        self.workspace.spec_plans_expanded = True
+        self.select_panel('spec')
+        self.set_spec_focus_area('detail')
         return plan
 
     def _resolve_project_file_path(self, raw_target: str) -> Path | None:
@@ -5103,7 +5000,9 @@ class IdeService:
                 spec, plan = located_plan
                 self._reveal_archived_ancestors(spec=spec, plan=plan)
                 self.planning.select_plan(plan.id)
-                self.select_panel('plan')
+                self.workspace.spec_plans_expanded = True
+                self.select_panel('spec')
+                self.set_spec_focus_area('detail')
                 return True
             if link.kind == 'task':
                 located_task = self._resolve_task_reference(link.target)
@@ -5114,7 +5013,9 @@ class IdeService:
                 spec, plan, task = located_task
                 self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
                 self.planning.select_task(task.id)
-                self.select_panel('plan')
+                self.workspace.spec_plans_expanded = True
+                self.select_panel('spec')
+                self.set_spec_focus_area('detail')
                 return True
             if link.kind == 'deviation':
                 located_dev = self._resolve_deviation_reference(link.target)
@@ -5122,8 +5023,9 @@ class IdeService:
                     self.show_notice(f'Deviation not found: {link.target}')
                     self.emit(FeedbackEvent.ERROR)
                     return False
-                _spec, _plan, _task, deviation_id = located_dev
-                self.select_panel('plan')
+                spec, _plan, _task, deviation_id = located_dev
+                self._reveal_archived_ancestors(spec=spec)
+                self.select_panel('spec')
                 return self.inspect_deviation(deviation_id) is not None
             if link.kind == 'setting':
                 resolved = self._resolve_setting_reference(link.target)
@@ -5182,16 +5084,8 @@ class IdeService:
             or selected_spec.suggesting_criteria
             or selected_spec.validating_criteria
             or selected_spec.generating_plans
-        ):
-            return True
-        selected_plan = self.planning.library.selected_plan
-        if (
-            self.workspace.active_panel == 'plan'
-            and selected_plan is not None
-            and (
-                selected_plan.generating_tasks
-                or any(task.status == WorkStatus.IN_PROGRESS for task in selected_plan.active_tasks)
-            )
+            or selected_spec.is_executing
+            or selected_spec.has_approval_countdown
         ):
             return True
         selected_chat = self.discover.library.selected_chat
@@ -5554,10 +5448,7 @@ class IdeService:
             },
             'workspace': {
                 'active_panel': self.workspace.active_panel,
-                'view_states': {
-                    p: self.workspace.view_state(p).value
-                    for p in ('explore', 'discover', 'spec', 'plan')
-                },
+                'view_states': {p: self.workspace.view_state(p).value for p in PANEL_IDS},
                 'pressure': round(self.stats.pressure, 3),
                 'network_down_kbps': round(self.stats.network_down, 1),
                 'network_up_kbps': round(self.stats.network_up, 1),
@@ -5617,8 +5508,6 @@ class IdeService:
                 'active_spec_count': len(self.planning.library.active_specs),
                 'archived_spec_count': self.planning.library.archived_spec_count,
                 'show_archived_specs': self.workspace.show_archived_specs,
-                'show_archived_plans': self.workspace.show_archived_plans,
-                'show_archived_tasks': self.workspace.show_archived_tasks,
                 'selected_spec_id': spec.id if spec else None,
                 'unanswered_question_count': (spec.unanswered_question_count if spec else 0),
                 'selected_plan_id': plan.id if plan else None,
@@ -5744,6 +5633,8 @@ class IdeService:
             if isinstance(raw_agent_metrics, dict):
                 self.workspace.agent_metrics = AgentMetrics.from_dict(raw_agent_metrics)
             saved_panel = project_data.get('active_panel')
+            if saved_panel == 'plan':
+                saved_panel = 'spec'
             if isinstance(saved_panel, str) and saved_panel in PANEL_IDS:
                 self.workspace_service.select_panel(saved_panel)
             saved_diff_split = project_data.get('diff_side_by_side')

@@ -59,8 +59,10 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
     (
         'Only call IDE mutation tools (`create_spec`, `create_plan`, `update_spec`, '
         '`manage_plan`, `trigger_ide_action`) when the user explicitly instructs you to '
-        'create, edit, organize, steer, approve, halt, resume, answer, acknowledge, or '
-        'validate workspace items in this turn. Never mutate Specs or Plans unprompted. '
+        'create, edit, organize, steer, approve (`approve_spec`), halt, resume, answer, '
+        'acknowledge, or validate workspace items in this turn. Never mutate Specs or Plans '
+        'unprompted. Plans and tasks live inside the Spec panel dropdown and run automatically '
+        'once a Spec is approved. '
         'When calling `create_spec`, keep `end_state` concise and outcome-focused, and '
         'distill everything already solved or agreed in the chat into `context` (root '
         'cause, agreed approach, exact files/symbols/line ranges, and settled constraints) '

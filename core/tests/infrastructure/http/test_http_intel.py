@@ -241,3 +241,191 @@ class TestHttpRequestIntelStreaming(TestCase):
             self.make_request_intel().to_http_response_intel()
 
         fake_response.close.assert_called_once()
+
+
+class TestHttpSessionKeepaliveAndWakeRecovery(TestCase):
+    def test_http_session_enables_tcp_keepalive_socket_options(self) -> None:
+        import socket
+
+        from dandy.infrastructure.http.session import (
+            _KeepAliveHTTPAdapter,
+            build_keepalive_socket_options,
+        )
+
+        options = build_keepalive_socket_options()
+        self.assertIn((socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1), options)
+
+        _close_all_http_sessions()
+        session = _get_http_session()
+        adapter = session.get_adapter('https://example.com')
+        self.assertIsInstance(adapter, _KeepAliveHTTPAdapter)
+
+    def test_notify_system_wake_unblocks_hanging_request_and_retries(self) -> None:
+        import socket
+        import time
+
+        from dandy.infrastructure.http.connector import HttpConnector
+        from dandy.infrastructure.http.session import notify_system_wake
+
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(('127.0.0.1', 0))
+        port = server.getsockname()[1]
+        server.listen(4)
+
+        first_accepted = threading.Event()
+        accepted_sockets: list[socket.socket] = []
+        attempts = [0]
+
+        def serve() -> None:
+            for _ in range(2):
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                accepted_sockets.append(conn)
+                attempts[0] += 1
+                try:
+                    conn.recv(4096)
+                except OSError:
+                    return
+                if attempts[0] == 1:
+                    first_accepted.set()
+                    time.sleep(2.0)
+                else:
+                    body = b'{"ok": true}'
+                    conn.sendall(
+                        b'HTTP/1.1 200 OK\r\n'
+                        b'Content-Type: application/json\r\n'
+                        + f'Content-Length: {len(body)}\r\n'.encode()
+                        + b'Connection: close\r\n\r\n'
+                        + body
+                    )
+                    conn.close()
+
+        server_thread = threading.Thread(target=serve, daemon=True)
+        server_thread.start()
+
+        try:
+            request = HttpRequestIntel(method='GET', url=f'http://127.0.0.1:{port}/wake')
+            result_box: list[HttpResponseIntel] = []
+            error_box: list[BaseException] = []
+
+            def run_request() -> None:
+                try:
+                    with mock.patch(
+                        'dandy.infrastructure.http.connector.retry_backoff_seconds', return_value=0
+                    ):
+                        result_box.append(HttpConnector.request_to_response(request))
+                except BaseException as error:
+                    error_box.append(error)
+
+            started = time.monotonic()
+            worker = threading.Thread(target=run_request, daemon=True)
+            worker.start()
+
+            self.assertTrue(first_accepted.wait(timeout=3.0))
+            interrupted = notify_system_wake()
+            self.assertGreaterEqual(interrupted, 1)
+
+            worker.join(timeout=5.0)
+            elapsed = time.monotonic() - started
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(error_box, [])
+            self.assertEqual(len(result_box), 1)
+            self.assertEqual(result_box[0].status_code, 200)
+            self.assertEqual(result_box[0].json_data, {'ok': True})
+            self.assertEqual(attempts[0], 2)
+            self.assertLess(elapsed, 3.0)
+        finally:
+            for sock in accepted_sockets:
+                sock.close()
+            server.close()
+
+    def test_notify_system_wake_aborts_mid_stream_and_retries_without_truncation(self) -> None:
+        import socket
+        import time
+
+        from dandy.infrastructure.http.connector import HttpConnector
+        from dandy.infrastructure.http.session import notify_system_wake
+
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(('127.0.0.1', 0))
+        port = server.getsockname()[1]
+        server.listen(4)
+
+        partial_sent = threading.Event()
+        accepted_sockets: list[socket.socket] = []
+        attempts = [0]
+
+        def serve() -> None:
+            for _ in range(2):
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                accepted_sockets.append(conn)
+                attempts[0] += 1
+                try:
+                    conn.recv(4096)
+                except OSError:
+                    return
+                if attempts[0] == 1:
+                    conn.sendall(
+                        b'HTTP/1.1 200 OK\r\n'
+                        b'Content-Type: text/event-stream\r\n'
+                        b'Connection: close\r\n\r\n'
+                        b'data: {"choices": [{"index": 0, "delta": {"content": "partial"}}]}\n\n'
+                    )
+                    partial_sent.set()
+                    time.sleep(2.0)
+                else:
+                    conn.sendall(
+                        b'HTTP/1.1 200 OK\r\n'
+                        b'Content-Type: text/event-stream\r\n'
+                        b'Connection: close\r\n\r\n'
+                        b'data: {"choices": [{"index": 0, "delta": {"content": "complete"}}]}\n\n'
+                        b'data: [DONE]\n\n'
+                    )
+                    conn.close()
+
+        server_thread = threading.Thread(target=serve, daemon=True)
+        server_thread.start()
+
+        try:
+            request = HttpRequestIntel(
+                method='POST', url=f'http://127.0.0.1:{port}/stream', stream=True
+            )
+            result_box: list[HttpResponseIntel] = []
+            error_box: list[BaseException] = []
+
+            def run_request() -> None:
+                try:
+                    with mock.patch(
+                        'dandy.infrastructure.http.connector.retry_backoff_seconds', return_value=0
+                    ):
+                        result_box.append(HttpConnector.request_to_response(request))
+                except BaseException as error:
+                    error_box.append(error)
+
+            worker = threading.Thread(target=run_request, daemon=True)
+            worker.start()
+
+            self.assertTrue(partial_sent.wait(timeout=3.0))
+            time.sleep(0.05)
+            interrupted = notify_system_wake()
+            self.assertGreaterEqual(interrupted, 1)
+
+            worker.join(timeout=5.0)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(error_box, [])
+            self.assertEqual(len(result_box), 1)
+            self.assertEqual(
+                result_box[0].json_data['choices'][0]['message']['content'], 'complete'
+            )
+            self.assertEqual(attempts[0], 2)
+        finally:
+            for sock in accepted_sockets:
+                sock.close()
+            server.close()

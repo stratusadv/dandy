@@ -95,15 +95,6 @@ def test_navigate_back_walks_across_panels_and_items(tmp_path: Path):
     ide.select_panel("spec")
     ide.select_spec(spec_2.id)
 
-    spec_2.complete_zero_state(["fact"])
-    ide.add_criterion("done", spec_id=spec_2.id)
-    plan_1 = ide.create_plan("Plan One", "Details", spec_id=spec_2.id)
-    ide.select_panel("plan")
-
-    assert ide.workspace.active_panel == "plan"
-    assert ide.planning.library.selected_plan.id == plan_1.id
-
-    assert ide.navigate_back() is True
     assert ide.workspace.active_panel == "spec"
     assert ide.planning.library.selected_spec.id == spec_2.id
 

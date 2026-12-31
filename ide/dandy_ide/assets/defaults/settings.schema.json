@@ -349,11 +349,6 @@
           "title": "Focus Spec panel",
           "command": "panel_spec"
         },
-        "panel_plan": {
-          "type": "string",
-          "title": "Focus Plan panel",
-          "command": "panel_plan"
-        },
         "navigate_back": {
           "type": "string",
           "title": "Go back to last panel / item",
@@ -401,12 +396,12 @@
         },
         "promote_plan": {
           "type": "string",
-          "title": "Promote selected spec / plan / task",
+          "title": "Promote selected spec",
           "command": "promote_plan"
         },
         "demote_plan": {
           "type": "string",
-          "title": "Demote selected spec / plan / task",
+          "title": "Demote selected spec",
           "command": "demote_plan"
         },
         "archive_item": {

@@ -106,6 +106,10 @@ def test_explore_image_preview_buttons_mouse_zoom_and_drag_pan(tmp_path: Path) -
         app.run_frame(0.016)
         assert preview.zoom_level > zoomed_level
 
+        for _ in range(3):
+            _post_click(widgets["image_zoom_in"].center)
+            app.run_frame(0.016)
+
         canvas_center = widgets["image_canvas"].center
         pygame.event.post(
             pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=canvas_center)

@@ -38,7 +38,8 @@ class PlanDraftIntel(BaseIntel):
 
 
 class PlansAndTasksIntel(BaseIntel):
-    plans: list[PlanDraftIntel]
+    plans: list[PlanDraftIntel] = []
+    already_complete: bool = False
 
 
 class PlanTasksIntel(BaseIntel):

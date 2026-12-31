@@ -1,9 +1,4 @@
-PANEL_TITLES: dict[str, str] = {
-    'explore': 'Explore',
-    'discover': 'Discover',
-    'spec': 'Spec',
-    'plan': 'Plan',
-}
+PANEL_TITLES: dict[str, str] = {'explore': 'Explore', 'discover': 'Discover', 'spec': 'Spec'}
 
 TOP_BAR_HEIGHT = 24
 PANEL_HEADER_HEIGHT = 30

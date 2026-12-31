@@ -13,31 +13,22 @@ from dandy_ide.domain.workspace import (
 
 
 def test_panel_rules_match_design_specification() -> None:
-    assert PANEL_IDS == ('explore', 'discover', 'spec', 'plan')
+    assert PANEL_IDS == ('explore', 'discover', 'spec')
 
     assert PANEL_RULES['explore'] == {
         'explore': PanelViewState.FULL,
         'discover': PanelViewState.COMPACT,
         'spec': PanelViewState.COMPACT,
-        'plan': PanelViewState.COMPACT,
     }
     assert PANEL_RULES['discover'] == {
         'explore': PanelViewState.COMPACT,
         'discover': PanelViewState.FULL,
         'spec': PanelViewState.INFO,
-        'plan': PanelViewState.COMPACT,
     }
     assert PANEL_RULES['spec'] == {
         'explore': PanelViewState.COMPACT,
-        'discover': PanelViewState.COMPACT,
+        'discover': PanelViewState.INFO,
         'spec': PanelViewState.FULL,
-        'plan': PanelViewState.INFO,
-    }
-    assert PANEL_RULES['plan'] == {
-        'explore': PanelViewState.COMPACT,
-        'discover': PanelViewState.COMPACT,
-        'spec': PanelViewState.INFO,
-        'plan': PanelViewState.FULL,
     }
 
 
@@ -45,9 +36,9 @@ def test_workspace_widths_sum_to_total_and_animate() -> None:
     ws = Workspace(active_panel='explore', transition_seconds=0.2)
     initial = ws.widths(1280)
     assert sum(initial.values()) == 1280
-    assert initial['explore'] > initial['discover'] == initial['spec'] == initial['plan']
+    assert initial['explore'] > initial['discover'] == initial['spec']
 
-    assert ws.select('plan', animate=True) is True
+    assert ws.select('spec', animate=True) is True
     ws.tick(0.1)
     mid = ws.widths(1280)
     assert sum(mid.values()) == 1280
@@ -55,7 +46,7 @@ def test_workspace_widths_sum_to_total_and_animate() -> None:
     ws.tick(0.2)
     done = ws.widths(1280)
     assert sum(done.values()) == 1280
-    assert done['plan'] > done['spec'] > done['explore'] == done['discover']
+    assert done['spec'] > done['discover'] > done['explore']
 
 
 def test_unknown_panel_raises() -> None:

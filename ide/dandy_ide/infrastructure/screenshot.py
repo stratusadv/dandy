@@ -21,7 +21,6 @@ def capture_workspace(
     active_field: str | None = None,
     buffer: str = '',
     creating_spec: bool = False,
-    creating_plan: bool = False,
     mouse_pos: tuple[int, int] | None = None,
     dragging_splitter: bool = False,
 ) -> Path:
@@ -33,7 +32,6 @@ def capture_workspace(
         active_field=active_field,
         buffer=buffer,
         creating_spec=creating_spec,
-        creating_plan=creating_plan,
         mouse_pos=mouse_pos,
         dragging_splitter=dragging_splitter,
     )

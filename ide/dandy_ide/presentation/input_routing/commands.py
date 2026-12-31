@@ -7,7 +7,6 @@ from dandy_ide.domain.palette import PaletteCategory
 from dandy_ide.presentation.input_routing.panel_keys import (
     handle_discover_keys,
     handle_explore_keys,
-    handle_plan_keys,
     handle_spec_keys,
 )
 from dandy_ide.presentation.input_routing.outcome import (
@@ -37,7 +36,6 @@ _PANEL_LETTER_HOTKEYS: dict[int, str] = {
     pygame.K_e: 'explore',
     pygame.K_d: 'discover',
     pygame.K_s: 'spec',
-    pygame.K_p: 'plan',
 }
 
 
@@ -115,9 +113,6 @@ def handle_global_key(
     if command == 'panel_spec':
         service.select_panel('spec')
         return HandledClick()
-    if command == 'panel_plan':
-        service.select_panel('plan')
-        return HandledClick()
     if command == 'navigate_back':
         if _any_overlay_open(service):
             return HandledClick()
@@ -145,24 +140,10 @@ def handle_global_key(
     if command == 'promote_plan':
         if service.workspace.active_panel == 'spec':
             service.promote_spec()
-        elif (
-            service.workspace.active_panel == 'plan'
-            and service.workspace.plan_focus_area == 'tasks'
-        ):
-            service.promote_task()
-        else:
-            service.promote_plan()
         return HandledClick()
     if command == 'demote_plan':
         if service.workspace.active_panel == 'spec':
             service.demote_spec()
-        elif (
-            service.workspace.active_panel == 'plan'
-            and service.workspace.plan_focus_area == 'tasks'
-        ):
-            service.demote_task()
-        else:
-            service.demote_plan()
         return HandledClick()
     if command == 'archive_item':
         if not _any_overlay_open(service):
@@ -205,7 +186,7 @@ def handle_global_key(
                     explorer_state.select_all_viewer_lines()
                     service.emit(FeedbackEvent.SELECT)
                     return HandledClick()
-            if service.workspace.active_panel in ('discover', 'spec', 'plan'):
+            if service.workspace.active_panel in ('discover', 'spec'):
                 return SelectAllSurface()
     if command == 'keybindings':
         service.toggle_keymap_panel()
@@ -265,8 +246,6 @@ def handle_global_key(
         return handle_discover_keys(event, service, is_repeat=is_repeat)
     if active == 'spec':
         return handle_spec_keys(event, service, is_repeat=is_repeat)
-    if active == 'plan':
-        return handle_plan_keys(event, service, is_repeat=is_repeat)
 
     return None
 
@@ -654,8 +633,8 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
             return HandledClick()
         service.close_settings()
         return HandledClick()
-    if service.workspace.pending_plan_rollback_id is not None:
-        service.cancel_plan_rollback()
+    if service.workspace.pending_spec_rollback_id is not None:
+        service.cancel_spec_rollback()
         return HandledClick()
     if service.terminal.is_open:
         if service.terminal.workspace.search.open:
@@ -712,17 +691,13 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
         service.discover.set_focus_area('sidebar')
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
-    if service.workspace.active_panel == 'plan':
-        if service.workspace.plan_steering_open:
-            service.workspace.plan_steering_open = False
+    if service.workspace.active_panel == 'spec':
+        if service.workspace.spec_steering_open:
+            service.workspace.spec_steering_open = False
             service.emit(FeedbackEvent.NAVIGATE)
             return HandledClick()
-        if service.workspace.plan_focus_area == 'tasks':
-            service.set_plan_focus_area('plans')
+        if service.workspace.spec_focus_area == 'detail':
+            service.set_spec_focus_area('list')
             service.emit(FeedbackEvent.NAVIGATE)
             return HandledClick()
-    if service.workspace.active_panel == 'spec' and service.workspace.spec_focus_area == 'detail':
-        service.set_spec_focus_area('list')
-        service.emit(FeedbackEvent.NAVIGATE)
-        return HandledClick()
     return HandledClick()

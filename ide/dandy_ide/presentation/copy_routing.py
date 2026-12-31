@@ -40,7 +40,7 @@ def allowed_copy_scopes(rects: SceneLayout) -> set[str]:
         return set()
     if rects['system_dropdown'] is not None:
         return set()
-    return {'explore', 'discover', 'spec', 'plan', 'console', 'top_bar'}
+    return {'explore', 'discover', 'spec', 'console', 'top_bar'}
 
 
 def hit_test_copy_target(

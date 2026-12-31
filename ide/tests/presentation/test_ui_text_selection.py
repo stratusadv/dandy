@@ -172,15 +172,12 @@ def _seed_valid_spec(service: IdeService, tmp_path, end_state: str, name: str):
     return spec
 
 
-def test_plan_drag_select_and_ctrl_a_copy(tmp_path):
+def test_spec_ctrl_a_copy_includes_spec_text(tmp_path):
     app, service, clipboard = _make_app(tmp_path)
     try:
-        spec = _seed_valid_spec(service, tmp_path, 'Emoji spec', 'Emoji')
-        plan = service.planning.create_plan('Emoji Plan', 'Ship ✨ emoji rendering')
-        plan.add_task('Add Twemoji 🚀 archive loader')
+        spec = _seed_valid_spec(service, tmp_path, 'Ship ✨ emoji rendering', 'Emoji')
         service.select_spec(spec.id)
-        service.select_plan(plan.id)
-        service.select_panel('plan')
+        service.select_panel('spec')
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
@@ -189,7 +186,7 @@ def test_plan_drag_select_and_ctrl_a_copy(tmp_path):
         assert app._ui_text_selection is not None
         _press_ctrl_c(app)
         assert 'Ship ✨ emoji rendering' in clipboard.text
-        assert 'Add Twemoji 🚀 archive loader' in clipboard.text
+        assert 'Criterion 1' in clipboard.text
     finally:
         app.presenter.release()
         pygame.quit()
@@ -236,7 +233,7 @@ def test_deviation_inspector_drag_select_and_escape_clears_before_closing(tmp_pa
         deviation = task.record_deviation('Unexpected emoji 🚀 overflow in footer bar')
         service.select_spec(spec.id)
         service.select_plan(plan.id)
-        service.select_panel('plan')
+        service.select_panel('spec')
         service.inspect_deviation(deviation.id)
         service.tick(1.0)
         app.run_frame(0.016)

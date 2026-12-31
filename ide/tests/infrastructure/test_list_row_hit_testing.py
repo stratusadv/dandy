@@ -13,7 +13,6 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
 )
 from dandy_ide.presentation.input_routing import discover as discover_routing
 from dandy_ide.presentation.input_routing import explorer as explorer_routing
-from dandy_ide.presentation.input_routing import plan as plan_routing
 from dandy_ide.presentation.input_routing import spec as spec_routing
 from tests.fakes import StubAgentRunner, StubBotRunner
 
@@ -113,19 +112,3 @@ def test_clicking_1px_gap_between_list_rows_selects_item_across_panels(tmp_path:
     spec_routing.handle_click((spec_rows[1][1].left + 12, gap_y), rects['widgets']['spec'], service)
     assert service.planning.library.selected_spec is not None
     assert service.planning.library.selected_spec.id == spec_rows[1][0]
-
-    # 4. Plan rows (card gap between plans)
-    spec_a.complete_zero_state(['Ready'])
-    service.add_criterion('Done', spec_a.id)
-    plan_a = service.create_plan('Plan A', 'State A', spec_id=spec_a.id)
-    plan_b = service.create_plan('Plan B', 'State B', spec_id=spec_a.id)
-    service.select_plan(plan_a.id)
-    service.select_panel('plan')
-    service.tick(1.0)
-    rects = layout((1440, 900), service)
-    plan_rows = rects['widgets']['plan']['plan_rows']
-    assert len(plan_rows) >= 2
-    gap_y = plan_rows[0][1].bottom + (plan_rows[1][1].top - plan_rows[0][1].bottom) // 2
-    plan_routing.handle_click((plan_rows[1][1].left + 12, gap_y), rects['widgets']['plan'], service)
-    assert service.planning.library.selected_plan is not None
-    assert service.planning.library.selected_plan.id == plan_rows[1][0]

@@ -3,9 +3,11 @@ from dataclasses import dataclass, field
 
 from dandy_ide.domain.exceptions import EntityNotFoundUsageError, InvalidSpecificationUsageError
 from dandy_ide.domain.planning.classification import SpecKind, parse_spec_kind
+from dandy_ide.domain.planning.deviation import Deviation
 from dandy_ide.domain.planning.plan import Plan
 from dandy_ide.domain.planning.question import SpecQuestion
 from dandy_ide.domain.planning.status import WorkStatus, is_legacy_archived_status, parse_status
+from dandy_ide.domain.planning.task import Task
 from dandy_ide.domain.planning.timing import WorkTiming
 from dandy_ide.domain.serialization import JsonObject
 
@@ -226,8 +228,98 @@ class Specification:
         self.selected_plan_id = visible[0].id
 
     @property
+    def all_deviations(self) -> list[tuple[Plan, Task, Deviation]]:
+        return [
+            (plan, task, deviation)
+            for plan in self.active_plans
+            for task, deviation in plan.all_deviations
+        ]
+
+    @property
+    def unacknowledged_deviations(self) -> list[tuple[Plan, Task, Deviation]]:
+        return [
+            (plan, task, deviation)
+            for plan, task, deviation in self.all_deviations
+            if not deviation.acknowledged
+        ]
+
+    @property
     def unacknowledged_deviation_count(self) -> int:
         return sum(len(plan.unacknowledged_deviations) for plan in self.active_plans)
+
+    @property
+    def first_checkpoint_sha(self) -> str:
+        return next(
+            (plan.checkpoint_sha for plan in self.active_plans if plan.checkpoint_sha.strip()), ''
+        )
+
+    @property
+    def has_approval_countdown(self) -> bool:
+        return any(
+            plan.status == WorkStatus.APPROVED and plan.approval_countdown > 0.0
+            for plan in self.active_plans
+        )
+
+    @property
+    def active_countdown_seconds(self) -> float:
+        return min(
+            (
+                plan.approval_countdown
+                for plan in self.active_plans
+                if plan.status == WorkStatus.APPROVED and plan.approval_countdown > 0.0
+            ),
+            default=0.0,
+        )
+
+    @property
+    def active_steering_notes(self) -> list[str]:
+        return [note for plan in self.active_plans for note in plan.steering_notes]
+
+    @property
+    def completed_plan_count(self) -> int:
+        return sum(1 for plan in self.active_plans if plan.status == WorkStatus.COMPLETE)
+
+    @property
+    def completed_task_count(self) -> int:
+        return sum(plan.completed_task_count for plan in self.active_plans)
+
+    @property
+    def total_task_count(self) -> int:
+        return sum(len(plan.active_tasks) for plan in self.active_plans)
+
+    @property
+    def is_verifying_plan(self) -> bool:
+        return any(plan.verifying for plan in self.active_plans)
+
+    @property
+    def is_executing(self) -> bool:
+        return (
+            self.generating_plans
+            or self.validating_criteria
+            or any(
+                plan.status == WorkStatus.IN_PROGRESS or plan.verifying
+                for plan in self.active_plans
+            )
+        )
+
+    @property
+    def can_approve(self) -> bool:
+        if (
+            self.archived
+            or self.status == WorkStatus.COMPLETE
+            or self.classifying
+            or self.zero_state_working
+            or self.asking_questions
+            or self.suggesting_criteria
+            or self.is_executing
+            or self.has_unanswered_questions
+            or self.has_approval_countdown
+            or not self.is_valid
+        ):
+            return False
+        if not self.active_plans:
+            return True
+        return any(plan.status != WorkStatus.COMPLETE for plan in self.active_plans)
 
     @property
     def unanswered_questions(self) -> list[SpecQuestion]:

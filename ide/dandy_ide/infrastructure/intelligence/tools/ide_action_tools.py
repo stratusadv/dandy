@@ -13,9 +13,11 @@ VALID_IDE_ACTIONS: frozenset[str] = frozenset(
         'generate_plans',
         'answer_question',
         'acknowledge_deviation',
+        'approve_spec',
         'approve_plan',
         'cancel_approval',
         'halt_agent',
+        'resume_spec',
         'resume_plan',
         'promote_spec',
         'demote_spec',
@@ -25,7 +27,7 @@ VALID_IDE_ACTIONS: frozenset[str] = frozenset(
     }
 )
 
-VALID_NAVIGATE_PANELS: frozenset[str] = frozenset({'explore', 'discover', 'spec', 'plan'})
+VALID_NAVIGATE_PANELS: frozenset[str] = frozenset({'explore', 'discover', 'spec'})
 VALID_NAVIGATE_VIEWS: frozenset[str] = frozenset({'changes', 'history', 'terminal'})
 
 
@@ -173,12 +175,12 @@ def build_ide_action_tools(
         name = 'trigger_ide_action'
         description = (
             'Trigger a Dandy IDE workflow action when explicitly asked by the user. '
-            "Supported `action` values: 'validate_criteria', 'generate_plans', "
+            "Supported `action` values: 'approve_spec', 'validate_criteria', 'generate_plans', "
             "'answer_question' (needs question_id + answer), 'acknowledge_deviation' "
             "(pass deviation_id or plan_id), 'approve_plan', 'cancel_approval', "
-            "'halt_agent', 'resume_plan', 'promote_spec', 'demote_spec', 'archive_spec', "
-            "'unarchive_spec', or 'navigate' (spec_id, plan_id, file_path + optional line, "
-            "deviation_id, chat_id, setting_key, panel='explore'|'discover'|'spec'|'plan', "
+            "'halt_agent', 'resume_spec', 'resume_plan', 'promote_spec', 'demote_spec', "
+            "'archive_spec', 'unarchive_spec', or 'navigate' (spec_id, plan_id, file_path + "
+            "optional line, deviation_id, chat_id, setting_key, panel='explore'|'discover'|'spec', "
             "or target_view='changes'|'history'|'terminal')."
         )
         action_label = 'IDE Action'

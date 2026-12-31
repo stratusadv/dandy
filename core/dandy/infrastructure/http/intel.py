@@ -4,7 +4,12 @@ from typing import Any, Self
 import requests
 
 from dandy.domain.intel.intel import BaseIntel
-from dandy.infrastructure.http.session import _get_http_session
+from dandy.infrastructure.http.exceptions import HttpConnectorError
+from dandy.infrastructure.http.session import (
+    _get_http_session,
+    current_wake_generation,
+    track_active_response,
+)
 from dandy.infrastructure.http.streaming import assemble_streamed_completion_body
 from dandy.infrastructure.http.timeout import get_connection_timeout
 from dandy.infrastructure.http.url import Url
@@ -93,14 +98,27 @@ class HttpRequestIntel(BaseIntel):
         if self.stream:
             return self._to_streamed_http_response_intel(url)
 
-        response = _get_http_session().request(
-            **self._requests_kwargs(url), timeout=get_connection_timeout()
-        )
-
+        wake_generation = current_wake_generation()
         try:
-            return HttpResponseIntel.from_requests_response(response)
-        finally:
-            response.close()
+            response = _get_http_session().request(
+                **self._requests_kwargs(url), timeout=get_connection_timeout()
+            )
+            with track_active_response(response):
+                try:
+                    result = HttpResponseIntel.from_requests_response(response)
+                finally:
+                    response.close()
+        except OSError as error:
+            if current_wake_generation() != wake_generation:
+                message = 'HTTP connection interrupted by system wake.'
+                raise requests.exceptions.ConnectionError(message) from error
+            raise
+
+        if current_wake_generation() != wake_generation:
+            message = 'HTTP connection reset after system wake.'
+            raise requests.exceptions.ConnectionError(message)
+
+        return result
 
     def _requests_kwargs(self, url: str) -> dict:
         return {
@@ -116,19 +134,30 @@ class HttpRequestIntel(BaseIntel):
         }
 
     def _to_streamed_http_response_intel(self, url: str) -> HttpResponseIntel:
-        response = _get_http_session().request(
-            **self._requests_kwargs(url), stream=True, timeout=get_connection_timeout()
-        )
-
+        wake_generation = current_wake_generation()
         try:
-            if not response.ok:
-                return HttpResponseIntel.from_requests_response(response)
-
-            json_data = assemble_streamed_completion_body(
-                response.iter_lines(chunk_size=_STREAM_LINE_CHUNK_SIZE)
+            response = _get_http_session().request(
+                **self._requests_kwargs(url), stream=True, timeout=get_connection_timeout()
             )
-        finally:
-            response.close()
+            with track_active_response(response):
+                try:
+                    if not response.ok:
+                        return HttpResponseIntel.from_requests_response(response)
+
+                    json_data = assemble_streamed_completion_body(
+                        response.iter_lines(chunk_size=_STREAM_LINE_CHUNK_SIZE)
+                    )
+                finally:
+                    response.close()
+        except (HttpConnectorError, OSError) as error:
+            if current_wake_generation() != wake_generation:
+                message = 'Streamed HTTP connection interrupted by system wake.'
+                raise requests.exceptions.ConnectionError(message) from error
+            raise
+
+        if current_wake_generation() != wake_generation:
+            message = 'Streamed HTTP connection reset after system wake.'
+            raise requests.exceptions.ConnectionError(message)
 
         return HttpResponseIntel(
             status_code=response.status_code, reason=response.reason, json_data=json_data

@@ -315,12 +315,5 @@ def test_spec_and_plan_render_markdown_and_clickable_links(tmp_path: Path) -> No
         assert service.workspace.active_panel == 'explore'
         assert service.explorer.explorer.selected_path is not None
         assert Path(service.explorer.explorer.selected_path).name == 'runner.py'
-
-        service.select_panel('plan')
-        app.run_frame(0.5)
-        plan_widgets = app._last_layout['widgets']['plan']
-        assert plan_widgets.get('plan_state_markdown') is not None
-        assert len(plan_widgets.get('task_markdown', {})) == 1
-        assert plan_widgets.get('link_buttons')
     finally:
         pygame.quit()

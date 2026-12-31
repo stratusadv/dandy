@@ -19,7 +19,6 @@ UI_SELECTION_DRAG_THRESHOLD_PX = 4
 _SURFACE_TO_COPY_SCOPE: dict[str, str] = {
     'discover': 'discover',
     'spec': 'spec',
-    'plan': 'plan',
     'explore_markdown': 'explore',
     'deviation_inspector': 'deviation_inspector',
     'question_inspector': 'question_inspector',
@@ -28,7 +27,6 @@ _SURFACE_TO_COPY_SCOPE: dict[str, str] = {
 _SURFACE_TO_SCROLL_TARGET: dict[str, str] = {
     'discover': 'discover_messages',
     'spec': 'spec_detail',
-    'plan': 'plan_detail',
     'explore_markdown': 'explore_markdown',
     'deviation_inspector': 'deviation_inspector',
     'question_inspector': 'question_inspector',
@@ -67,7 +65,6 @@ def hit_test_selectable_document(
         'question_inspector',
         'discover',
         'spec',
-        'plan',
         'explore_markdown',
     ):
         if surface_copy_scope(surface) not in scopes:
@@ -111,51 +108,29 @@ def _is_interactive_control_hit(
             'regenerate_zero_state',
             'validate_criteria',
             'suggest_criteria',
+            'plans_header',
+            'checkpoint_diff',
+            'checkpoint_rollback',
+            'timing_header',
             'question_action',
             'question_banner',
+            'deviation_action',
+            'deviation_banner',
+            'rollback_cancel',
+            'rollback_confirm',
+            'steer_send',
+            'steer_input',
             'add_criterion',
             'criterion_field',
         ):
             control_rect = widgets.get(key)
             if control_rect is not None and control_rect.collidepoint(position):
                 return True
-        for _crit_index, _row_rect, remove_rect in widgets.get('criteria_rows', ()):
-            if remove_rect.collidepoint(position):
-                return True
-        for _key, toggle_rect in widgets.get('diagram_toggle_buttons', ()):
-            if toggle_rect.collidepoint(position):
-                return True
-        for _src, _title, expand_rect in widgets.get('diagram_expand_buttons', ()):
-            if expand_rect.collidepoint(position):
-                return True
-        return False
-
-    if surface == 'plan':
-        widgets = rects['widgets'].get('plan', {})
-        for _link, link_rect in widgets.get('link_buttons', ()):
-            if link_rect.collidepoint(position):
-                return True
-        for key in (
-            'toggle_steer',
-            'toggle_archived_tasks',
-            'checkpoint_diff',
-            'checkpoint_rollback',
-            'steer_send',
-            'steer_input',
-            'add_task',
-            'new_task_input',
-        ):
-            control_rect = widgets.get(key)
-            if control_rect is not None and control_rect.collidepoint(position):
-                return True
-        for ack_rect in widgets.get('task_deviation_acks', {}).values():
-            if ack_rect.collidepoint(position):
-                return True
-        for dev_rect in widgets.get('task_deviation_banners', {}).values():
+        for _dev_id, dev_rect in widgets.get('plan_deviation_buttons', ()):
             if dev_rect.collidepoint(position):
                 return True
-        for _task_id, _row_rect, status_rect in widgets.get('task_rows', ()):
-            if status_rect.collidepoint(position):
+        for _crit_index, _row_rect, remove_rect in widgets.get('criteria_rows', ()):
+            if remove_rect.collidepoint(position):
                 return True
         for _key, toggle_rect in widgets.get('diagram_toggle_buttons', ()):
             if toggle_rect.collidepoint(position):

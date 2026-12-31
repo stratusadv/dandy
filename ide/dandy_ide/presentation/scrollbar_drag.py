@@ -128,10 +128,6 @@ def focus_scrollbar_target(target: str, service: IdeService) -> None:
         service.set_spec_focus_area('detail')
     elif target == 'spec_list':
         service.set_spec_focus_area('list')
-    elif target == 'plan_detail':
-        service.set_plan_focus_area('tasks')
-    elif target == 'plan_list':
-        service.set_plan_focus_area('plans')
 
 
 def apply_scrollbar_drag(
@@ -209,12 +205,6 @@ def apply_scrollbar_drag(
         return
     if target == 'spec_detail':
         service.workspace.spec_detail_scroll = int_value
-        return
-    if target == 'plan_list':
-        service.workspace.plan_list_scroll = int_value
-        return
-    if target == 'plan_detail':
-        service.workspace.plan_detail_scroll = int_value
         return
     if target == 'deviation_inspector':
         service.workspace.deviation_inspector_scroll = int_value

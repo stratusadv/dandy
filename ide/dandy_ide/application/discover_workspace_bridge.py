@@ -555,6 +555,13 @@ def apply_discover_workspace_actions(
                             applied += 1
                             links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
 
+            elif kind == 'approve_spec':
+                spec = resolve_spec_reference(ide, item.spec_id)
+                if spec is not None and not spec.archived and spec.status != WorkStatus.COMPLETE:
+                    ide.approve_spec(spec.id)
+                    applied += 1
+                    links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+
             elif kind == 'approve_plan':
                 located = resolve_plan_reference(ide, item.plan_id)
                 if located is not None:
@@ -565,16 +572,29 @@ def apply_discover_workspace_actions(
                         links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
 
             elif kind == 'cancel_approval':
-                located = resolve_plan_reference(ide, item.plan_id)
-                if located is not None:
-                    _spec, plan = located
-                    ide.cancel_plan_approval(plan.id)
-                    applied += 1
-                    links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
+                if item.plan_id.strip():
+                    located = resolve_plan_reference(ide, item.plan_id)
+                    if located is not None:
+                        _spec, plan = located
+                        ide.cancel_plan_approval(plan.id)
+                        applied += 1
+                        links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
+                else:
+                    spec = resolve_spec_reference(ide, item.spec_id)
+                    if spec is not None:
+                        ide.cancel_spec_approval(spec.id)
+                        applied += 1
+                        links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
 
             elif kind == 'halt_agent':
                 if ide.halt_agent():
                     applied += 1
+
+            elif kind == 'resume_spec':
+                spec = resolve_spec_reference(ide, item.spec_id)
+                if spec is not None and ide.resume_spec(spec.id) > 0:
+                    applied += 1
+                    links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
 
             elif kind == 'resume_plan':
                 located = (
@@ -655,7 +675,9 @@ def apply_discover_workspace_actions(
                     if located is not None:
                         spec, plan = located
                         ide.select_plan(plan.id, spec_id=spec.id)
-                        ide.select_panel('plan')
+                        ide.workspace.spec_plans_expanded = True
+                        ide.select_panel('spec')
+                        ide.set_spec_focus_area('detail')
                         applied += 1
                         links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
                 elif item.spec_id.strip():
@@ -665,6 +687,10 @@ def apply_discover_workspace_actions(
                         ide.select_panel('spec')
                         applied += 1
                         links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
+                elif panel == 'plan':
+                    ide.workspace.spec_plans_expanded = True
+                    ide.select_panel('spec')
+                    applied += 1
                 elif panel in PANEL_IDS:
                     ide.select_panel(panel)
                     applied += 1
