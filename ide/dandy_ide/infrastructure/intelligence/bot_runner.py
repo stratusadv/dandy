@@ -55,6 +55,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         'ATTACHMENT_KIND_PROJECT_FILE',
     ),
     'TurnAttachment': ('dandy.application.agent.attachments.kinds', 'TurnAttachment'),
+    'MessageContent': ('dandy.domain.message.content', 'MessageContent'),
     'SessionStore': ('dandy.application.agent.session_store', 'SessionStore'),
     'extract_bot_result': (
         'dandy_ide.infrastructure.intelligence.bot_extractors',
@@ -81,6 +82,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     'PlanTasksBot': ('dandy_ide.infrastructure.intelligence.bots', 'PlanTasksBot'),
     'SpecClassifierBot': ('dandy_ide.infrastructure.intelligence.bots', 'SpecClassifierBot'),
     'SpecQuestionsBot': ('dandy_ide.infrastructure.intelligence.bots', 'SpecQuestionsBot'),
+    'SpecTensionsBot': ('dandy_ide.infrastructure.intelligence.bots', 'SpecTensionsBot'),
     'discover_turn_prompt': (
         'dandy_ide.infrastructure.intelligence.prompts',
         'discover_turn_prompt',
@@ -406,6 +408,35 @@ class DandyBotRunner:
             ),
         )
 
+    def start_spec_tensions(
+        self,
+        end_state: str,
+        zero_state: list[str],
+        project_root: str,
+        *,
+        spec_context: str = '',
+        axioms: list[str] | None = None,
+        recent_specs: list[str] | None = None,
+        challenge_level: str = 'balanced',
+        image_paths: tuple[str, ...] = (),
+    ) -> str:
+        snapshot = build_project_snapshot(project_root)
+        bot = _lazy('SpecTensionsBot')(config_name=self.config_name)
+        resolved_images = self._resolve_image_file_paths(project_root, image_paths)
+        return self._submit_bot(
+            BotJobKind.SPEC_TENSIONS,
+            lambda: bot.process(
+                snapshot=snapshot,
+                end_state=end_state,
+                zero_state=list(zero_state),
+                spec_context=spec_context,
+                axioms=list(axioms) if axioms else None,
+                recent_specs=list(recent_specs) if recent_specs else None,
+                challenge_level=challenge_level,
+                image_file_paths=resolved_images or None,
+            ),
+        )
+
     def start_suggest_criteria(
         self,
         end_state: str,
@@ -546,6 +577,7 @@ class DandyBotRunner:
         ide_snapshot: dict[str, object] | None = None,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        challenge_level: str = 'balanced',
     ) -> str:
         ensure_dandy_environment()
         resolved_root = Path(project_root).resolve() if project_root else Path.cwd()
@@ -564,6 +596,7 @@ class DandyBotRunner:
                 job_token,
                 tuple(image_paths),
                 tuple(file_paths),
+                challenge_level,
             )
         with self._lock:
             self._futures[job_id] = (BotJobKind.DISCOVER, future)
@@ -580,6 +613,7 @@ class DandyBotRunner:
         job_token: CancellationToken | None = None,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        challenge_level: str = 'balanced',
     ) -> tuple[
         object,
         tuple[GeneratedSpecDraft, ...],
@@ -605,6 +639,7 @@ class DandyBotRunner:
                 terminal_reader=self._terminal_reader,
                 browser_session=discover_browser_session,
                 config_name=self.config_name,
+                challenge_level=challenge_level,
             )
             self._register_active_agent(agent)
             loaded_session = False
@@ -618,6 +653,9 @@ class DandyBotRunner:
                     loaded_session = True
                 except (agent_external_error, OSError):
                     loaded_session = False
+
+            if loaded_session:
+                self._sync_discover_system_prompt(agent)
 
             effective_message = message
             if image_paths:
@@ -656,6 +694,30 @@ class DandyBotRunner:
                         store.save(session_name, agent.save_session())
                 self._close_agent(agent)
         return (output, tuple(spec_sink), tuple(plan_sink), tuple(action_sink))
+
+    @staticmethod
+    def _sync_discover_system_prompt(agent: Any) -> bool:
+        """Keep restored Discover sessions aligned with the current Challenge Level.
+
+        Only replaces ``history.messages[0]`` when its text actually differs from
+        the freshly built system prompt so provider KV-cache prefixes stay byte-exact
+        whenever ``challenge_level`` has not changed.
+        """
+        history = getattr(agent, 'history', None)
+        if history is None or not getattr(history, 'has_system_message', False):
+            return False
+        desired = agent.bot.llm.build_system_prompt()
+        leading = history.messages[0]
+        existing_parts = [
+            getattr(part, 'text', '')
+            for part in (getattr(leading, 'content', None) or ())
+            if getattr(part, 'type', None) == 'text'
+        ]
+        if '\n'.join(existing_parts) == desired:
+            return False
+        message_content_cls = _lazy('MessageContent')
+        leading.content = [message_content_cls(type='text', text=desired)]
+        return True
 
     def start_validate_criteria(
         self,

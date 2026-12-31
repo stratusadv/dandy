@@ -930,24 +930,33 @@ def deviation_inspector_widgets(
     size: tuple[int, int], metrics: Metrics
 ) -> DeviationInspectorWidgets:
     shell = modal_shell_geometry(size, metrics)
-    ack_w = metrics.scaled_pixels(132)
+    ack_w = metrics.scaled_pixels(126)
     ack_btn = pygame.Rect(
         shell.rect.right - shell.pad - ack_w, shell.footer_y, ack_w, metrics.button_height
     )
-    plan_fix_w = metrics.scaled_pixels(96)
-    explain_w = metrics.scaled_pixels(84)
-    available_actions_w = max(110, ack_btn.left - shell.next_button.right - 3 * metrics.gap)
-    if plan_fix_w + explain_w > available_actions_w:
-        scale_ratio = available_actions_w / max(1, plan_fix_w + explain_w)
-        plan_fix_w = max(56, int(plan_fix_w * scale_ratio))
-        explain_w = max(52, available_actions_w - plan_fix_w)
+    plan_fix_w = metrics.scaled_pixels(90)
+    explain_w = metrics.scaled_pixels(78)
+    save_axiom_w = metrics.scaled_pixels(84)
+    available_actions_w = max(160, ack_btn.left - shell.next_button.right - 4 * metrics.gap)
+    desired_w = plan_fix_w + explain_w + save_axiom_w
+    if desired_w > available_actions_w:
+        scale_ratio = available_actions_w / max(1, desired_w)
+        plan_fix_w = max(52, int(plan_fix_w * scale_ratio))
+        explain_w = max(48, int(explain_w * scale_ratio))
+        save_axiom_w = max(52, available_actions_w - plan_fix_w - explain_w)
     plan_fix_btn = pygame.Rect(
         ack_btn.left - metrics.gap - plan_fix_w, shell.footer_y, plan_fix_w, metrics.button_height
     )
     explain_btn = pygame.Rect(
-        max(shell.next_button.right + metrics.gap, plan_fix_btn.left - metrics.gap - explain_w),
+        plan_fix_btn.left - metrics.gap - explain_w,
         shell.footer_y,
         explain_w,
+        metrics.button_height,
+    )
+    save_axiom_btn = pygame.Rect(
+        max(shell.next_button.right + metrics.gap, explain_btn.left - metrics.gap - save_axiom_w),
+        shell.footer_y,
+        save_axiom_w,
         metrics.button_height,
     )
 
@@ -961,6 +970,7 @@ def deviation_inspector_widgets(
         'close': shell.close_button,
         'prev_button': shell.prev_button,
         'next_button': shell.next_button,
+        'save_axiom': save_axiom_btn,
         'explain': explain_btn,
         'plan_fix': plan_fix_btn,
         'acknowledge': ack_btn,

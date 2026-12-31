@@ -8,6 +8,7 @@ from dandy_ide.infrastructure.intelligence.bots.planning_bots import (
     PlanTasksBot,
     SpecClassifierBot,
     SpecQuestionsBot,
+    SpecTensionsBot,
 )
 from dandy_ide.infrastructure.intelligence.bots.scout_bot import IdeScoutBot
 from dandy_ide.infrastructure.intelligence.bots.validator_bot import IdeValidatorBot
@@ -27,4 +28,5 @@ __all__ = [
     'PlansAndTasksBot',
     'SpecClassifierBot',
     'SpecQuestionsBot',
+    'SpecTensionsBot',
 ]

@@ -30,6 +30,8 @@ def allowed_scrollbar_targets(rects: SceneLayout) -> set[str] | None:
         return {'palette'}
     if rects['question_inspector'] is not None:
         return {'question_inspector'}
+    if rects['tension_inspector'] is not None:
+        return {'tension_inspector'}
     if rects['deviation_inspector'] is not None:
         return {'deviation_inspector'}
     if rects['diagram_inspector'] is not None:
@@ -211,6 +213,9 @@ def apply_scrollbar_drag(
         return
     if target == 'question_inspector':
         service.workspace.question_inspector_scroll = int_value
+        return
+    if target == 'tension_inspector':
+        service.workspace.tension_inspector_scroll = int_value
         return
     if target == 'diagram_inspector_v' and service.workspace.inspected_diagram is not None:
         service.workspace.inspected_diagram.scroll_y = max(0.0, value)

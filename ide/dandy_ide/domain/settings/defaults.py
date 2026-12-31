@@ -171,6 +171,16 @@ SCROLL_SPEED_MULTIPLIERS = {
     SCROLL_SPEED_FAST: 1.65,
 }
 
+CHALLENGE_LEVEL_NAME = 'challenge_level'
+CHALLENGE_LEVEL_OFF = 'off'
+CHALLENGE_LEVEL_BALANCED = 'balanced'
+CHALLENGE_LEVEL_RELENTLESS = 'relentless'
+CHALLENGE_LEVEL_CHOICES = [
+    CHALLENGE_LEVEL_OFF,
+    CHALLENGE_LEVEL_BALANCED,
+    CHALLENGE_LEVEL_RELENTLESS,
+]
+
 APPEARANCE_GROUP = {
     'type': 'object',
     'title': 'Appearance',
@@ -501,6 +511,19 @@ TERMINAL_GROUP = {
     },
 }
 
+INTELLIGENCE_GROUP = {
+    'type': 'object',
+    'title': 'Intelligence',
+    'properties': {
+        CHALLENGE_LEVEL_NAME: {
+            'type': 'string',
+            'enum': CHALLENGE_LEVEL_CHOICES,
+            'default': CHALLENGE_LEVEL_BALANCED,
+            'title': 'Challenge Level',
+        }
+    },
+}
+
 DEFAULT_SCHEMA = {
     'appearance': APPEARANCE_GROUP,
     'sounds': SOUNDS_GROUP,
@@ -511,6 +534,7 @@ DEFAULT_SCHEMA = {
     'performance': PERFORMANCE_GROUP,
     'app_controls': APP_CONTROLS_GROUP,
     'keybindings': KEYBINDINGS_GROUP,
+    'intelligence': INTELLIGENCE_GROUP,
 }
 
 

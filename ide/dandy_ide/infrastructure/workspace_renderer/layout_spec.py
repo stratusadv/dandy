@@ -655,6 +655,22 @@ def widgets(
             out['question_action'] = action_rect
             bottom_cursor = banner_top - gap
 
+        if not selected.is_quick and (selected.tensions or selected.checking_tensions):
+            banner_h = metrics.scaled_pixels(34)
+            banner_top = bottom_cursor - banner_h
+            banner_rect = pygame.Rect(inner_x, banner_top, inner_width, banner_h)
+            action_w = metrics.scaled_pixels(76)
+            action_h = metrics.scaled_pixels(24)
+            action_rect = pygame.Rect(
+                banner_rect.right - action_w - metrics.scaled_pixels(6),
+                banner_rect.centery - action_h // 2,
+                action_w,
+                action_h,
+            )
+            out['tension_banner'] = banner_rect
+            out['tension_action'] = action_rect
+            bottom_cursor = banner_top - gap
+
     viewport_bottom = bottom_cursor
 
     detail_viewport = pygame.Rect(

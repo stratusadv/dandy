@@ -63,7 +63,9 @@ from dandy_ide.domain.planning import (
     SPEC_MODE_AUTO,
     Deviation,
     Plan,
+    ProjectAxiom,
     SpecQuestion,
+    SpecTension,
     Specification,
     SpecificationLibrary,
     Task,
@@ -290,6 +292,7 @@ class IdeService:
             console=self.console.console,
             head_sha_provider=lambda: self.code.head_sha() if self.code is not None else None,
             sentinel_runner=sentinel_runner,
+            challenge_level_provider=lambda: self.settings.challenge_level,
         )
         self.palette = PaletteService()
 
@@ -517,6 +520,9 @@ class IdeService:
         self.workspace.agent_metrics = AgentMetrics()
         self.workspace.inspected_deviation_id = None
         self.workspace.inspected_question_id = None
+        self.workspace.inspected_tension_id = None
+        self.workspace.tension_inspector_scroll = 0
+        self.workspace.tension_slide.clear()
         self.workspace.inspected_diagram = None
         self.workspace.show_archived_specs = False
         self.workspace.show_archived_chats = False
@@ -753,6 +759,7 @@ class IdeService:
             self.palette.close()
             self.workspace.inspected_deviation_id = None
             self.workspace.inspected_question_id = None
+            self.workspace.inspected_tension_id = None
             self.emit(FeedbackEvent.OPEN_OVERLAY)
         else:
             self.emit(FeedbackEvent.CLOSE_OVERLAY)
@@ -788,6 +795,9 @@ class IdeService:
         self.workspace.question_inspector_scroll = 0
         self.workspace.question_slide.clear()
         self.workspace.pending_question_advance = None
+        self.workspace.inspected_tension_id = None
+        self.workspace.tension_inspector_scroll = 0
+        self.workspace.tension_slide.clear()
         self.workspace.inspected_diagram = None
         self.workspace.spec_detail_scroll = 0
         self.workspace.spec_plans_expanded = False
@@ -4203,6 +4213,9 @@ class IdeService:
         self.palette.close()
         self.workspace.inspected_question_id = None
         self.workspace.pending_question_advance = None
+        self.workspace.inspected_tension_id = None
+        self.workspace.tension_inspector_scroll = 0
+        self.workspace.tension_slide.clear()
         self.workspace.inspected_deviation_id = target_deviation.id
         self.workspace.deviation_inspector_scroll = 0
         self.workspace.deviation_slide.clear()
@@ -4410,6 +4423,291 @@ class IdeService:
             return
         self.workspace.smooth_scroll_by('deviation_inspector', delta_lines, animated=animated)
 
+    def promote_deviation_to_axiom(
+        self, deviation_id: str | None = None, statement: str | None = None
+    ) -> ProjectAxiom | None:
+        target_id = deviation_id or self.workspace.inspected_deviation_id
+        context = self.deviation_context_for(target_id) if target_id is not None else None
+        if context is None:
+            self.show_notice('No deviation selected to promote')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        spec, plan, _task, deviation, _position, _total = context
+        cleaned = (statement or '').strip()
+        if not cleaned:
+            cleaned = f'{plan.name}: {deviation.summary}'
+        try:
+            axiom = self.planning.add_axiom(cleaned, source=f'deviation:{deviation.id}')
+        except ValueError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice(f'Saved Project Axiom from {spec.title}')
+        return axiom
+
+    def add_project_axiom(self, statement: str, *, source: str = 'manual') -> ProjectAxiom | None:
+        try:
+            axiom = self.planning.add_axiom(statement, source=source)
+        except ValueError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        self._save_state()
+        self.emit(FeedbackEvent.CREATE)
+        self.show_notice(f'Project Axiom saved ({len(self.planning.library.axioms)} total)')
+        return axiom
+
+    def remove_project_axiom(self, axiom_id: str) -> ProjectAxiom | None:
+        try:
+            axiom = self.planning.remove_axiom(axiom_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        self.show_notice('Project Axiom removed')
+        return axiom
+
+    def check_spec_tensions(self, spec_id: str | None = None) -> str | None:
+        try:
+            job_id = self.planning.check_spec_tensions(self.project.root, spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        if job_id is None:
+            self.show_notice('Crucible tension check unavailable (check Challenge Level setting)')
+            return None
+        self._save_state()
+        self.emit(FeedbackEvent.SELECT)
+        self.show_notice('Checking spec for design tensions…')
+        return job_id
+
+    def inspect_spec_tension(
+        self, tension_id: str | None = None, spec_id: str | None = None
+    ) -> SpecTension | None:
+        target_spec: Specification | None = None
+        target_tension: SpecTension | None = None
+        if tension_id is not None:
+            try:
+                found_spec, found_id = self.planning.library.locate_tension(tension_id)
+            except DandyUsageError:
+                return None
+            self._reveal_archived_ancestors(spec=found_spec)
+            self.planning.select_spec(found_spec.id)
+            target_spec = found_spec
+            target_tension = next((t for t in found_spec.tensions if t.id == found_id), None)
+        else:
+            if spec_id is not None:
+                try:
+                    target_spec = self.planning.library.find_spec(spec_id)
+                except DandyUsageError:
+                    target_spec = None
+            else:
+                target_spec = self.planning.library.selected_spec
+            if target_spec is not None and target_spec.tensions:
+                open_items = target_spec.open_tensions
+                target_tension = open_items[0] if open_items else target_spec.tensions[0]
+        if target_spec is None or target_tension is None:
+            self.show_notice('No design tensions to inspect')
+            return None
+        self.workspace_service.close_settings()
+        self.workspace_service.close_project_dropdown()
+        self.workspace_service.close_branch_dropdown()
+        self.workspace_service.close_connection_dropdown()
+        self.workspace_service.close_system_dropdown()
+        self.keymap.cancel_capture()
+        self.palette.close()
+        self.workspace.inspected_deviation_id = None
+        self.workspace.pending_deviation_advance = None
+        self.workspace.inspected_question_id = None
+        self.workspace.pending_question_advance = None
+        self.workspace.inspected_tension_id = target_tension.id
+        self.workspace.tension_counter_draft = ''
+        self.workspace.tension_inspector_scroll = 0
+        self.workspace.tension_slide.clear()
+        self.emit(FeedbackEvent.OPEN_OVERLAY)
+        return target_tension
+
+    def close_tension_inspector(self) -> None:
+        if self.workspace.inspected_tension_id is None:
+            return
+        self.workspace.inspected_tension_id = None
+        self.workspace.tension_counter_draft = ''
+        self.workspace.tension_inspector_scroll = 0
+        self.workspace.tension_slide.clear()
+        self.emit(FeedbackEvent.CLOSE_OVERLAY)
+
+    def tension_context_for(
+        self, tension_id: str
+    ) -> tuple[Specification, SpecTension, int, int] | None:
+        try:
+            spec, found_id = self.planning.library.locate_tension(tension_id)
+        except DandyUsageError:
+            return None
+        tension = next((t for t in spec.tensions if t.id == found_id), None)
+        if tension is None:
+            return None
+        position = next((i for i, t in enumerate(spec.tensions) if t.id == tension.id), 0)
+        return spec, tension, position, len(spec.tensions)
+
+    def inspected_tension_context(self) -> tuple[Specification, SpecTension, int, int] | None:
+        tension_id = self.workspace.inspected_tension_id
+        if tension_id is None:
+            return None
+        context = self.tension_context_for(tension_id)
+        if context is None:
+            self.workspace.inspected_tension_id = None
+            self.workspace.tension_slide.clear()
+        return context
+
+    def step_inspected_tension(self, delta: int) -> SpecTension | None:
+        context = self.inspected_tension_context()
+        if context is None:
+            return None
+        spec, current_tension, position, total = context
+        if total <= 1:
+            return current_tension
+        next_tension = spec.tensions[(position + delta) % total]
+        if next_tension.id != current_tension.id:
+            self.workspace.tension_slide.start(
+                outgoing_id=current_tension.id,
+                direction=1 if delta >= 0 else -1,
+                outgoing_scroll=self.workspace.tension_inspector_scroll,
+                outgoing_acknowledged=not current_tension.is_open,
+                animate=self.settings.animations,
+            )
+        self.workspace.inspected_tension_id = next_tension.id
+        self.workspace.tension_counter_draft = ''
+        self.workspace.tension_inspector_scroll = 0
+        self.emit(FeedbackEvent.NAVIGATE)
+        return next_tension
+
+    def scroll_tension_inspector(self, delta_lines: float, *, animated: bool = False) -> None:
+        if self.workspace.inspected_tension_id is None:
+            return
+        self.workspace.smooth_scroll_by('tension_inspector', delta_lines, animated=animated)
+
+    def _advance_or_close_tension_inspector(
+        self, spec: Specification, resolved_tension_id: str
+    ) -> None:
+        if self.workspace.inspected_tension_id != resolved_tension_id:
+            return
+        remaining = spec.open_tensions
+        if remaining:
+            next_tension = remaining[0]
+            self.workspace.tension_slide.start(
+                outgoing_id=resolved_tension_id,
+                direction=1,
+                outgoing_scroll=self.workspace.tension_inspector_scroll,
+                outgoing_acknowledged=True,
+                animate=self.settings.animations,
+            )
+            self.workspace.inspected_tension_id = next_tension.id
+            self.workspace.tension_counter_draft = ''
+            self.workspace.tension_inspector_scroll = 0
+        else:
+            self.close_tension_inspector()
+
+    def adopt_spec_tension(
+        self, tension_id: str | None = None, *, spec_id: str | None = None
+    ) -> SpecTension | None:
+        target_id = tension_id or self.workspace.inspected_tension_id
+        if target_id is None:
+            self.show_notice('No design tension selected')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        try:
+            spec, tension = self.planning.adopt_spec_tension(target_id, spec_id=spec_id)
+        except DandyUsageError as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        self._save_state()
+        self.emit(FeedbackEvent.COMPLETE)
+        self.show_notice(f"Adopted {tension.kind_label} into '{spec.title}'")
+        self._advance_or_close_tension_inspector(spec, tension.id)
+        return tension
+
+    def counter_spec_tension(
+        self,
+        tension_id: str | None = None,
+        reason: str = '',
+        *,
+        save_axiom: bool = False,
+        spec_id: str | None = None,
+    ) -> SpecTension | None:
+        target_id = tension_id or self.workspace.inspected_tension_id
+        if target_id is None:
+            self.show_notice('No design tension selected')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        try:
+            spec, tension, saved_axiom = self.planning.counter_spec_tension(
+                target_id, reason, save_axiom=save_axiom, spec_id=spec_id
+            )
+        except (DandyUsageError, ValueError) as error:
+            self.show_notice(str(error))
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        self._save_state()
+        self.emit(FeedbackEvent.COMPLETE if saved_axiom is not None else FeedbackEvent.SELECT)
+        if saved_axiom is not None:
+            self.show_notice(
+                f'Held ground & saved Project Axiom ({len(self.planning.library.axioms)} total)'
+            )
+        else:
+            self.show_notice(f'Held ground on {tension.kind_label}')
+        self._advance_or_close_tension_inspector(spec, tension.id)
+        return tension
+
+    def spar_spec_tension(self, tension_id: str | None = None) -> DiscoverChat | None:
+        target_id = tension_id or self.workspace.inspected_tension_id
+        context = self.tension_context_for(target_id) if target_id is not None else None
+        if context is None:
+            self.show_notice('No design tension selected to spar on')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        spec, tension, _position, _total = context
+        self.close_tension_inspector()
+        with self.navigation_transaction():
+            chat_title = f'Spar: {spec.title}'
+            if len(chat_title) > 64:
+                chat_title = chat_title[:63].rstrip() + '…'
+            chat = self.create_discover_chat(title=chat_title)
+            self.select_panel('discover')
+            self.discover.set_focus_area('chat')
+            prompt_lines = [
+                f'Let us stress-test this **{tension.kind_label}** tension raised on spec **{spec.title}**.',
+                '',
+                f'- **Spec End State:** {spec.end_state}',
+                f'- **Tension Claim:** {tension.claim}',
+            ]
+            if tension.evidence:
+                prompt_lines.append('- **Evidence:**')
+                prompt_lines.extend(f'  - {item}' for item in tension.evidence)
+            if tension.proposed_end_state:
+                prompt_lines.append(f'- **Proposed End State:** {tension.proposed_end_state}')
+            prompt_lines.extend(
+                [
+                    '',
+                    (
+                        'Challenge my assumptions honestly: inspect the evidence in the codebase, '
+                        'compare my current framing against this tension, and help me decide '
+                        'whether to evolve the spec, hold my ground (and capture an Axiom), '
+                        'or explore a bolder third path.'
+                    ),
+                ]
+            )
+            self.send_discover_message(
+                '\n'.join(prompt_lines), chat_id=chat.id, include_pending_attachments=False
+            )
+        self.show_notice('Opened tension in Discover to spar…')
+        return chat
+
     def inspect_spec_question(
         self, question_id: str | None = None, spec_id: str | None = None
     ) -> SpecQuestion | None:
@@ -4447,6 +4745,9 @@ class IdeService:
         self.palette.close()
         self.workspace.inspected_deviation_id = None
         self.workspace.pending_deviation_advance = None
+        self.workspace.inspected_tension_id = None
+        self.workspace.tension_inspector_scroll = 0
+        self.workspace.tension_slide.clear()
         self.workspace.inspected_question_id = target_question.id
         self.workspace.question_inspector_scroll = 0
         self.workspace.question_slide.clear()
@@ -4702,6 +5003,7 @@ class IdeService:
             ide_snapshot=ide_snapshot,
             image_paths=merged_images,
             file_paths=merged_files,
+            challenge_level=self.settings.challenge_level,
         )
         if sent is None:
             for path in staged_images:
@@ -5081,6 +5383,7 @@ class IdeService:
             selected_spec.classifying
             or selected_spec.zero_state_working
             or selected_spec.asking_questions
+            or selected_spec.checking_tensions
             or selected_spec.suggesting_criteria
             or selected_spec.validating_criteria
             or selected_spec.generating_plans

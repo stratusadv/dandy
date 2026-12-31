@@ -515,6 +515,19 @@
           "title": "Auto-Activate .venv"
         }
       }
+    },
+    "intelligence": {
+      "type": "object",
+      "title": "Intelligence",
+      "additionalProperties": false,
+      "properties": {
+        "challenge_level": {
+          "type": "string",
+          "enum": ["off", "balanced", "relentless"],
+          "default": "balanced",
+          "title": "Challenge Level"
+        }
+      }
     }
   }
 }

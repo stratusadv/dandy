@@ -286,6 +286,7 @@ class BotRunner(Protocol):
         ide_snapshot: dict[str, object] | None = None,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        challenge_level: str = 'balanced',
     ) -> str: ...
 
     def start_discover_title(
@@ -310,6 +311,19 @@ class BotRunner(Protocol):
         *,
         spec_context: str = '',
         is_followup: bool = False,
+        image_paths: tuple[str, ...] = (),
+    ) -> str | None: ...
+
+    def start_spec_tensions(
+        self,
+        end_state: str,
+        zero_state: list[str],
+        project_root: str,
+        *,
+        spec_context: str = '',
+        axioms: list[str] | None = None,
+        recent_specs: list[str] | None = None,
+        challenge_level: str = 'balanced',
         image_paths: tuple[str, ...] = (),
     ) -> str | None: ...
 

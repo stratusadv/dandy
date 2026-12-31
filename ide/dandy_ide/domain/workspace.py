@@ -383,11 +383,15 @@ class Workspace:
         self.inspected_question_id: str | None = None
         self.question_slide = SlideTransition()
         self.pending_question_advance: PendingInspectorAdvance | None = None
+        self.inspected_tension_id: str | None = None
+        self.tension_counter_draft: str = ''
+        self.tension_slide = SlideTransition()
         self.inspected_diagram: DiagramModalState | None = None
         self.debug_inspector: DebugInspectorState | None = None
         self._smooth_scrolls: dict[str, SmoothScroll] = {
             'deviation_inspector': SmoothScroll(),
             'question_inspector': SmoothScroll(),
+            'tension_inspector': SmoothScroll(),
             'spec_list': SmoothScroll(),
             'spec_detail': SmoothScroll(),
         }
@@ -471,6 +475,14 @@ class Workspace:
         self._smooth_scrolls['question_inspector'].snap(value)
 
     @property
+    def tension_inspector_scroll(self) -> int:
+        return self._smooth_scrolls['tension_inspector'].int_value
+
+    @tension_inspector_scroll.setter
+    def tension_inspector_scroll(self, value: float) -> None:
+        self._smooth_scrolls['tension_inspector'].snap(value)
+
+    @property
     def spec_list_scroll(self) -> int:
         return self._smooth_scrolls['spec_list'].int_value
 
@@ -514,6 +526,7 @@ class Workspace:
             or self.focus_pulse.active
             or self.deviation_slide.active
             or self.question_slide.active
+            or self.tension_slide.active
             or self.spinner.is_active
             or any(scroller.is_animating for scroller in self._smooth_scrolls.values())
         )

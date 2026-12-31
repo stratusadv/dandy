@@ -8,6 +8,11 @@ from dandy_ide.domain.planning.plan import Plan
 from dandy_ide.domain.planning.question import SpecQuestion
 from dandy_ide.domain.planning.status import WorkStatus, is_legacy_archived_status, parse_status
 from dandy_ide.domain.planning.task import Task
+from dandy_ide.domain.planning.tension import (
+    TENSION_RESOLUTION_ADOPTED,
+    TENSION_RESOLUTION_COUNTERED,
+    SpecTension,
+)
 from dandy_ide.domain.planning.timing import WorkTiming
 from dandy_ide.domain.serialization import JsonObject
 
@@ -34,6 +39,8 @@ class Specification:
     classification_reason: str = ''
     questions: list[SpecQuestion] = field(default_factory=list)
     asking_questions: bool = False
+    tensions: list[SpecTension] = field(default_factory=list)
+    checking_tensions: bool = False
     suggesting_criteria: bool = False
     pending_quick_approval: bool = False
     context: str = ''
@@ -326,6 +333,68 @@ class Specification:
         return [item for item in self.questions if not item.answered]
 
     @property
+    def open_tensions(self) -> list[SpecTension]:
+        return [item for item in self.tensions if item.is_open]
+
+    @property
+    def open_tension_count(self) -> int:
+        return sum(1 for item in self.tensions if item.is_open)
+
+    @property
+    def has_open_tensions(self) -> bool:
+        return any(item.is_open for item in self.tensions)
+
+    def add_tension(
+        self,
+        kind: str,
+        claim: str,
+        *,
+        evidence: tuple[str, ...] | list[str] = (),
+        proposed_end_state: str = '',
+        proposed_criteria: tuple[str, ...] | list[str] = (),
+    ) -> SpecTension:
+        cleaned_claim = ' '.join(claim.strip().split())
+        lowered = cleaned_claim.lower()
+        for existing in self.tensions:
+            if existing.claim.lower() == lowered:
+                return existing
+        tension = SpecTension.create(
+            kind,
+            cleaned_claim,
+            evidence=evidence,
+            proposed_end_state=proposed_end_state,
+            proposed_criteria=proposed_criteria,
+        )
+        self.tensions.append(tension)
+        return tension
+
+    def find_tension(self, tension_id: str) -> SpecTension:
+        for item in self.tensions:
+            if item.id == tension_id:
+                return item
+        error_message = f'tension not found: {tension_id}'
+        raise EntityNotFoundUsageError(error_message)
+
+    def adopt_tension(self, tension_id: str) -> SpecTension:
+        tension = self.find_tension(tension_id)
+        if tension.proposed_end_state.strip() and self.can_revise:
+            self.end_state = tension.proposed_end_state.strip()
+        for criterion in tension.proposed_criteria:
+            cleaned = criterion.strip()
+            if cleaned and not any(
+                existing.lower() == cleaned.lower() for existing in self.criteria
+            ):
+                self.criteria.append(cleaned)
+        tension.resolution = TENSION_RESOLUTION_ADOPTED
+        return tension
+
+    def counter_tension(self, tension_id: str, reason: str = '') -> SpecTension:
+        tension = self.find_tension(tension_id)
+        tension.resolution = TENSION_RESOLUTION_COUNTERED
+        tension.counter_reason = reason.strip()
+        return tension
+
+    @property
     def answered_questions(self) -> list[SpecQuestion]:
         return [item for item in self.questions if item.answered]
 
@@ -553,6 +622,7 @@ class Specification:
             'kind': self.kind.value,
             'classification_reason': self.classification_reason,
             'questions': [item.to_dict() for item in self.questions],
+            **({'tensions': [item.to_dict() for item in self.tensions]} if self.tensions else {}),
             'pending_quick_approval': self.pending_quick_approval,
             'context': self.context,
             'source_chat_id': self.source_chat_id,
@@ -612,6 +682,12 @@ class Specification:
             for item in (raw_questions if isinstance(raw_questions, list) else [])
             if isinstance(item, dict) and str(item.get('question') or '').strip()
         ]
+        raw_tensions = data.get('tensions')
+        tensions = [
+            SpecTension.from_dict(item)
+            for item in (raw_tensions if isinstance(raw_tensions, list) else [])
+            if isinstance(item, dict) and str(item.get('claim') or '').strip()
+        ]
         raw_context = data.get('context')
         parsed_context = raw_context.strip() if isinstance(raw_context, str) else ''
         raw_source_chat = data.get('source_chat_id')
@@ -653,6 +729,7 @@ class Specification:
             kind=parse_spec_kind(data.get('kind')),
             classification_reason=classification_reason,
             questions=questions,
+            tensions=tensions,
             pending_quick_approval=bool(data.get('pending_quick_approval', False)),
             context=parsed_context,
             source_chat_id=parsed_source_chat,

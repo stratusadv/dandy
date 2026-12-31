@@ -139,6 +139,9 @@ def handle_click(
         if dev_inspector['next_button'].collidepoint(position):
             service.step_inspected_deviation(1)
             return HandledClick()
+        if dev_inspector['save_axiom'].collidepoint(position):
+            service.promote_deviation_to_axiom()
+            return HandledClick()
         if dev_inspector['explain'].collidepoint(position):
             service.explain_inspected_deviation()
             return HandledClick()
@@ -174,6 +177,48 @@ def handle_click(
         if q_inspector['rect'].collidepoint(position):
             return ActivateField('question_answer', '')
         service.close_question_inspector()
+        return ClearField()
+
+    tension_inspector = rects['tension_inspector']
+    if tension_inspector is not None:
+        if tension_inspector['close'].collidepoint(position):
+            service.close_tension_inspector()
+            return ClearField()
+        if tension_inspector['prev_button'].collidepoint(position):
+            service.step_inspected_tension(-1)
+            return ClearField()
+        if tension_inspector['next_button'].collidepoint(position):
+            service.step_inspected_tension(1)
+            return ClearField()
+        if tension_inspector['adopt_button'].collidepoint(position):
+            context = service.inspected_tension_context()
+            if (
+                context is not None
+                and context[0].can_revise
+                and not context[0].archived
+                and context[1].has_proposal
+            ):
+                service.adopt_spec_tension()
+                return ClearField()
+            return HandledClick()
+        if tension_inspector['spar_button'].collidepoint(position):
+            service.spar_spec_tension()
+            return ClearField()
+        if tension_inspector['save_axiom_button'].collidepoint(position):
+            service.counter_spec_tension(
+                reason=service.workspace.tension_counter_draft, save_axiom=True
+            )
+            return ClearField()
+        if tension_inspector['hold_button'].collidepoint(position):
+            service.counter_spec_tension(
+                reason=service.workspace.tension_counter_draft, save_axiom=False
+            )
+            return ClearField()
+        if tension_inspector['counter_field'].collidepoint(position):
+            return ActivateField('tension_counter', service.workspace.tension_counter_draft)
+        if tension_inspector['rect'].collidepoint(position):
+            return HandledClick()
+        service.close_tension_inspector()
         return ClearField()
 
     diagram_inspector = rects['diagram_inspector']

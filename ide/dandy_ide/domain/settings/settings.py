@@ -26,6 +26,9 @@ from dandy_ide.domain.settings.defaults import (
     CAUSTICS_CHOICES,
     CAUSTICS_NAME,
     CAUSTICS_OFF,
+    CHALLENGE_LEVEL_BALANCED,
+    CHALLENGE_LEVEL_CHOICES,
+    CHALLENGE_LEVEL_NAME,
     CHOICE_KIND,
     CODE_FONT_NAME,
     CODE_FONT_SIZE_NAME,
@@ -331,7 +334,7 @@ class WorkspaceSettings:
         options = self.choices(key)
         if not (2 <= len(options) <= 3):
             return False
-        return all(len(self.display_choice(key, opt)) <= 8 for opt in options)
+        return all(len(self.display_choice(key, opt)) <= 10 for opt in options)
 
     def is_dropdown_choice(self, key: str) -> bool:
         if self.is_group(key) or self.kind(key) != CHOICE_KIND:
@@ -898,6 +901,18 @@ class WorkspaceSettings:
     @property
     def terminal_climate_active(self) -> bool:
         return self.terminal_climate != TERMINAL_CLIMATE_OFF
+
+    @property
+    def challenge_level(self) -> str:
+        return self._get_choice_setting(
+            CHALLENGE_LEVEL_NAME, CHALLENGE_LEVEL_CHOICES, CHALLENGE_LEVEL_BALANCED
+        )
+
+    @challenge_level.setter
+    def challenge_level(self, value: str) -> None:
+        self._set_choice_setting(
+            CHALLENGE_LEVEL_NAME, value, CHALLENGE_LEVEL_CHOICES, CHALLENGE_LEVEL_BALANCED
+        )
 
     @property
     def terminal_shell_profile(self) -> str:

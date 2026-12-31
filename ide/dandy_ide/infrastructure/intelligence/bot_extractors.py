@@ -6,7 +6,9 @@ from dandy_ide.domain.agent import (
     GeneratedPlanDraft,
     GeneratedQuestionDraft,
     GeneratedSpecDraft,
+    GeneratedTensionDraft,
 )
+from dandy_ide.domain.planning.tension import normalize_tension_kind
 from dandy_ide.infrastructure.intelligence.intel.discover import DiscoverTitleIntel
 from dandy_ide.infrastructure.intelligence.intel.git import CommitMessageIntel
 from dandy_ide.infrastructure.intelligence.intel.planning import (
@@ -18,6 +20,7 @@ from dandy_ide.infrastructure.intelligence.intel.planning import (
     QuestionDraftIntel,
     SpecClassificationIntel,
     SpecQuestionsIntel,
+    SpecTensionsIntel,
     ZeroStateIntel,
 )
 
@@ -510,6 +513,51 @@ def _extract_task_scout(kind: str, raw: object) -> BotResult:
     return BotResult(success=bool(summary_text), kind=kind, scout_summary=summary_text)
 
 
+def _extract_spec_tensions(kind: str, raw: object) -> BotResult:
+    raw_items: Sequence[object] = (
+        raw.tensions
+        if isinstance(raw, SpecTensionsIntel)
+        else (getattr(raw, 'tensions', None) or ())
+    )
+    tensions: list[GeneratedTensionDraft] = []
+    seen_claims: set[str] = set()
+    for item in raw_items:
+        claim_text = str(getattr(item, 'claim', '') or '').strip()
+        cleaned_claim = ' '.join(claim_text.split())
+        if not cleaned_claim or cleaned_claim.lower() in seen_claims:
+            continue
+        raw_evidence = getattr(item, 'evidence', None) or ()
+        evidence = tuple(
+            dict.fromkeys(
+                str(entry).strip()
+                for entry in raw_evidence
+                if isinstance(entry, str) and entry.strip()
+            )
+        )[:4]
+        raw_criteria = getattr(item, 'proposed_criteria', None) or ()
+        proposed_criteria = tuple(
+            dict.fromkeys(
+                str(entry).strip()
+                for entry in raw_criteria
+                if isinstance(entry, str) and entry.strip()
+            )
+        )[:4]
+        proposed_end_state = str(getattr(item, 'proposed_end_state', '') or '').strip()
+        tensions.append(
+            GeneratedTensionDraft(
+                kind=normalize_tension_kind(getattr(item, 'kind', 'blind_spot')),
+                claim=cleaned_claim,
+                evidence=evidence,
+                proposed_end_state=proposed_end_state,
+                proposed_criteria=proposed_criteria,
+            )
+        )
+        seen_claims.add(cleaned_claim.lower())
+        if len(tensions) >= 3:
+            break
+    return BotResult(success=True, kind=kind, tensions=tuple(tensions))
+
+
 _EXTRACTORS = {
     BotJobKind.CLASSIFY_SPEC: _extract_classify_spec,
     BotJobKind.COMMIT_MESSAGE: _extract_commit_message,
@@ -523,6 +571,7 @@ _EXTRACTORS = {
             else _extract_questions(raw, limit=4)
         ),
     ),
+    BotJobKind.SPEC_TENSIONS: _extract_spec_tensions,
     BotJobKind.SUGGEST_CRITERIA: _extract_suggest_criteria,
     BotJobKind.PLANS_AND_TASKS: _extract_plans_and_tasks,
     BotJobKind.PLAN_TASKS: _extract_plan_tasks,

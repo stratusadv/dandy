@@ -9,6 +9,7 @@ from dandy_ide.infrastructure.intelligence.intel.planning import (
     PlanTasksIntel,
     SpecClassificationIntel,
     SpecQuestionsIntel,
+    SpecTensionsIntel,
 )
 from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     classify_spec_prompt,
@@ -16,6 +17,7 @@ from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     plan_tasks_prompt,
     plans_and_tasks_prompt,
     spec_questions_prompt,
+    spec_tensions_prompt,
     suggest_criteria_prompt,
 )
 
@@ -99,6 +101,47 @@ class SpecQuestionsBot(_ConfiguredStructuredBot):
                 is_followup=is_followup,
             ),
             intel_class=SpecQuestionsIntel,
+            image_file_paths=image_file_paths or None,
+        )
+
+
+class SpecTensionsBot(_ConfiguredStructuredBot):
+    cli_task = 'THINKING'
+    intel_class = SpecTensionsIntel
+    role = 'Principal Architect & Adversarial Thought Partner'
+    task = (
+        'Challenge a specification against real codebase evidence, Project Axioms, and '
+        'deeper architectural truths before execution begins.'
+    )
+    guidelines = (
+        'Only surface sharp, evidence-backed tensions (contradictions, deeper root causes, '
+        'blind spots, or dramatically stronger alternatives). Never invent filler or generic '
+        'advice; return `[]` in balanced mode whenever the spec is already sharp.'
+    )
+
+    def process(
+        self,
+        *,
+        snapshot: str,
+        end_state: str,
+        zero_state: list[str],
+        spec_context: str = '',
+        axioms: list[str] | None = None,
+        recent_specs: list[str] | None = None,
+        challenge_level: str = 'balanced',
+        image_file_paths: list[Path] | None = None,
+    ) -> SpecTensionsIntel:
+        return self.llm.prompt_to_intel(
+            prompt=spec_tensions_prompt(
+                snapshot=snapshot,
+                end_state=end_state,
+                zero_state=zero_state,
+                spec_context=spec_context,
+                axioms=axioms,
+                recent_specs=recent_specs,
+                challenge_level=challenge_level,
+            ),
+            intel_class=SpecTensionsIntel,
             image_file_paths=image_file_paths or None,
         )
 

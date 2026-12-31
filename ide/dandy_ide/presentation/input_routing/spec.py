@@ -178,6 +178,13 @@ def handle_click(
             service.set_spec_focus_area('detail')
             return ActivateField('spec_edit_name', spec.name or spec.default_name)
 
+        if ('tension_action' in widgets and widgets['tension_action'].collidepoint(position)) or (
+            'tension_banner' in widgets and widgets['tension_banner'].collidepoint(position)
+        ):
+            if spec.tensions:
+                service.inspect_spec_tension(spec_id=spec.id)
+            return HandledClick()
+
         if ('question_action' in widgets and widgets['question_action'].collidepoint(position)) or (
             'question_banner' in widgets and widgets['question_banner'].collidepoint(position)
         ):

@@ -39,6 +39,7 @@ from dandy_ide.infrastructure.workspace_renderer.planning_timing_ui import (
     draw_timing_section,
     format_timing_pill_label,
 )
+from dandy_ide.infrastructure.workspace_renderer.spec_crucible_ui import draw_tension_banner
 from dandy_ide.infrastructure.workspace_renderer.spec_execution_ui import (
     MeasuredPlansSection,
     draw_deviation_banner,
@@ -1927,6 +1928,15 @@ def draw(
             effective_detail_scroll,
             thumb_color=theme.accent if in_viewport else None,
             scroll_target='spec_detail',
+        )
+
+    if 'tension_banner' in widgets and 'tension_action' in widgets:
+        draw_tension_banner(
+            painter,
+            widgets['tension_banner'],
+            widgets['tension_action'],
+            selected,
+            mouse_pos=mouse_pos,
         )
 
     if 'question_banner' in widgets:

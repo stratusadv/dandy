@@ -27,6 +27,7 @@ from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     plan_tasks_prompt,
     plans_and_tasks_prompt,
     spec_questions_prompt,
+    spec_tensions_prompt,
     suggest_criteria_prompt,
 )
 from dandy_ide.infrastructure.intelligence.prompts.scout_prompts import (
@@ -87,6 +88,7 @@ __all__ = [
     'scout_guidelines_prompt',
     'scout_task_prompt',
     'spec_questions_prompt',
+    'spec_tensions_prompt',
     'suggest_criteria_prompt',
     'validator_guidelines_prompt',
     'validator_turn_prompt',

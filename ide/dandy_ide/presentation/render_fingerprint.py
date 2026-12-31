@@ -100,6 +100,21 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
             else None
         ),
         workspace.question_inspector_scroll,
+        workspace.inspected_tension_id,
+        workspace.tension_counter_draft,
+        (
+            (t_ctx[1].resolution, t_ctx[1].counter_reason)
+            if (t_ctx := service.inspected_tension_context()) is not None
+            else None
+        ),
+        workspace.tension_inspector_scroll,
+        (
+            workspace.tension_slide.outgoing_id,
+            workspace.tension_slide.direction,
+            round(workspace.tension_slide.progress, 3),
+        )
+        if workspace.tension_slide.active
+        else None,
         (
             (
                 workspace.inspected_diagram.source,
@@ -397,6 +412,8 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
                 len(selected_spec.zero_state),
                 selected_spec.zero_state_ready,
                 selected_spec.zero_state_working,
+                selected_spec.checking_tensions,
+                tuple((t.id, t.resolution) for t in selected_spec.tensions),
                 selected_spec.generating_plans,
                 tuple(
                     (

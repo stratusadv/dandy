@@ -94,6 +94,14 @@ def handle_global_key(
         'agent_console',
     ):
         return _handle_question_inspector_keys(event, service, is_repeat=is_repeat)
+    if service.workspace.inspected_tension_id is not None and command not in (
+        'command_palette',
+        'command_palette_commands',
+        'settings',
+        'keybindings',
+        'agent_console',
+    ):
+        return _handle_tension_inspector_keys(event, service, is_repeat=is_repeat)
     if command == 'panel_explore':
         explorer = service.explorer.explorer
         if (
@@ -162,8 +170,10 @@ def handle_global_key(
     if ctrl and not alt and not shift and event.key == pygame.K_c:
         return CopySurface()
     if ctrl and not alt and not shift and event.key == pygame.K_a:
-        if service.workspace.inspected_deviation_id is not None or (
-            service.workspace.inspected_question_id is not None
+        if (
+            service.workspace.inspected_deviation_id is not None
+            or service.workspace.inspected_question_id is not None
+            or service.workspace.inspected_tension_id is not None
         ):
             return SelectAllSurface()
         if not _any_overlay_open(service):
@@ -262,6 +272,7 @@ def _any_overlay_open(service: IdeService) -> bool:
         or service.workspace.system_dropdown_open
         or service.workspace.inspected_deviation_id is not None
         or service.workspace.inspected_question_id is not None
+        or service.workspace.inspected_tension_id is not None
         or service.workspace.inspected_diagram is not None
         or service.workspace.debug_inspector is not None
     )
@@ -483,6 +494,36 @@ def _handle_question_inspector_keys(
     return HandledClick()
 
 
+def _handle_tension_inspector_keys(
+    event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
+) -> RoutingOutcome:
+    if event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT):
+        return None
+    if service.inspected_tension_context() is None:
+        return HandledClick()
+    if event.key in (pygame.K_UP, pygame.K_k):
+        service.scroll_tension_inspector(-2)
+        return HandledClick()
+    if event.key in (pygame.K_DOWN, pygame.K_j):
+        service.scroll_tension_inspector(2)
+        return HandledClick()
+    if event.key == pygame.K_PAGEUP:
+        return ScrollActiveView('tension_inspector', page_delta=-1.0)
+    if event.key == pygame.K_PAGEDOWN:
+        return ScrollActiveView('tension_inspector', page_delta=1.0)
+    if event.key == pygame.K_HOME:
+        if not is_repeat:
+            service.workspace.tension_inspector_scroll = 0
+        return HandledClick()
+    if event.key in (pygame.K_LEFT, pygame.K_LEFTBRACKET):
+        service.step_inspected_tension(-1)
+        return HandledClick()
+    if event.key in (pygame.K_RIGHT, pygame.K_RIGHTBRACKET):
+        service.step_inspected_tension(1)
+        return HandledClick()
+    return HandledClick()
+
+
 def _handle_settings_keys(
     event: pygame.event.Event, service: IdeService, *, is_repeat: bool = False
 ) -> RoutingOutcome:
@@ -589,6 +630,9 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
         return HandledClick()
     if service.workspace.inspected_question_id is not None:
         service.close_question_inspector()
+        return HandledClick()
+    if service.workspace.inspected_tension_id is not None:
+        service.close_tension_inspector()
         return HandledClick()
     if service.workspace.inspected_diagram is not None:
         service.close_diagram_inspector()

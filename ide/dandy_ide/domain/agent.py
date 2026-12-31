@@ -336,6 +336,15 @@ class GeneratedQuestionDraft:
 
 
 @dataclass(frozen=True)
+class GeneratedTensionDraft:
+    kind: str
+    claim: str
+    evidence: tuple[str, ...] = ()
+    proposed_end_state: str = ''
+    proposed_criteria: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class GeneratedSpecDraft:
     end_state: str
     criteria: tuple[str, ...] = ()
@@ -397,6 +406,7 @@ class BotJobKind(StrEnum):
     COMMIT_MESSAGE = 'commit_message'
     ZERO_STATE = 'zero_state'
     SPEC_QUESTIONS = 'spec_questions'
+    SPEC_TENSIONS = 'spec_tensions'
     SUGGEST_CRITERIA = 'suggest_criteria'
     PLANS_AND_TASKS = 'plans_and_tasks'
     PLAN_TASKS = 'plan_tasks'
@@ -415,6 +425,7 @@ class BotResult:
     spec_name: str = ''
     end_state: str = ''
     questions: tuple[GeneratedQuestionDraft, ...] = ()
+    tensions: tuple[GeneratedTensionDraft, ...] = ()
     criteria: tuple[str, ...] = ()
     specs: tuple[GeneratedSpecDraft, ...] = ()
     plans: tuple[GeneratedPlanDraft, ...] = ()

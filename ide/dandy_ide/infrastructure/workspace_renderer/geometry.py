@@ -222,6 +222,8 @@ class SpecWidgets(TypedDict, total=False):
     classifying_box: pygame.Rect
     question_banner: pygame.Rect
     question_action: pygame.Rect
+    tension_banner: pygame.Rect
+    tension_action: pygame.Rect
     deviation_banner: pygame.Rect
     deviation_action: pygame.Rect
     steering_visible: bool
@@ -400,6 +402,7 @@ class DeviationInspectorWidgets(TypedDict):
     close: pygame.Rect
     prev_button: pygame.Rect
     next_button: pygame.Rect
+    save_axiom: pygame.Rect
     explain: pygame.Rect
     plan_fix: pygame.Rect
     acknowledge: pygame.Rect
@@ -414,6 +417,19 @@ class QuestionInspectorWidgets(TypedDict):
     recommended_button: pygame.Rect
     submit_button: pygame.Rect
     answer_field: pygame.Rect
+
+
+class TensionInspectorWidgets(TypedDict):
+    rect: pygame.Rect
+    body: pygame.Rect
+    close: pygame.Rect
+    prev_button: pygame.Rect
+    next_button: pygame.Rect
+    counter_field: pygame.Rect
+    hold_button: pygame.Rect
+    save_axiom_button: pygame.Rect
+    spar_button: pygame.Rect
+    adopt_button: pygame.Rect
 
 
 class DiagramInspectorWidgets(TypedDict):
@@ -584,6 +600,7 @@ class SceneLayout(TypedDict):
     repo_search: RepoSearchWidgets | None
     deviation_inspector: DeviationInspectorWidgets | None
     question_inspector: QuestionInspectorWidgets | None
+    tension_inspector: TensionInspectorWidgets | None
     diagram_inspector: DiagramInspectorWidgets | None
     debug_inspector: DebugInspectorWidgets | None
     project_dropdown: ProjectDropdownWidgets | None

@@ -6260,6 +6260,93 @@ def _s296_spec_plans_dropdown_collapsed_dark(root: Path) -> RenderContext:
     return RenderContext(ide=ide)
 
 
+def _seed_spec_with_tensions(ide: IdeService) -> str:
+    spec = ide.create_spec(
+        'Add a dedicated caching proxy layer in front of the SQLite workspace repository so every panel read bypasses disk I/O.',
+        name='Workspace Read Cache Proxy',
+        mode='full',
+    )
+    spec.complete_zero_state(
+        [
+            'SqliteStateRepository already runs WAL mode with incremental diff-aware row writes.',
+            'WorkspaceApp keeps live domain state in memory; disk reads only happen on project load and flush.',
+        ]
+    )
+    ide.add_criterion('Panel renders never block on SQLite disk reads.', spec.id)
+    ide.add_criterion('Cache invalidation preserves lossless WAL persistence.', spec.id)
+    spec.status = WorkStatus.REVIEWING
+    t1 = spec.add_tension(
+        kind='contradiction',
+        claim=(
+            'Adding a read-cache proxy contradicts the current architecture: IdeService already holds '
+            'the canonical SpecificationLibrary in memory and never queries SQLite during frames.'
+        ),
+        evidence=(
+            'ide://file/ide/dandy_ide/infrastructure/sqlite_state/codec.py — incremental writes only on flush',
+            'ide://file/ide/dandy_ide/application/ide_service.py — _load_state runs once at project open',
+        ),
+        proposed_end_state=(
+            'Instrument _flush_state write latency and debounce non-critical saves instead of adding a redundant read cache.'
+        ),
+        proposed_criteria=(
+            'Record SQLite flush duration in Debug Inspector metrics.',
+            'Coalesce rapid non-critical state saves with configurable debounce.',
+        ),
+    )
+    spec.add_tension(
+        kind='alien_angle',
+        claim=(
+            'Instead of caching serialized dicts, expose lazy SQLite cursors for archived specs '
+            'and old Discover chat transcripts so cold startup stays O(active) even with 500+ chats.'
+        ),
+        evidence=(
+            'ide://file/ide/dandy_ide/infrastructure/sqlite_state/codec.py — read_specifications supports archived=False',
+        ),
+    )
+    ide.select_spec(spec.id)
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(1.0)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return t1.id
+
+
+def _s297_spec_tension_banner_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_spec_with_tensions(ide)
+    return RenderContext(ide=ide)
+
+
+def _s298_tension_inspector_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    first_id = _seed_spec_with_tensions(ide)
+    ide.inspect_spec_tension(first_id)
+    return RenderContext(ide=ide)
+
+
+def _s299_tension_inspector_light_compact(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    first_id = _seed_spec_with_tensions(ide)
+    ide.inspect_spec_tension(first_id)
+    return RenderContext(ide=ide)
+
+
+def _s300_deviation_inspector_axiom_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    _seed_spec_dropdown_execution(ide, expanded=True)
+    ide.inspect_deviation()
+    return RenderContext(ide=ide)
+
+
+def _s301_settings_intelligence_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root)
+    ide.toggle_settings()
+    ide.settings.open_group('intelligence')
+    ide.tick(0.5)
+    return RenderContext(ide=ide)
+
+
 SCENARIOS: tuple[VisualScenario, ...] = (
     VisualScenario(
         '01_explore_tree_focus', 'Explore with Tree focused and row hover', _s01_explore_tree_focus
@@ -7739,5 +7826,31 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '296_spec_plans_dropdown_collapsed_dark',
         'Dark theme running Spec FULL with collapsed Plans & Tasks summary dropdown directly above expanded Timing breakdown',
         _s296_spec_plans_dropdown_collapsed_dark,
+    ),
+    VisualScenario(
+        '297_spec_tension_banner_dark',
+        'Dark theme Spec FULL ready to approve with non-blocking inline Crucible Tension banner showing Contradiction and Alien Angle count',
+        _s297_spec_tension_banner_dark,
+    ),
+    VisualScenario(
+        '298_tension_inspector_dark',
+        'Dark theme Tension Inspector modal showing challenge claim, evidence, proposed revision, counter input, and 4 action buttons',
+        _s298_tension_inspector_dark,
+    ),
+    VisualScenario(
+        '299_tension_inspector_light_compact',
+        'Light theme compact 1024x640 Tension Inspector modal verifying clean non-overlapping footer buttons and counter input',
+        _s299_tension_inspector_light_compact,
+        size=(1024, 640),
+    ),
+    VisualScenario(
+        '300_deviation_inspector_axiom_dark',
+        'Dark theme Deviation Inspector modal showing + Axiom promotion button beside Explain, Plan Fix, and Acknowledge',
+        _s300_deviation_inspector_axiom_dark,
+    ),
+    VisualScenario(
+        '301_settings_intelligence_dark',
+        'Dark theme Settings modal on Intelligence category showing 3-way Challenge Level segmented control (Off / Balanced / Relentless)',
+        _s301_settings_intelligence_dark,
     ),
 )

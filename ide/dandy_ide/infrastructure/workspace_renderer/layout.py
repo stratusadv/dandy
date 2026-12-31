@@ -24,6 +24,7 @@ from dandy_ide.infrastructure.workspace_renderer.layout_overlays import (
 from dandy_ide.infrastructure.workspace_renderer.layout_settings import widgets as settings_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout_spec import widgets as spec_widgets
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
+from dandy_ide.infrastructure.workspace_renderer.spec_crucible_ui import tension_inspector_widgets
 
 if TYPE_CHECKING:
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
@@ -222,6 +223,11 @@ def layout(
         if ide.inspected_question_context() is not None
         else None
     )
+    tension_layout = (
+        tension_inspector_widgets(size, metrics)
+        if ide.inspected_tension_context() is not None
+        else None
+    )
     diagram_layout = (
         diagram_inspector_widgets(size, metrics)
         if ide.workspace.inspected_diagram is not None
@@ -276,6 +282,7 @@ def layout(
         'repo_search': repo_search_layout,
         'deviation_inspector': deviation_layout,
         'question_inspector': question_layout,
+        'tension_inspector': tension_layout,
         'diagram_inspector': diagram_layout,
         'debug_inspector': debug_layout,
         'project_dropdown': project_dropdown,

@@ -24,6 +24,20 @@ from dandy_ide.domain.planning.status import (
     parse_status,
 )
 from dandy_ide.domain.planning.task import Task, TaskBrief
+from dandy_ide.domain.planning.tension import (
+    TENSION_KIND_ALIEN_ANGLE,
+    TENSION_KIND_BLIND_SPOT,
+    TENSION_KIND_CONTRADICTION,
+    TENSION_KIND_DEEPER_ROOT,
+    TENSION_KIND_LABELS,
+    TENSION_KINDS,
+    TENSION_RESOLUTION_ADOPTED,
+    TENSION_RESOLUTION_COUNTERED,
+    TENSION_RESOLUTION_DEFERRED,
+    TENSION_RESOLUTION_OPEN,
+    ProjectAxiom,
+    SpecTension,
+)
 from dandy_ide.domain.planning.timing import WorkTiming, format_duration, format_local_timestamp
 
 __all__ = [
@@ -37,10 +51,22 @@ __all__ = [
     'SPEC_MODE_QUICK',
     'STATUS_LABELS',
     'STATUS_ORDER',
+    'TENSION_KINDS',
+    'TENSION_KIND_ALIEN_ANGLE',
+    'TENSION_KIND_BLIND_SPOT',
+    'TENSION_KIND_CONTRADICTION',
+    'TENSION_KIND_DEEPER_ROOT',
+    'TENSION_KIND_LABELS',
+    'TENSION_RESOLUTION_ADOPTED',
+    'TENSION_RESOLUTION_COUNTERED',
+    'TENSION_RESOLUTION_DEFERRED',
+    'TENSION_RESOLUTION_OPEN',
     'Deviation',
     'Plan',
+    'ProjectAxiom',
     'SpecKind',
     'SpecQuestion',
+    'SpecTension',
     'Specification',
     'SpecificationLibrary',
     'Task',

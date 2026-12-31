@@ -4,14 +4,19 @@ from dandy_ide.domain.planning.plan import Plan
 from dandy_ide.domain.planning.specification import Specification
 from dandy_ide.domain.planning.status import WorkStatus
 from dandy_ide.domain.planning.task import Task
+from dandy_ide.domain.planning.tension import ProjectAxiom
 from dandy_ide.domain.serialization import JsonObject
 
 
 class SpecificationLibrary:
     def __init__(
-        self, specifications: list[Specification] | None = None, selected_spec_id: str | None = None
+        self,
+        specifications: list[Specification] | None = None,
+        selected_spec_id: str | None = None,
+        axioms: list[ProjectAxiom] | None = None,
     ) -> None:
         self.specifications: list[Specification] = list(specifications or [])
+        self.axioms: list[ProjectAxiom] = list(axioms or [])
         self.selected_spec_id: str | None = selected_spec_id
         self.search_query: str = ''
         if self.selected_spec_id is None and self.active_specs:
@@ -228,10 +233,40 @@ class SpecificationLibrary:
         error_message = f'question not found: {question_id}'
         raise EntityNotFoundUsageError(error_message)
 
+    def locate_tension(self, tension_id: str) -> tuple[Specification, str]:
+        for spec in self.specifications:
+            for tension in spec.tensions:
+                if tension.id == tension_id:
+                    return spec, tension.id
+        error_message = f'tension not found: {tension_id}'
+        raise EntityNotFoundUsageError(error_message)
+
+    def add_axiom(self, statement: str, *, source: str = 'manual') -> ProjectAxiom:
+        cleaned = ' '.join(statement.strip().split())
+        lowered = cleaned.lower()
+        for existing in self.axioms:
+            if existing.statement.lower() == lowered:
+                return existing
+        axiom = ProjectAxiom.create(cleaned, source=source)
+        self.axioms.append(axiom)
+        return axiom
+
+    def remove_axiom(self, axiom_id: str) -> ProjectAxiom:
+        for index, axiom in enumerate(self.axioms):
+            if axiom.id == axiom_id:
+                return self.axioms.pop(index)
+        error_message = f'axiom not found: {axiom_id}'
+        raise EntityNotFoundUsageError(error_message)
+
+    @property
+    def axiom_statements(self) -> list[str]:
+        return [axiom.statement for axiom in self.axioms if axiom.statement.strip()]
+
     def to_dict(self) -> JsonObject:
         return {
             'specifications': [spec.to_dict() for spec in self.specifications],
             'selected_spec_id': self.selected_spec_id,
+            **({'axioms': [axiom.to_dict() for axiom in self.axioms]} if self.axioms else {}),
         }
 
     @classmethod
@@ -242,8 +277,15 @@ class SpecificationLibrary:
             for item in (raw_specs if isinstance(raw_specs, list) else [])
             if isinstance(item, dict)
         ]
+        raw_axioms = data.get('axioms')
+        axioms = [
+            ProjectAxiom.from_dict(item)
+            for item in (raw_axioms if isinstance(raw_axioms, list) else [])
+            if isinstance(item, dict) and str(item.get('statement') or '').strip()
+        ]
         selected_spec_id = data.get('selected_spec_id')
         return cls(
             specifications=specs,
             selected_spec_id=str(selected_spec_id) if isinstance(selected_spec_id, str) else None,
+            axioms=axioms,
         )

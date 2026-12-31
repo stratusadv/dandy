@@ -561,6 +561,17 @@ def handle_field_key(
             return ScrollActiveView('question_inspector', page_delta=-1.0)
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
             return ScrollActiveView('question_inspector', page_delta=1.0)
+    if active_field == 'tension_counter':
+        if alt and not ctrl and event.key == pygame.K_LEFT:
+            service.step_inspected_tension(-1)
+            return HandledClick()
+        if alt and not ctrl and event.key == pygame.K_RIGHT:
+            service.step_inspected_tension(1)
+            return HandledClick()
+        if event.key == pygame.K_PAGEUP and not ctrl and not alt:
+            return ScrollActiveView('tension_inspector', page_delta=-1.0)
+        if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
+            return ScrollActiveView('tension_inspector', page_delta=1.0)
     if active_field == 'discover_input':
         if event.key == pygame.K_PAGEUP and not ctrl and not alt:
             return ScrollActiveView('discover_chat', page_delta=-1.0)
@@ -731,6 +742,9 @@ def commit_field_value(
             if context is not None:
                 spec, question, _pos, _total = context
                 service.answer_spec_question(question.id, text, spec_id=spec.id, advance=True)
+        return False
+    if field_name == 'tension_counter':
+        service.counter_spec_tension(reason=text, save_axiom=bool(text))
         return False
     if field_name == 'git_commit_message':
         service.git_set_commit_message(buffer)

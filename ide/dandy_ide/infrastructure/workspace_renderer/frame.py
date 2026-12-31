@@ -39,6 +39,7 @@ from dandy_ide.infrastructure.workspace_renderer.question_inspector import (
 from dandy_ide.infrastructure.workspace_renderer.search_overlay import draw_repo_search
 from dandy_ide.infrastructure.workspace_renderer.settings import draw as draw_settings
 from dandy_ide.infrastructure.workspace_renderer.spec import draw as draw_spec
+from dandy_ide.infrastructure.workspace_renderer.spec_crucible_ui import draw_tension_inspector
 from dandy_ide.infrastructure.workspace_renderer.top_bar import draw as draw_top_bar
 from dandy_ide.infrastructure.workspace_renderer.top_bar import (
     draw_branch_dropdown,
@@ -442,6 +443,16 @@ class WorkspaceRenderer:
             draw_question_inspector(
                 self.painter,
                 rects['question_inspector'],
+                ide,
+                active_field=active_field,
+                buffer=buffer,
+                cursor=cursor,
+                mouse_pos=mouse_pos,
+            )
+        if rects['tension_inspector'] is not None:
+            draw_tension_inspector(
+                self.painter,
+                rects['tension_inspector'],
                 ide,
                 active_field=active_field,
                 buffer=buffer,

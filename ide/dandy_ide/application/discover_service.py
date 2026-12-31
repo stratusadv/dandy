@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import inspect
 from typing import Any
 
 from dandy_ide.domain.agent import DiscoverWorkspaceAction, GeneratedPlanDraft, GeneratedSpecDraft
@@ -100,6 +101,7 @@ class DiscoverService:
         ide_snapshot: dict[str, Any] | None = None,
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
+        challenge_level: str = 'balanced',
     ) -> DiscoverMessage | None:
         cleaned = text.strip()
         cleaned_images = tuple(path.strip() for path in image_paths if path.strip())
@@ -134,6 +136,11 @@ class DiscoverService:
             extra_kwargs['image_paths'] = cleaned_images
         if cleaned_files:
             extra_kwargs['file_paths'] = cleaned_files
+        sig = inspect.signature(self._bot.start_discover_reply)
+        if 'challenge_level' in sig.parameters or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
+        ):
+            extra_kwargs['challenge_level'] = challenge_level
         job_id = self._bot.start_discover_reply(
             prompt_text,
             history,

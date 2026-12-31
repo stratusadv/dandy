@@ -45,6 +45,7 @@ class IdeDiscoverAgent(CodingAgent):
         browser_session: BrowserSession | None = None,
         config_name: str | None = None,
         max_tool_rounds: int | None = None,
+        challenge_level: str = 'balanced',
     ) -> None:
         vision_enabled = bool(has_agent_llm_config('VISION'))
         audio_enabled = bool(has_agent_llm_config('AUDIO'))
@@ -59,6 +60,7 @@ class IdeDiscoverAgent(CodingAgent):
             interactive=False,
             vision=vision_enabled,
             audio=audio_enabled,
+            challenge_level=challenge_level,
             project_base_path=project_root,
         )
         tools = build_read_only_tools(

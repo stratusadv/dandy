@@ -245,6 +245,62 @@ def plan_tasks_prompt(
     )
 
 
+def spec_tensions_prompt(
+    *,
+    snapshot: str,
+    end_state: str,
+    zero_state: list[str],
+    spec_context: str = '',
+    axioms: list[str] | None = None,
+    recent_specs: list[str] | None = None,
+    challenge_level: str = 'balanced',
+) -> Prompt:
+    prompt = (
+        Prompt().text(snapshot).line_break().sub_heading('Specification End State').text(end_state)
+    )
+    _append_spec_context(prompt, spec_context)
+    prompt.line_break().sub_heading('Zero State Facts').list(zero_state or ['None'])
+    if axioms:
+        prompt.line_break().sub_heading('Project Axioms (User Principles)').list(axioms)
+    if recent_specs:
+        prompt.line_break().sub_heading('Recent Specifications').list(recent_specs)
+    level = str(challenge_level or 'balanced').strip().lower()
+    intensity_rule = (
+        'Challenge Level is RELENTLESS: actively probe the premise and surface 1 to 3 sharp, '
+        'non-obvious tensions (contradictions, deeper root causes, blind spots, or a bolder alien '
+        'angle) that upgrade the spec before any code is written.'
+        if level == 'relentless'
+        else (
+            'Challenge Level is BALANCED: return `tensions: []` when the spec is already sharp '
+            'and sound. Only emit 1 to 3 tensions when you spot a genuine contradiction with the '
+            'codebase or Project Axioms, a deeper root cause beneath a symptom, a real blind spot, '
+            'or a dramatically cleaner alternative.'
+        )
+    )
+    return (
+        prompt.line_break()
+        .sub_heading('Crucible Rules')
+        .list(
+            [
+                intensity_rule,
+                (
+                    'Valid `kind` values: `contradiction`, `deeper_root`, `alien_angle`, '
+                    '`blind_spot`.'
+                ),
+                (
+                    'Keep each `claim` razor-sharp (1-2 concise sentences, zero fluff). Every '
+                    'tension MUST cite concrete `evidence` (actual file paths, symbols, zero-state '
+                    'facts, prior specs, or Project Axioms) — never generic engineering advice.'
+                ),
+                (
+                    'When a tension suggests a concrete upgrade, populate `proposed_end_state` '
+                    'and/or `proposed_criteria` so the user can adopt it in one click.'
+                ),
+            ]
+        )
+    )
+
+
 def deviation_fix_plan_prompt(
     *,
     snapshot: str,

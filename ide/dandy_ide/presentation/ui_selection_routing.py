@@ -22,6 +22,7 @@ _SURFACE_TO_COPY_SCOPE: dict[str, str] = {
     'explore_markdown': 'explore',
     'deviation_inspector': 'deviation_inspector',
     'question_inspector': 'question_inspector',
+    'tension_inspector': 'tension_inspector',
 }
 
 _SURFACE_TO_SCROLL_TARGET: dict[str, str] = {
@@ -30,6 +31,7 @@ _SURFACE_TO_SCROLL_TARGET: dict[str, str] = {
     'explore_markdown': 'explore_markdown',
     'deviation_inspector': 'deviation_inspector',
     'question_inspector': 'question_inspector',
+    'tension_inspector': 'tension_inspector',
 }
 
 
@@ -63,6 +65,7 @@ def hit_test_selectable_document(
     for surface in (
         'deviation_inspector',
         'question_inspector',
+        'tension_inspector',
         'discover',
         'spec',
         'explore_markdown',
@@ -112,6 +115,8 @@ def _is_interactive_control_hit(
             'checkpoint_diff',
             'checkpoint_rollback',
             'timing_header',
+            'tension_action',
+            'tension_banner',
             'question_action',
             'question_banner',
             'deviation_action',

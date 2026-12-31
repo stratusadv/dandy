@@ -91,6 +91,7 @@ def test_defaults_from_schema():
         "keybindings.field_commit",
         "keybindings.field_cancel",
         "keybindings.field_backspace",
+        "intelligence.challenge_level",
     ]
 
 
@@ -328,6 +329,7 @@ def test_schema_groups_open_as_flyouts():
         "performance",
         "app_controls",
         "keybindings",
+        "intelligence",
     ]
     assert settings.kind("appearance") == "group"
     assert settings.label("appearance") == "Appearance"
@@ -459,6 +461,9 @@ def test_values_are_saved_in_the_schema_shape():
             "key_repeat": True,
             "key_repeat_speed": "normal",
             "scroll_speed": "normal",
+        },
+        "intelligence": {
+            "challenge_level": "balanced",
         },
     }
 

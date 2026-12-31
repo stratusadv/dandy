@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import inspect
 from pathlib import Path
@@ -36,8 +37,10 @@ from dandy_ide.domain.planning import (
     SPEC_MODE_QUICK,
     Deviation,
     Plan,
+    ProjectAxiom,
     SpecKind,
     SpecQuestion,
+    SpecTension,
     Specification,
     SpecificationLibrary,
     Task,
@@ -46,6 +49,11 @@ from dandy_ide.domain.planning import (
     normalize_spec_mode,
 )
 from dandy_ide.domain.repositories import AgentRunner, BotRunner, SentinelRunner
+from dandy_ide.domain.settings.defaults import (
+    CHALLENGE_LEVEL_BALANCED,
+    CHALLENGE_LEVEL_CHOICES,
+    CHALLENGE_LEVEL_OFF,
+)
 
 MAX_ACTIVITY_LOG = 12
 MAX_VALIDATION_FOLLOWUP_ROUNDS = 3
@@ -69,6 +77,7 @@ class PlanningService:
         console: AgentConsole | None = None,
         head_sha_provider: object | None = None,
         sentinel_runner: SentinelRunner | None = None,
+        challenge_level_provider: Callable[[], str] | None = None,
     ) -> None:
         self.library = library if library is not None else SpecificationLibrary()
         self._agent = agent_runner
@@ -76,6 +85,7 @@ class PlanningService:
         self._sentinel = sentinel_runner
         self._console = console
         self._head_sha_provider = head_sha_provider
+        self._challenge_level_provider = challenge_level_provider
         self._prep = SpecPrepCoordinator(self)
         self._classification_jobs = self._prep.classification_jobs
         self._classification_raw_input = self._prep.classification_raw_input
@@ -84,6 +94,7 @@ class PlanningService:
         self._zero_state_refine_end_state = self._prep.zero_state_refine_end_state
         self._question_jobs = self._prep.question_jobs
         self._followup_question_jobs = self._prep.followup_question_jobs
+        self._tension_jobs = self._prep.tension_jobs
         self._criteria_suggest_jobs = self._prep.criteria_suggest_jobs
         self._plans_gen_jobs = self._prep.plans_gen_jobs
         self._tasks_gen_jobs = self._prep.tasks_gen_jobs
@@ -312,16 +323,31 @@ class PlanningService:
             suggested_tests=cleaned_tests,
         )
 
+    @property
+    def challenge_level(self) -> str:
+        raw = (
+            self._challenge_level_provider()
+            if self._challenge_level_provider is not None
+            else CHALLENGE_LEVEL_BALANCED
+        )
+        cleaned = str(raw or '').strip().lower()
+        return cleaned if cleaned in CHALLENGE_LEVEL_CHOICES else CHALLENGE_LEVEL_BALANCED
+
     @staticmethod
     def _spec_context_with_attachments(
         spec_context: str,
         image_paths: list[str] | tuple[str, ...],
         file_paths: list[str] | tuple[str, ...] = (),
+        axioms: list[str] | tuple[str, ...] = (),
     ) -> str:
         sections: list[str] = []
         cleaned_context = spec_context.strip()
         if cleaned_context:
             sections.append(cleaned_context)
+        cleaned_axioms = [item.strip() for item in axioms if item.strip()]
+        if cleaned_axioms:
+            lines = '\n'.join(f'- {item}' for item in cleaned_axioms)
+            sections.append(f'Project Axioms (authoritative project principles):\n{lines}')
         cleaned_images = [path.strip() for path in image_paths if path.strip()]
         if cleaned_images:
             lines = '\n'.join(f'- {path}' for path in cleaned_images)
@@ -331,6 +357,11 @@ class PlanningService:
             lines = '\n'.join(f'- {path}' for path in cleaned_files)
             sections.append(f'Attached Reference Files:\n{lines}')
         return '\n\n'.join(sections)
+
+    def _build_spec_context(self, spec: Specification) -> str:
+        return self._spec_context_with_attachments(
+            spec.context, spec.image_paths, spec.file_paths, axioms=self.library.axiom_statements
+        )
 
     @staticmethod
     def _image_kwargs(image_paths: list[str] | tuple[str, ...]) -> dict[str, tuple[str, ...]]:
@@ -364,9 +395,7 @@ class PlanningService:
         job_id = self._bot.start_zero_state(
             spec.end_state,
             project_root,
-            spec_context=self._spec_context_with_attachments(
-                spec.context, spec.image_paths, spec.file_paths
-            ),
+            spec_context=self._build_spec_context(spec),
             **self._image_kwargs(spec.image_paths),
         )
         self._zero_state_jobs[job_id] = spec.id
@@ -637,9 +666,7 @@ class PlanningService:
             list(spec.zero_state),
             existing,
             project_root,
-            spec_context=self._spec_context_with_attachments(
-                spec.context, spec.image_paths, spec.file_paths
-            ),
+            spec_context=self._build_spec_context(spec),
             is_followup=is_followup,
             **self._image_kwargs(spec.image_paths),
         )
@@ -799,9 +826,7 @@ class PlanningService:
             spec.decisions_summary,
             list(spec.criteria),
             project_root,
-            spec_context=self._spec_context_with_attachments(
-                spec.context, spec.image_paths, spec.file_paths
-            ),
+            spec_context=self._build_spec_context(spec),
             **self._image_kwargs(spec.image_paths),
         )
         if job_id is None:
@@ -849,6 +874,132 @@ class PlanningService:
                 self._reconcile_spec_attention(spec)
         return (spec, question, quick_activated, criteria_suggested, followup_checking)
 
+    def maybe_start_spec_tensions(self, spec: Specification, project_root: str) -> str | None:
+        if (
+            spec.archived
+            or spec.is_quick
+            or not spec.can_revise
+            or not spec.zero_state_ready
+            or not project_root
+            or self.challenge_level == CHALLENGE_LEVEL_OFF
+        ):
+            return None
+        start_fn = getattr(self._bot, 'start_spec_tensions', None)
+        if not callable(start_fn):
+            return None
+        recent_specs = [
+            other.title for other in self.library.active_specs[:6] if other.id != spec.id
+        ]
+        job_id = start_fn(
+            spec.end_state,
+            list(spec.zero_state),
+            project_root,
+            spec_context=self._build_spec_context(spec),
+            axioms=list(self.library.axiom_statements),
+            recent_specs=recent_specs,
+            challenge_level=self.challenge_level,
+            **self._image_kwargs(spec.image_paths),
+        )
+        if job_id is None:
+            return None
+        self._prep.drop_tension_jobs_for(spec.id)
+        spec.checking_tensions = True
+        self._tension_jobs[job_id] = spec.id
+        self._log_console(
+            ConsoleEntryKind.BOT,
+            'Crucible',
+            f"Stress-testing '{spec.title}' ({self.challenge_level} challenge)",
+        )
+        return job_id
+
+    def check_spec_tensions(self, project_root: str, spec_id: str | None = None) -> str | None:
+        spec = self._resolve_spec(spec_id)
+        if spec.archived:
+            error_message = 'Restore specification before checking design tensions'
+            raise InvalidSpecificationUsageError(error_message)
+        if spec.is_quick:
+            error_message = 'Quick specifications skip Crucible tension checks'
+            raise InvalidSpecificationUsageError(error_message)
+        if not spec.can_revise:
+            error_message = 'Cannot check design tensions after plans have been generated'
+            raise InvalidSpecificationUsageError(error_message)
+        if not spec.zero_state_ready:
+            error_message = 'Wait for Zero State to finish before checking design tensions'
+            raise InvalidSpecificationUsageError(error_message)
+        return self.maybe_start_spec_tensions(spec, project_root)
+
+    def adopt_spec_tension(
+        self, tension_id: str, spec_id: str | None = None
+    ) -> tuple[Specification, SpecTension]:
+        spec = (
+            self.library.find_spec(spec_id)
+            if spec_id is not None
+            else self.library.locate_tension(tension_id)[0]
+        )
+        if spec.archived:
+            error_message = 'Restore specification before adopting a design tension'
+            raise InvalidSpecificationUsageError(error_message)
+        if not spec.can_revise:
+            error_message = 'Cannot revise specification after plans have been generated'
+            raise InvalidSpecificationUsageError(error_message)
+        existing_tension = spec.find_tension(tension_id)
+        if not existing_tension.has_proposal:
+            error_message = 'This tension has no proposed revision to adopt — use Spar in Discover or Hold Ground'
+            raise InvalidSpecificationUsageError(error_message)
+        tension = spec.adopt_tension(tension_id)
+        self._mark_spec_ready_for_approval(spec)
+        self._log_console(
+            ConsoleEntryKind.SYSTEM,
+            'Crucible',
+            f"Adopted {tension.kind_label} on '{spec.title}': {tension.claim[:80]}",
+        )
+        return spec, tension
+
+    def counter_spec_tension(
+        self,
+        tension_id: str,
+        reason: str = '',
+        *,
+        save_axiom: bool = False,
+        spec_id: str | None = None,
+    ) -> tuple[Specification, SpecTension, ProjectAxiom | None]:
+        spec = (
+            self.library.find_spec(spec_id)
+            if spec_id is not None
+            else self.library.locate_tension(tension_id)[0]
+        )
+        tension = spec.counter_tension(tension_id, reason)
+        saved_axiom: ProjectAxiom | None = None
+        if save_axiom:
+            statement = reason.strip() or f'Hold design choice on {spec.title}: {tension.claim}'
+            saved_axiom = self.library.add_axiom(statement, source=f'tension:{tension.id}')
+            self._log_console(
+                ConsoleEntryKind.SYSTEM,
+                'Axiom',
+                f'Saved Project Axiom: {saved_axiom.statement[:90]}',
+            )
+        else:
+            self._log_console(
+                ConsoleEntryKind.SYSTEM,
+                'Crucible',
+                f"Held ground on '{spec.title}' ({tension.kind_label})",
+            )
+        return spec, tension, saved_axiom
+
+    def add_axiom(self, statement: str, *, source: str = 'manual') -> ProjectAxiom:
+        axiom = self.library.add_axiom(statement, source=source)
+        self._log_console(
+            ConsoleEntryKind.SYSTEM, 'Axiom', f'Saved Project Axiom: {axiom.statement[:90]}'
+        )
+        return axiom
+
+    def remove_axiom(self, axiom_id: str) -> ProjectAxiom:
+        axiom = self.library.remove_axiom(axiom_id)
+        self._log_console(
+            ConsoleEntryKind.SYSTEM, 'Axiom', f'Removed Project Axiom: {axiom.statement[:90]}'
+        )
+        return axiom
+
     def generate_plans_and_tasks(self, project_root: str, spec_id: str | None = None) -> str:
         spec = self._resolve_spec(spec_id)
         if spec.has_unanswered_questions:
@@ -871,9 +1022,7 @@ class PlanningService:
             list(spec.zero_state),
             project_root,
             decisions=decisions,
-            spec_context=self._spec_context_with_attachments(
-                spec.context, spec.image_paths, spec.file_paths
-            ),
+            spec_context=self._build_spec_context(spec),
             **self._image_kwargs(spec.image_paths),
         )
         self._plans_gen_jobs[job_id] = spec.id
@@ -913,9 +1062,7 @@ class PlanningService:
             task_output=task.output,
             zero_state=list(spec.zero_state),
             decisions=spec.decisions_summary,
-            spec_context=self._spec_context_with_attachments(
-                spec.context, spec.image_paths, spec.file_paths
-            ),
+            spec_context=self._build_spec_context(spec),
             **self._image_kwargs(spec.image_paths),
         )
         if job_id is None:

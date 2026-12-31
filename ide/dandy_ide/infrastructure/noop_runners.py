@@ -115,6 +115,7 @@ class NoopBotRunner:
         ide_snapshot: dict[str, object] | None = None,  # noqa: ARG002
         image_paths: tuple[str, ...] = (),  # noqa: ARG002
         file_paths: tuple[str, ...] = (),  # noqa: ARG002
+        challenge_level: str = 'balanced',  # noqa: ARG002
     ) -> str:
         return f'{self._prefix}-discover'
 
@@ -145,6 +146,20 @@ class NoopBotRunner:
         *,
         spec_context: str = '',  # noqa: ARG002
         is_followup: bool = False,  # noqa: ARG002
+        image_paths: tuple[str, ...] = (),  # noqa: ARG002
+    ) -> str | None:
+        return None
+
+    def start_spec_tensions(
+        self,
+        end_state: str,  # noqa: ARG002
+        zero_state: list[str],  # noqa: ARG002
+        project_root: str,  # noqa: ARG002
+        *,
+        spec_context: str = '',  # noqa: ARG002
+        axioms: list[str] | None = None,  # noqa: ARG002
+        recent_specs: list[str] | None = None,  # noqa: ARG002
+        challenge_level: str = 'balanced',  # noqa: ARG002
         image_paths: tuple[str, ...] = (),  # noqa: ARG002
     ) -> str | None:
         return None

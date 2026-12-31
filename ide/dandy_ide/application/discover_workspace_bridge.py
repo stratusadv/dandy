@@ -120,6 +120,7 @@ def _serialize_spec(spec: Specification, *, selected_spec_id: str | None) -> dic
         'zero_state_working': spec.zero_state_working,
         'classifying': spec.classifying,
         'asking_questions': spec.asking_questions,
+        'checking_tensions': spec.checking_tensions,
         'suggesting_criteria': spec.suggesting_criteria,
         'generating_plans': spec.generating_plans,
         'validating_criteria': spec.validating_criteria,
@@ -128,6 +129,7 @@ def _serialize_spec(spec: Specification, *, selected_spec_id: str | None) -> dic
         'all_plans_complete': spec.all_plans_complete,
         'all_criteria_complete': spec.all_criteria_complete,
         'unanswered_question_count': spec.unanswered_question_count,
+        'open_tension_count': spec.open_tension_count,
         'unacknowledged_deviation_count': spec.unacknowledged_deviation_count,
         'criteria': [
             {'index': index, 'text': text, 'validated': spec.is_criterion_complete(index)}
@@ -144,6 +146,7 @@ def _serialize_spec(spec: Specification, *, selected_spec_id: str | None) -> dic
             }
             for item in spec.questions
         ],
+        'tensions': [item.to_dict() for item in spec.tensions],
         'plans': [
             _serialize_plan(plan, selected_plan_id=spec.selected_plan_id) for plan in spec.plans
         ],
@@ -350,11 +353,13 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
             'archived_spec_count': library.archived_spec_count,
             'unanswered_question_count': unanswered_questions,
             'unacknowledged_deviation_count': unack_deviations,
+            'challenge_level': ide.settings.challenge_level,
             'agent_metrics': ide.workspace.agent_metrics.to_dict(),
             'connection': connection_snapshot,
         },
         'editor': editor_snapshot,
         'specs': serialized_specs,
+        'axioms': [axiom.to_dict() for axiom in library.axioms],
         'console': recent_console,
         'terminal': ide.terminal.snapshot_for_agent(max_lines=MAX_TERMINAL_SNAPSHOT_LINES),
         'chats': serialized_chats,
@@ -388,6 +393,9 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
         summary_parts.append(f'Pending spec questions: {unanswered_questions}')
     if unack_deviations:
         summary_parts.append(f'Unacknowledged deviations: {unack_deviations}')
+    if library.axioms:
+        axiom_preview = ' | '.join(library.axiom_statements[:6])
+        summary_parts.append(f'Project axioms ({len(library.axioms)}): {axiom_preview}')
 
     return '; '.join(summary_parts), snapshot
 

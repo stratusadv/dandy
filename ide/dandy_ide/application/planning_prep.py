@@ -28,6 +28,7 @@ class SpecPrepCoordinator:
         self.zero_state_refine_end_state: dict[str, str] = {}
         self.question_jobs: dict[str, str] = {}
         self.followup_question_jobs: set[str] = set()
+        self.tension_jobs: dict[str, str] = {}
         self.criteria_suggest_jobs: dict[str, str] = {}
         self.plans_gen_jobs: dict[str, str] = {}
         self.tasks_gen_jobs: dict[str, tuple[str, str]] = {}
@@ -39,6 +40,7 @@ class SpecPrepCoordinator:
             len(self.classification_jobs)
             + len(self.zero_state_jobs)
             + len(self.question_jobs)
+            + len(self.tension_jobs)
             + len(self.criteria_suggest_jobs)
             + len(self.plans_gen_jobs)
             + len(self.tasks_gen_jobs)
@@ -53,6 +55,7 @@ class SpecPrepCoordinator:
         self.zero_state_refine_end_state.clear()
         self.question_jobs.clear()
         self.followup_question_jobs.clear()
+        self.tension_jobs.clear()
         self.criteria_suggest_jobs.clear()
         self.plans_gen_jobs.clear()
         self.tasks_gen_jobs.clear()
@@ -75,9 +78,17 @@ class SpecPrepCoordinator:
             del self.question_jobs[job_id]
             self.followup_question_jobs.discard(job_id)
 
+    def drop_tension_jobs_for(self, spec_id: str) -> None:
+        stale_ids = [
+            job_id for job_id, owner_id in self.tension_jobs.items() if owner_id == spec_id
+        ]
+        for job_id in stale_ids:
+            del self.tension_jobs[job_id]
+
     def drop_spec_jobs(self, spec_id: str) -> None:
         self.drop_zero_state_jobs_for(spec_id)
         self.drop_question_jobs_for(spec_id)
+        self.drop_tension_jobs_for(spec_id)
         stale_dev_fix_ids = [
             candidate
             for candidate, (owner_spec_id, _p, _t, _d) in self.deviation_fix_jobs.items()
@@ -102,6 +113,7 @@ class SpecPrepCoordinator:
         self.poll_classification_jobs(summary, project_root)
         self.poll_zero_state_jobs(summary, project_root)
         self.poll_question_jobs(summary, project_root)
+        self.poll_tension_jobs(summary)
         self.poll_criteria_suggest_jobs(summary)
         self.poll_plans_gen_jobs(summary, project_root)
         self.poll_tasks_gen_jobs(summary)
@@ -174,6 +186,8 @@ class SpecPrepCoordinator:
                             summary.notice = (
                                 f"Spec '{spec.title}' ready — review criteria and click Approve"
                             )
+                    if spec.can_revise and not spec.archived:
+                        planning.maybe_start_spec_tensions(spec, project_root)
                 else:
                     detail = (
                         f"Classified '{spec.title}' as Full ({reason}) — gathering zero state"
@@ -305,6 +319,8 @@ class SpecPrepCoordinator:
                     'Zero State',
                     f"Ready for '{spec.title}' ({len(spec.zero_state)} facts)",
                 )
+                if spec.can_revise and not spec.is_quick and not spec.archived:
+                    planning.maybe_start_spec_tensions(spec, project_root)
             else:
                 spec.zero_state_working = False
                 summary.events.append(FeedbackEvent.ERROR)
@@ -395,6 +411,48 @@ class SpecPrepCoordinator:
                     summary.notice = f'{error_text} — continuing with recorded answers'
                 else:
                     summary.notice = error_text
+
+    def poll_tension_jobs(self, summary: PollSummary) -> None:
+        planning = self._planning
+        for job_id, spec_id in list(self.tension_jobs.items()):
+            result = planning._bot.poll(job_id)
+            if result is None:
+                continue
+            del self.tension_jobs[job_id]
+            summary.changed = True
+            summary.turns_recorded += 1
+            try:
+                spec = planning.library.find_spec(spec_id)
+            except EntityNotFoundUsageError:
+                continue
+            spec.checking_tensions = False
+            if result.success and result.tensions:
+                added = 0
+                for draft in result.tensions:
+                    before = len(spec.tensions)
+                    spec.add_tension(
+                        kind=draft.kind,
+                        claim=draft.claim,
+                        evidence=draft.evidence,
+                        proposed_end_state=draft.proposed_end_state,
+                        proposed_criteria=draft.proposed_criteria,
+                    )
+                    if len(spec.tensions) > before:
+                        added += 1
+                if added > 0:
+                    summary.events.append(FeedbackEvent.SELECT)
+                    if summary.notice is None:
+                        summary.notice = (
+                            f'{added} design tension{"s" if added != 1 else ""} '
+                            f"surfaced on '{spec.title}'"
+                        )
+                    planning._log_console(
+                        ConsoleEntryKind.BOT,
+                        'Crucible',
+                        f"Surfaced {added} design tension{'s' if added != 1 else ''} for '{spec.title}'",
+                    )
+            elif not result.success and result.error:
+                planning._log_console(ConsoleEntryKind.ERROR, 'Crucible', result.error)
 
     def poll_criteria_suggest_jobs(self, summary: PollSummary) -> None:
         planning = self._planning

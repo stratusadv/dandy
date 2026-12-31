@@ -14,6 +14,7 @@ _MODAL_KEYS: tuple[str, ...] = (
     'palette',
     'repo_search',
     'question_inspector',
+    'tension_inspector',
     'deviation_inspector',
     'settings',
     'keymap',
@@ -57,6 +58,12 @@ def _resolve_modal_focus_target(
     if isinstance(question_inspector, Mapping):
         return _rect_center(question_inspector.get('answer_field')) or _rect_center(
             question_inspector.get('rect')
+        )
+
+    tension_inspector = rects.get('tension_inspector')
+    if isinstance(tension_inspector, Mapping):
+        return _rect_center(tension_inspector.get('adopt_button')) or _rect_center(
+            tension_inspector.get('rect')
         )
 
     deviation_inspector = rects.get('deviation_inspector')
@@ -166,6 +173,10 @@ def _resolve_spec_focus_target(
     if active_field == 'spec_steer':
         return _rect_center(panel_widgets.get('steer_input'))
     if ide.workspace.spec_focus_area == 'detail' and selected_spec is not None:
+        if selected_spec.has_open_tensions:
+            center = _rect_center(panel_widgets.get('tension_banner'))
+            if center is not None:
+                return center
         if selected_spec.has_unanswered_questions:
             center = _rect_center(panel_widgets.get('question_banner'))
             if center is not None:
@@ -239,6 +250,8 @@ def _semantic_focus_key(
             return ('repo_search', ide.explorer.explorer.repo_search.selected_index)
         if isinstance(rects.get('question_inspector'), dict):
             return ('question_inspector', ide.workspace.inspected_question_id)
+        if isinstance(rects.get('tension_inspector'), dict):
+            return ('tension_inspector', ide.workspace.inspected_tension_id)
         if isinstance(rects.get('deviation_inspector'), dict):
             return ('deviation_inspector', ide.workspace.inspected_deviation_id)
         settings_modal = rects.get('settings')

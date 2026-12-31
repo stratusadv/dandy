@@ -49,8 +49,12 @@ def _row_control_layout(
             max(metrics.scaled_pixels(20), row_rect.height - metrics.scaled_pixels(10)),
             metrics.scaled_pixels(26),
         )
+        has_long_label = any(len(settings.display_choice(key, opt)) > 8 for opt in options)
+        cap_px = 248 if has_long_label else 216
+        ratio = 0.54 if has_long_label else 0.50
         max_container_w = min(
-            metrics.scaled_pixels(216), max(metrics.scaled_pixels(120), int(row_rect.width * 0.50))
+            metrics.scaled_pixels(cap_px),
+            max(metrics.scaled_pixels(120), int(row_rect.width * ratio)),
         )
         inset = metrics.scaled_pixels(2)
         inner_w = max(len(options) * metrics.scaled_pixels(32), max_container_w - 2 * inset)

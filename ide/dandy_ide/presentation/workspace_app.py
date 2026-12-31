@@ -696,6 +696,16 @@ class WorkspaceApp:
                 if question.answered and question.answer:
                     parts.append(f'Decision: {question.answer}')
                 return self._copy_payload('\n\n'.join(parts), 'Copied question')
+        if service.workspace.inspected_tension_id is not None:
+            t_ctx = service.inspected_tension_context()
+            if t_ctx is not None:
+                _spec, tension, _pos, _total = t_ctx
+                parts = [f'[{tension.kind_label}] {tension.claim}']
+                if tension.evidence:
+                    parts.append('\n'.join(f'- {item}' for item in tension.evidence))
+                if tension.proposed_end_state:
+                    parts.append(f'Proposed End State:\n{tension.proposed_end_state}')
+                return self._copy_payload('\n\n'.join(parts), 'Copied design tension')
         if service.console.console.open:
             chosen_console = service.console.console.selected_copy_text()
             if chosen_console is not None:
@@ -760,6 +770,8 @@ class WorkspaceApp:
             return workspace.inspected_deviation_id
         if surface == 'question_inspector':
             return workspace.inspected_question_id
+        if surface == 'tension_inspector':
+            return workspace.inspected_tension_id
         if surface == 'discover':
             chat = self.service.discover.library.selected_chat
             return chat.id if (workspace.active_panel == 'discover' and chat is not None) else None
@@ -804,6 +816,8 @@ class WorkspaceApp:
             preferred_surface = 'deviation_inspector'
         elif workspace.inspected_question_id is not None:
             preferred_surface = 'question_inspector'
+        elif workspace.inspected_tension_id is not None:
+            preferred_surface = 'tension_inspector'
         elif (
             workspace.active_panel == 'explore'
             and self.service.explorer.explorer.is_reading_markdown
@@ -989,6 +1003,8 @@ class WorkspaceApp:
             self.service.scroll_deviation_inspector(step)
         elif scroll_target == 'question_inspector':
             self.service.scroll_question_inspector(step)
+        elif scroll_target == 'tension_inspector':
+            self.service.scroll_tension_inspector(step)
         self._update_ui_selection_drag(self._mouse_pos)
 
     def _begin_text_selection(
@@ -1132,6 +1148,8 @@ class WorkspaceApp:
         elif self.active_field == 'git_branch_filter':
             changes = self.service.explorer.explorer.git_changes
             changes.branch_filter = self.buffer
+        elif self.active_field == 'tension_counter':
+            self.service.workspace.tension_counter_draft = self.buffer
             changes.branch_dropdown_scroll = 0
             changes.branch_dropdown_selected_index = 0
         elif self.active_field == 'discover_input':
@@ -1200,6 +1218,10 @@ class WorkspaceApp:
                 or (
                     self.active_field == 'question_answer'
                     and self.service.workspace.inspected_question_id is None
+                )
+                or (
+                    self.active_field == 'tension_counter'
+                    and self.service.workspace.inspected_tension_id is None
                 )
                 or (
                     self.active_field == 'explore_find'
@@ -1277,6 +1299,7 @@ class WorkspaceApp:
             and not service.keymap_open
             and service.workspace.inspected_deviation_id is None
             and service.workspace.inspected_question_id is None
+            and service.workspace.inspected_tension_id is None
             and not service.explorer.explorer.repo_search.open
             and not service.workspace.project_dropdown_open
             and not service.workspace.branch_dropdown_open
@@ -1569,6 +1592,14 @@ class WorkspaceApp:
             if page_delta != 0.0:
                 self.service.scroll_question_inspector(page_delta * step)
             return
+        if target == 'tension_inspector':
+            t_w = rects['tension_inspector']
+            text_line_h = max(1, painter.small_font.get_height() + painter.scaled_pixels(5))
+            visible_lines = max(1, t_w['body'].height // text_line_h) if t_w is not None else 12
+            step = page_step_for_capacity(visible_lines, minimum=4)
+            if page_delta != 0.0:
+                self.service.scroll_tension_inspector(page_delta * step)
+            return
         if target == 'diagram_inspector':
             diag_w = rects['diagram_inspector']
             viewport_h = diag_w['body'].height if diag_w is not None else 400
@@ -1835,6 +1866,7 @@ class WorkspaceApp:
             and not self.service.explorer.explorer.repo_search.open
             and self.service.workspace.inspected_deviation_id is None
             and self.service.workspace.inspected_question_id is None
+            and self.service.workspace.inspected_tension_id is None
             and self.service.workspace.inspected_diagram is None
         ):
             typed_character = self._resolved_unicode(event, is_repeat=repeated)
@@ -2168,6 +2200,13 @@ class WorkspaceApp:
         if q_inspector is not None and delta_y != 0:
             self.service.scroll_question_inspector(
                 -delta_y * (base_px / text_line_h), animated=animated
+            )
+            return
+        t_inspector = rects['tension_inspector']
+        if t_inspector is not None and delta_y != 0:
+            modal_line_h = float(max(1, painter.small_font.get_height() + painter.scaled_pixels(5)))
+            self.service.scroll_tension_inspector(
+                -delta_y * (base_px / modal_line_h), animated=animated
             )
             return
         diagram_inspector = rects['diagram_inspector']

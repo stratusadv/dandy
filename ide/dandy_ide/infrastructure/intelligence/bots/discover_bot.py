@@ -21,9 +21,11 @@ class IdeDiscoverBot(CodingBot):
         interactive: bool = False,
         vision: bool = False,
         audio: bool = False,
+        challenge_level: str = 'balanced',
         **kwargs: object,
     ) -> None:
         self._config_override = config_name
+        self._challenge_level = challenge_level
         super().__init__(interactive=interactive, vision=vision, audio=audio, **kwargs)
 
     def __post_init__(self) -> None:
@@ -37,7 +39,12 @@ class IdeDiscoverBot(CodingBot):
     def build_guidelines(
         self, *, interactive: bool = False, vision: bool = False, audio: bool = False
     ) -> Prompt:
-        return discover_guidelines_prompt(interactive=interactive, vision=vision, audio=audio)
+        return discover_guidelines_prompt(
+            interactive=interactive,
+            vision=vision,
+            audio=audio,
+            challenge_level=self._challenge_level,
+        )
 
 
 class DiscoverTitleBot(Bot):

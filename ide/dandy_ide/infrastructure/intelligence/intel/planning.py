@@ -27,6 +27,18 @@ class SpecQuestionsIntel(BaseIntel):
     questions: list[QuestionDraftIntel] = []
 
 
+class TensionDraftIntel(BaseIntel):
+    kind: str = 'blind_spot'
+    claim: str = ''
+    evidence: list[str] = []
+    proposed_end_state: str = ''
+    proposed_criteria: list[str] = []
+
+
+class SpecTensionsIntel(BaseIntel):
+    tensions: list[TensionDraftIntel] = []
+
+
 class CriteriaSuggestionIntel(BaseIntel):
     criteria: list[str] = []
 

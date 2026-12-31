@@ -39,6 +39,7 @@ def resolve_retro_neon_focus_rect(
         'palette',
         'repo_search',
         'question_inspector',
+        'tension_inspector',
         'deviation_inspector',
         'settings',
         'keymap',
