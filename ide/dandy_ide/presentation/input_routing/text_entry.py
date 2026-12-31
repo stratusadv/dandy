@@ -744,7 +744,7 @@ def commit_field_value(
                 service.answer_spec_question(question.id, text, spec_id=spec.id, advance=True)
         return False
     if field_name == 'tension_counter':
-        service.counter_spec_tension(reason=text, save_axiom=bool(text))
+        service.counter_spec_tension(reason=text)
         return False
     if field_name == 'git_commit_message':
         service.git_set_commit_message(buffer)

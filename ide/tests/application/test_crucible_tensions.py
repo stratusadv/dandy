@@ -3,19 +3,19 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from mcp.client import Client
 import pygame
 import pytest
-from mcp.client import Client
 
 from dandy_ide.application.discover_workspace_bridge import build_discover_ide_snapshot
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.agent import BotJobKind, BotResult, GeneratedTensionDraft
+from dandy_ide.domain.explorer import FileNode
 from dandy_ide.domain.planning import (
     TENSION_KIND_CONTRADICTION,
     TENSION_RESOLUTION_ADOPTED,
     TENSION_RESOLUTION_COUNTERED,
 )
-from dandy_ide.domain.explorer import FileNode
 from dandy_ide.domain.settings import WorkspaceSettings
 from dandy_ide.domain.workspace import SystemStats
 from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import (
@@ -92,7 +92,6 @@ class _CrucibleFakeBotRunner(NoopBotRunner):
         project_root: str,
         *,
         spec_context: str = '',
-        axioms: list[str] | None = None,
         recent_specs: list[str] | None = None,
         challenge_level: str = 'balanced',
         image_paths: tuple[str, ...] = (),
@@ -103,7 +102,6 @@ class _CrucibleFakeBotRunner(NoopBotRunner):
                 'end_state': end_state,
                 'zero_state': list(zero_state),
                 'spec_context': spec_context,
-                'axioms': list(axioms or ()),
                 'recent_specs': list(recent_specs or ()),
                 'challenge_level': challenge_level,
             }
@@ -232,12 +230,11 @@ def test_crucible_auto_runs_on_full_spec_and_skips_when_off_or_quick(tmp_path: P
     assert len(bot.tension_calls) == 1
 
 
-def test_adopt_counter_axiom_spar_and_sqlite_persistence(tmp_path: Path) -> None:
+def test_adopt_counter_spar_and_sqlite_persistence(tmp_path: Path) -> None:
     db_path = tmp_path / 'workspace.db'
     ide, bot = _make_ide(tmp_path, db_path=db_path)
 
     spec = ide.create_spec('Add read cache proxy', name='Cache Proxy', mode='full')
-    ide.tick(0.05)
     ide.tick(0.05)
     tension = spec.tensions[0]
 
@@ -248,26 +245,21 @@ def test_adopt_counter_axiom_spar_and_sqlite_persistence(tmp_path: Path) -> None
     assert 'Debounce SQLite flushes' in spec.end_state
     assert 'Measure flush duration in diagnostics.' in spec.criteria
 
-    # Add a second tension and Hold Ground + Save Axiom
+    # Add a second tension and Hold Ground with a spec-scoped reason
     t2 = spec.add_tension(
         kind='blind_spot',
         claim='What about multi-window concurrent writes?',
         evidence=('ide://file/ide/dandy_ide/infrastructure/workspace_lock.py',),
     )
     countered = ide.counter_spec_tension(
-        t2.id,
-        reason='Single-writer WorkspaceLock guarantees one active process per project.',
-        save_axiom=True,
+        t2.id, reason='Single-writer WorkspaceLock guarantees one active process per project.'
     )
     assert countered is not None
     assert countered.resolution == TENSION_RESOLUTION_COUNTERED
-    assert len(ide.planning.library.axioms) == 1
-    assert 'Single-writer WorkspaceLock' in ide.planning.library.axioms[0].statement
+    assert 'Single-writer WorkspaceLock' in countered.counter_reason
 
-    # Axioms flow into Discover snapshot & Planning spec_context
-    summary, snapshot = build_discover_ide_snapshot(ide)
-    assert 'Project axioms (1)' in summary
-    assert len(snapshot['axioms']) == 1
+    # Snapshot exposes challenge_level cleanly
+    _summary, snapshot = build_discover_ide_snapshot(ide)
     assert snapshot['workspace']['challenge_level'] == 'balanced'
 
     # Spar opens Discover chat pre-seeded with tension and passes challenge_level
@@ -278,32 +270,23 @@ def test_adopt_counter_axiom_spar_and_sqlite_persistence(tmp_path: Path) -> None
     assert bot.discover_calls[-1]['challenge_level'] == 'relentless'
     assert 'multi-window concurrent writes' in bot.discover_calls[-1]['message']
 
-    # Planning receives Project Axioms in spec_context
+    # Planning receives spec-scoped Hold Ground reason in spec_context
     ide.planning.generate_plans_and_tasks(str(tmp_path), spec_id=spec.id)
-    assert 'Project Axioms' in bot.plan_calls[-1]['spec_context']
+    assert 'Spec Design Decisions (Held Ground)' in bot.plan_calls[-1]['spec_context']
     assert 'Single-writer WorkspaceLock' in bot.plan_calls[-1]['spec_context']
 
-    # Deviation promotion adds an Axiom
-    plan = spec.add_plan('Flush Telemetry', 'Record flush timings')
-    task = plan.add_task('Emit flush metrics')
-    dev = task.record_deviation('Skipped microsecond timers on Windows dummy clock.')
-    promoted = ide.promote_deviation_to_axiom(dev.id)
-    assert promoted is not None
-    assert len(ide.planning.library.axioms) == 2
-
-    # SQLite WAL reload round-trips tensions and axioms losslessly
+    # SQLite WAL reload round-trips tensions and counter reasons losslessly
     ide2, _ = _make_ide(tmp_path, db_path=db_path)
     reloaded_spec = ide2.planning.library.find_spec(spec.id)
     assert len(reloaded_spec.tensions) == 2
     assert reloaded_spec.tensions[0].resolution == TENSION_RESOLUTION_ADOPTED
     assert reloaded_spec.tensions[1].resolution == TENSION_RESOLUTION_COUNTERED
-    assert len(ide2.planning.library.axioms) == 2
+    assert 'Single-writer WorkspaceLock' in reloaded_spec.tensions[1].counter_reason
 
 
-def test_gui_tension_banner_inspector_and_deviation_axiom_clicks(tmp_path: Path) -> None:
+def test_gui_tension_banner_inspector_and_settings_intelligence(tmp_path: Path) -> None:
     ide, _bot = _make_ide(tmp_path)
     spec = ide.create_spec('Add read cache proxy', name='Cache Proxy', mode='full')
-    ide.tick(0.05)
     ide.tick(0.05)
     ide.select_spec(spec.id)
     ide.select_panel('spec')
@@ -328,39 +311,20 @@ def test_gui_tension_banner_inspector_and_deviation_axiom_clicks(tmp_path: Path)
 
         ti = app._last_layout['tension_inspector']
         assert ti is not None
-        # Click Hold + Axiom -> saves axiom and closes inspector
+        assert set(ti.keys()) >= {'hold_button', 'spar_button', 'adopt_button'}
+        # Click Hold Ground -> records reason and closes inspector
         ide.workspace.tension_counter_draft = 'Prefer zero-copy in-memory domain objects.'
         pygame.event.post(
             pygame.event.Event(
-                pygame.MOUSEBUTTONDOWN, {'pos': ti['save_axiom_button'].center, 'button': 1}
+                pygame.MOUSEBUTTONDOWN, {'pos': ti['hold_button'].center, 'button': 1}
             )
         )
         app.run_frame(0.02)
         assert ide.workspace.inspected_tension_id is None
-        assert len(ide.planning.library.axioms) == 1
-        assert (
-            ide.planning.library.axioms[0].statement == 'Prefer zero-copy in-memory domain objects.'
-        )
-
-        # Deviation Inspector + Axiom click
-        plan = spec.add_plan('Telemetry', 'Emit metrics')
-        task = plan.add_task('Log flush ms')
-        task.record_deviation('Kept SQLite writes synchronous during shutdown.')
-        ide.inspect_deviation()
-        app.run_frame(0.02)
-        di = app._last_layout['deviation_inspector']
-        assert di is not None
-        assert 'save_axiom' in di
-        pygame.event.post(
-            pygame.event.Event(
-                pygame.MOUSEBUTTONDOWN, {'pos': di['save_axiom'].center, 'button': 1}
-            )
-        )
-        app.run_frame(0.02)
-        assert len(ide.planning.library.axioms) == 2
+        assert spec.tensions[0].resolution == TENSION_RESOLUTION_COUNTERED
+        assert spec.tensions[0].counter_reason == 'Prefer zero-copy in-memory domain objects.'
 
         # Settings -> Intelligence -> click Relentless segment
-        ide.close_deviation_inspector()
         ide.toggle_settings()
         ide.settings.open_group('intelligence')
         app.run_frame(0.02)
@@ -380,30 +344,20 @@ def test_gui_tension_banner_inspector_and_deviation_axiom_clicks(tmp_path: Path)
 
 
 @pytest.mark.anyio
-async def test_mcp_tension_and_axiom_tools(tmp_path: Path) -> None:
+async def test_mcp_tension_tools(tmp_path: Path) -> None:
     ide, _bot = _make_ide(tmp_path)
     spec = ide.create_spec('Add read cache proxy', name='Cache Proxy', mode='full')
-    ide.tick(0.05)
     ide.tick(0.05)
     tension_id = spec.tensions[0].id
 
     server = build_server(ide)
     async with Client(server) as client:
-        add_res = await client.call_tool(
-            'add_project_axiom',
-            {'statement': 'Never introduce a second source of truth for workspace state.'},
-        )
-        assert not add_res.is_error
-        list_res = await client.call_tool('list_project_axioms', {})
-        assert not list_res.is_error
-        assert len(ide.planning.library.axioms) == 1
-
         counter_res = await client.call_tool(
-            'counter_spec_tension',
-            {'tension_id': tension_id, 'reason': 'Keep direct SQLite WAL.', 'save_axiom': True},
+            'counter_spec_tension', {'tension_id': tension_id, 'reason': 'Keep direct SQLite WAL.'}
         )
         assert not counter_res.is_error
-        assert len(ide.planning.library.axioms) == 2
+        assert spec.tensions[0].resolution == TENSION_RESOLUTION_COUNTERED
+        assert spec.tensions[0].counter_reason == 'Keep direct SQLite WAL.'
 
 
 def test_live_bot_extractor_and_discover_mid_session_sync(
@@ -445,9 +399,7 @@ def test_live_bot_extractor_and_discover_mid_session_sync(
                     proposed_criteria=['Record flush ms.'],
                 ),
                 TensionDraftIntel(
-                    kind='contradiction',
-                    claim='duplicates   in-memory cache.',  # duplicate claim
-                    evidence=['dup.py'],
+                    kind='contradiction', claim='duplicates   in-memory cache.', evidence=['dup.py']
                 ),
                 TensionDraftIntel(
                     kind='unknown_kind', claim='Second unique tension.', evidence=['codec.py']
@@ -466,22 +418,21 @@ def test_live_bot_extractor_and_discover_mid_session_sync(
     bot = SpecTensionsBot()
     monkeypatch.setattr(bot.llm, 'prompt_to_intel', _fake_prompt_to_intel)
     raw_intel = bot.process(
-        snapshot='Project: dandy',
+        snapshot='Project: dandy\n### AGENTS.md\nSingle source of truth.',
         end_state='Add read cache proxy',
         zero_state=['In-memory state exists'],
-        axioms=['Single source of truth'],
         recent_specs=['Unified Spec Execution'],
         challenge_level='relentless',
     )
     assert 'RELENTLESS' in captured['prompt_text']
-    assert 'Single source of truth' in captured['prompt_text']
+    assert 'AGENTS.md' in captured['prompt_text']
     assert 'Unified Spec Execution' in captured['prompt_text']
 
     extracted = extract_bot_result(BotJobKind.SPEC_TENSIONS, raw_intel)
     assert extracted.success is True
     assert len(extracted.tensions) == 3
     assert extracted.tensions[0].evidence == ('ide_service.py',)
-    assert extracted.tensions[1].kind == 'blind_spot'  # unknown normalized cleanly
+    assert extracted.tensions[1].kind == 'blind_spot'
     assert extracted.tensions[2].kind == 'alien_angle'
 
     # 2. Verify IdeDiscoverBot builds different system prompts per challenge_level and mid-session sync updates history[0]
@@ -504,11 +455,9 @@ def test_live_bot_extractor_and_discover_mid_session_sync(
                 ]
             )
 
-    # Same prompt -> no mutation (KV-cache preserved)
     same_agent = _FakeAgent(bot_balanced, prompt_balanced)
     assert DandyBotRunner._sync_discover_system_prompt(same_agent) is False
 
-    # Changed challenge_level -> updates history.messages[0] immediately
     changed_agent = _FakeAgent(bot_relentless, prompt_balanced)
     assert DandyBotRunner._sync_discover_system_prompt(changed_agent) is True
     assert changed_agent.history.messages[0].content[0].text == prompt_relentless

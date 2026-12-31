@@ -121,7 +121,7 @@ def discover_guidelines_prompt(
             'Challenge Level (Balanced): Answer straightforward factual lookups directly. '
             'Whenever the user proposes a design, refactor, or feature direction, think like a '
             'sharp sparring partner: if you spot a genuine contradiction with the codebase or '
-            'Project Axioms, a deeper root cause beneath a symptom, a blind spot, or a much '
+            '`AGENTS.md`, a deeper root cause beneath a symptom, a blind spot, or a much '
             'stronger/simpler alternative, briefly surface it with concrete `ide://` citations. '
             'Stay concise and never invent filler pushback when the idea is already solid.'
         )
@@ -130,7 +130,7 @@ def discover_guidelines_prompt(
             'Challenge Level (Relentless): Answer factual lookups directly, but whenever the user '
             'proposes an idea, design, or change, actively stress-test the premise. Surface the '
             'sharpest hidden contradiction, deeper root problem, blind spot, or orthogonal alien '
-            'alternative grounded in real `ide://` file/spec citations and Project Axioms, so the '
+            'alternative grounded in real `ide://` file/spec citations and `AGENTS.md`, so the '
             'user leaves the exchange with a stronger mental model than they walked in with.'
         )
     guidelines = Prompt().sub_heading('Dandy IDE Discover Mode (Read-Only)').list(items)

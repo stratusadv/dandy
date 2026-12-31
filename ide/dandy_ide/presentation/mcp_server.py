@@ -323,19 +323,6 @@ def build_server(
         cleaned = ide.steer_spec(note, spec_id=spec_id)
         return {'note': cleaned}
 
-    @server.tool(description='List all saved Project Axioms for the current project.')
-    def list_project_axioms() -> list[dict[str, Any]]:
-        return [axiom.to_dict() for axiom in ide.planning.library.axioms]
-
-    @server.tool(
-        description='Record a durable Project Axiom (architectural rule or design principle) that guides Discover, Crucible tension checks, and Planning.'
-    )
-    def add_project_axiom(statement: str, source: str = 'manual') -> dict[str, Any]:
-        axiom = ide.add_project_axiom(statement, source=source)
-        if axiom is None:
-            return {'saved': False, 'axioms': list_project_axioms()}
-        return {'saved': True, 'axiom': axiom.to_dict()}
-
     @server.tool(
         description='Adopt a Crucible design tension on a Specification, updating its End State and/or completion criteria.'
     )
@@ -344,19 +331,13 @@ def build_server(
         return {'adopted': tension is not None, 'tension': tension.to_dict() if tension else None}
 
     @server.tool(
-        description='Hold ground against a Crucible design tension, optionally saving the reason as a durable Project Axiom.'
+        description='Hold ground against a Crucible design tension, optionally recording a spec-scoped reason for downstream planning.'
     )
     def counter_spec_tension(
-        tension_id: str, reason: str = '', save_axiom: bool = False, spec_id: str | None = None
+        tension_id: str, reason: str = '', spec_id: str | None = None
     ) -> dict[str, Any]:
-        tension = ide.counter_spec_tension(
-            tension_id, reason=reason, save_axiom=save_axiom, spec_id=spec_id
-        )
-        return {
-            'countered': tension is not None,
-            'tension': tension.to_dict() if tension else None,
-            'axiom_count': len(ide.planning.library.axioms),
-        }
+        tension = ide.counter_spec_tension(tension_id, reason=reason, spec_id=spec_id)
+        return {'countered': tension is not None, 'tension': tension.to_dict() if tension else None}
 
     @server.tool(
         description='Generate Plans and Tasks simultaneously (Back Planning) for a valid Specification.'

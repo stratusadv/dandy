@@ -310,14 +310,9 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         di = rects['deviation_inspector']
         _check_rect('deviation_inspector.rect', di['rect'])
         _check_rect('deviation_inspector.body', di['body'])
-        _check_rect('deviation_inspector.save_axiom', di['save_axiom'])
         _check_rect('deviation_inspector.explain', di['explain'])
         _check_rect('deviation_inspector.plan_fix', di['plan_fix'])
         _check_rect('deviation_inspector.acknowledge', di['acknowledge'])
-        if di['save_axiom'].colliderect(di['next_button']):
-            violations.append('deviation_inspector save_axiom overlaps next_button')
-        if di['save_axiom'].colliderect(di['explain']):
-            violations.append('deviation_inspector save_axiom overlaps explain')
         if di['explain'].colliderect(di['next_button']):
             violations.append('deviation_inspector explain overlaps next_button')
         if di['explain'].colliderect(di['plan_fix']):
@@ -334,7 +329,6 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         _check_rect('tension_inspector.prev_button', ti['prev_button'])
         _check_rect('tension_inspector.next_button', ti['next_button'])
         _check_rect('tension_inspector.hold_button', ti['hold_button'])
-        _check_rect('tension_inspector.save_axiom_button', ti['save_axiom_button'])
         _check_rect('tension_inspector.spar_button', ti['spar_button'])
         _check_rect('tension_inspector.adopt_button', ti['adopt_button'])
         if ti['body'].colliderect(ti['counter_field']):
@@ -344,7 +338,6 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         footer_buttons = (
             ('next_button', ti['next_button']),
             ('hold_button', ti['hold_button']),
-            ('save_axiom_button', ti['save_axiom_button']),
             ('spar_button', ti['spar_button']),
             ('adopt_button', ti['adopt_button']),
         )

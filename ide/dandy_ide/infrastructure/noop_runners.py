@@ -157,7 +157,6 @@ class NoopBotRunner:
         project_root: str,  # noqa: ARG002
         *,
         spec_context: str = '',  # noqa: ARG002
-        axioms: list[str] | None = None,  # noqa: ARG002
         recent_specs: list[str] | None = None,  # noqa: ARG002
         challenge_level: str = 'balanced',  # noqa: ARG002
         image_paths: tuple[str, ...] = (),  # noqa: ARG002

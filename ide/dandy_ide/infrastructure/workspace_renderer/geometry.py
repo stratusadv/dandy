@@ -402,7 +402,6 @@ class DeviationInspectorWidgets(TypedDict):
     close: pygame.Rect
     prev_button: pygame.Rect
     next_button: pygame.Rect
-    save_axiom: pygame.Rect
     explain: pygame.Rect
     plan_fix: pygame.Rect
     acknowledge: pygame.Rect
@@ -427,7 +426,6 @@ class TensionInspectorWidgets(TypedDict):
     next_button: pygame.Rect
     counter_field: pygame.Rect
     hold_button: pygame.Rect
-    save_axiom_button: pygame.Rect
     spar_button: pygame.Rect
     adopt_button: pygame.Rect
 

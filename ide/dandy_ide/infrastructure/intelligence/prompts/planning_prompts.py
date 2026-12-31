@@ -251,7 +251,6 @@ def spec_tensions_prompt(
     end_state: str,
     zero_state: list[str],
     spec_context: str = '',
-    axioms: list[str] | None = None,
     recent_specs: list[str] | None = None,
     challenge_level: str = 'balanced',
 ) -> Prompt:
@@ -260,8 +259,6 @@ def spec_tensions_prompt(
     )
     _append_spec_context(prompt, spec_context)
     prompt.line_break().sub_heading('Zero State Facts').list(zero_state or ['None'])
-    if axioms:
-        prompt.line_break().sub_heading('Project Axioms (User Principles)').list(axioms)
     if recent_specs:
         prompt.line_break().sub_heading('Recent Specifications').list(recent_specs)
     level = str(challenge_level or 'balanced').strip().lower()
@@ -273,7 +270,7 @@ def spec_tensions_prompt(
         else (
             'Challenge Level is BALANCED: return `tensions: []` when the spec is already sharp '
             'and sound. Only emit 1 to 3 tensions when you spot a genuine contradiction with the '
-            'codebase or Project Axioms, a deeper root cause beneath a symptom, a real blind spot, '
+            'codebase or `AGENTS.md`, a deeper root cause beneath a symptom, a real blind spot, '
             'or a dramatically cleaner alternative.'
         )
     )
@@ -290,7 +287,7 @@ def spec_tensions_prompt(
                 (
                     'Keep each `claim` razor-sharp (1-2 concise sentences, zero fluff). Every '
                     'tension MUST cite concrete `evidence` (actual file paths, symbols, zero-state '
-                    'facts, prior specs, or Project Axioms) — never generic engineering advice.'
+                    'facts, prior specs, or `AGENTS.md` rules) — never generic engineering advice.'
                 ),
                 (
                     'When a tension suggests a concrete upgrade, populate `proposed_end_state` '

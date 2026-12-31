@@ -143,28 +143,25 @@ def draw_tension_banner(
 
 
 def tension_inspector_widgets(size: tuple[int, int], metrics: Metrics) -> TensionInspectorWidgets:
-    shell = modal_shell_geometry(size, metrics, preferred_width=760, preferred_height=600)
+    shell = modal_shell_geometry(size, metrics, preferred_width=740, preferred_height=580)
     btn_h = metrics.button_height
     gap = metrics.gap
 
-    adopt_w = metrics.scaled_pixels(88)
-    spar_w = metrics.scaled_pixels(126)
-    hold_w = metrics.scaled_pixels(104)
-    axiom_w = metrics.scaled_pixels(116)
-    desired_total = adopt_w + spar_w + hold_w + axiom_w
-    available_actions_w = max(180, shell.rect.right - shell.pad - shell.next_button.right - 4 * gap)
+    adopt_w = metrics.scaled_pixels(92)
+    spar_w = metrics.scaled_pixels(132)
+    hold_w = metrics.scaled_pixels(108)
+    desired_total = adopt_w + spar_w + hold_w
+    available_actions_w = max(160, shell.rect.right - shell.pad - shell.next_button.right - 3 * gap)
     if desired_total > available_actions_w:
         ratio = available_actions_w / max(1, desired_total)
         adopt_w = max(56, int(adopt_w * ratio))
-        spar_w = max(72, int(spar_w * ratio))
-        hold_w = max(64, int(hold_w * ratio))
-        axiom_w = max(68, available_actions_w - adopt_w - spar_w - hold_w)
+        spar_w = max(78, int(spar_w * ratio))
+        hold_w = max(64, available_actions_w - adopt_w - spar_w)
 
     adopt_btn = pygame.Rect(shell.rect.right - shell.pad - adopt_w, shell.footer_y, adopt_w, btn_h)
     spar_btn = pygame.Rect(adopt_btn.left - gap - spar_w, shell.footer_y, spar_w, btn_h)
-    axiom_btn = pygame.Rect(spar_btn.left - gap - axiom_w, shell.footer_y, axiom_w, btn_h)
     hold_btn = pygame.Rect(
-        max(shell.next_button.right + gap, axiom_btn.left - gap - hold_w),
+        max(shell.next_button.right + gap, spar_btn.left - gap - hold_w),
         shell.footer_y,
         hold_w,
         btn_h,
@@ -186,7 +183,6 @@ def tension_inspector_widgets(size: tuple[int, int], metrics: Metrics) -> Tensio
         'next_button': shell.next_button,
         'counter_field': counter_field,
         'hold_button': hold_btn,
-        'save_axiom_button': axiom_btn,
         'spar_button': spar_btn,
         'adopt_button': adopt_btn,
     }
@@ -530,12 +526,11 @@ def draw_tension_inspector(
         counter_field,
         counter_value,
         active=counter_active,
-        placeholder='Optional reason or principle to save as a Project Axiom…',
+        placeholder='Optional reason for holding ground on this spec…',
         cursor=cursor if counter_active else None,
     )
 
     hold_btn = widgets['hold_button']
-    axiom_btn = widgets['save_axiom_button']
     spar_btn = widgets['spar_button']
     adopt_btn = widgets['adopt_button']
     can_adopt = spec.can_revise and not spec.archived and tension.has_proposal
@@ -556,13 +551,6 @@ def draw_tension_inspector(
         'Hold Ground',
         solid=False,
         hovered=mouse_pos is not None and hold_btn.collidepoint(mouse_pos),
-    )
-    draw_theme_button(
-        painter,
-        axiom_btn,
-        'Hold + Axiom',
-        solid=False,
-        hovered=mouse_pos is not None and axiom_btn.collidepoint(mouse_pos),
     )
     draw_theme_button(
         painter,

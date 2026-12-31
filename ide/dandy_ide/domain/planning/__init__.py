@@ -35,7 +35,6 @@ from dandy_ide.domain.planning.tension import (
     TENSION_RESOLUTION_COUNTERED,
     TENSION_RESOLUTION_DEFERRED,
     TENSION_RESOLUTION_OPEN,
-    ProjectAxiom,
     SpecTension,
 )
 from dandy_ide.domain.planning.timing import WorkTiming, format_duration, format_local_timestamp
@@ -63,7 +62,6 @@ __all__ = [
     'TENSION_RESOLUTION_OPEN',
     'Deviation',
     'Plan',
-    'ProjectAxiom',
     'SpecKind',
     'SpecQuestion',
     'SpecTension',

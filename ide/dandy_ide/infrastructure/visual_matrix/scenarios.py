@@ -6332,14 +6332,7 @@ def _s299_tension_inspector_light_compact(root: Path) -> RenderContext:
     return RenderContext(ide=ide)
 
 
-def _s300_deviation_inspector_axiom_dark(root: Path) -> RenderContext:
-    ide = _make_ide(root)
-    _seed_spec_dropdown_execution(ide, expanded=True)
-    ide.inspect_deviation()
-    return RenderContext(ide=ide)
-
-
-def _s301_settings_intelligence_dark(root: Path) -> RenderContext:
+def _s300_settings_intelligence_dark(root: Path) -> RenderContext:
     ide = _make_ide(root)
     ide.toggle_settings()
     ide.settings.open_group('intelligence')
@@ -7834,7 +7827,7 @@ SCENARIOS: tuple[VisualScenario, ...] = (
     ),
     VisualScenario(
         '298_tension_inspector_dark',
-        'Dark theme Tension Inspector modal showing challenge claim, evidence, proposed revision, counter input, and 4 action buttons',
+        'Dark theme Tension Inspector modal showing challenge claim, evidence, proposed revision, optional counter input, and 3 action buttons',
         _s298_tension_inspector_dark,
     ),
     VisualScenario(
@@ -7844,13 +7837,8 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         size=(1024, 640),
     ),
     VisualScenario(
-        '300_deviation_inspector_axiom_dark',
-        'Dark theme Deviation Inspector modal showing + Axiom promotion button beside Explain, Plan Fix, and Acknowledge',
-        _s300_deviation_inspector_axiom_dark,
-    ),
-    VisualScenario(
-        '301_settings_intelligence_dark',
+        '300_settings_intelligence_dark',
         'Dark theme Settings modal on Intelligence category showing 3-way Challenge Level segmented control (Off / Balanced / Relentless)',
-        _s301_settings_intelligence_dark,
+        _s300_settings_intelligence_dark,
     ),
 )

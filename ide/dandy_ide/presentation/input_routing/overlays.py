@@ -139,9 +139,6 @@ def handle_click(
         if dev_inspector['next_button'].collidepoint(position):
             service.step_inspected_deviation(1)
             return HandledClick()
-        if dev_inspector['save_axiom'].collidepoint(position):
-            service.promote_deviation_to_axiom()
-            return HandledClick()
         if dev_inspector['explain'].collidepoint(position):
             service.explain_inspected_deviation()
             return HandledClick()
@@ -204,15 +201,8 @@ def handle_click(
         if tension_inspector['spar_button'].collidepoint(position):
             service.spar_spec_tension()
             return ClearField()
-        if tension_inspector['save_axiom_button'].collidepoint(position):
-            service.counter_spec_tension(
-                reason=service.workspace.tension_counter_draft, save_axiom=True
-            )
-            return ClearField()
         if tension_inspector['hold_button'].collidepoint(position):
-            service.counter_spec_tension(
-                reason=service.workspace.tension_counter_draft, save_axiom=False
-            )
+            service.counter_spec_tension(reason=service.workspace.tension_counter_draft)
             return ClearField()
         if tension_inspector['counter_field'].collidepoint(position):
             return ActivateField('tension_counter', service.workspace.tension_counter_draft)

@@ -110,7 +110,7 @@ class SpecTensionsBot(_ConfiguredStructuredBot):
     intel_class = SpecTensionsIntel
     role = 'Principal Architect & Adversarial Thought Partner'
     task = (
-        'Challenge a specification against real codebase evidence, Project Axioms, and '
+        'Challenge a specification against real codebase evidence, `AGENTS.md`, and '
         'deeper architectural truths before execution begins.'
     )
     guidelines = (
@@ -126,7 +126,6 @@ class SpecTensionsBot(_ConfiguredStructuredBot):
         end_state: str,
         zero_state: list[str],
         spec_context: str = '',
-        axioms: list[str] | None = None,
         recent_specs: list[str] | None = None,
         challenge_level: str = 'balanced',
         image_file_paths: list[Path] | None = None,
@@ -137,7 +136,6 @@ class SpecTensionsBot(_ConfiguredStructuredBot):
                 end_state=end_state,
                 zero_state=zero_state,
                 spec_context=spec_context,
-                axioms=axioms,
                 recent_specs=recent_specs,
                 challenge_level=challenge_level,
             ),

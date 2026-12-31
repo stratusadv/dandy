@@ -37,7 +37,6 @@ from dandy_ide.domain.planning import (
     SPEC_MODE_QUICK,
     Deviation,
     Plan,
-    ProjectAxiom,
     SpecKind,
     SpecQuestion,
     SpecTension,
@@ -338,16 +337,16 @@ class PlanningService:
         spec_context: str,
         image_paths: list[str] | tuple[str, ...],
         file_paths: list[str] | tuple[str, ...] = (),
-        axioms: list[str] | tuple[str, ...] = (),
+        held_reasons: list[str] | tuple[str, ...] = (),
     ) -> str:
         sections: list[str] = []
         cleaned_context = spec_context.strip()
         if cleaned_context:
             sections.append(cleaned_context)
-        cleaned_axioms = [item.strip() for item in axioms if item.strip()]
-        if cleaned_axioms:
-            lines = '\n'.join(f'- {item}' for item in cleaned_axioms)
-            sections.append(f'Project Axioms (authoritative project principles):\n{lines}')
+        cleaned_reasons = [item.strip() for item in held_reasons if item.strip()]
+        if cleaned_reasons:
+            lines = '\n'.join(f'- {item}' for item in cleaned_reasons)
+            sections.append(f'Spec Design Decisions (Held Ground):\n{lines}')
         cleaned_images = [path.strip() for path in image_paths if path.strip()]
         if cleaned_images:
             lines = '\n'.join(f'- {path}' for path in cleaned_images)
@@ -359,8 +358,11 @@ class PlanningService:
         return '\n\n'.join(sections)
 
     def _build_spec_context(self, spec: Specification) -> str:
+        held_reasons = [
+            tension.counter_reason for tension in spec.tensions if tension.counter_reason.strip()
+        ]
         return self._spec_context_with_attachments(
-            spec.context, spec.image_paths, spec.file_paths, axioms=self.library.axiom_statements
+            spec.context, spec.image_paths, spec.file_paths, held_reasons=held_reasons
         )
 
     @staticmethod
@@ -895,7 +897,6 @@ class PlanningService:
             list(spec.zero_state),
             project_root,
             spec_context=self._build_spec_context(spec),
-            axioms=list(self.library.axiom_statements),
             recent_specs=recent_specs,
             challenge_level=self.challenge_level,
             **self._image_kwargs(spec.image_paths),
@@ -956,49 +957,20 @@ class PlanningService:
         return spec, tension
 
     def counter_spec_tension(
-        self,
-        tension_id: str,
-        reason: str = '',
-        *,
-        save_axiom: bool = False,
-        spec_id: str | None = None,
-    ) -> tuple[Specification, SpecTension, ProjectAxiom | None]:
+        self, tension_id: str, reason: str = '', *, spec_id: str | None = None
+    ) -> tuple[Specification, SpecTension]:
         spec = (
             self.library.find_spec(spec_id)
             if spec_id is not None
             else self.library.locate_tension(tension_id)[0]
         )
         tension = spec.counter_tension(tension_id, reason)
-        saved_axiom: ProjectAxiom | None = None
-        if save_axiom:
-            statement = reason.strip() or f'Hold design choice on {spec.title}: {tension.claim}'
-            saved_axiom = self.library.add_axiom(statement, source=f'tension:{tension.id}')
-            self._log_console(
-                ConsoleEntryKind.SYSTEM,
-                'Axiom',
-                f'Saved Project Axiom: {saved_axiom.statement[:90]}',
-            )
-        else:
-            self._log_console(
-                ConsoleEntryKind.SYSTEM,
-                'Crucible',
-                f"Held ground on '{spec.title}' ({tension.kind_label})",
-            )
-        return spec, tension, saved_axiom
-
-    def add_axiom(self, statement: str, *, source: str = 'manual') -> ProjectAxiom:
-        axiom = self.library.add_axiom(statement, source=source)
         self._log_console(
-            ConsoleEntryKind.SYSTEM, 'Axiom', f'Saved Project Axiom: {axiom.statement[:90]}'
+            ConsoleEntryKind.SYSTEM,
+            'Crucible',
+            f"Held ground on '{spec.title}' ({tension.kind_label})",
         )
-        return axiom
-
-    def remove_axiom(self, axiom_id: str) -> ProjectAxiom:
-        axiom = self.library.remove_axiom(axiom_id)
-        self._log_console(
-            ConsoleEntryKind.SYSTEM, 'Axiom', f'Removed Project Axiom: {axiom.statement[:90]}'
-        )
-        return axiom
+        return spec, tension
 
     def generate_plans_and_tasks(self, project_root: str, spec_id: str | None = None) -> str:
         spec = self._resolve_spec(spec_id)

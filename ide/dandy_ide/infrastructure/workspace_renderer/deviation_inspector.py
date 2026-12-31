@@ -287,13 +287,11 @@ def draw(
     if clamped_scroll != ide.workspace.deviation_inspector_scroll:
         ide.workspace.deviation_inspector_scroll = clamped_scroll
 
-    save_axiom_rect = widgets['save_axiom']
     explain_rect = widgets['explain']
     plan_fix_rect = widgets['plan_fix']
     ack_rect = widgets['acknowledge']
     planning_fix = ide.planning.is_planning_deviation_fix(deviation.id)
     plan_fix_disabled = planning_fix or spec.archived
-    save_axiom_hovered = mouse_pos is not None and save_axiom_rect.collidepoint(mouse_pos)
     explain_hovered = mouse_pos is not None and explain_rect.collidepoint(mouse_pos)
     plan_fix_hovered = (
         not plan_fix_disabled and mouse_pos is not None and plan_fix_rect.collidepoint(mouse_pos)
@@ -304,7 +302,7 @@ def draw(
         widgets['prev_button'],
         widgets['next_button'],
         total=total,
-        right_bound=save_axiom_rect.left,
+        right_bound=explain_rect.left,
         hint_text=(
             '↑↓ scroll · ←→ step · e explain · u unack · Shift+P fix · Esc close'
             if deviation.acknowledged
@@ -312,8 +310,6 @@ def draw(
         ),
         mouse_pos=mouse_pos,
     )
-
-    draw_theme_button(painter, save_axiom_rect, '+ Axiom', solid=False, hovered=save_axiom_hovered)
 
     draw_theme_button(painter, explain_rect, 'Explain', solid=False, hovered=explain_hovered)
 

@@ -63,7 +63,6 @@ from dandy_ide.domain.planning import (
     SPEC_MODE_AUTO,
     Deviation,
     Plan,
-    ProjectAxiom,
     SpecQuestion,
     SpecTension,
     Specification,
@@ -4423,54 +4422,6 @@ class IdeService:
             return
         self.workspace.smooth_scroll_by('deviation_inspector', delta_lines, animated=animated)
 
-    def promote_deviation_to_axiom(
-        self, deviation_id: str | None = None, statement: str | None = None
-    ) -> ProjectAxiom | None:
-        target_id = deviation_id or self.workspace.inspected_deviation_id
-        context = self.deviation_context_for(target_id) if target_id is not None else None
-        if context is None:
-            self.show_notice('No deviation selected to promote')
-            self.emit(FeedbackEvent.ERROR)
-            return None
-        spec, plan, _task, deviation, _position, _total = context
-        cleaned = (statement or '').strip()
-        if not cleaned:
-            cleaned = f'{plan.name}: {deviation.summary}'
-        try:
-            axiom = self.planning.add_axiom(cleaned, source=f'deviation:{deviation.id}')
-        except ValueError as error:
-            self.show_notice(str(error))
-            self.emit(FeedbackEvent.ERROR)
-            return None
-        self._save_state()
-        self.emit(FeedbackEvent.CREATE)
-        self.show_notice(f'Saved Project Axiom from {spec.title}')
-        return axiom
-
-    def add_project_axiom(self, statement: str, *, source: str = 'manual') -> ProjectAxiom | None:
-        try:
-            axiom = self.planning.add_axiom(statement, source=source)
-        except ValueError as error:
-            self.show_notice(str(error))
-            self.emit(FeedbackEvent.ERROR)
-            return None
-        self._save_state()
-        self.emit(FeedbackEvent.CREATE)
-        self.show_notice(f'Project Axiom saved ({len(self.planning.library.axioms)} total)')
-        return axiom
-
-    def remove_project_axiom(self, axiom_id: str) -> ProjectAxiom | None:
-        try:
-            axiom = self.planning.remove_axiom(axiom_id)
-        except DandyUsageError as error:
-            self.show_notice(str(error))
-            self.emit(FeedbackEvent.ERROR)
-            return None
-        self._save_state()
-        self.emit(FeedbackEvent.SELECT)
-        self.show_notice('Project Axiom removed')
-        return axiom
-
     def check_spec_tensions(self, spec_id: str | None = None) -> str | None:
         try:
             job_id = self.planning.check_spec_tensions(self.project.root, spec_id=spec_id)
@@ -4633,12 +4584,7 @@ class IdeService:
         return tension
 
     def counter_spec_tension(
-        self,
-        tension_id: str | None = None,
-        reason: str = '',
-        *,
-        save_axiom: bool = False,
-        spec_id: str | None = None,
+        self, tension_id: str | None = None, reason: str = '', *, spec_id: str | None = None
     ) -> SpecTension | None:
         target_id = tension_id or self.workspace.inspected_tension_id
         if target_id is None:
@@ -4646,21 +4592,14 @@ class IdeService:
             self.emit(FeedbackEvent.ERROR)
             return None
         try:
-            spec, tension, saved_axiom = self.planning.counter_spec_tension(
-                target_id, reason, save_axiom=save_axiom, spec_id=spec_id
-            )
+            spec, tension = self.planning.counter_spec_tension(target_id, reason, spec_id=spec_id)
         except (DandyUsageError, ValueError) as error:
             self.show_notice(str(error))
             self.emit(FeedbackEvent.ERROR)
             return None
         self._save_state()
-        self.emit(FeedbackEvent.COMPLETE if saved_axiom is not None else FeedbackEvent.SELECT)
-        if saved_axiom is not None:
-            self.show_notice(
-                f'Held ground & saved Project Axiom ({len(self.planning.library.axioms)} total)'
-            )
-        else:
-            self.show_notice(f'Held ground on {tension.kind_label}')
+        self.emit(FeedbackEvent.SELECT)
+        self.show_notice(f'Held ground on {tension.kind_label}')
         self._advance_or_close_tension_inspector(spec, tension.id)
         return tension
 
@@ -4697,7 +4636,7 @@ class IdeService:
                     (
                         'Challenge my assumptions honestly: inspect the evidence in the codebase, '
                         'compare my current framing against this tension, and help me decide '
-                        'whether to evolve the spec, hold my ground (and capture an Axiom), '
+                        'whether to evolve the spec, hold my ground, '
                         'or explore a bolder third path.'
                     ),
                 ]

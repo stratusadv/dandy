@@ -359,7 +359,6 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
         },
         'editor': editor_snapshot,
         'specs': serialized_specs,
-        'axioms': [axiom.to_dict() for axiom in library.axioms],
         'console': recent_console,
         'terminal': ide.terminal.snapshot_for_agent(max_lines=MAX_TERMINAL_SNAPSHOT_LINES),
         'chats': serialized_chats,
@@ -393,9 +392,6 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
         summary_parts.append(f'Pending spec questions: {unanswered_questions}')
     if unack_deviations:
         summary_parts.append(f'Unacknowledged deviations: {unack_deviations}')
-    if library.axioms:
-        axiom_preview = ' | '.join(library.axiom_statements[:6])
-        summary_parts.append(f'Project axioms ({len(library.axioms)}): {axiom_preview}')
 
     return '; '.join(summary_parts), snapshot
 

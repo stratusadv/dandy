@@ -321,7 +321,6 @@ class BotRunner(Protocol):
         project_root: str,
         *,
         spec_context: str = '',
-        axioms: list[str] | None = None,
         recent_specs: list[str] | None = None,
         challenge_level: str = 'balanced',
         image_paths: tuple[str, ...] = (),
