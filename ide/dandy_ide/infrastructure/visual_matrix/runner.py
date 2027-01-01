@@ -14,7 +14,8 @@ from dandy_ide.infrastructure.effects.ui_shaders import (
 from dandy_ide.infrastructure.visual_matrix.invariants import check_layout_invariants
 from dandy_ide.infrastructure.visual_matrix.models import ScenarioResult, VisualScenario
 from dandy_ide.infrastructure.visual_matrix.scenarios import SCENARIOS
-from dandy_ide.infrastructure.workspace_renderer import WorkspaceRenderer, layout
+from dandy_ide.infrastructure.workspace_renderer import WorkspaceRenderer
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 
 
 def render_scenario(

@@ -3,7 +3,7 @@ import pygame
 from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.infrastructure.emoji import SvgEmojiLibrary
 from dandy_ide.infrastructure.fonts import load_font
-from dandy_ide.infrastructure.workspace_renderer.markdown_measure import measure_markdown
+from dandy_ide.infrastructure.workspace_renderer.markdown.measure import measure_markdown
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 
@@ -80,7 +80,9 @@ def test_painter_fit_and_wrap_never_split_multi_codepoint_emoji():
             for line in wrapped:
                 assert '\u200d' not in line or family in line
 
-            spanned = painter._wrap_with_spans(f'{family}{family}{family}', width, painter.small_font)
+            spanned = painter._wrap_with_spans(
+                f'{family}{family}{family}', width, painter.small_font
+            )
             for seg_text, _start, _end in spanned:
                 if seg_text:
                     assert seg_text.replace(family, '') == ''

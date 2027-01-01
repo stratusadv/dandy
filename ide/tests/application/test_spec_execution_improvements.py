@@ -1,24 +1,22 @@
 from pathlib import Path
 
 import pygame
+import pytest
 
 from dandy.domain.guard.guard import GuardEvent
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.application.planning_service import PlanningService
+from dandy_ide.application.planning.service import PlanningService
 from dandy_ide.domain.agent import ActivityBeat, AgentResult, BotResult, SentinelResult
 from dandy_ide.domain.console import AgentConsole
-from dandy_ide.domain.planning import (
-    PLAN_APPROVAL_DELAY_SECONDS,
-    SpecKind,
-    WorkStatus,
-    WorkTiming,
-)
+from dandy_ide.domain.planning import PLAN_APPROVAL_DELAY_SECONDS, SpecKind, WorkStatus, WorkTiming
 from dandy_ide.infrastructure.intelligence.guards import (
     EditVerificationGuard,
     ScoutWrapUpGuard,
     ValidatorWrapUpGuard,
 )
-from dandy_ide.infrastructure.intelligence.prompts.coding_prompts import ide_coding_guidelines_prompt
+from dandy_ide.infrastructure.intelligence.prompts.coding_prompts import (
+    ide_coding_guidelines_prompt,
+)
 from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
     classify_spec_prompt,
     plans_and_tasks_prompt,
@@ -29,12 +27,12 @@ from dandy_ide.infrastructure.intelligence.prompts.zero_state_prompts import (
     zero_state_guidelines_prompt,
     zero_state_recon_prompt,
 )
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner, NoopCodeRepository
 from dandy_ide.infrastructure.sqlite_state import SqliteStateRepository
-from dandy_ide.infrastructure.system_stats import ProcStatsRepository
-from dandy_ide.infrastructure.workspace_renderer.layout import layout
+from dandy_ide.infrastructure.system.stats import ProcStatsRepository
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from dandy_ide.presentation.input_routing.spec import handle_click as handle_spec_click
 
 
@@ -175,7 +173,11 @@ def test_prompts_enforce_minimalism_concise_end_state_and_deviation_rubric() -> 
         + zero_state_recon_prompt(end_state='Add button').to_str()
     )
     criteria_text = suggest_criteria_prompt(
-        snapshot='repo', end_state='Add button', zero_state=['UI'], decisions=[], existing_criteria=[]
+        snapshot='repo',
+        end_state='Add button',
+        zero_state=['UI'],
+        decisions=[],
+        existing_criteria=[],
     ).to_str()
     plans_text = plans_and_tasks_prompt(
         snapshot='repo', end_state='Add button', criteria=['Button works'], zero_state=['UI']
@@ -208,38 +210,47 @@ def test_prompts_enforce_minimalism_concise_end_state_and_deviation_rubric() -> 
 
 def test_guards_scout_validator_and_scoped_edit_verification() -> None:
     scout_guard = ScoutWrapUpGuard()
-    assert scout_guard.observe(
-        GuardEvent(
-            tool_name='read_file',
-            arguments={},
-            result_text='ok',
-            round_number=5,
-            history_token_count=100,
-            context_window=1000,
-        )
-    ).note is None
-    assert scout_guard.observe(
-        GuardEvent(
-            tool_name='read_file',
-            arguments={},
-            result_text='ok',
-            round_number=6,
-            history_token_count=100,
-            context_window=1000,
-        )
-    ).note is not None
+    assert (
+        scout_guard.observe(
+            GuardEvent(
+                tool_name='read_file',
+                arguments={},
+                result_text='ok',
+                round_number=5,
+                history_token_count=100,
+                context_window=1000,
+            )
+        ).note
+        is None
+    )
+    assert (
+        scout_guard.observe(
+            GuardEvent(
+                tool_name='read_file',
+                arguments={},
+                result_text='ok',
+                round_number=6,
+                history_token_count=100,
+                context_window=1000,
+            )
+        ).note
+        is not None
+    )
 
     validator_guard = ValidatorWrapUpGuard()
-    assert validator_guard.observe(
-        GuardEvent(
-            tool_name='git_diff',
-            arguments={},
-            result_text='ok',
-            round_number=5,
-            history_token_count=100,
-            context_window=1000,
-        )
-    ).note is None
+    assert (
+        validator_guard.observe(
+            GuardEvent(
+                tool_name='git_diff',
+                arguments={},
+                result_text='ok',
+                round_number=5,
+                history_token_count=100,
+                context_window=1000,
+            )
+        ).note
+        is None
+    )
     nudge = validator_guard.observe(
         GuardEvent(
             tool_name='git_diff',
@@ -387,9 +398,7 @@ def test_quick_spec_captures_completion_summary_and_timing(tmp_path: Path) -> No
     bot = _RecordingBot()
     planning = PlanningService(agent_runner=agent, bot_runner=bot, console=AgentConsole())
 
-    spec = planning.create_spec(
-        'Fix typo in README', project_root=str(tmp_path), mode='quick'
-    )
+    spec = planning.create_spec('Fix typo in README', project_root=str(tmp_path), mode='quick')
     plan = spec.active_plans[0]
     planning.run_plan(str(tmp_path), plan.id)
     assert agent.verify_flags == [True]
@@ -486,7 +495,7 @@ def test_spec_and_plan_ui_toggles_completion_summary_and_timing_sections(tmp_pat
 
 
 def test_zero_state_fused_criteria_skips_redundant_suggest_criteria_call(tmp_path: Path) -> None:
-    from dandy_ide.infrastructure.intelligence.bot_extractors import extract_bot_result
+    from dandy_ide.infrastructure.intelligence.bot.extractors import extract_bot_result
     from dandy_ide.infrastructure.intelligence.intel.planning import (
         QuestionDraftIntel,
         ZeroStateIntel,
@@ -590,7 +599,7 @@ def test_zero_state_fused_criteria_skips_redundant_suggest_criteria_call(tmp_pat
 def test_zero_state_recon_agent_tools_guard_and_task_brief_seeding(tmp_path: Path) -> None:
     from dandy_ide.domain.agent import GeneratedPlanDraft
     from dandy_ide.infrastructure.intelligence.agents import IdeZeroStateAgent
-    from dandy_ide.infrastructure.intelligence.bot_extractors import extract_bot_result
+    from dandy_ide.infrastructure.intelligence.bot.extractors import extract_bot_result
     from dandy_ide.infrastructure.intelligence.guards import ZeroStateWrapUpGuard
     from dandy_ide.infrastructure.intelligence.tools.zero_state_tools import (
         build_zero_state_report_tool,
@@ -601,26 +610,32 @@ def test_zero_state_recon_agent_tools_guard_and_task_brief_seeding(tmp_path: Pat
 
     # Guard nudges on Scout-like schedule (6, 12, 18) and stops once submit_zero_state succeeds.
     zs_guard = ZeroStateWrapUpGuard()
-    assert zs_guard.observe(
-        GuardEvent(
-            tool_name='read_file',
-            arguments={},
-            result_text='ok',
-            round_number=5,
-            history_token_count=100,
-            context_window=1000,
-        )
-    ).note is None
-    assert zs_guard.observe(
-        GuardEvent(
-            tool_name='read_file',
-            arguments={},
-            result_text='ok',
-            round_number=6,
-            history_token_count=100,
-            context_window=1000,
-        )
-    ).note is not None
+    assert (
+        zs_guard.observe(
+            GuardEvent(
+                tool_name='read_file',
+                arguments={},
+                result_text='ok',
+                round_number=5,
+                history_token_count=100,
+                context_window=1000,
+            )
+        ).note
+        is None
+    )
+    assert (
+        zs_guard.observe(
+            GuardEvent(
+                tool_name='read_file',
+                arguments={},
+                result_text='ok',
+                round_number=6,
+                history_token_count=100,
+                context_window=1000,
+            )
+        ).note
+        is not None
+    )
     zs_guard.observe(
         GuardEvent(
             tool_name='submit_zero_state',
@@ -631,16 +646,19 @@ def test_zero_state_recon_agent_tools_guard_and_task_brief_seeding(tmp_path: Pat
             context_window=1000,
         )
     )
-    assert zs_guard.observe(
-        GuardEvent(
-            tool_name='read_file',
-            arguments={},
-            result_text='ok',
-            round_number=12,
-            history_token_count=100,
-            context_window=1000,
-        )
-    ).note is None
+    assert (
+        zs_guard.observe(
+            GuardEvent(
+                tool_name='read_file',
+                arguments={},
+                result_text='ok',
+                round_number=12,
+                history_token_count=100,
+                context_window=1000,
+            )
+        ).note
+        is None
+    )
 
     # Agent is strictly read-only + submit_zero_state, uncapped tool rounds.
     sink: dict[str, object] = {}
@@ -708,7 +726,9 @@ def test_zero_state_recon_agent_tools_guard_and_task_brief_seeding(tmp_path: Pat
     bot = _ZeroAndPlansBot()
     rec_agent = _RecordingAgent()
     planning = PlanningService(agent_runner=rec_agent, bot_runner=bot, console=AgentConsole())
-    spec = planning.create_spec('Change service return value', project_root=str(tmp_path), mode='full')
+    spec = planning.create_spec(
+        'Change service return value', project_root=str(tmp_path), mode='full'
+    )
     bot.pending['zs-1'] = extracted
     planning.poll(str(tmp_path))
 
@@ -741,9 +761,9 @@ def test_project_snapshot_reuses_32kb_agents_md_loader_and_readonly_agents_avoid
 ) -> None:
     from dandy.application.coding.agents_md import MAX_AGENTS_MD_BYTES
     from dandy_ide.infrastructure.intelligence.prompts.scout_prompts import scout_task_prompt
-    from dandy_ide.infrastructure.project_context import build_project_snapshot
+    from dandy_ide.infrastructure.project.context import build_project_snapshot
 
-    long_agents_md = ('# Guide\n' + ('section detail ' * 300) + '\nTAIL_MARKER_VISIBLE\n')
+    long_agents_md = '# Guide\n' + ('section detail ' * 300) + '\nTAIL_MARKER_VISIBLE\n'
     assert len(long_agents_md) > 2200
     assert len(long_agents_md.encode('utf-8')) < MAX_AGENTS_MD_BYTES
     (tmp_path / 'AGENTS.md').write_text(long_agents_md, encoding='utf-8')
@@ -765,16 +785,14 @@ def test_project_snapshot_reuses_32kb_agents_md_loader_and_readonly_agents_avoid
     assert (
         '### AGENTS.md'
         not in validator_turn_prompt(
-            end_state='Fix bug',
-            criteria=['Fixed'],
-            completed_plans=['Plan 1'],
+            end_state='Fix bug', criteria=['Fixed'], completed_plans=['Plan 1']
         ).to_str()
     )
 
 
 def test_placeholder_na_plans_are_filtered_and_trigger_criteria_validation(tmp_path: Path) -> None:
     from dandy_ide.domain.console import AgentConsole
-    from dandy_ide.infrastructure.intelligence.bot_extractors import extract_bot_result
+    from dandy_ide.infrastructure.intelligence.bot.extractors import extract_bot_result
     from dandy_ide.infrastructure.intelligence.intel.planning import (
         PlanDraftIntel,
         PlansAndTasksIntel,
@@ -782,21 +800,25 @@ def test_placeholder_na_plans_are_filtered_and_trigger_criteria_validation(tmp_p
 
     na_extracted = extract_bot_result(
         'plans_and_tasks',
-        PlansAndTasksIntel(
-            plans=[PlanDraftIntel(name='N/A', planned_state='n/a', tasks=['None'])],
-        ),
+        PlansAndTasksIntel(plans=[PlanDraftIntel(name='N/A', planned_state='n/a', tasks=['None'])]),
     )
     assert na_extracted.success is True
     assert na_extracted.plans == ()
     assert na_extracted.already_complete is True
 
     explicit_done = extract_bot_result(
-        'plans_and_tasks',
-        PlansAndTasksIntel(plans=[], already_complete=True),
+        'plans_and_tasks', PlansAndTasksIntel(plans=[], already_complete=True)
     )
     assert explicit_done.success is True
     assert explicit_done.plans == ()
     assert explicit_done.already_complete is True
+
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match='plans must contain at least one concrete plan'):
+        PlansAndTasksIntel(plans=[], already_complete=False)
+    with pytest.raises(ValidationError):
+        PlansAndTasksIntel.model_validate({'already_complete': False})
 
     class _AlreadyDoneBot(_RecordingBot):
         def __init__(self) -> None:
@@ -862,9 +884,7 @@ def test_approve_spec_generates_chains_multiple_plans_and_auto_runs_validation_f
                         tasks=('Implement alpha',),
                     ),
                     GeneratedPlanDraft(
-                        name='Plan Beta',
-                        planned_state='Tests passing',
-                        tasks=('Add beta tests',),
+                        name='Plan Beta', planned_state='Tests passing', tasks=('Add beta tests',)
                     ),
                 ),
             )

@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from pydantic import model_validator
+
 from dandy import BaseIntel
 
 
@@ -46,12 +50,22 @@ class CriteriaSuggestionIntel(BaseIntel):
 class PlanDraftIntel(BaseIntel):
     name: str
     planned_state: str
-    tasks: list[str] = []
+    tasks: list[str]
 
 
 class PlansAndTasksIntel(BaseIntel):
-    plans: list[PlanDraftIntel] = []
+    plans: list[PlanDraftIntel]
     already_complete: bool = False
+
+    @model_validator(mode='after')
+    def _require_plans_unless_already_complete(self) -> PlansAndTasksIntel:
+        if not self.already_complete and not self.plans:
+            error_message = (
+                'plans must contain at least one concrete plan with tasks when '
+                'already_complete is false.'
+            )
+            raise ValueError(error_message)
+        return self
 
 
 class PlanTasksIntel(BaseIntel):

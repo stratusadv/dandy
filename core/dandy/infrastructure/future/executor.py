@@ -107,6 +107,7 @@ class DaemonThreadPool:
             try:
                 result = captured_context.run(callable_, *args, **kwargs)
             except BaseException as error:
+                # Declared worker-thread boundary: forward any task failure to the caller's Future.
                 future.set_exception(error)
             else:
                 future.set_result(result)

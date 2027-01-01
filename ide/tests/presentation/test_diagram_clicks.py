@@ -3,10 +3,10 @@ from pathlib import Path
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
-from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 
 
@@ -22,8 +22,7 @@ def test_clicking_diagram_source_button_toggles_between_diagram_and_source(tmp_p
     chat = service.discover.create_chat('Flow')
     chat.add_user_message('Draw a flow')
     chat.add_assistant_message(
-        '```mermaid\nflowchart LR\n    A[Start] --> B[End]\n```',
-        mark_unread=False,
+        '```mermaid\nflowchart LR\n    A[Start] --> B[End]\n```', mark_unread=False
     )
     service.select_discover_chat(chat.id)
     service.select_panel('discover')

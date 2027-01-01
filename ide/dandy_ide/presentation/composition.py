@@ -15,19 +15,19 @@ from dandy_ide.infrastructure.intelligence import (
     DandyUsageMonitor,
     ensure_dandy_environment,
 )
-from dandy_ide.infrastructure.display_refresh import detect_refresh_rate
-from dandy_ide.infrastructure.display_scale import detect_scale_factor
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.display.refresh import detect_refresh_rate
+from dandy_ide.infrastructure.display.scale import detect_scale_factor
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.background_worker import GitStatusWorker
-from dandy_ide.infrastructure.git_action_worker import GitActionWorker
-from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
-from dandy_ide.infrastructure.git_read_worker import GitReadWorker
-from dandy_ide.infrastructure.image_attachment_store import DiskImageAttachmentStore
-from dandy_ide.infrastructure.image_repository import FileImageRepository
-from dandy_ide.infrastructure.json_keymap import JsonKeymapRepository
-from dandy_ide.infrastructure.json_settings import JsonSettingsRepository
-from dandy_ide.infrastructure.json_theme import JsonThemeRepository
+from dandy_ide.infrastructure.git.action_worker import GitActionWorker
+from dandy_ide.infrastructure.git.code_repository import GitCodeRepository
+from dandy_ide.infrastructure.git.read_worker import GitReadWorker
+from dandy_ide.infrastructure.image.attachment_store import DiskImageAttachmentStore
+from dandy_ide.infrastructure.image.repository import FileImageRepository
+from dandy_ide.infrastructure.json.keymap import JsonKeymapRepository
+from dandy_ide.infrastructure.json.settings import JsonSettingsRepository
+from dandy_ide.infrastructure.json.theme import JsonThemeRepository
 from dandy_ide.infrastructure.llm_config_store import EnvLlmConfigRepository
 from dandy_ide.infrastructure.recent_projects import JsonRecentProjectsRepository
 from dandy_ide.infrastructure.sentinel_worker import SentinelWorker
@@ -48,7 +48,7 @@ from dandy_ide.infrastructure.state_paths import (
     workspace_db_path,
     workspace_state_path,
 )
-from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 from dandy_ide.infrastructure.system_theme import detect_theme_mode
 from dandy_ide.infrastructure.terminal import default_pty_spawner
 

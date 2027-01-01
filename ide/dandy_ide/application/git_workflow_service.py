@@ -7,6 +7,7 @@ from dandy_ide.application.explorer_service import ExplorerService
 from dandy_ide.domain.console import ConsoleEntryKind
 from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import GitOperationExternalError
+from dandy_ide.domain.keymap import Keymap
 from dandy_ide.domain.explorer import (
     CHANGE_SCOPE_STAGED,
     CHANGE_SCOPE_UNTRACKED,
@@ -58,12 +59,16 @@ class GitWorkflowService:
         bot_runner: BotRunner,
         code: CodeService | None = None,
         action_worker: ActionWorker | None = None,
+        hint_lookup: Callable[[str], str] | None = None,
     ) -> None:
         self._explorer = explorer
         self._console = console
         self._bot = bot_runner
         self.code = code
         self._action_worker = action_worker
+        self._hint_lookup: Callable[[str], str] = (
+            hint_lookup if hint_lookup is not None else Keymap().primary_hint
+        )
         self._commit_msg_job_id: str | None = None
 
     @property
@@ -324,9 +329,13 @@ class GitWorkflowService:
         changes.pending_discard_hunk = None
         changes.pending_undo_commit = False
         changes.pending_discard_key = selected.key
+        discard_key = self._hint_lookup('git_discard')
+        discard_cta = (
+            f'Press {discard_key} again or click Discard' if discard_key else 'Click Discard'
+        )
         return GitFeedback(
             ok=True,
-            notice=f'Press x again or click Discard to revert {selected.name}',
+            notice=f'{discard_cta} to revert {selected.name}',
             event=FeedbackEvent.DEVIATION,
         )
 
@@ -455,9 +464,13 @@ class GitWorkflowService:
         changes.pending_discard_key = None
         changes.pending_undo_commit = False
         changes.pending_discard_hunk = resolved_ordinal
+        discard_key = self._hint_lookup('git_discard')
+        discard_cta = (
+            f'Press {discard_key} again or click Discard' if discard_key else 'Click Discard'
+        )
         return GitFeedback(
             ok=True,
-            notice=f'Press x again or click Discard to revert hunk {resolved_ordinal + 1} in {selected.name}',
+            notice=f'{discard_cta} to revert hunk {resolved_ordinal + 1} in {selected.name}',
             event=FeedbackEvent.DEVIATION,
         )
 
@@ -569,10 +582,10 @@ class GitWorkflowService:
         use_amend = changes.amend_mode if amend is None else amend
         text = (message if message is not None else changes.commit_message).strip()
         if not text:
+            ai_key = self._hint_lookup('git_ai_commit_message')
+            ai_suffix = f' (or press {ai_key} for AI draft)' if ai_key else ''
             return GitFeedback(
-                ok=False,
-                notice='Enter a commit message (or press Shift+G for AI draft)',
-                event=FeedbackEvent.ERROR,
+                ok=False, notice=f'Enter a commit message{ai_suffix}', event=FeedbackEvent.ERROR
             )
         try:
             code = self._require_code()

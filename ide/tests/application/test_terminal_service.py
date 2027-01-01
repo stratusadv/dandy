@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from dandy_ide.application.terminal_service import TerminalService
+from dandy_ide.domain.terminal import TerminalStatus
 from dandy_ide.infrastructure.terminal import NoopPtySpawner
 
 
@@ -137,4 +138,66 @@ def test_terminal_service_tracks_bel_sound_trigger(tmp_path: Path) -> None:
     assert service.poll() is True
     assert service.consume_bell_triggered() is True
     assert service.consume_bell_triggered() is False
+    service.close()
+
+
+def test_terminal_tab_status_tracks_busy_error_and_idle_via_osc_and_foreground_child(
+    tmp_path: Path,
+) -> None:
+    spawner = NoopPtySpawner()
+    service = TerminalService(project_root=tmp_path, spawner=spawner)
+    service.open(animated=False)
+    tab = service.active_tab
+    assert tab is not None
+    pane = tab.active_pane
+    assert pane is not None
+    assert tab.status == TerminalStatus.IDLE
+
+    # OSC 133 command start -> BUSY, non-zero end -> ERROR, zero end -> IDLE
+    spawner.spawned[0].push_output(b'\x1b]133;C\x07')
+    assert service.poll() is True
+    assert tab.status == TerminalStatus.BUSY
+
+    spawner.spawned[0].push_output(b'\x1b]133;D;1\x07')
+    assert service.poll() is True
+    assert tab.status == TerminalStatus.ERROR
+
+    spawner.spawned[0].push_output(b'\x1b]133;D;0\x07')
+    assert service.poll() is True
+    assert tab.status == TerminalStatus.IDLE
+
+    # OSC 3008 (systemd Linux shell integration) start -> BUSY, failure -> ERROR, success -> IDLE
+    spawner.spawned[0].push_output(b'\x1b]3008;start=abc;type=command\x1b\\')
+    assert service.poll() is True
+    assert tab.status == TerminalStatus.BUSY
+
+    spawner.spawned[0].push_output(b'\x1b]3008;end=abc;exit=failure;status=2\x1b\\')
+    assert service.poll() is True
+    assert tab.status == TerminalStatus.ERROR
+
+    # Foreground child starts -> BUSY (and clears stale non-zero exit code); finishes -> IDLE
+    spawner.spawned[0].foreground_busy = True
+    assert service.poll() is True
+    assert tab.status == TerminalStatus.BUSY
+
+    spawner.spawned[0].foreground_busy = False
+    assert service.poll() is True
+    assert tab.status == TerminalStatus.IDLE
+
+    # Multi-pane tab prioritizes BUSY over ERROR over IDLE
+    right = service.split_active_pane()
+    assert right is not None
+    spawner.spawned[1].push_output(b'\x1b]133;D;1\x07')
+    service.poll()
+    assert tab.status == TerminalStatus.ERROR
+
+    spawner.spawned[0].foreground_busy = True
+    service.poll()
+    assert tab.status == TerminalStatus.BUSY
+
+    # Exited sole pane with non-zero exit code reports ERROR
+    service.close_pane(right.pane_id)
+    spawner.spawned[0].mark_exited(127)
+    service.poll()
+    assert tab.status == TerminalStatus.ERROR
     service.close()

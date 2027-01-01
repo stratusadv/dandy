@@ -4,7 +4,7 @@ from dandy_ide.domain.discover.links import IdeLink
 from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.theme import DEFAULT_THEME, Theme
 from dandy_ide.infrastructure.fonts import load_font
-from dandy_ide.infrastructure.workspace_renderer.markdown import (
+from dandy_ide.infrastructure.workspace_renderer.markdown.markdown import (
     MeasuredCode,
     MeasuredDiagram,
     draw_markdown,

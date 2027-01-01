@@ -282,6 +282,76 @@ def handle_palette_key(
             updated, cursor = delete_backward_at_cursor(palette.query, palette.cursor)
         service.palette_set_query(updated, cursor=cursor)
         return HandledClick()
+    if command == 'field_delete_word_back':
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            updated, cursor = delete_previous_word_at_cursor(palette.query, palette.cursor)
+        service.palette_set_query(updated, cursor=cursor)
+        return HandledClick()
+    if command == 'field_delete_forward':
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            updated, cursor = delete_forward_at_cursor(palette.query, palette.cursor)
+        service.palette_set_query(updated, cursor=cursor)
+        return HandledClick()
+    if command == 'field_delete_word_forward':
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            updated, cursor = delete_next_word_at_cursor(palette.query, palette.cursor)
+        service.palette_set_query(updated, cursor=cursor)
+        return HandledClick()
+    if command == 'field_delete_line_start':
+        updated, cursor, had_sel = delete_selection(
+            palette.query, palette.selection_anchor, palette.cursor
+        )
+        if not had_sel:
+            updated, cursor = delete_to_line_start_at_cursor(palette.query, palette.cursor)
+        service.palette_set_query(updated, cursor=cursor)
+        return HandledClick()
+    if command == 'field_select_all':
+        if palette.query:
+            service.palette_set_selection(0, len(palette.query))
+        return HandledClick()
+    if command == 'field_paste' and clipboard is not None:
+        pasted = sanitize_pasted_text(clipboard.get_text(), multiline=False)
+        if pasted:
+            updated, cursor = replace_selection(
+                palette.query, palette.selection_anchor, palette.cursor, pasted
+            )
+            service.palette_set_query(updated, cursor=cursor)
+        return HandledClick()
+    if command == 'field_copy' and clipboard is not None:
+        chosen = (
+            selected_text(palette.query, palette.selection_anchor, palette.cursor) or palette.query
+        )
+        if chosen:
+            clipboard.set_text(chosen)
+            service.show_notice('Copied query')
+        return HandledClick()
+    if command == 'field_cut' and clipboard is not None:
+        span = selection_range(palette.query, palette.selection_anchor, palette.cursor)
+        if span is not None:
+            clipboard.set_text(palette.query[span[0] : span[1]])
+            updated, cursor, _ = delete_selection(
+                palette.query, palette.selection_anchor, palette.cursor
+            )
+            service.palette_set_query(updated, cursor=cursor)
+        elif palette.query:
+            clipboard.set_text(palette.query)
+            service.palette_set_query('', cursor=0)
+        return HandledClick()
+    if command == 'field_next_field':
+        service.palette_cycle_category(1)
+        return HandledClick()
+    if command == 'field_prev_field':
+        service.palette_cycle_category(-1)
+        return HandledClick()
     backspace_kind = _backspace_kind(chord, service)
     if backspace_kind == 'char':
         updated, cursor, had_sel = delete_selection(
@@ -303,65 +373,6 @@ def handle_palette_key(
     ctrl = bool(event.mod & pygame.KMOD_CTRL)
     alt = bool(event.mod & pygame.KMOD_ALT)
     shift = bool(event.mod & pygame.KMOD_SHIFT)
-    if ctrl and not alt and not shift and event.key == pygame.K_a:
-        if palette.query:
-            service.palette_set_selection(0, len(palette.query))
-        return HandledClick()
-    if (
-        (ctrl and not alt and event.key == pygame.K_v)
-        or (shift and not ctrl and not alt and event.key == pygame.K_INSERT)
-    ) and clipboard is not None:
-        pasted = sanitize_pasted_text(clipboard.get_text(), multiline=False)
-        if pasted:
-            updated, cursor = replace_selection(
-                palette.query, palette.selection_anchor, palette.cursor, pasted
-            )
-            service.palette_set_query(updated, cursor=cursor)
-        return HandledClick()
-    if (
-        ctrl and not alt and not shift and event.key in (pygame.K_c, pygame.K_INSERT)
-    ) and clipboard is not None:
-        chosen = (
-            selected_text(palette.query, palette.selection_anchor, palette.cursor) or palette.query
-        )
-        if chosen:
-            clipboard.set_text(chosen)
-            service.show_notice('Copied query')
-        return HandledClick()
-    if (
-        (ctrl and not alt and not shift and event.key == pygame.K_x)
-        or (shift and not ctrl and not alt and event.key == pygame.K_DELETE)
-    ) and clipboard is not None:
-        span = selection_range(palette.query, palette.selection_anchor, palette.cursor)
-        if span is not None:
-            clipboard.set_text(palette.query[span[0] : span[1]])
-            updated, cursor, _ = delete_selection(
-                palette.query, palette.selection_anchor, palette.cursor
-            )
-            service.palette_set_query(updated, cursor=cursor)
-        elif palette.query:
-            clipboard.set_text(palette.query)
-            service.palette_set_query('', cursor=0)
-        return HandledClick()
-    if ctrl and not alt and not shift and event.key == pygame.K_u:
-        updated, cursor, had_sel = delete_selection(
-            palette.query, palette.selection_anchor, palette.cursor
-        )
-        if not had_sel:
-            updated, cursor = delete_to_line_start_at_cursor(palette.query, palette.cursor)
-        service.palette_set_query(updated, cursor=cursor)
-        return HandledClick()
-    if event.key == pygame.K_DELETE and not alt:
-        updated, cursor, had_sel = delete_selection(
-            palette.query, palette.selection_anchor, palette.cursor
-        )
-        if not had_sel:
-            if ctrl:
-                updated, cursor = delete_next_word_at_cursor(palette.query, palette.cursor)
-            else:
-                updated, cursor = delete_forward_at_cursor(palette.query, palette.cursor)
-        service.palette_set_query(updated, cursor=cursor)
-        return HandledClick()
     if event.key == pygame.K_LEFT and not alt:
         span = palette.selection_range
         if not shift and not ctrl and span is not None:
@@ -397,9 +408,6 @@ def handle_palette_key(
     if event.key == pygame.K_PAGEUP and not ctrl and not alt:
         page = page_step_for_capacity(visible_rows, minimum=3)
         service.palette_move(-page, visible_rows=visible_rows)
-        return HandledClick()
-    if event.key == pygame.K_TAB and not ctrl and not alt:
-        service.palette_cycle_category(-1 if shift else 1)
         return HandledClick()
     if (event.key == pygame.K_DOWN and not ctrl and not alt) or (
         ctrl and not alt and not shift and event.key in (pygame.K_n, pygame.K_j)
@@ -462,43 +470,58 @@ def handle_field_key(
         return HandledClick() if is_repeat else ClearField()
     if command == 'field_commit':
         return HandledClick() if is_repeat else CommitField()
+    if command == 'field_newline':
+        if is_multiline_field(active_field):
+            return AppendTypedText('\n')
+        if active_field == 'terminal_search':
+            service.terminal.step_search(-1)
+            return HandledClick()
+        if active_field == 'explore_find':
+            service.explorer_step_find(-1)
+            return HandledClick()
     if command == 'field_backspace':
         return DeleteBackward()
+    if command == 'field_delete_word_back':
+        return DeleteWordBackward()
+    if command == 'field_delete_forward':
+        return DeleteForward()
+    if command == 'field_delete_word_forward':
+        return DeleteWordForward()
+    if command == 'field_delete_line_start':
+        return DeleteToLineStart()
+    if command == 'field_select_all':
+        return SelectAllField()
+    if command == 'field_copy':
+        return CopyField()
+    if command == 'field_cut':
+        return CutField()
+    if command == 'field_paste':
+        return PasteField()
+    if command == 'field_undo':
+        return UndoField()
+    if command == 'field_redo':
+        return RedoField()
+    if command == 'field_toggle_case':
+        if active_field == 'terminal_search':
+            service.terminal.toggle_search_case_sensitive()
+            return HandledClick()
+        if active_field == 'explore_find':
+            service.explorer_toggle_find_case()
+            return HandledClick()
+        if active_field == 'repo_search_query':
+            service.toggle_repo_search_case()
+            return HandledClick()
+    if command == 'field_find_next' and active_field == 'explore_find':
+        service.explorer_step_find(1)
+        return HandledClick()
+    if command == 'field_find_prev' and active_field == 'explore_find':
+        service.explorer_step_find(-1)
+        return HandledClick()
     backspace_kind = _backspace_kind(chord, service)
     if backspace_kind == 'char':
         return DeleteBackward()
     if backspace_kind == 'word':
         return DeleteWordBackward()
-    if ctrl and not alt:
-        if event.key == pygame.K_a and not shift:
-            return SelectAllField()
-        if event.key in (pygame.K_c, pygame.K_INSERT) and not shift:
-            return CopyField()
-        if event.key == pygame.K_x and not shift:
-            return CutField()
-        if event.key == pygame.K_v:
-            return PasteField()
-        if event.key == pygame.K_u and not shift:
-            return DeleteToLineStart()
-        if event.key == pygame.K_z:
-            return RedoField() if shift else UndoField()
-        if event.key == pygame.K_y and not shift:
-            return RedoField()
-    if shift and not ctrl and not alt:
-        if event.key == pygame.K_INSERT:
-            return PasteField()
-        if event.key == pygame.K_DELETE:
-            return CutField()
-    if (
-        event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
-        and shift
-        and not ctrl
-        and not alt
-        and is_multiline_field(active_field)
-    ):
-        return AppendTypedText('\n')
-    if event.key == pygame.K_DELETE and not alt:
-        return DeleteWordForward() if ctrl else DeleteForward()
     if event.key == pygame.K_LEFT and not alt:
         return MoveCursor(delta=-1, by_word=ctrl, extend_selection=shift)
     if event.key == pygame.K_RIGHT and not alt:
@@ -516,41 +539,41 @@ def handle_field_key(
         return MoveCursor(
             vertical_delta=-1 if event.key == pygame.K_UP else 1, extend_selection=shift
         )
-    if event.key == pygame.K_TAB and active_field == 'spec_end_state':
-        if is_repeat:
-            return HandledClick()
-        service.emit(FeedbackEvent.NAVIGATE)
-        return ActivateField('spec_new_name', '')
-    if event.key == pygame.K_TAB and active_field == 'spec_new_name':
-        if is_repeat:
-            return HandledClick()
-        service.emit(FeedbackEvent.NAVIGATE)
-        return ActivateField('spec_end_state', '')
-    if event.key == pygame.K_TAB and active_field == 'llm_host':
-        if is_repeat:
-            return HandledClick()
-        service.emit(FeedbackEvent.NAVIGATE)
-        return ActivateField('llm_api_key', service.workspace.llm_draft_api_key)
-    if event.key == pygame.K_TAB and active_field == 'llm_api_key':
-        if is_repeat:
-            return HandledClick()
-        service.emit(FeedbackEvent.NAVIGATE)
-        return ActivateField('llm_default_model', service.workspace.llm_draft_default_model)
-    if event.key == pygame.K_TAB and active_field == 'llm_default_model':
-        if is_repeat:
-            return HandledClick()
-        service.emit(FeedbackEvent.NAVIGATE)
-        return ActivateField('llm_thinking_model', service.workspace.llm_draft_thinking_model)
-    if event.key == pygame.K_TAB and active_field == 'llm_thinking_model':
-        if is_repeat:
-            return HandledClick()
-        service.emit(FeedbackEvent.NAVIGATE)
-        return ActivateField('llm_host', service.workspace.llm_draft_host)
-    if active_field == 'question_answer':
-        if event.key == pygame.K_TAB and not ctrl and not alt:
+    if command in ('field_next_field', 'field_prev_field'):
+        step_dir = -1 if command == 'field_prev_field' else 1
+        if active_field == 'spec_end_state':
+            if is_repeat:
+                return HandledClick()
+            service.emit(FeedbackEvent.NAVIGATE)
+            return ActivateField('spec_new_name', '')
+        if active_field == 'spec_new_name':
+            if is_repeat:
+                return HandledClick()
+            service.emit(FeedbackEvent.NAVIGATE)
+            return ActivateField('spec_end_state', '')
+        llm_cycle = (
+            ('llm_host', service.workspace.llm_draft_host),
+            ('llm_api_key', service.workspace.llm_draft_api_key),
+            ('llm_default_model', service.workspace.llm_draft_default_model),
+            ('llm_thinking_model', service.workspace.llm_draft_thinking_model),
+        )
+        llm_names = [item[0] for item in llm_cycle]
+        if active_field in llm_names:
+            if is_repeat:
+                return HandledClick()
+            next_index = (llm_names.index(active_field) + step_dir) % len(llm_cycle)
+            next_name, next_value = llm_cycle[next_index]
+            service.emit(FeedbackEvent.NAVIGATE)
+            return ActivateField(next_name, next_value)
+        if active_field == 'question_answer':
             if not is_repeat:
-                service.step_inspected_question(-1 if shift else 1)
+                service.step_inspected_question(step_dir)
             return HandledClick()
+        if active_field == 'tension_counter':
+            if not is_repeat:
+                service.step_inspected_tension(step_dir)
+            return HandledClick()
+    if active_field == 'question_answer':
         if alt and not ctrl and event.key == pygame.K_LEFT:
             service.step_inspected_question(-1)
             return HandledClick()
@@ -562,6 +585,12 @@ def handle_field_key(
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
             return ScrollActiveView('question_inspector', page_delta=1.0)
     if active_field == 'tension_counter':
+        if event.key == pygame.K_UP and not ctrl and not alt:
+            service.scroll_tension_inspector(-2)
+            return HandledClick()
+        if event.key == pygame.K_DOWN and not ctrl and not alt:
+            service.scroll_tension_inspector(2)
+            return HandledClick()
         if alt and not ctrl and event.key == pygame.K_LEFT:
             service.step_inspected_tension(-1)
             return HandledClick()
@@ -577,23 +606,6 @@ def handle_field_key(
             return ScrollActiveView('discover_chat', page_delta=-1.0)
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
             return ScrollActiveView('discover_chat', page_delta=1.0)
-    if active_field == 'terminal_search':
-        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and shift and not ctrl and not alt:
-            service.terminal.step_search(-1)
-            return HandledClick()
-        if alt and not ctrl and event.key == pygame.K_c:
-            service.terminal.toggle_search_case_sensitive()
-            return HandledClick()
-    if active_field == 'explore_find':
-        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and shift and not ctrl and not alt:
-            service.explorer_step_find(-1)
-            return HandledClick()
-        if alt and not ctrl and event.key == pygame.K_c:
-            service.explorer_toggle_find_case()
-            return HandledClick()
-        if event.key == pygame.K_F3:
-            service.explorer_step_find(-1 if shift else 1)
-            return HandledClick()
     if active_field == 'repo_search_query':
         if event.key == pygame.K_DOWN and not ctrl and not alt:
             service.move_repo_search(1)
@@ -605,9 +617,6 @@ def handle_field_key(
             return ScrollActiveView('repo_search', page_delta=1.0)
         if event.key == pygame.K_PAGEUP and not ctrl and not alt:
             return ScrollActiveView('repo_search', page_delta=-1.0)
-        if alt and not ctrl and event.key == pygame.K_c:
-            service.toggle_repo_search_case()
-            return HandledClick()
     if active_field == 'explore_search':
         if event.key == pygame.K_DOWN:
             if service.explorer.explorer.is_history_mode:

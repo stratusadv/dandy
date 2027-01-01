@@ -77,6 +77,7 @@ class PosixPtyProcess:
                 preexec_fn=_attach_controlling_tty,  # noqa: PLW1509
             )
         except Exception:
+            # Declared PTY-cleanup boundary: close both descriptors before re-raising spawn failures.
             os.close(master_fd)
             os.close(slave_fd)
             raise
@@ -117,6 +118,21 @@ class PosixPtyProcess:
             if polled is not None:
                 self._exit_code = polled
         return self._exit_code
+
+    @property
+    def has_foreground_child(self) -> bool:
+        if self._closed or self._exit_code is not None:
+            return False
+        with self._lock:
+            file_descriptor = self._master_fd
+        if file_descriptor is None:
+            return False
+        try:
+            # verified-live: foreground commands run in a separate process group on the PTY.
+            foreground_pgrp = os.tcgetpgrp(file_descriptor)
+        except OSError:
+            return False
+        return foreground_pgrp > 0 and foreground_pgrp != self._process.pid
 
     def write(self, data: bytes) -> None:
         if not data or self._closed:

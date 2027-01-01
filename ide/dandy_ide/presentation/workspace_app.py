@@ -18,7 +18,7 @@ from dandy_ide.domain.animation import (
 from dandy_ide.domain.console import ConsoleEntryKind
 from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import DandyUsageError
-from dandy_ide.domain.keymap import GLOBAL_SCOPE
+from dandy_ide.domain.keymap import EDITOR_SCOPE, GLOBAL_SCOPE
 from dandy_ide.domain.palette import PaletteCategory
 from dandy_ide.domain.repositories import Clipboard, FilePicker, WorkspaceLockPort
 from dandy_ide.domain.terminal.session import TERMINAL_MAX_HEIGHT_RATIO
@@ -26,7 +26,7 @@ from dandy_ide.domain.text.ui_selection import UiTextSelection
 from dandy_ide.domain.workspace import PANEL_IDS
 from dandy_ide.infrastructure.assets import load_window_icon
 from dandy_ide.infrastructure.clipboard import SystemClipboard
-from dandy_ide.infrastructure.file_picker import OsFilePicker
+from dandy_ide.infrastructure.file.picker import OsFilePicker
 from dandy_ide.infrastructure.effects.ambient import (
     DataGoblinSnapshot,
     DataGoblinTracker,
@@ -41,7 +41,7 @@ from dandy_ide.infrastructure.gpu_presenter import WindowPresenter, create_windo
 from dandy_ide.infrastructure.key_input import chord_of
 from dandy_ide.infrastructure.effects.retro_neon import resolve_retro_neon_focus_rect
 from dandy_ide.infrastructure.scale import DEFAULT_WINDOW_SIZE, scaled_window_size
-from dandy_ide.infrastructure.system_wake import SystemWakeDetector
+from dandy_ide.infrastructure.system.wake import SystemWakeDetector
 from dandy_ide.infrastructure.effects.screen_effects import map_tube_tv_pointer
 from dandy_ide.infrastructure.effects.ui_shaders import (
     ShaderEffect,
@@ -50,13 +50,13 @@ from dandy_ide.infrastructure.effects.ui_shaders import (
 )
 from dandy_ide.infrastructure.workspace_renderer import WorkspaceRenderer
 from dandy_ide.infrastructure.workspace_renderer.code_view import code_line_height
-from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
+from dandy_ide.infrastructure.workspace_renderer.layout.explore import (
     EXPLORE_ROW_GAP,
     EXPLORE_ROW_HEIGHT,
 )
-from dandy_ide.infrastructure.workspace_renderer.explore_image import compute_image_fit_scale
+from dandy_ide.infrastructure.workspace_renderer.explore.image import compute_image_fit_scale
 from dandy_ide.infrastructure.workspace_renderer.geometry import SceneLayout
-from dandy_ide.infrastructure.workspace_renderer.layout import layout
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from dandy_ide.infrastructure.workspace_renderer.terminal import clear_terminal_row_cache
 from dandy_ide.presentation.composition import default_service
 from dandy_ide.presentation.copy_routing import (
@@ -285,6 +285,9 @@ class WorkspaceApp:
             self._last_inspected_question_id: str | None = (
                 self.service.workspace.inspected_question_id
             )
+            self._last_inspected_tension_id: str | None = (
+                self.service.workspace.inspected_tension_id
+            )
             self._last_spec_list_key: tuple[str | None, int | None, str | None] | None = (
                 self._spec_list_focus_key()
             )
@@ -359,6 +362,7 @@ class WorkspaceApp:
             if self._display_sync.probe is not None:
                 self.sync_display_for_current_window(allow_resize=True)
         except BaseException:
+            # Declared startup-rollback boundary: release GPU, service, and SDL resources on init failure.
             if created_presenter is not None:
                 with contextlib.suppress(Exception):
                     created_presenter.release()
@@ -507,6 +511,7 @@ class WorkspaceApp:
                 ('synapse', settings.synapse_active),
                 ('terminal_climate', settings.terminal_climate_active),
                 ('data_goblin', settings.data_goblin_active),
+                ('autumn_breeze', settings.autumn_breeze_active),
             )
             if active
         ]
@@ -1271,6 +1276,12 @@ class WorkspaceApp:
                 self.buffer = external_commit_msg
                 self.cursor = len(self.buffer)
                 self.selection_anchor = None
+        if self.active_field == 'tension_counter':
+            external_tension_draft = self.service.workspace.tension_counter_draft
+            if external_tension_draft != self.buffer:
+                self.buffer = external_tension_draft
+                self.cursor = len(self.buffer)
+                self.selection_anchor = None
         if entered_discover and self.active_field is None:
             self.service.discover.set_focus_area('sidebar')
         current_question_id = self.service.workspace.inspected_question_id
@@ -1288,6 +1299,21 @@ class WorkspaceApp:
             self.buffer = ''
             self.cursor = 0
             self.selection_anchor = None
+        current_tension_id = self.service.workspace.inspected_tension_id
+        if current_tension_id != self._last_inspected_tension_id:
+            self._last_inspected_tension_id = current_tension_id
+            if (
+                self._scrollbar_drag is not None
+                and self._scrollbar_drag.target == 'tension_inspector'
+            ):
+                self._scrollbar_drag = None
+            if self.active_field == 'tension_counter':
+                if current_tension_id is not None:
+                    self.buffer = self.service.workspace.tension_counter_draft
+                    self.cursor = len(self.buffer)
+                    self.selection_anchor = None
+                else:
+                    self._blur_field()
 
     def _is_code_editor_active(self) -> bool:
         service = self.service
@@ -1751,9 +1777,9 @@ class WorkspaceApp:
         chord = chord_of(event)
 
         if self.service.keymap.capturing is not None:
-            if repeated:
+            if repeated or chord is None:
                 return HandledClick()
-            if self.service.keymap.command_for(chord) == 'escape':
+            if self.service.keymap.command_for(chord) == 'escape' or event.key == pygame.K_ESCAPE:
                 self.service.cancel_rebind()
             else:
                 self.service.apply_rebind(chord)
@@ -1770,8 +1796,18 @@ class WorkspaceApp:
             self.service.workspace.debug_inspector is not None
             and self.active_field != 'debug_search'
         ):
-            return commands.handle_debug_inspector_keys(event, self.service, is_repeat=repeated)
-        if global_command == 'terminal':
+            return commands.handle_debug_inspector_keys(
+                event, chord, self.service, is_repeat=repeated
+            )
+        if (
+            global_command == 'terminal'
+            and (self.active_field is None or (chord is not None and (chord.control or chord.alt)))
+            and not (
+                self._is_code_editor_active()
+                and self.service.explorer.explorer.language == 'markdown'
+                and self.service.keymap.command_for(chord, EDITOR_SCOPE) == 'editor_md_code'
+            )
+        ):
             if not repeated:
                 if self.active_field is not None:
                     self._blur_field()
@@ -1882,54 +1918,56 @@ class WorkspaceApp:
             return term_outcome
 
         if self._is_code_editor_active():
-            if global_command == 'quit':
-                return QuitRequested()
-            if global_command == 'command_palette':
-                if not repeated:
-                    self.service.open_command_palette()
-                return HandledClick()
-            if global_command == 'command_palette_commands':
-                if not repeated:
-                    self.service.open_command_palette(category=PaletteCategory.COMMAND)
-                return HandledClick()
-            if global_command == 'find_in_file':
-                if not repeated:
-                    self.service.explorer_open_find()
-                return ActivateField(
-                    'explore_find', self.service.explorer.explorer.in_file_search.query
-                )
-            if global_command == 'search_in_files':
-                if not repeated:
-                    self.service.open_repo_search()
-                return ActivateField(
-                    'repo_search_query', self.service.explorer.explorer.repo_search.query
-                )
-            if global_command == 'goto_line':
-                if not repeated:
-                    self.service.explorer_open_goto_line()
-                return ActivateField('explore_goto_line', '')
-            if global_command == 'settings':
-                if not repeated:
-                    self.service.toggle_settings()
-                return HandledClick()
-            if global_command == 'keybindings':
-                if not repeated:
-                    self.service.toggle_keymap_panel()
-                return HandledClick()
-            if (
-                bool(event.mod & pygame.KMOD_ALT)
-                and not bool(event.mod & (pygame.KMOD_CTRL | pygame.KMOD_SHIFT))
-                and event.key == pygame.K_DOWN
-                and self.service.terminal.is_open
-            ):
-                if not repeated:
-                    self.service.terminal.focus()
-                    self.service.emit(FeedbackEvent.NAVIGATE)
-                return HandledClick()
+            editor_command = self.service.keymap.command_for(chord, EDITOR_SCOPE)
+            is_md_shortcut = self.service.explorer.explorer.language == 'markdown' and (
+                editor_command
+                in ('editor_md_bold', 'editor_md_italic', 'editor_md_code', 'editor_md_link')
+            )
+            if not is_md_shortcut:
+                if global_command == 'quit':
+                    return QuitRequested()
+                if global_command == 'command_palette':
+                    if not repeated:
+                        self.service.open_command_palette()
+                    return HandledClick()
+                if global_command == 'command_palette_commands':
+                    if not repeated:
+                        self.service.open_command_palette(category=PaletteCategory.COMMAND)
+                    return HandledClick()
+                if global_command == 'find_in_file':
+                    if not repeated:
+                        self.service.explorer_open_find()
+                    return ActivateField(
+                        'explore_find', self.service.explorer.explorer.in_file_search.query
+                    )
+                if global_command == 'search_in_files':
+                    if not repeated:
+                        self.service.open_repo_search()
+                    return ActivateField(
+                        'repo_search_query', self.service.explorer.explorer.repo_search.query
+                    )
+                if global_command == 'goto_line':
+                    if not repeated:
+                        self.service.explorer_open_goto_line()
+                    return ActivateField('explore_goto_line', '')
+                if global_command == 'settings':
+                    if not repeated:
+                        self.service.toggle_settings()
+                    return HandledClick()
+                if global_command == 'keybindings':
+                    if not repeated:
+                        self.service.toggle_keymap_panel()
+                    return HandledClick()
+                if global_command == 'focus_terminal' and self.service.terminal.is_open:
+                    if not repeated:
+                        self.service.terminal.focus()
+                        self.service.emit(FeedbackEvent.NAVIGATE)
+                    return HandledClick()
             typed_character = self._resolved_unicode(event, is_repeat=repeated)
             vis_lines, vis_cols = self._editor_viewport_dimensions()
             editor_outcome, emitted = code_editor.handle_editor_key(
                 event,
+                chord,
                 self.service,
                 clipboard=self._clipboard,
                 typed_character=typed_character,
@@ -2686,6 +2724,7 @@ class WorkspaceApp:
                 leaving_goto = self.active_field == 'explore_goto_line'
                 leaving_repo_search = self.active_field == 'repo_search_query'
                 leaving_question = self.active_field == 'question_answer'
+                leaving_tension = self.active_field == 'tension_counter'
                 leaving_spec_create = cancel_create == 'spec' or self.active_field in (
                     'spec_end_state',
                     'spec_new_name',
@@ -2703,6 +2742,8 @@ class WorkspaceApp:
                     self.service.close_repo_search()
                 if leaving_question and self.service.workspace.inspected_question_id is not None:
                     self.service.close_question_inspector()
+                if leaving_tension and self.service.workspace.inspected_tension_id is not None:
+                    self.service.close_tension_inspector()
                 return True
             case AppendTypedText(text=text):
                 self._record_field_undo()

@@ -6,14 +6,14 @@ import pygame
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.theme import DEFAULT_THEME
 from dandy_ide.infrastructure.connection_monitor import DefaultConnectionMonitor
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
-from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
-from dandy_ide.infrastructure.image_repository import FileImageRepository
-from dandy_ide.infrastructure.json_settings import JsonSettingsRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.git.code_repository import GitCodeRepository
+from dandy_ide.infrastructure.image.repository import FileImageRepository
+from dandy_ide.infrastructure.json.settings import JsonSettingsRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.infrastructure.state_paths import settings_schema_path
-from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 from dandy_ide.infrastructure.terminal import NoopPtySpawner
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 
@@ -59,7 +59,9 @@ def _make_terminal_app(
 
 
 def test_terminal_focused_key_passthrough_escape_hatches_and_sdl2_dedup(tmp_path: Path) -> None:
-    app, service, spawner, clip = _make_terminal_app(tmp_path, clipboard=_FakeClipboard('echo hi\n'))
+    app, service, spawner, clip = _make_terminal_app(
+        tmp_path, clipboard=_FakeClipboard('echo hi\n')
+    )
     try:
         # Open & focus with Ctrl+`
         app.run_frame(
@@ -146,7 +148,9 @@ def test_terminal_focused_key_passthrough_escape_hatches_and_sdl2_dedup(tmp_path
         app.run_frame(
             0.016,
             pending_events=[
-                pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=pygame.KMOD_ALT, unicode='')
+                pygame.event.Event(
+                    pygame.KEYDOWN, key=pygame.K_LEFT, mod=pygame.KMOD_ALT, unicode=''
+                )
             ],
         )
         assert service.terminal.active_pane is not None
@@ -199,7 +203,9 @@ def test_terminal_mouse_links_profiles_dividers_restart_and_tui_mouse_mode(tmp_p
         app.run_frame(
             0.016,
             pending_events=[
-                pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=second_profile_rect.center),
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONDOWN, button=1, pos=second_profile_rect.center
+                ),
                 pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=second_profile_rect.center),
             ],
         )
@@ -221,8 +227,12 @@ def test_terminal_mouse_links_profiles_dividers_restart_and_tui_mouse_mode(tmp_p
             0.016,
             pending_events=[
                 pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=div_rect.center),
-                pygame.event.Event(pygame.MOUSEMOTION, pos=(target_x, div_rect.centery), buttons=(1, 0, 0)),
-                pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=(target_x, div_rect.centery)),
+                pygame.event.Event(
+                    pygame.MOUSEMOTION, pos=(target_x, div_rect.centery), buttons=(1, 0, 0)
+                ),
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONUP, button=1, pos=(target_x, div_rect.centery)
+                ),
             ],
         )
         assert service.terminal.active_tab is not None
@@ -302,9 +312,7 @@ def test_project_switch_preserves_terminal_sessions_and_palette_commands_and_cli
 
     # Seed legacy settings.json with old `agent_climate` key to verify migration -> `terminal_climate`
     values_path = tmp_path / 'settings.json'
-    values_path.write_text(
-        json.dumps({'effects': {'agent_climate': 'intense'}}), encoding='utf-8'
-    )
+    values_path.write_text(json.dumps({'effects': {'agent_climate': 'intense'}}), encoding='utf-8')
     settings_repo = JsonSettingsRepository(settings_schema_path(), values_path)
 
     app, service, spawner, _clip = _make_terminal_app(proj_a, settings_repo=settings_repo)
@@ -446,9 +454,7 @@ def test_terminal_alt_f_search_80_percent_splitter_drag_bell_and_header_cleanup(
         app.run_frame(
             0.016,
             pending_events=[
-                pygame.event.Event(
-                    pygame.KEYDOWN, key=pygame.K_f, mod=pygame.KMOD_ALT, unicode=''
-                )
+                pygame.event.Event(pygame.KEYDOWN, key=pygame.K_f, mod=pygame.KMOD_ALT, unicode='')
             ],
         )
         assert service.terminal.workspace.search.open is True
@@ -462,7 +468,9 @@ def test_terminal_alt_f_search_80_percent_splitter_drag_bell_and_header_cleanup(
             0.016,
             pending_events=[
                 pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=splitter.center),
-                pygame.event.Event(pygame.MOUSEMOTION, pos=(splitter.centerx, 20), buttons=(1, 0, 0)),
+                pygame.event.Event(
+                    pygame.MOUSEMOTION, pos=(splitter.centerx, 20), buttons=(1, 0, 0)
+                ),
                 pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=(splitter.centerx, 20)),
             ],
         )
@@ -518,9 +526,9 @@ def test_missing_glyph_fallback_avoids_tofu_box_and_debug_inspector_rows_and_spa
         surface = pygame.Surface((200, 60))
         renderer = WorkspaceRenderer(surface)
         renderer.painter.theme = Theme('dark')
-        runs = renderer.painter._iter_render_runs(inter_font, 'Label ▾\uFE0F ok')
+        runs = renderer.painter._iter_render_runs(inter_font, 'Label ▾\ufe0f ok')
         # Orphaned FE0F stripped; '▾' routed to bundled fallback font instead of primary Inter
-        assert all('\uFE0F' not in seg for _kind, seg in runs)
+        assert all('\ufe0f' not in seg for _kind, seg in runs)
         chevron_runs = [(kind, seg) for kind, seg in runs if '▾' in seg]
         assert chevron_runs == [('fallback', '▾')]
     finally:
@@ -535,8 +543,7 @@ def test_missing_glyph_fallback_avoids_tofu_box_and_debug_inspector_rows_and_spa
     conn = sqlite3.connect(db_path)
     conn.execute('CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)')
     conn.executemany(
-        'INSERT INTO items (id, label) VALUES (?, ?)',
-        [(idx, f'row-{idx}') for idx in range(1, 76)],
+        'INSERT INTO items (id, label) VALUES (?, ?)', [(idx, f'row-{idx}') for idx in range(1, 76)]
     )
     conn.commit()
     conn.close()
@@ -562,9 +569,7 @@ def test_missing_glyph_fallback_avoids_tofu_box_and_debug_inspector_rows_and_spa
         app.close()
 
 
-def test_terminal_bell_flash_follows_theme_and_covers_whole_body_not_header(
-    tmp_path: Path,
-) -> None:
+def test_terminal_bell_flash_follows_theme_and_covers_whole_body_not_header(tmp_path: Path) -> None:
     app, service, spawner, _clip = _make_terminal_app(tmp_path)
     try:
         service.toggle_terminal(open_state=True)
@@ -615,5 +620,66 @@ def test_terminal_bell_flash_follows_theme_and_covers_whole_body_not_header(
                     assert bottom_after[channel] > bottom_before[channel]
                 elif accent[channel] < bg[channel] - 15:
                     assert bottom_after[channel] < bottom_before[channel]
+    finally:
+        app.close()
+
+
+def test_terminal_tab_status_indicators_render_in_expanded_and_collapsed_bar(
+    tmp_path: Path,
+) -> None:
+    app, service, spawner, _clip = _make_terminal_app(tmp_path)
+    try:
+        service.terminal.open(animated=False, focus=True, ensure_tab=True)
+        tab_idle = service.terminal.tabs[0]
+        tab_busy = service.terminal.new_tab(custom_title='just test-core')
+        tab_err = service.terminal.new_tab(custom_title='just lint')
+        service.terminal.select_tab(tab_idle.tab_id)
+
+        spawner.spawned[1].foreground_busy = True
+        spawner.spawned[2].push_output(b'\x1b]133;D;1\x07')
+        app.run_frame(0.016)
+
+        # Expanded tabs show green (idle), purple (busy), and red (error) circles
+        term_w = app._last_layout['terminal']
+        assert len(term_w['tabs']) == 3
+        expected_colors = (
+            service.theme.color('status_complete'),
+            service.theme.color('status_in_progress'),
+            service.theme.color('status_errored'),
+        )
+        for (_tab_id, _title, tab_rect, _close_rect), expected_rgb in zip(
+            term_w['tabs'], expected_colors, strict=True
+        ):
+            dot_x = (
+                tab_rect.left
+                + app.renderer.painter.scaled_pixels(10)
+                + max(3, app.renderer.painter.scaled_pixels(4))
+            )
+            assert app.screen.get_at((dot_x, tab_rect.centery))[:3] == expected_rgb
+
+        # Collapse terminal: indicators remain visible and clicking a chip opens that tab
+        service.terminal.collapse(animated=False)
+        app.run_frame(0.016)
+        collapsed_w = app._last_layout['terminal']
+        assert collapsed_w['expanded'] is False
+        assert len(collapsed_w['collapsed_tabs']) == 3
+        for (_tab_id, _title, chip_rect), expected_rgb in zip(
+            collapsed_w['collapsed_tabs'], expected_colors, strict=True
+        ):
+            dot_x = (
+                chip_rect.left
+                + app.renderer.painter.scaled_pixels(8)
+                + max(3, app.renderer.painter.scaled_pixels(4))
+            )
+            assert app.screen.get_at((dot_x, chip_rect.centery))[:3] == expected_rgb
+
+        # Clicking the 3rd collapsed chip (error tab) selects it and expands the terminal
+        err_chip_center = collapsed_w['collapsed_tabs'][2][2].center
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=err_chip_center))
+        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=err_chip_center))
+        app.run_frame(0.016)
+        assert service.terminal.is_open is True
+        assert service.terminal.active_tab is not None
+        assert service.terminal.active_tab.tab_id == tab_err.tab_id
     finally:
         app.close()

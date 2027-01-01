@@ -11,7 +11,7 @@ if TYPE_CHECKING:
         ensure_dandy_environment,
         refresh_dandy_settings,
     )
-    from dandy_ide.infrastructure.intelligence.bot_runner import DandyBotRunner, extract_bot_result
+    from dandy_ide.infrastructure.intelligence.bot.runner import DandyBotRunner, extract_bot_result
     from dandy_ide.infrastructure.intelligence.tools.scope import (
         build_ide_tool_policy,
         is_read_only_tool,
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     'DandyAgentRunner': ('dandy_ide.infrastructure.intelligence.agent_runner', 'DandyAgentRunner'),
-    'DandyBotRunner': ('dandy_ide.infrastructure.intelligence.bot_runner', 'DandyBotRunner'),
+    'DandyBotRunner': ('dandy_ide.infrastructure.intelligence.bot.runner', 'DandyBotRunner'),
     'DandyUsageMonitor': ('dandy_ide.infrastructure.intelligence.usage', 'DandyUsageMonitor'),
     'build_ide_tool_policy': (
         'dandy_ide.infrastructure.intelligence.tools.scope',
@@ -31,7 +31,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         'ensure_dandy_environment',
     ),
     'extract_bot_result': (
-        'dandy_ide.infrastructure.intelligence.bot_runner',
+        'dandy_ide.infrastructure.intelligence.bot.runner',
         'extract_bot_result',
     ),
     'is_read_only_tool': ('dandy_ide.infrastructure.intelligence.tools.scope', 'is_read_only_tool'),

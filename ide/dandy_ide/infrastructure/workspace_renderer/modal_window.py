@@ -8,7 +8,7 @@ from dandy_ide.domain.animation import SlideTransition
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_HEADER_PX
 from dandy_ide.infrastructure.workspace_renderer.geometry import clamp_to_window
 from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
-from dandy_ide.infrastructure.workspace_renderer.planning_rows import draw_theme_button
+from dandy_ide.infrastructure.workspace_renderer.planning.rows import draw_theme_button
 from dandy_ide.infrastructure.workspace_renderer.widgets import EDGE_STROKE_WIDTH, Painter
 
 MODAL_BACKDROP_ALPHA = 152

@@ -1,14 +1,16 @@
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
+import shlex
+import sys
 import time
 from typing import Any, TYPE_CHECKING
 from urllib.parse import unquote
 
 from dandy_ide.application.code_service import CodeService
 from dandy_ide.application.console_service import ConsoleService
-from dandy_ide.application.discover_service import DiscoverService
-from dandy_ide.application.discover_workspace_bridge import (
+from dandy_ide.application.discover.service import DiscoverService
+from dandy_ide.application.discover.workspace_bridge import (
     apply_discover_workspace_actions,
     build_discover_ide_snapshot,
     resolve_plan_reference,
@@ -18,7 +20,7 @@ from dandy_ide.application.explorer_service import ExplorerService
 from dandy_ide.application.git_workflow_service import GitFeedback, GitWorkflowService
 from dandy_ide.application.keymap_service import KeymapService
 from dandy_ide.application.palette_service import PaletteService
-from dandy_ide.application.planning_service import PlanningService
+from dandy_ide.application.planning.service import PlanningService
 from dandy_ide.application.terminal_service import TerminalService
 from dandy_ide.application.workspace_service import WorkspaceService
 from dandy_ide.domain.agent import (
@@ -58,7 +60,12 @@ from dandy_ide.domain.explorer import (
 from dandy_ide.domain.keymap import KeyChord, Keymap, display_spelling
 from dandy_ide.domain.navigation import NavigationHistory, NavigationLocation
 from dandy_ide.domain.ports import ActionWorker, ReadWorker, StatusWorker
-from dandy_ide.domain.palette import PaletteCategory, PaletteItem
+from dandy_ide.domain.palette import (
+    PaletteCategory,
+    PaletteItem,
+    discover_just_recipes,
+    is_valid_just_recipe_name,
+)
 from dandy_ide.domain.planning import (
     SPEC_MODE_AUTO,
     Deviation,
@@ -282,7 +289,12 @@ class IdeService:
 
         self.console = ConsoleService()
         self.git = GitWorkflowService(
-            self.explorer, self.console, self._bot, code=self.code, action_worker=action_worker
+            self.explorer,
+            self.console,
+            self._bot,
+            code=self.code,
+            action_worker=action_worker,
+            hint_lookup=self.chord_hint,
         )
         self.discover = DiscoverService(self._bot, console=self.console.console)
         self.planning = PlanningService(
@@ -292,6 +304,7 @@ class IdeService:
             head_sha_provider=lambda: self.code.head_sha() if self.code is not None else None,
             sentinel_runner=sentinel_runner,
             challenge_level_provider=lambda: self.settings.challenge_level,
+            hint_lookup=self.chord_hint,
         )
         self.palette = PaletteService()
 
@@ -520,8 +533,10 @@ class IdeService:
         self.workspace.inspected_deviation_id = None
         self.workspace.inspected_question_id = None
         self.workspace.inspected_tension_id = None
+        self.workspace.tension_counter_draft = ''
         self.workspace.tension_inspector_scroll = 0
         self.workspace.tension_slide.clear()
+        self.workspace.pending_tension_advance = None
         self.workspace.inspected_diagram = None
         self.workspace.show_archived_specs = False
         self.workspace.show_archived_chats = False
@@ -795,8 +810,10 @@ class IdeService:
         self.workspace.question_slide.clear()
         self.workspace.pending_question_advance = None
         self.workspace.inspected_tension_id = None
+        self.workspace.tension_counter_draft = ''
         self.workspace.tension_inspector_scroll = 0
         self.workspace.tension_slide.clear()
+        self.workspace.pending_tension_advance = None
         self.workspace.inspected_diagram = None
         self.workspace.spec_detail_scroll = 0
         self.workspace.spec_plans_expanded = False
@@ -1588,8 +1605,10 @@ class IdeService:
         self.select_panel('explore')
         self.explorer.set_mode(EXPLORE_MODE_FILES)
         self.explorer.open_file(str(config_path))
-        self.explorer.start_editing()
-        self.show_notice('Opened ~/.config/dandy/dandy.json — save (Ctrl+S) to reload')
+        self.explorer.begin_edit()
+        save_key = self.chord_hint('editor_save')
+        save_hint = f'save ({save_key})' if save_key else 'save'
+        self.show_notice(f'Opened ~/.config/dandy/dandy.json — {save_hint} to reload')
         self.emit(FeedbackEvent.SELECT)
         return True
 
@@ -1723,6 +1742,47 @@ class IdeService:
         self.terminal.run_file(file_path)
         self.emit(FeedbackEvent.CREATE)
         self.show_notice(f'Running {Path(file_path).name} in terminal')
+
+    def run_just_recipe_in_terminal(self, recipe_name: str, args: Sequence[str] = ()) -> str | None:
+        if not is_valid_just_recipe_name(recipe_name):
+            self.show_notice(f'Invalid just recipe: {recipe_name}')
+            self.emit(FeedbackEvent.ERROR)
+            return None
+        cleaned_args = [str(arg) for arg in args if str(arg).strip()]
+        matching = next(
+            (
+                recipe
+                for recipe in discover_just_recipes(self.project.root)
+                if recipe.name == recipe_name
+            ),
+            None,
+        )
+        execute = bool(cleaned_args) or matching is None or not matching.has_required_parameters
+        if cleaned_args:
+            if sys.platform == 'win32':
+                quoted_args = ' '.join(
+                    f'"{arg.replace(chr(34), chr(92) + chr(34))}"'
+                    if any(character.isspace() for character in arg)
+                    else arg
+                    for arg in cleaned_args
+                )
+            else:
+                quoted_args = ' '.join(shlex.quote(arg) for arg in cleaned_args)
+            command = f'just {recipe_name} {quoted_args}'
+        else:
+            command = f'just {recipe_name}'
+        tab_title = f'just {recipe_name}'
+        self.terminal.run_command_in_new_tab(
+            command, title=tab_title, execute=execute, animated=self.settings.animations
+        )
+        self.emit(FeedbackEvent.CREATE)
+        notice = (
+            f'Running {command} in new terminal'
+            if execute
+            else f'Prepared {command} in new terminal — enter arguments'
+        )
+        self.show_notice(notice)
+        return notice
 
     def open_terminal_link(self, target_path: str, *, line_number: int | None = None) -> bool:
         try:
@@ -2062,6 +2122,9 @@ class IdeService:
                 return None
             self.run_file_in_terminal(selected_file)
             return f'Running {Path(selected_file).name}'
+        if command_id.startswith('just_recipe:'):
+            recipe_name = command_id[len('just_recipe:') :]
+            return self.run_just_recipe_in_terminal(recipe_name)
         if command_id == 'agent_console':
             self.open_agent_console_in_debug()
             return 'Opened Agent Console in Debug Inspector'
@@ -2100,7 +2163,13 @@ class IdeService:
             if self.explorer.explorer.git_changes.commit_message.strip():
                 self.git_commit()
             else:
-                self.show_notice('Press c in Explore Changes to enter commit message')
+                commit_key = self.chord_hint('git_commit')
+                commit_cta = (
+                    f'Press {commit_key} in Explore Changes to enter commit message'
+                    if commit_key
+                    else 'Enter a commit message in Explore Changes'
+                )
+                self.show_notice(commit_cta)
             return self.notice or 'Git Commit'
         if command_id == 'git_toggle_amend':
             self.select_panel('explore')
@@ -2171,9 +2240,15 @@ class IdeService:
         linked_command = self.settings.chord_command(key)
         if linked_command is not None:
             self.settings.close_dropdown()
-            if self.settings.holds('keybindings') is not None and not self.keymap_open:
+            resolved_key = self.settings.holds(key) or key
+            if '.' in resolved_key:
+                parent_group = resolved_key.rsplit('.', 1)[0]
+                if self.settings.active_category() != parent_group:
+                    self.settings.select_group(parent_group)
+                self.settings.focus_rows(resolved_key)
+            elif self.settings.holds('keybindings') is not None and not self.keymap_open:
                 self.settings.select_group('keybindings')
-                self.settings.focus_rows(key)
+                self.settings.focus_rows(resolved_key)
             self.begin_rebind(linked_command)
             return
         self.settings.close_dropdown()
@@ -2358,11 +2433,43 @@ class IdeService:
     def chord_label(self, command: str) -> str:
         return display_spelling(self.keymap.chord_display(command))
 
+    def chord_hint(self, command: str) -> str:
+        return self.keymap.primary_hint(command)
+
+    def _focus_keymap_row(self, command: str) -> None:
+        if not self.keymap_open:
+            return
+        setting_key = self.settings.key_for_command(command)
+        if setting_key is None:
+            return
+        parent_group = setting_key.rsplit('.', 1)[0]
+        if self.settings.active_category() != parent_group:
+            self.settings.select_group(parent_group)
+        self.settings.focus_rows(setting_key)
+
     def begin_rebind(self, command: str) -> None:
         self.keymap.begin_capture(command)
-        if self.keymap_open and self.keymap.capturing is not None:
-            self.settings.focus_rows(f'keybindings.{command}')
+        if self.keymap.capturing is not None:
+            self._focus_keymap_row(command)
         self.emit(FeedbackEvent.NAVIGATE)
+
+    def begin_add_rebind(self, command: str) -> None:
+        self.keymap.begin_add_capture(command)
+        if self.keymap.capturing is not None:
+            self._focus_keymap_row(command)
+        self.emit(FeedbackEvent.NAVIGATE)
+
+    def remove_last_keybinding(self, command: str) -> bool:
+        removed = self.keymap.remove_last_binding(command)
+        if removed:
+            self.emit(FeedbackEvent.SELECT)
+        return removed
+
+    def unbind_keybinding(self, command: str) -> bool:
+        unbound = self.keymap.unbind(command)
+        if unbound:
+            self.emit(FeedbackEvent.SELECT)
+        return unbound
 
     def apply_rebind(self, chord: KeyChord | None) -> bool:
         ok = self.keymap.apply_capture(chord)
@@ -2645,7 +2752,9 @@ class IdeService:
             return ok
         if choice == 'keep':
             self.explorer.keep_local_edits_over_disk()
-            self.show_notice('Kept local edits — press Ctrl+S to overwrite disk')
+            save_key = self.chord_hint('editor_save')
+            save_suffix = f' — press {save_key} to overwrite disk' if save_key else ''
+            self.show_notice(f'Kept local edits{save_suffix}')
             self.emit(FeedbackEvent.NAVIGATE)
             return True
         return False
@@ -3434,7 +3543,9 @@ class IdeService:
         self._reconcile_archive_selection('spec')
         self._save_state()
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
-        self.show_notice('Remaking spec — revise end state or press Esc to discard')
+        esc_key = self.chord_hint('escape')
+        esc_suffix = f' or press {esc_key} to discard' if esc_key else ''
+        self.show_notice(f'Remaking spec — revise end state{esc_suffix}')
         return removed
 
     def select_spec(self, spec_id: str) -> Specification:
@@ -4213,8 +4324,10 @@ class IdeService:
         self.workspace.inspected_question_id = None
         self.workspace.pending_question_advance = None
         self.workspace.inspected_tension_id = None
+        self.workspace.tension_counter_draft = ''
         self.workspace.tension_inspector_scroll = 0
         self.workspace.tension_slide.clear()
+        self.workspace.pending_tension_advance = None
         self.workspace.inspected_deviation_id = target_deviation.id
         self.workspace.deviation_inspector_scroll = 0
         self.workspace.deviation_slide.clear()
@@ -4480,6 +4593,7 @@ class IdeService:
         self.workspace.tension_counter_draft = ''
         self.workspace.tension_inspector_scroll = 0
         self.workspace.tension_slide.clear()
+        self.workspace.pending_tension_advance = None
         self.emit(FeedbackEvent.OPEN_OVERLAY)
         return target_tension
 
@@ -4490,6 +4604,7 @@ class IdeService:
         self.workspace.tension_counter_draft = ''
         self.workspace.tension_inspector_scroll = 0
         self.workspace.tension_slide.clear()
+        self.workspace.pending_tension_advance = None
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
 
     def tension_context_for(
@@ -4516,6 +4631,7 @@ class IdeService:
         return context
 
     def step_inspected_tension(self, delta: int) -> SpecTension | None:
+        self.workspace.pending_tension_advance = None
         context = self.inspected_tension_context()
         if context is None:
             return None
@@ -4547,21 +4663,20 @@ class IdeService:
     ) -> None:
         if self.workspace.inspected_tension_id != resolved_tension_id:
             return
-        remaining = spec.open_tensions
-        if remaining:
-            next_tension = remaining[0]
-            self.workspace.tension_slide.start(
-                outgoing_id=resolved_tension_id,
-                direction=1,
-                outgoing_scroll=self.workspace.tension_inspector_scroll,
-                outgoing_acknowledged=True,
-                animate=self.settings.animations,
-            )
-            self.workspace.inspected_tension_id = next_tension.id
-            self.workspace.tension_counter_draft = ''
-            self.workspace.tension_inspector_scroll = 0
-        else:
-            self.close_tension_inspector()
+        self.workspace.tension_counter_draft = ''
+        total = len(spec.tensions)
+        current_pos = next(
+            (index for index, item in enumerate(spec.tensions) if item.id == resolved_tension_id), 0
+        )
+        next_target_id: str | None = None
+        for offset in range(1, total + 1):
+            candidate = spec.tensions[(current_pos + offset) % total]
+            if candidate.is_open:
+                next_target_id = candidate.id
+                break
+        self.workspace.pending_tension_advance = PendingInspectorAdvance(
+            source_id=resolved_tension_id, target_id=next_target_id
+        )
 
     def adopt_spec_tension(
         self, tension_id: str | None = None, *, spec_id: str | None = None
@@ -4685,8 +4800,10 @@ class IdeService:
         self.workspace.inspected_deviation_id = None
         self.workspace.pending_deviation_advance = None
         self.workspace.inspected_tension_id = None
+        self.workspace.tension_counter_draft = ''
         self.workspace.tension_inspector_scroll = 0
         self.workspace.tension_slide.clear()
+        self.workspace.pending_tension_advance = None
         self.workspace.inspected_question_id = target_question.id
         self.workspace.question_inspector_scroll = 0
         self.workspace.question_slide.clear()
@@ -5365,6 +5482,8 @@ class IdeService:
             candidates.append(max(0.0, self.workspace.pending_deviation_advance.remaining))
         if self.workspace.pending_question_advance is not None:
             candidates.append(max(0.0, self.workspace.pending_question_advance.remaining))
+        if self.workspace.pending_tension_advance is not None:
+            candidates.append(max(0.0, self.workspace.pending_tension_advance.remaining))
         return max(0.0, min(candidates))
 
     def _tick_pending_inspector_advances(self, dt: float) -> None:
@@ -5458,6 +5577,50 @@ class IdeService:
                         self.workspace.question_inspector_scroll = 0
                     else:
                         self.close_question_inspector()
+
+        pending_tension = self.workspace.pending_tension_advance
+        if pending_tension is not None:
+            if self.workspace.inspected_tension_id != pending_tension.source_id:
+                self.workspace.pending_tension_advance = None
+            else:
+                pending_tension.remaining -= dt
+                if pending_tension.remaining <= 0.0:
+                    self.workspace.pending_tension_advance = None
+                    context = self.tension_context_for(pending_tension.source_id)
+                    if context is None:
+                        self.close_tension_inspector()
+                        return
+                    spec, source_tension, position, total = context
+                    next_tension: SpecTension | None = None
+                    if pending_tension.target_id is not None:
+                        next_tension = next(
+                            (
+                                tension
+                                for tension in spec.tensions
+                                if tension.id == pending_tension.target_id and tension.is_open
+                            ),
+                            None,
+                        )
+                    if next_tension is None and total > 0:
+                        for offset in range(1, total + 1):
+                            candidate = spec.tensions[(position + offset) % total]
+                            if candidate.is_open:
+                                next_tension = candidate
+                                break
+                    if next_tension is not None:
+                        if next_tension.id != source_tension.id:
+                            self.workspace.tension_slide.start(
+                                outgoing_id=source_tension.id,
+                                direction=1,
+                                outgoing_scroll=self.workspace.tension_inspector_scroll,
+                                outgoing_acknowledged=not source_tension.is_open,
+                                animate=self.settings.animations,
+                            )
+                        self.workspace.inspected_tension_id = next_tension.id
+                        self.workspace.tension_counter_draft = ''
+                        self.workspace.tension_inspector_scroll = 0
+                    else:
+                        self.close_tension_inspector()
 
     def tick(self, dt: float) -> None:
         dt = max(dt, 0.0)
@@ -5838,15 +6001,21 @@ class IdeService:
     def _load_state(self) -> None:
         if self._state_repository is None:
             return
-        data = self._state_repository.load()
-        projects = data.get('projects')
+        load_project = getattr(self._state_repository, 'load_project', None)
         project_data: JsonObject = {}
-        if isinstance(projects, dict):
-            raw = projects.get(self.project.root)
-            if isinstance(raw, dict):
-                project_data = raw
-        elif 'specifications' in data:
-            project_data = data
+        if callable(load_project):
+            loaded_entry = load_project(self.project.root)
+            if isinstance(loaded_entry, dict):
+                project_data = loaded_entry
+        else:
+            data = self._state_repository.load()
+            projects = data.get('projects')
+            if isinstance(projects, dict):
+                raw = projects.get(self.project.root)
+                if isinstance(raw, dict):
+                    project_data = raw
+            elif 'specifications' in data:
+                project_data = data
         if project_data:
             self.planning.library = SpecificationLibrary.from_dict(project_data)
             self._reconcile_archive_selection('spec')
@@ -5926,10 +6095,6 @@ class IdeService:
         self._save_debounce_remaining = 0.0
         if self._state_repository is None:
             return
-        existing = self._state_repository.load()
-        projects = existing.get('projects')
-        if not isinstance(projects, dict):
-            projects = {}
         entry = self.planning.library.to_dict()
         entry['discover'] = self.discover.library.to_dict()
         entry['tree_width'] = self.explorer.explorer.tree_width
@@ -5948,5 +6113,15 @@ class IdeService:
             entry['agent_config_overrides'] = sanitize_agent_config_overrides(
                 self.workspace.agent_config_overrides
             )
+        save_project = getattr(self._state_repository, 'save_project', None)
+        if callable(save_project):
+            # measured: single-project incremental save avoids reloading the entire SQLite DB
+            # (~25-70ms) before every state flush on large workspaces.
+            save_project(self.project.root, entry, last_project=self.project.root)
+            return
+        existing = self._state_repository.load()
+        projects = existing.get('projects')
+        if not isinstance(projects, dict):
+            projects = {}
         projects[self.project.root] = entry
         self._state_repository.save({'last_project': self.project.root, 'projects': projects})

@@ -11,7 +11,7 @@ from dandy_ide.domain.workspace import SystemStats
 from dandy_ide.infrastructure.noop_runners import NoopCodeRepository
 from dandy_ide.infrastructure.visual_matrix.fixtures import _make_ide, _seed_rich_workspace
 from dandy_ide.infrastructure.visual_matrix.models import RenderContext, VisualScenario
-from dandy_ide.infrastructure.workspace_renderer import layout
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -539,7 +539,7 @@ index 4b12a0c..89d3e12 100644
 --- a/dandy_ide/domain/explorer/explorer.py
 +++ b/dandy_ide/domain/explorer/explorer.py
 @@ -1,11 +1,22 @@
-+from dandy_ide.domain.explorer.git_changes import (
++from dandy_ide.domain.explorer.git.changes import (
 +    EXPLORE_MODE_CHANGES,
 +    EXPLORE_MODE_FILES,
 +    GitChangesState,
@@ -2028,7 +2028,7 @@ def _s108_spec_classifying_dark(root: Path) -> RenderContext:
 
 
 def _seed_full_git_state(ide: IdeService) -> None:
-    from dandy_ide.domain.explorer.git_models import GitAheadBehind, GitBranch, GitCommit
+    from dandy_ide.domain.explorer.git.models import GitAheadBehind, GitBranch, GitCommit
 
     _attach_seeded_git(ide)
     changes = ide.explorer.explorer.git_changes
@@ -2126,7 +2126,7 @@ def _s112_explore_changes_discard_confirm_light(root: Path) -> RenderContext:
 
 
 def _s113_explore_git_history_dark(root: Path) -> RenderContext:
-    from dandy_ide.domain.explorer.git_changes import EXPLORE_MODE_HISTORY
+    from dandy_ide.domain.explorer.git.changes import EXPLORE_MODE_HISTORY
 
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
@@ -4187,7 +4187,7 @@ def _s218_discover_flowchart_lr_light(root: Path) -> RenderContext:
 
 
 def _s219_discover_diagram_source_toggle_dark(root: Path) -> RenderContext:
-    from dandy_ide.infrastructure.workspace_renderer.diagram_renderer import diagram_source_key
+    from dandy_ide.infrastructure.workspace_renderer.diagram.renderer import diagram_source_key
 
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
@@ -4431,7 +4431,7 @@ def _s225_discover_dense_labeled_flowchart_light(root: Path) -> RenderContext:
 
 
 def _build_project_switcher_remove_hover(root: Path, *, theme_mode: str) -> RenderContext:
-    from dandy_ide.infrastructure.workspace_renderer.layout import layout as compute_layout
+    from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout as compute_layout
 
     ide = _make_ide(root, theme_mode=theme_mode)
     _seed_rich_workspace(ide, root)
@@ -4577,7 +4577,8 @@ def _s234_settings_keybindings_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     ide.open_keymap_panel()
-    ide.settings.focus_rows('keybindings.maximize_window')
+    ide.settings.select_group('keybindings.navigation')
+    ide.settings.focus_rows('keybindings.navigation.panel_explore')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -5847,12 +5848,12 @@ def _seed_debug_inspector_snapshot(ide: IdeService, root: Path) -> None:
                 category='error',
             ),
             DiagnosticRecord(
-                timestamp='19:40:55',
-                level='TASK',
-                source='PlanBuilder',
-                message='Completed Task 2: Wire lazy Debug Inspector modal',
-                detail='Kind: task\nPlan: plan-debug-1 · Task: task-2',
-                category='console',
+                timestamp='app.log',
+                level='INFO',
+                source='dandy-ide.log',
+                message='Started detached Dandy IDE session (ModernGL GPU presenter)',
+                detail='File: ~/.cache/dandy/dandy-ide.log\n\nStarted detached Dandy IDE session (ModernGL GPU presenter)',
+                category='applog',
             ),
         ),
         process_entries=(
@@ -6046,9 +6047,12 @@ def _s286_terminal_split_panes_dark(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.select_panel('explore')
     _seed_terminal_output(ide, split=True)
-    ide.terminal.new_tab()
-    if ide.terminal.active_pane is not None:
-        ide.terminal.active_pane.default_title = 'python'
+    busy_tab = ide.terminal.new_tab(custom_title='just test-core')
+    if busy_tab.active_pane is not None:
+        busy_tab.active_pane.foreground_busy = True
+    error_tab = ide.terminal.new_tab(custom_title='just lint')
+    if error_tab.active_pane is not None:
+        error_tab.active_pane.screen.last_command_exit_code = 1
     ide.terminal.select_tab(ide.terminal.tabs[0].tab_id)
     ide.tick(0.5)
     return RenderContext(ide=ide)
@@ -6059,6 +6063,13 @@ def _s287_terminal_search_light(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.select_panel('explore')
     _seed_terminal_output(ide, split=False)
+    busy_tab = ide.terminal.new_tab(custom_title='just visual')
+    if busy_tab.active_pane is not None:
+        busy_tab.active_pane.foreground_busy = True
+    error_tab = ide.terminal.new_tab(custom_title='just smoke')
+    if error_tab.active_pane is not None:
+        error_tab.active_pane.screen.last_command_exit_code = 1
+    ide.terminal.select_tab(ide.terminal.tabs[0].tab_id)
     ide.terminal.open_search()
     ide.terminal.set_search_query('passed')
     ide.tick(0.5)
@@ -6080,6 +6091,13 @@ def _s289_terminal_collapsed_running_agent_dark(root: Path) -> RenderContext:
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-terminal-collapsed')
     _seed_terminal_output(ide, split=False)
+    busy_tab = ide.terminal.new_tab(custom_title='just test-core')
+    if busy_tab.active_pane is not None:
+        busy_tab.active_pane.foreground_busy = True
+    error_tab = ide.terminal.new_tab(custom_title='just lint')
+    if error_tab.active_pane is not None:
+        error_tab.active_pane.screen.last_command_exit_code = 1
+    ide.terminal.select_tab(ide.terminal.tabs[0].tab_id)
     ide.terminal.collapse(animated=False)
     ide.workspace.spec_plans_expanded = True
     ide.select_panel('spec')
@@ -6337,6 +6355,30 @@ def _s300_settings_intelligence_dark(root: Path) -> RenderContext:
     ide.toggle_settings()
     ide.settings.open_group('intelligence')
     ide.tick(0.5)
+    return RenderContext(ide=ide)
+
+
+def _s301_autumn_breeze_squall_dark(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='dark')
+    _seed_rich_workspace(ide, root)
+    ide.settings.autumn_breeze = 'squall'
+    ide.select_panel('spec')
+    ide.set_spec_focus_area('detail')
+    ide.tick(2.4)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
+    return RenderContext(ide=ide)
+
+
+def _s302_autumn_breeze_gust_light(root: Path) -> RenderContext:
+    ide = _make_ide(root, theme_mode='light')
+    _seed_rich_workspace(ide, root)
+    ide.settings.autumn_breeze = 'gust'
+    ide.select_panel('explore')
+    ide.explorer_open_file(str(root / 'dandy_ide' / 'infrastructure' / 'sound.py'))
+    ide.tick(2.4)
+    ide.notice = ''
+    ide._notice_remaining = 0.0
     return RenderContext(ide=ide)
 
 
@@ -7840,5 +7882,15 @@ SCENARIOS: tuple[VisualScenario, ...] = (
         '300_settings_intelligence_dark',
         'Dark theme Settings modal on Intelligence category showing 3-way Challenge Level segmented control (Off / Balanced / Relentless)',
         _s300_settings_intelligence_dark,
+    ),
+    VisualScenario(
+        '301_autumn_breeze_squall_dark',
+        'Dark theme Spec FULL with Autumn Breeze Squall showing warm tumbling leaves drifting across the workspace',
+        _s301_autumn_breeze_squall_dark,
+    ),
+    VisualScenario(
+        '302_autumn_breeze_gust_light',
+        'Light theme Explore FULL with Autumn Breeze Gust showing darker inked autumn leaves drifting over code',
+        _s302_autumn_breeze_gust_light,
     ),
 )

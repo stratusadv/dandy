@@ -1,4 +1,4 @@
-from dandy_ide.infrastructure.intelligence.tools.ide_tools import (
+from dandy_ide.infrastructure.intelligence.tools.ide.tools import (
     VALID_IDE_ACTIONS,
     build_ide_action_tools,
     build_ide_inspection_tools,

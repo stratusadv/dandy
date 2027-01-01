@@ -7,7 +7,7 @@ from dandy_ide.domain.explorer import (
     MARKDOWN_VIEW_SOURCE,
 )
 from dandy_ide.domain.workspace import PanelViewState
-from dandy_ide.infrastructure.workspace_renderer.explore_image import compute_image_fit_scale
+from dandy_ide.infrastructure.workspace_renderer.explore.image import compute_image_fit_scale
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     PanelWidgets,
     hovered_vertical_row_index,

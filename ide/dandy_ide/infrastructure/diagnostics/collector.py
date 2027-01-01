@@ -293,7 +293,7 @@ def _collect_console_items(service: Any) -> list[ConsoleDebugItem]:
     return items
 
 
-def _collect_log_records(service: Any, sink: DiagnosticSink) -> list[DiagnosticRecord]:
+def _collect_log_records(sink: DiagnosticSink) -> list[DiagnosticRecord]:
     records: list[DiagnosticRecord] = [
         DiagnosticRecord(
             timestamp=captured.timestamp,
@@ -305,34 +305,6 @@ def _collect_log_records(service: Any, sink: DiagnosticSink) -> list[DiagnosticR
         )
         for captured in reversed(sink.snapshot())
     ]
-
-    console_svc = getattr(service, 'console', None)
-    console_state = getattr(console_svc, 'console', None)
-    console_entries = list(getattr(console_state, 'entries', ()) or ())
-    for entry in reversed(console_entries[-120:]):
-        kind_val = str(getattr(entry, 'kind', 'system'))
-        level = (
-            'ERROR'
-            if kind_val == 'error'
-            else ('WARN' if kind_val == 'deviation' else kind_val.upper())
-        )
-        records.append(
-            DiagnosticRecord(
-                timestamp=str(getattr(entry, 'timestamp', '')),
-                level=level,
-                source=str(getattr(entry, 'source', 'console')),
-                message=str(redact_debug_value(str(getattr(entry, 'message', '')))),
-                detail=str(
-                    redact_debug_value(
-                        f'Kind: {kind_val}\n'
-                        f'Plan: {getattr(entry, "plan_id", None)} · Task: {getattr(entry, "task_id", None)}\n'
-                        f'Session: {getattr(entry, "session_key", None)}\n\n'
-                        f'{getattr(entry, "message", "")}'
-                    )
-                ),
-                category='console',
-            )
-        )
 
     app_log_path = user_cache_directory() / DETACHED_LOG_FILENAME
     for line in reversed(_read_tail_lines(app_log_path)):
@@ -796,7 +768,7 @@ class IdeDiagnosticsCollector:
                 self._sink.record_exception('diagnostics.runtime_metrics', error)
         frame_perf = _frame_perf_from_metrics(raw_metrics)
 
-        log_records = _collect_log_records(service, self._sink)
+        log_records = _collect_log_records(self._sink)
         console_items = _collect_console_items(service)
         process_entries = _collect_process_entries(
             service, include_thread_stacks=include_thread_stacks

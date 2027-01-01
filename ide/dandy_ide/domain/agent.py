@@ -389,6 +389,8 @@ class DiscoverWorkspaceAction:
     add_tasks: tuple[str, ...] = ()
     convert_to_full: bool = False
     operation: str = ''
+    just_recipe: str = ''
+    just_args: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

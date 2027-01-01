@@ -5,7 +5,7 @@ import pygame
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.terminal.cells import ColorKind, TerminalColor, TerminalRow, xterm_256_to_rgb
 from dandy_ide.domain.terminal.screen import CursorStyle
-from dandy_ide.domain.terminal.session import TerminalPane
+from dandy_ide.domain.terminal.session import TerminalPane, TerminalStatus
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_HEADER_PX, ICON_INLINE_PX
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     TerminalPaneGeometry,
@@ -38,6 +38,15 @@ _ROW_SURFACE_CACHE: OrderedDict[tuple[object, ...], pygame.Surface] = OrderedDic
 
 def clear_terminal_row_cache() -> None:
     _ROW_SURFACE_CACHE.clear()
+
+
+def _terminal_status_color(painter: Painter, status: TerminalStatus) -> tuple[int, int, int]:
+    theme = painter.theme
+    if status == TerminalStatus.BUSY:
+        return theme.color('status_in_progress')
+    if status == TerminalStatus.ERROR:
+        return theme.color('status_errored')
+    return theme.color('status_complete')
 
 
 def _blend_color(
@@ -94,7 +103,12 @@ def draw(
         _draw_expanded_header(painter, widgets, ide, mouse_pos=mouse_pos)
     else:
         _draw_collapsed_header(
-            painter, widgets, ide, header.left + painter.scaled_pixels(12), active_workers
+            painter,
+            widgets,
+            ide,
+            header.left + painter.scaled_pixels(12),
+            active_workers,
+            mouse_pos=mouse_pos,
         )
 
     splitter = widgets['splitter']
@@ -109,7 +123,6 @@ def draw(
         painter.surface, border_color, (rect.left, rect.top), (rect.right, rect.top), border_width
     )
 
-    # Shared Halt / Resume pill on right
     if widgets['halt'] is not None:
         painter.button(widgets['halt'], 'Halt', theme.color('status_halted'), primary=True)
     elif widgets['resume'] is not None:
@@ -135,7 +148,13 @@ def draw(
 
 
 def _draw_collapsed_header(
-    painter: Painter, widgets: TerminalWidgets, ide: IdeService, left_x: int, active_workers: int
+    painter: Painter,
+    widgets: TerminalWidgets,
+    ide: IdeService,
+    left_x: int,
+    active_workers: int,
+    *,
+    mouse_pos: tuple[int, int] | None = None,
 ) -> None:
     theme = painter.theme
     header = widgets['header']
@@ -162,25 +181,71 @@ def _draw_collapsed_header(
             painter.pill(badge_rect, badge_text, theme.panel('task'))
             right_bound = badge_rect.left - painter.scaled_pixels(8)
 
+    collapsed_tabs = widgets['collapsed_tabs']
+    if collapsed_tabs:
+        status_by_id = {tab.tab_id: tab.status for tab in terminal_svc.tabs}
+        active_tab_id = terminal_svc.workspace.active_tab_id
+        chip_radius = painter.scaled_pixels(4)
+        dot_radius = painter.indicator_dot_radius
+        last_chip_right = cursor_x
+        for tab_id, title, chip_rect in collapsed_tabs:
+            status = status_by_id.get(tab_id, TerminalStatus.IDLE)
+            status_color = _terminal_status_color(painter, status)
+            is_active = tab_id == active_tab_id
+            hovered = mouse_pos is not None and chip_rect.collidepoint(mouse_pos)
+            fill = theme.selected_row if is_active else (theme.box if hovered else theme.background)
+            border = theme.border_strong if (is_active or hovered) else theme.border
+            painter.box(chip_rect, border=border, fill=fill, radius=chip_radius)
+            is_dot_only = chip_rect.width < painter.scaled_pixels(40)
+            if is_dot_only:
+                painter.indicator_dot(chip_rect.center, status_color)
+            else:
+                dot_cx = chip_rect.left + painter.scaled_pixels(8) + dot_radius
+                painter.indicator_dot((dot_cx, chip_rect.centery), status_color)
+                label_left = dot_cx + dot_radius + painter.scaled_pixels(6)
+                label_rect = pygame.Rect(
+                    label_left,
+                    chip_rect.top,
+                    max(6, chip_rect.right - label_left - painter.scaled_pixels(6)),
+                    chip_rect.height,
+                )
+                painter.clipped(
+                    title,
+                    label_rect,
+                    theme.text if (is_active or hovered) else theme.muted,
+                    small=True,
+                    pad=0,
+                )
+            last_chip_right = chip_rect.right
+
+        hidden_count = len(terminal_svc.tabs) - len(collapsed_tabs)
+        if hidden_count > 0:
+            overflow_x = last_chip_right + painter.scaled_pixels(6)
+            overflow_w = right_bound - overflow_x
+            if overflow_w > painter.scaled_pixels(20):
+                painter.clipped(
+                    f'+{hidden_count}',
+                    pygame.Rect(overflow_x, header.top, overflow_w, header.height),
+                    theme.muted,
+                    small=True,
+                    pad=0,
+                )
+        return
+
     summary_w = right_bound - cursor_x
     if summary_w <= painter.scaled_pixels(24):
         return
 
-    active_pane = terminal_svc.active_pane
-    tab_count = len(terminal_svc.tabs)
-    if active_pane is not None:
-        status = f'exited ({active_pane.exit_code})' if active_pane.exited else 'running'
-        cwd_part = f' · {active_pane.short_cwd}' if active_pane.short_cwd else ''
-        tabs_part = f' · {tab_count} tabs' if tab_count > 1 else ''
-        summary = f'{active_pane.title}{cwd_part}{tabs_part} ({status})'
-        color = theme.warning if active_pane.exited else theme.muted
-    else:
-        summary = 'Ctrl+` to open interactive terminal'
-        color = theme.muted
+    toggle_key = ide.chord_hint('terminal')
+    collapsed_hint = (
+        f'{toggle_key} to open interactive terminal'
+        if toggle_key
+        else 'Click to open interactive terminal'
+    )
     painter.clipped(
-        summary,
+        collapsed_hint,
         pygame.Rect(cursor_x, header.top, summary_w, header.height),
-        color,
+        theme.muted,
         small=True,
         pad=0,
     )
@@ -241,6 +306,8 @@ def _draw_expanded_header(
     active_tab_id = terminal_svc.workspace.active_tab_id
 
     active_tab_fill = theme.selected_row if theme.is_light else theme.field
+    status_by_id = {tab.tab_id: tab.status for tab in terminal_svc.tabs}
+    dot_radius = painter.indicator_dot_radius
     for tab_id, title, tab_rect, close_rect in widgets['tabs']:
         is_active = tab_id == active_tab_id
         hovered = mouse_pos is not None and tab_rect.collidepoint(mouse_pos)
@@ -273,10 +340,17 @@ def _draw_expanded_header(
                 ),
             )
 
+        status_color = _terminal_status_color(
+            painter, status_by_id.get(tab_id, TerminalStatus.IDLE)
+        )
+        dot_cx = tab_rect.left + painter.scaled_pixels(10) + dot_radius
+        painter.indicator_dot((dot_cx, tab_rect.centery), status_color)
+
+        label_left = dot_cx + dot_radius + painter.scaled_pixels(6)
         label_rect = pygame.Rect(
-            tab_rect.left + painter.scaled_pixels(10),
+            label_left,
             tab_rect.top,
-            max(8, close_rect.left - tab_rect.left - painter.scaled_pixels(12)),
+            max(8, close_rect.left - label_left - painter.scaled_pixels(4)),
             tab_rect.height,
         )
         painter.clipped(
@@ -477,9 +551,13 @@ def _draw_body(
 
     active_tab = terminal_svc.active_tab
     if active_tab is None or not widgets['panes']:
-        painter.centered(
-            'Press + or Ctrl+` to launch a terminal session.', body, theme.muted, small=True
+        toggle_key = ide.chord_hint('terminal')
+        empty_hint = (
+            f'Press + or {toggle_key} to launch a terminal session.'
+            if toggle_key
+            else 'Press + to launch a terminal session.'
         )
+        painter.centered(empty_hint, body, theme.muted, small=True)
         return
 
     pane_by_id = {pane.pane_id: pane for pane in active_tab.panes}
@@ -703,7 +781,6 @@ def _draw_pane(
                 sel_surf.fill((sel_rgb[0], sel_rgb[1], sel_rgb[2], 130))
                 painter.surface.blit(sel_surf, sel_rect.topleft)
 
-        # Hovered file/URL link underline
         if (
             hovered_link is not None
             and hovered_link.pane_id == pane.pane_id
@@ -720,7 +797,6 @@ def _draw_pane(
                 2,
             )
 
-    # Cursor rendering when scrolled to bottom
     if pane.scroll_offset == 0 and pane.screen.modes.cursor_visible and not pane.exited:
         cursor_x = text_rect.left + pane.screen.cursor_column * cell_width
         cursor_y = text_rect.top + pane.screen.cursor_row * cell_height
@@ -749,7 +825,6 @@ def _draw_pane(
                 visible_override=pane.cursor_blink_visible,
             )
 
-    # Split pane active highlight bar & close icon
     if show_pane_border and is_active_pane:
         accent = theme.accent if ide.terminal.is_focused else theme.border_strong
         pygame.draw.rect(
@@ -777,7 +852,6 @@ def _draw_pane(
     if restart_btn is not None:
         painter.button(restart_btn, 'Restart', theme.warning, primary=True)
 
-    # Scrollbar
     scrollbar = geom['scrollbar']
     scrollback_len = pane.screen.scrollback_count
     if scrollbar is not None and scrollback_len > 0:

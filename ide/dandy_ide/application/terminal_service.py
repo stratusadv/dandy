@@ -221,6 +221,7 @@ class TerminalService:
         rows: int | None = None,
         activate_venv: bool | None = None,
         initial_command: str | None = None,
+        execute_initial_command: bool = True,
     ) -> TerminalPane:
         resolved_cwd = cwd if cwd and Path(cwd).is_dir() else self._project_root
         resolved_profile_id = profile_id if profile_id is not None else self.default_profile
@@ -261,8 +262,9 @@ class TerminalService:
             else:
                 self._processes[pane.pane_id] = process
                 if initial_command:
-                    newline = '\r'
-                    process.write((initial_command.rstrip('\r\n') + newline).encode('utf-8'))
+                    cleaned = initial_command.rstrip('\r\n')
+                    suffix = '\r' if execute_initial_command else ' '
+                    process.write((cleaned + suffix).encode('utf-8'))
         return pane
 
     def new_tab(
@@ -271,7 +273,9 @@ class TerminalService:
         cwd: str | None = None,
         profile_id: str | None = None,
         initial_command: str | None = None,
+        execute_initial_command: bool = True,
         activate_venv: bool | None = None,
+        custom_title: str = '',
     ) -> TerminalTab:
         with self._state_lock:
             pane = self._spawn_pane(
@@ -279,8 +283,14 @@ class TerminalService:
                 profile_id=profile_id,
                 activate_venv=activate_venv,
                 initial_command=initial_command,
+                execute_initial_command=execute_initial_command,
             )
-            tab = TerminalTab(tab_id=uuid4().hex[:10], panes=[pane], active_pane_id=pane.pane_id)
+            tab = TerminalTab(
+                tab_id=uuid4().hex[:10],
+                panes=[pane],
+                active_pane_id=pane.pane_id,
+                custom_title=custom_title,
+            )
             workspace = self.workspace
             workspace.tabs.append(tab)
             workspace.active_tab_id = tab.tab_id
@@ -416,6 +426,7 @@ class TerminalService:
         pane.parser.reset()
         pane.exited = False
         pane.exit_code = None
+        pane.foreground_busy = False
         pane.scroll_to_bottom()
         pane.clear_selection()
         if self._spawner is not None:
@@ -501,6 +512,17 @@ class TerminalService:
         assert tab is not None
         return tab
 
+    def run_command_in_new_tab(
+        self, command: str, *, title: str = '', execute: bool = True, animated: bool = True
+    ) -> TerminalTab:
+        self.open(animated=animated, focus=True, ensure_tab=False)
+        return self.new_tab(
+            cwd=self._project_root,
+            initial_command=command,
+            execute_initial_command=execute,
+            custom_title=title,
+        )
+
     def resize_pane(self, pane_id: str, columns: int, rows: int) -> bool:
         pane = self._resolve_pane(pane_id)
         if pane is None:
@@ -543,8 +565,16 @@ class TerminalService:
                                 if process.is_alive:
                                     process.write(response)
                         if not pane.exited and not process.is_alive:
+                            pane.foreground_busy = False
                             exited_panes.append((workspace, tab, pane))
                             had_updates = True
+                        elif not pane.exited:
+                            process_busy = bool(process.has_foreground_child)
+                            if pane.foreground_busy != process_busy:
+                                if process_busy and not pane.foreground_busy:
+                                    pane.screen.last_command_exit_code = None
+                                pane.foreground_busy = process_busy
+                                had_updates = True
             for workspace, tab, pane in exited_panes:
                 if len(tab.panes) > 1:
                     self._close_process(pane.pane_id)
@@ -569,8 +599,6 @@ class TerminalService:
                 self.is_focused and active is not None and pane.pane_id == active.pane_id
             )
             pane.tick(dt, focused=is_focused_pane, blink_enabled=self.cursor_blink)
-
-    # --- In-terminal search ---
 
     def open_search(self) -> None:
         if not self.drawer.open:
@@ -627,8 +655,6 @@ class TerminalService:
         if pane is not None and match is not None:
             pane.scroll_to_absolute_line(match.absolute_line)
 
-    # --- Read-only snapshot for Discover & MCP (always available) ---
-
     # Dynamic seam: JSON-serializable snapshot payload consumed by Discover tools and MCP responses.
     def snapshot_for_agent(
         self, *, max_lines: int = 120, tab_id: str | None = None, pane_id: str | None = None
@@ -655,6 +681,7 @@ class TerminalService:
                             'rows': pane.screen.rows,
                             'alternate_screen': pane.screen.modes.alternate_screen,
                             'alive': not pane.exited,
+                            'status': pane.status.value,
                             'exit_code': pane.exit_code,
                             'output': '\n'.join(lines),
                             'line_count': len(lines),
@@ -664,6 +691,7 @@ class TerminalService:
                     {
                         'tab_id': tab.tab_id,
                         'title': tab.title,
+                        'status': tab.status.value,
                         'active': tab.tab_id == workspace.active_tab_id,
                         'active_pane_id': tab.active_pane_id,
                         'panes': panes_payload,

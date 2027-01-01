@@ -53,25 +53,16 @@ def test_planning_models_round_trip_timing_and_completion_summary() -> None:
     spec.complete_zero_state(['Fact 1'])
     spec.completion_summary = 'Implemented timing and verified all checks.'
     spec.timing = WorkTiming(
-        created_at=1000.0,
-        started_at=1010.0,
-        completed_at=1210.0,
-        active_seconds=120.0,
+        created_at=1000.0, started_at=1010.0, completed_at=1210.0, active_seconds=120.0
     )
     plan = spec.add_plan('Core Plan', 'Core done')
     plan.sentinel_summary = 'Passed (just smoke, pytest)'
     plan.timing = WorkTiming(
-        created_at=1005.0,
-        started_at=1010.0,
-        completed_at=1150.0,
-        active_seconds=100.0,
+        created_at=1005.0, started_at=1010.0, completed_at=1150.0, active_seconds=100.0
     )
     task = plan.add_task('Wire timing')
     task.timing = WorkTiming(
-        created_at=1006.0,
-        started_at=1010.0,
-        completed_at=1090.0,
-        active_seconds=80.0,
+        created_at=1006.0, started_at=1010.0, completed_at=1090.0, active_seconds=80.0
     )
 
     payload = spec.to_dict()

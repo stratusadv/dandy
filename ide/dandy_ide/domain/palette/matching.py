@@ -25,6 +25,19 @@ _EXPLICIT_CATEGORY_PREFIXES: tuple[tuple[str, PaletteCategory], ...] = (
 
 _MAX_DP_TOKEN_LENGTH = 32
 _MAX_DP_TEXT_LENGTH = 160
+_MAX_DP_TOTAL_POSITIONS = 40
+_ASCII_CHAR_BITS: tuple[int, ...] = tuple(1 << code for code in range(128))
+
+
+def text_char_mask(text_lower: str) -> int:
+    """Compute a 128-bit ASCII presence mask for O(1) non-match rejection."""
+    mask = 0
+    bits = _ASCII_CHAR_BITS
+    for character in text_lower:
+        code = ord(character)
+        if code < 128:
+            mask |= bits[code]
+    return mask
 
 
 @dataclass(frozen=True)
@@ -271,6 +284,241 @@ def score_text_match(token: str, text: str, text_lower: str) -> tuple[int, tuple
         best_substring_score if best_substring_score is not None else 0,
         tuple(range(best_substring_start, best_substring_start + token_len)),
     )
+
+
+def _greedy_subsequence_bounds(
+    token: str, text: str, text_lower: str
+) -> tuple[int, int, int] | None:
+    scan_index = 0
+    first_position = -1
+    last_position = -1
+    greedy_bonus = 0
+    previous_greedy = -2
+    for character in token:
+        found = text_lower.find(character, scan_index)
+        if found == -1:
+            return None
+        if first_position == -1:
+            first_position = found
+        if found == previous_greedy + 1:
+            greedy_bonus += 30
+        else:
+            greedy_bonus += _boundary_bonus(text, found)
+        previous_greedy = found
+        last_position = found
+        scan_index = found + 1
+    return first_position, last_position, greedy_bonus
+
+
+def _collect_fuzzy_position_lists(
+    token: str, text: str, text_lower: str
+) -> tuple[list[list[int]], dict[int, int]] | None:
+    match_lists: list[list[int]] = []
+    boundary_cache: dict[int, int] = {}
+    total_positions = 0
+    for character in token:
+        positions: list[int] = []
+        position = text_lower.find(character)
+        while position != -1:
+            positions.append(position)
+            total_positions += 1
+            if total_positions > _MAX_DP_TOTAL_POSITIONS:
+                return None
+            if position not in boundary_cache:
+                boundary_cache[position] = _boundary_bonus(text, position)
+            position = text_lower.find(character, position + 1)
+        match_lists.append(positions)
+    return match_lists, boundary_cache
+
+
+def _score_fuzzy_subsequence_value(token: str, text: str, text_lower: str) -> int | None:
+    """Score-only fuzzy subsequence matcher avoiding highlight position allocations."""
+    token_len = len(token)
+    text_len = len(text_lower)
+    if token_len == 1:
+        return None
+
+    greedy_bounds = _greedy_subsequence_bounds(token, text, text_lower)
+    if greedy_bounds is None:
+        return None
+    first_position, last_position, greedy_bonus = greedy_bounds
+
+    if token_len > _MAX_DP_TOKEN_LENGTH or text_len > _MAX_DP_TEXT_LENGTH:
+        span = last_position - first_position + 1
+        return max(90, 260 - min(120, span - token_len) - min(50, first_position))
+
+    collected = _collect_fuzzy_position_lists(token, text, text_lower)
+    if collected is None:
+        span_overhead = (last_position - first_position + 1) - token_len
+        span_penalty = min(90, span_overhead * 3)
+        length_penalty = min(55, (text_len - token_len) // 2)
+        per_char = (16 * token_len + greedy_bonus - min(24, first_position)) / token_len
+        return max(60, min(485, round(120 + per_char * 6.5) - span_penalty - length_penalty))
+    match_lists, boundary_cache = collected
+
+    prev_positions = match_lists[0]
+    prev_scores = [16 + boundary_cache[position] - min(24, position) for position in prev_positions]
+    prev_starts = list(prev_positions)
+
+    for token_index in range(1, token_len):
+        curr_positions = match_lists[token_index]
+        curr_scores: list[int] = []
+        curr_starts: list[int] = []
+        for position in curr_positions:
+            best_score = -10_000_000
+            best_start = position
+            position_bonus = boundary_cache[position]
+            for prev_index, prev_position in enumerate(prev_positions):
+                if prev_position >= position:
+                    break
+                prev_val = prev_scores[prev_index]
+                if prev_val <= -9_000_000:
+                    continue
+                if position == prev_position + 1:
+                    transition = 30
+                else:
+                    gap = position - prev_position - 1
+                    transition = position_bonus - min(18, gap * 2)
+                candidate = prev_val + 16 + transition
+                if candidate > best_score:
+                    best_score = candidate
+                    best_start = prev_starts[prev_index]
+            curr_scores.append(best_score)
+            curr_starts.append(best_start)
+        prev_positions = curr_positions
+        prev_scores = curr_scores
+        prev_starts = curr_starts
+
+    best_final_index = -1
+    best_final_score = -10_000_000
+    for index, score_val in enumerate(prev_scores):
+        if score_val > best_final_score:
+            best_final_score = score_val
+            best_final_index = index
+    if best_final_index == -1 or best_final_score <= -9_000_000:
+        return None
+
+    per_char = best_final_score / token_len
+    span_overhead = (
+        prev_positions[best_final_index] - prev_starts[best_final_index] + 1
+    ) - token_len
+    span_penalty = min(90, span_overhead * 3)
+    length_penalty = min(55, (text_len - token_len) // 2)
+    return max(60, min(485, round(120 + per_char * 6.5) - span_penalty - length_penalty))
+
+
+def score_text_match_value(token: str, text: str, text_lower: str) -> int | None:
+    """Score-only text match used by CommandPalette.filtered() to skip position tuple allocations."""
+    token_len = len(token)
+    text_len = len(text_lower)
+    if token_len == 0 or token_len > text_len:
+        return None
+
+    first_found = text_lower.find(token)
+    if first_found == -1:
+        if token_len == 1:
+            return None
+        return _score_fuzzy_subsequence_value(token, text, text_lower)
+
+    if token_len == text_len:
+        return 1000
+
+    last_sep = max(text_lower.rfind('/'), text_lower.rfind('\\'))
+    dot_index = text_lower.rfind('.')
+    if dot_index > last_sep + 1 and text_lower[last_sep + 1 : dot_index] == token:
+        stem_base = 945 if last_sep == -1 else 910
+        return stem_base - min(60, text_len - token_len)
+
+    best_substring_score: int | None = None
+    found = first_found
+    length_penalty = min(65, text_len - token_len)
+    while found != -1:
+        end_pos = found + token_len
+        ends_on_boundary = end_pos == text_len or _is_boundary_at(text, end_pos)
+        if found == 0:
+            candidate = 840 + (45 if ends_on_boundary else 0) - length_penalty
+        elif text[found - 1] in _PATH_SEPARATORS:
+            candidate = 795 + (40 if ends_on_boundary else 0) - length_penalty
+        elif _is_boundary_at(text, found):
+            candidate = 735 + (35 if ends_on_boundary else 0) - min(40, found) - length_penalty
+        else:
+            candidate = 520 + (20 if ends_on_boundary else 0) - min(50, found * 2) - length_penalty
+        if best_substring_score is None or candidate > best_substring_score:
+            best_substring_score = candidate
+        found = text_lower.find(token, found + 1)
+
+    return best_substring_score if best_substring_score is not None else 0
+
+
+def score_palette_item_score(
+    parsed: ParsedPaletteQuery,
+    *,
+    title: str,
+    title_lower: str,
+    subtitle: str,
+    subtitle_lower: str,
+    category_value: str,
+    title_mask: int,
+    subtitle_mask: int,
+    category_mask: int,
+    token_masks: tuple[int, ...],
+    base_priority: int = 0,
+) -> int | None:
+    """Fast score-only palette matcher using precomputed ASCII bitmasks for O(1) rejection."""
+    if not parsed.tokens:
+        return 100 + base_priority
+
+    total_token_score = 0
+    all_in_title = True
+
+    for token, token_mask in zip(parsed.tokens, token_masks, strict=True):
+        is_path_token = '/' in token or '\\' in token
+        best_score: int | None = None
+        matched_title = False
+
+        if not is_path_token and (title_mask & token_mask) == token_mask:
+            title_score = score_text_match_value(token, title, title_lower)
+            if title_score is not None:
+                best_score = title_score
+                matched_title = True
+
+        if (
+            subtitle
+            and (subtitle_mask & token_mask) == token_mask
+            and (is_path_token or best_score is None or best_score < 680)
+        ):
+            sub_raw_score = score_text_match_value(token, subtitle, subtitle_lower)
+            if sub_raw_score is not None and (is_path_token or sub_raw_score >= 220):
+                sub_weight = 0.95 if is_path_token else 0.68
+                weighted_sub = round(sub_raw_score * sub_weight)
+                if best_score is None or weighted_sub > best_score:
+                    best_score = weighted_sub
+                    matched_title = False
+
+        if best_score is None and category_value and (category_mask & token_mask) == token_mask:
+            category_score = score_text_match_value(token, category_value, category_value)
+            if category_score is not None:
+                best_score = round(category_score * 0.35)
+                matched_title = False
+
+        if best_score is None:
+            return None
+
+        total_token_score += best_score
+        if not matched_title:
+            all_in_title = False
+
+    token_count = len(parsed.tokens)
+    average_score = round(total_token_score / token_count)
+    if token_count > 1:
+        if all_in_title:
+            average_score += 55
+        if parsed.text in title_lower:
+            average_score += 75
+        elif parsed.text in subtitle_lower:
+            average_score += 30
+
+    return average_score + base_priority
 
 
 def score_palette_item(

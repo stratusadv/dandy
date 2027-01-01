@@ -25,14 +25,14 @@ from dandy_ide.infrastructure.intelligence import (
     DandyBotRunner,
     ensure_dandy_environment,
 )
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
-from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.git.code_repository import GitCodeRepository
 from dandy_ide.infrastructure.icons import default_icon_library
 from dandy_ide.infrastructure.icons.sheet import render_icon_sheet
-from dandy_ide.infrastructure.image_repository import FileImageRepository
+from dandy_ide.infrastructure.image.repository import FileImageRepository
 from dandy_ide.infrastructure.screenshot import capture_workspace
-from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 
 DEFAULT_SCREENSHOT_DIR = Path('screenshots')
 

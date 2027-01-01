@@ -10,16 +10,18 @@ import pytest
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.agent import AgentResult, BotResult, ConnectionInfo
-from dandy_ide.domain.diagnostics.models import DEBUG_TAB_LOGS, DEBUG_TAB_PROCESSES, DEBUG_TAB_WORKSPACE
+from dandy_ide.domain.console import ConsoleEntryKind
+from dandy_ide.domain.diagnostics.models import (
+    DEBUG_TAB_LOGS,
+    DEBUG_TAB_PROCESSES,
+    DEBUG_TAB_WORKSPACE,
+)
 from dandy_ide.domain.diagnostics.report import format_debug_report_markdown
 from dandy_ide.domain.explorer import FileNode, RepoSearchResult
 from dandy_ide.domain.keymap import COMMANDS, Keymap, parse_chord
 from dandy_ide.domain.workspace import SystemStats
 from dandy_ide.infrastructure.diagnostics.collector import IdeDiagnosticsCollector
-from dandy_ide.infrastructure.diagnostics.exporter import (
-    export_debug_bundle,
-    redact_debug_value,
-)
+from dandy_ide.infrastructure.diagnostics.exporter import export_debug_bundle, redact_debug_value
 from dandy_ide.infrastructure.diagnostics.sink import DiagnosticSink
 from dandy_ide.infrastructure.sqlite_state import SqliteStateRepository
 from dandy_ide.infrastructure.state_paths import workspace_db_path
@@ -89,7 +91,9 @@ class _FakeBot:
 
 
 class _FakeSearch:
-    def search(self, root_path: str, query: str, *, case_sensitive: bool = False, max_matches: int = 200):
+    def search(
+        self, root_path: str, query: str, *, case_sensitive: bool = False, max_matches: int = 200
+    ):
         return RepoSearchResult(query=query, matches=())
 
 
@@ -179,10 +183,16 @@ def test_redact_and_export_bundle_to_project_export_dir(tmp_path: Path) -> None:
         category='error',
     )
     service = _make_service(tmp_path, sink=sink)
+    service.console.log(
+        ConsoleEntryKind.SYSTEM, 'System', 'Agent console activity should stay in Agent Console tab'
+    )
     collector = IdeDiagnosticsCollector(sink=sink)
     snapshot = collector.collect(service, include_thread_stacks=True)
 
     assert snapshot.error_count == 1
+    assert any('Agent console activity' in item.message for item in snapshot.console_items)
+    assert not any('Agent console activity' in rec.message for rec in snapshot.log_records)
+    assert not any(rec.category == 'console' for rec in snapshot.log_records)
     assert snapshot.thread_stacks_captured is True
     assert any(item.category == 'sqlite' for item in snapshot.workspace_items)
     assert any(item.category == 'json' for item in snapshot.workspace_items)
@@ -204,7 +214,9 @@ def test_redact_and_export_bundle_to_project_export_dir(tmp_path: Path) -> None:
     assert '<redacted>' in raw_dump
 
     # Safe token usage counters remain numeric and unredacted
-    redacted_check = redact_debug_value({'api_key': 'secret', 'token_usage': 420, 'input_tokens': 100})
+    redacted_check = redact_debug_value(
+        {'api_key': 'secret', 'token_usage': 420, 'input_tokens': 100}
+    )
     assert redacted_check['api_key'] == '<redacted>'
     assert redacted_check['token_usage'] == 420
     assert redacted_check['input_tokens'] == 100

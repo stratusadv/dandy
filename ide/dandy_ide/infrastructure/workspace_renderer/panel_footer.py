@@ -270,14 +270,9 @@ def draw_side_footer(
     label_left = footer_rect.left + pad_x
 
     if summary.dot_role is not None and footer_rect.width >= painter.scaled_pixels(48):
-        dot_radius = max(2, painter.scaled_pixels(2))
+        dot_radius = painter.indicator_dot_radius
         dot_center_x = label_left + dot_radius
-        pygame.draw.circle(
-            painter.surface,
-            theme.color(summary.dot_role),
-            (dot_center_x, footer_rect.centery),
-            dot_radius,
-        )
+        painter.indicator_dot((dot_center_x, footer_rect.centery), theme.color(summary.dot_role))
         label_left = dot_center_x + dot_radius + painter.scaled_pixels(5)
 
     right_limit = footer_rect.right - pad_x

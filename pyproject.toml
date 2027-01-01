@@ -6,4 +6,4 @@ members = ["core", "ide"]
 skip = '.git*,.backplan,*.svg,*.css,.cache,.npm,.venv*,site,.crush,.dandy,.idea,.ruff_cache,.pytest_cache,.hypothesis,.import_linter_cache,dist,build,*.egg-info'
 check-hidden = true
 # ignore-regex = ''
-ignore-words-list = 'doesnt'
+ignore-words-list = 'doesnt,inout'

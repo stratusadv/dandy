@@ -32,6 +32,8 @@ MODIFIER_ONLY_KEYS = frozenset(
 
 def event_key_name(key: int) -> str:
     name = pygame.key.name(key).lower()
+    if name == '+':
+        return 'plus'
     if name in NUMPAD_DIGIT_NAMES:
         name = NUMPAD_DIGIT_NAMES[name]
     elif name in NUMPAD_SYMBOL_NAMES:

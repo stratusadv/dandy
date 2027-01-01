@@ -2,17 +2,15 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.diagnostics.report import format_debug_report_markdown
+from dandy_ide.domain.keymap import hint_item, join_hints
 from dandy_ide.infrastructure.workspace_renderer.geometry import DebugInspectorWidgets
 from dandy_ide.infrastructure.workspace_renderer.modal_window import (
     draw_modal_body_box,
     draw_modal_shell,
     wrap_paragraphs,
 )
+from dandy_ide.infrastructure.workspace_renderer.settings import draw_toggle_switch
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
-
-DEBUG_FOOTER_HINT = (
-    '1-7 tabs · ↑↓ select · / filter · r refresh · p pause · c copy · e export · Esc close'
-)
 
 
 def _severity_color(painter: Painter, severity: str) -> tuple[int, int, int]:
@@ -131,12 +129,9 @@ def _draw_kpi_strip(painter: Painter, cards: list[pygame.Rect], ide: IdeService)
     for rect, (title, headline, sub, severity) in zip(cards, items, strict=False):
         painter.box(rect, border=theme.border, fill=theme.surface, radius=radius)
         accent = _severity_color(painter, severity)
-        dot_r = max(3, painter.scaled_pixels(3))
-        pygame.draw.circle(
-            painter.surface,
-            accent,
-            (rect.left + pad + dot_r, rect.top + painter.scaled_pixels(12)),
-            dot_r,
+        dot_r = painter.indicator_dot_radius
+        painter.indicator_dot(
+            (rect.left + pad + dot_r, rect.top + painter.scaled_pixels(12)), accent
         )
         title_rect = pygame.Rect(
             rect.left + pad + dot_r * 2 + painter.scaled_pixels(6),
@@ -152,6 +147,31 @@ def _draw_kpi_strip(painter: Painter, cards: list[pygame.Rect], ide: IdeService)
             painter.scaled_pixels(22),
         )
         painter.clipped(f'{headline}  ·  {sub}', val_rect, theme.text, pad=0, small=True)
+
+
+def _draw_debug_logging_toggle(
+    painter: Painter, rect: pygame.Rect, *, enabled: bool, mouse_pos: tuple[int, int] | None = None
+) -> None:
+    theme = painter.theme
+    hovered = mouse_pos is not None and rect.collidepoint(mouse_pos)
+    switch_w = painter.scaled_pixels(38)
+    switch_h = painter.scaled_pixels(20)
+    switch_gap = painter.scaled_pixels(8)
+    switch_rect = pygame.Rect(
+        rect.right - switch_w, rect.centery - switch_h // 2, switch_w, switch_h
+    )
+    label_rect = pygame.Rect(
+        rect.left, rect.top, max(10, switch_rect.left - switch_gap - rect.left), rect.height
+    )
+    label_color = theme.text if (enabled or hovered) else theme.muted
+    label_surface = painter.glyphs(painter.small_font, 'Debug Logging', label_color)
+    label_x = max(label_rect.left, label_rect.right - label_surface.get_width())
+    label_y = label_rect.centery - label_surface.get_height() // 2
+    old_clip = painter.surface.get_clip()
+    painter.surface.set_clip(label_rect.clip(old_clip) if old_clip is not None else label_rect)
+    painter.surface.blit(label_surface, (label_x, label_y))
+    painter.surface.set_clip(old_clip)
+    draw_toggle_switch(painter, switch_rect, enabled=enabled, hovered=hovered)
 
 
 def draw(
@@ -182,7 +202,7 @@ def draw(
     status_tag = 'PAUSED' if state.paused else 'LIVE'
     stamp = snap.captured_at if snap is not None else 'loading...'
     title = f'Debug Inspector  ·  {status_tag}  ·  {stamp}'
-    controls_reserve = max(0, close_btn.left - debug_logging_btn.left) + painter.scaled_pixels(10)
+    controls_reserve = max(0, close_btn.left - pause_btn.left) + painter.scaled_pixels(10)
 
     draw_modal_shell(
         painter,
@@ -196,14 +216,6 @@ def draw(
         right_reserve=controls_reserve,
     )
 
-    _draw_pill(
-        painter,
-        debug_logging_btn,
-        'DEBUG LOGGING',
-        active=state.live_debug_logging,
-        accent_color=theme.warning if state.live_debug_logging else theme.accent,
-        mouse_pos=mouse_pos,
-    )
     _draw_pill(
         painter,
         pause_btn,
@@ -230,6 +242,10 @@ def draw(
             accent_color=accent,
             mouse_pos=mouse_pos,
         )
+
+    _draw_debug_logging_toggle(
+        painter, debug_logging_btn, enabled=state.live_debug_logging, mouse_pos=mouse_pos
+    )
 
     _draw_kpi_strip(painter, widgets['kpi_cards'], ide)
 
@@ -424,6 +440,16 @@ def draw(
         )
     else:
         count_prefix = f'{len(rows)} rows  ·  '
-        painter.clipped(
-            count_prefix + DEBUG_FOOTER_HINT, footer_rect, theme.muted, pad=0, small=True
+        keymap = ide.keymap.keymap
+        footer_hint = join_hints(
+            '1-7 tabs',
+            '↑↓ select',
+            hint_item(keymap, 'debug_filter', 'filter'),
+            hint_item(keymap, 'debug_refresh', 'refresh'),
+            hint_item(keymap, 'debug_pause', 'pause'),
+            hint_item(keymap, 'debug_copy_report', 'copy'),
+            hint_item(keymap, 'debug_export', 'export'),
+            hint_item(keymap, 'debug_capture_stacks', 'stacks'),
+            hint_item(keymap, 'escape', 'close'),
         )
+        painter.clipped(count_prefix + footer_hint, footer_rect, theme.muted, pad=0, small=True)

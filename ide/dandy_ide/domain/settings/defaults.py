@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 
-from dandy_ide.domain.keymap.chord import display_spelling
-from dandy_ide.domain.keymap.commands import COMMANDS
+from dandy_ide.domain.keymap.chord import CHORD_LIST_SEPARATOR, display_spelling
+from dandy_ide.domain.keymap.commands import CATEGORIES, COMMANDS
 from dandy_ide.domain.theme.modes import (
     CYAN_LIGHT_MODE,
     DARK_MODE,
@@ -125,6 +125,10 @@ DATA_GOBLIN_NAME = 'data_goblin'
 DATA_GOBLIN_OFF = 'off'
 DATA_GOBLIN_CHOICES = [DATA_GOBLIN_OFF, 'prospector', 'hoarder', 'swarm']
 
+AUTUMN_BREEZE_NAME = 'autumn_breeze'
+AUTUMN_BREEZE_OFF = 'off'
+AUTUMN_BREEZE_CHOICES = [AUTUMN_BREEZE_OFF, 'breeze', 'gust', 'squall']
+
 EFFECT_CHOICE_NAMES = (
     TUBE_TV_NAME,
     RAIN_EFFECT_NAME,
@@ -136,6 +140,7 @@ EFFECT_CHOICE_NAMES = (
     SYNAPSE_NAME,
     TERMINAL_CLIMATE_NAME,
     DATA_GOBLIN_NAME,
+    AUTUMN_BREEZE_NAME,
 )
 
 GROUP_KIND = 'group'
@@ -357,15 +362,23 @@ APP_CONTROLS_GROUP = {
     },
 }
 
-# registry block: the keybindings contract. Every row mirrors a keymap command via `command` and
-# carries no chord literal of its own, so its default resolves through `binding_default` from the
-# keymap registry in domain.keymap.commands and live values stay owned by keymap.json.
+# registry block: the keybindings contract grouped by category. Every leaf row mirrors a keymap
+# command via `command` and carries no chord literal of its own, so defaults resolve through
+# `binding_default` from domain.keymap.commands and live values stay owned by keymap.json.
 KEYBINDINGS_GROUP = {
     'type': 'object',
     'title': 'Keybindings',
     'properties': {
-        spec.identifier: {'type': 'string', 'title': spec.title, 'command': spec.identifier}
-        for spec in COMMANDS.values()
+        category.identifier: {
+            'type': 'object',
+            'title': category.title,
+            'properties': {
+                spec.identifier: {'type': 'string', 'title': spec.title, 'command': spec.identifier}
+                for spec in COMMANDS.values()
+                if spec.category == category.identifier
+            },
+        }
+        for category in CATEGORIES.values()
     },
 }
 
@@ -477,6 +490,12 @@ EFFECTS_GROUP = {
             'default': DATA_GOBLIN_OFF,
             'title': 'Data Goblin',
         },
+        AUTUMN_BREEZE_NAME: {
+            'type': 'string',
+            'enum': AUTUMN_BREEZE_CHOICES,
+            'default': AUTUMN_BREEZE_OFF,
+            'title': 'Autumn Breeze',
+        },
     },
 }
 
@@ -545,7 +564,7 @@ def binding_default(spec: Mapping[str, object]) -> object:
     if isinstance(command, str):
         linked_command = COMMANDS.get(command)
         if linked_command is not None:
-            return display_spelling(linked_command.default_chord)
+            return display_spelling(CHORD_LIST_SEPARATOR.join(linked_command.default_chords))
     return None
 
 

@@ -1,13 +1,26 @@
-from collections.abc import Iterable
-from dataclasses import dataclass
+from __future__ import annotations
 
-from dandy_ide.domain.animation import SmoothScroll
+from dataclasses import dataclass, field
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from dandy_ide.domain.animation import SmoothScroll
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 DEFAULT_TREE_WIDTH = 260
 MIN_TREE_WIDTH = 160
 MAX_TREE_WIDTH = 540
+MAX_FILTERED_INDEX_MATCHES = 500
+
+
+@dataclass
+class _FilteredTreeEntry:
+    is_dir: bool
+    children: dict[str, _FilteredTreeEntry] = field(default_factory=dict)
+
 
 FILE_ICON_BY_SUFFIX: dict[str, str] = {
     '.py': 'python',
@@ -88,7 +101,7 @@ class FileNode:
     name: str
     path: str
     is_dir: bool
-    children: tuple['FileNode', ...] = ()
+    children: tuple[FileNode, ...] = ()
     children_loaded: bool = True
 
     @property
@@ -107,7 +120,8 @@ class FileTree:
         self._indexed_files: tuple[str, ...] = ()
         self._indexed_files_lower: tuple[str, ...] = ()
         self._indexed_version: int = 0
-        self._visible_cache_key: tuple[int, str, frozenset[str], int] | None = None
+        self._expanded_version: int = 0
+        self._visible_cache_key: tuple[int, str, int, int] | None = None
         self._visible_cache_rows: list[tuple[FileNode, int]] = []
 
     @staticmethod
@@ -125,6 +139,7 @@ class FileTree:
         previous_path = self.root.path if self.root is not None else None
         self.root = root
         self.expanded = set()
+        self._expanded_version += 1
         self.tree_scroll = 0
         self.search_query = ''
         if root is None or (previous_path is not None and previous_path != root.path):
@@ -170,6 +185,7 @@ class FileTree:
         self.root = root
         if root is None:
             self.expanded = set()
+            self._expanded_version += 1
             self.tree_scroll = 0
             self.selected_path = None
             self.search_query = ''
@@ -185,6 +201,7 @@ class FileTree:
                 valid_dirs.add(node.path)
                 stack.extend(node.children)
         self.expanded = (previous_expanded & valid_dirs) | {root.path}
+        self._expanded_version += 1
         self.search_query = previous_query
         self._invalidate_visible_cache()
         rows = self.visible_rows()
@@ -290,15 +307,20 @@ class FileTree:
             self.expanded.discard(path)
         else:
             self.expanded.add(path)
+        self._expanded_version += 1
         self._invalidate_visible_cache()
 
     def expand_dir(self, path: str) -> None:
-        self.expanded.add(path)
-        self._invalidate_visible_cache()
+        if path not in self.expanded:
+            self.expanded.add(path)
+            self._expanded_version += 1
+            self._invalidate_visible_cache()
 
     def collapse_dir(self, path: str) -> None:
-        self.expanded.discard(path)
-        self._invalidate_visible_cache()
+        if path in self.expanded:
+            self.expanded.discard(path)
+            self._expanded_version += 1
+            self._invalidate_visible_cache()
 
     def visible_rows(self) -> list[tuple[FileNode, int]]:
         if self.root is None:
@@ -306,7 +328,7 @@ class FileTree:
         cache_key = (
             id(self.root),
             self.search_query,
-            frozenset(self.expanded),
+            self._expanded_version,
             self._indexed_version if self.search_query.strip() else 0,
         )
         if self._visible_cache_key == cache_key:
@@ -348,79 +370,103 @@ class FileTree:
                 results.append(loaded_file)
         return results
 
+    def _insert_filtered_path(
+        self, tree_dirs: dict[str, _FilteredTreeEntry], rel_posix: str, *, is_dir: bool
+    ) -> None:
+        parts = [part for part in rel_posix.split('/') if part]
+        if not parts:
+            return
+        branch = tree_dirs
+        for part in parts[:-1]:
+            entry = branch.get(part)
+            if entry is None:
+                entry = _FilteredTreeEntry(is_dir=True)
+                branch[part] = entry
+            else:
+                entry.is_dir = True
+            branch = entry.children
+        leaf = parts[-1]
+        if is_dir:
+            entry = branch.get(leaf)
+            if entry is None:
+                branch[leaf] = _FilteredTreeEntry(is_dir=True)
+            else:
+                entry.is_dir = True
+        elif leaf not in branch:
+            branch[leaf] = _FilteredTreeEntry(is_dir=False)
+
+    def _select_index_matches(self, query: str) -> list[str]:
+        # measured: bounding broad single/short-token index matches prevents building 15k+ tree
+        # nodes per keystroke on large repositories while prioritizing filename matches first.
+        filename_matches: list[str] = []
+        path_matches: list[str] = []
+        for rel, rel_lower in zip(self._indexed_files, self._indexed_files_lower, strict=True):
+            if query not in rel_lower:
+                continue
+            slash_index = rel_lower.rfind('/')
+            if query in rel_lower[slash_index + 1 :]:
+                filename_matches.append(rel)
+                if len(filename_matches) >= MAX_FILTERED_INDEX_MATCHES:
+                    break
+            elif len(path_matches) < MAX_FILTERED_INDEX_MATCHES:
+                path_matches.append(rel)
+        remaining_budget = MAX_FILTERED_INDEX_MATCHES - len(filename_matches)
+        if remaining_budget > 0 and path_matches:
+            return filename_matches + path_matches[:remaining_budget]
+        return filename_matches
+
+    def _flatten_filtered_tree(
+        self,
+        branch: dict[str, _FilteredTreeEntry],
+        root_prefix: str,
+        rel_prefix: str,
+        depth: int,
+        rows: list[tuple[FileNode, int]],
+    ) -> None:
+        ordered = sorted(branch.items(), key=lambda item: (not item[1].is_dir, item[0].lower()))
+        for name, entry in ordered:
+            rel_here = f'{rel_prefix}/{name}' if rel_prefix else name
+            os_rel = rel_here if os.sep == '/' else rel_here.replace('/', os.sep)
+            full_path = root_prefix + os_rel
+            rows.append((FileNode(name=name, path=full_path, is_dir=entry.is_dir), depth))
+            if entry.is_dir:
+                self._flatten_filtered_tree(entry.children, root_prefix, rel_here, depth + 1, rows)
+
     def _collect_filtered_from_index(self, query: str) -> list[tuple[FileNode, int]]:
         assert self.root is not None
         root_path: Path | None = None
         root_trimmed = self.root.path.rstrip('/\\')
         root_prefix = root_trimmed + os.sep
         alt_root_prefix = (root_trimmed + '/') if os.sep != '/' else ''
-        tree_dirs: dict[str, dict] = {}
+        tree_dirs: dict[str, _FilteredTreeEntry] = {}
 
-        def _insert_path(rel_posix: str, *, is_dir: bool) -> None:
-            parts = [part for part in rel_posix.split('/') if part]
-            if not parts:
-                return
-            branch = tree_dirs
-            for part in parts[:-1]:
-                entry = branch.get(part)
-                if entry is None:
-                    entry = {'__dir__': True, '__children__': {}}
-                    branch[part] = entry
-                elif not entry['__dir__']:
-                    entry['__dir__'] = True
-                    entry.setdefault('__children__', {})
-                branch = entry['__children__']
-            leaf = parts[-1]
-            if is_dir:
-                entry = branch.get(leaf)
-                if entry is None:
-                    branch[leaf] = {'__dir__': True, '__children__': {}}
+        selected_matches = self._select_index_matches(query)
+        for rel in selected_matches:
+            self._insert_filtered_path(tree_dirs, rel, is_dir=False)
+
+        if len(selected_matches) < MAX_FILTERED_INDEX_MATCHES:
+            loaded_rows: list[tuple[FileNode, int]] = []
+            for child in self.root.children:
+                self._collect_filtered(child, 0, query, loaded_rows)
+            for node, _depth in loaded_rows:
+                node_path = node.path
+                if node_path.startswith(root_prefix):
+                    rel_node = node_path[len(root_prefix) :]
+                    if os.sep != '/':
+                        rel_node = rel_node.replace(os.sep, '/')
+                elif alt_root_prefix and node_path.startswith(alt_root_prefix):
+                    rel_node = node_path[len(alt_root_prefix) :]
                 else:
-                    entry['__dir__'] = True
-                    entry.setdefault('__children__', {})
-            elif leaf not in branch:
-                branch[leaf] = {'__dir__': False}
-
-        for rel, rel_lower in zip(self._indexed_files, self._indexed_files_lower, strict=True):
-            if query in rel_lower:
-                _insert_path(rel, is_dir=False)
-
-        loaded_rows: list[tuple[FileNode, int]] = []
-        for child in self.root.children:
-            self._collect_filtered(child, 0, query, loaded_rows)
-        for node, _depth in loaded_rows:
-            node_path = node.path
-            if node_path.startswith(root_prefix):
-                rel_node = node_path[len(root_prefix) :]
-                if os.sep != '/':
-                    rel_node = rel_node.replace(os.sep, '/')
-            elif alt_root_prefix and node_path.startswith(alt_root_prefix):
-                rel_node = node_path[len(alt_root_prefix) :]
-            else:
-                if root_path is None:
-                    root_path = Path(self.root.path)
-                try:
-                    rel_node = Path(node_path).relative_to(root_path).as_posix()
-                except ValueError:
-                    continue
-            _insert_path(rel_node, is_dir=node.is_dir)
+                    if root_path is None:
+                        root_path = Path(self.root.path)
+                    try:
+                        rel_node = Path(node_path).relative_to(root_path).as_posix()
+                    except ValueError:
+                        continue
+                self._insert_filtered_path(tree_dirs, rel_node, is_dir=node.is_dir)
 
         rows: list[tuple[FileNode, int]] = []
-
-        def _flatten(branch: dict[str, dict], rel_prefix: str, depth: int) -> None:
-            ordered = sorted(
-                branch.items(), key=lambda item: (not item[1]['__dir__'], item[0].lower())
-            )
-            for name, meta in ordered:
-                rel_here = f'{rel_prefix}/{name}' if rel_prefix else name
-                os_rel = rel_here if os.sep == '/' else rel_here.replace('/', os.sep)
-                full_path = root_prefix + os_rel
-                is_dir = bool(meta['__dir__'])
-                rows.append((FileNode(name=name, path=full_path, is_dir=is_dir), depth))
-                if is_dir:
-                    _flatten(meta['__children__'], rel_here, depth + 1)
-
-        _flatten(tree_dirs, '', 0)
+        self._flatten_filtered_tree(tree_dirs, root_prefix, '', 0, rows)
         return rows
 
     def all_files(self) -> list[FileNode]:
@@ -504,6 +550,7 @@ class FileTree:
         if self.root is None:
             return
         if self._expand_path_to(self.root, target_path):
+            self._expanded_version += 1
             self._invalidate_visible_cache()
 
     def _expand_path_to(self, node: FileNode, target_path: str) -> bool:

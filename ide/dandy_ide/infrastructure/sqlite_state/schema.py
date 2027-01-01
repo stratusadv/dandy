@@ -145,7 +145,10 @@ def connect_workspace_db(db_path: Path) -> sqlite3.Connection:
         with contextlib.suppress(OSError):
             db_path.parent.chmod(0o700)
     connection = sqlite3.connect(
-        str(db_path), timeout=BUSY_TIMEOUT_MS / 1000.0, isolation_level=None
+        str(db_path),
+        timeout=BUSY_TIMEOUT_MS / 1000.0,
+        isolation_level=None,
+        check_same_thread=False,
     )
     if os.name == 'posix':
         with contextlib.suppress(OSError):

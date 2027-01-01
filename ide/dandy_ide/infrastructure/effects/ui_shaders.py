@@ -10,6 +10,7 @@ from dandy_ide.infrastructure.effects.ambient import (
     DEFAULT_SYNAPSE_ACCENT,
     DataGoblinSnapshot,
     SynapseBolt,
+    render_autumn_breeze_cpu,
     render_caustics_cpu,
     render_data_goblin_cpu,
     render_desk_moths_cpu,
@@ -464,6 +465,14 @@ def apply_shader_effects_cpu(surface: pygame.Surface, effects: Sequence[ShaderEf
                 scale=effect.scale,
                 light_mode=effect.light_mode,
             )
+        elif effect.kind == 'autumn_breeze':
+            render_autumn_breeze_cpu(
+                surface,
+                level=effect.level,
+                time_seconds=effect.time,
+                scale=effect.scale,
+                light_mode=effect.light_mode,
+            )
         elif effect.kind == 'koi_pond':
             render_koi_pond_cpu(
                 surface,
@@ -576,6 +585,7 @@ def collect_workspace_shader_effects(
     if not (
         settings.caustics_active
         or settings.koi_pond_active
+        or settings.autumn_breeze_active
         or settings.retro_neon_active
         or settings.rain_effect_active
         or settings.terminal_climate_active
@@ -598,6 +608,17 @@ def collect_workspace_shader_effects(
                 kind='caustics',
                 rect=viewport_rect,
                 level=settings.caustics,
+                time=now,
+                scale=scale,
+                light_mode=is_light,
+            )
+        )
+    if settings.autumn_breeze_active:
+        effects.append(
+            ShaderEffect(
+                kind='autumn_breeze',
+                rect=viewport_rect,
+                level=settings.autumn_breeze,
                 time=now,
                 scale=scale,
                 light_mode=is_light,

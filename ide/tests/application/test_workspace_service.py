@@ -1,7 +1,4 @@
-from dandy_ide.application.workspace_service import (
-    STATS_REFRESH_SECONDS,
-    WorkspaceService,
-)
+from dandy_ide.application.workspace_service import STATS_REFRESH_SECONDS, WorkspaceService
 from dandy_ide.domain.workspace import PanelViewState, SystemStats
 
 
@@ -26,11 +23,11 @@ def test_workspace_service_panel_switch_and_stats_poll() -> None:
     svc = WorkspaceService(repo)
     assert STATS_REFRESH_SECONDS == 2.0
     assert svc.stats.memory == 30.0
-    assert svc.workspace.view_state("explore") == PanelViewState.FULL
+    assert svc.workspace.view_state('explore') == PanelViewState.FULL
 
-    assert svc.select_panel("spec") is True
-    assert svc.workspace.view_state("spec") == PanelViewState.FULL
-    assert svc.workspace.view_state("discover") == PanelViewState.INFO
+    assert svc.select_panel('spec') is True
+    assert svc.workspace.view_state('spec') == PanelViewState.FULL
+    assert svc.workspace.view_state('discover') == PanelViewState.INFO
 
     svc.tick(STATS_REFRESH_SECONDS)
     assert svc.target_stats.memory == 45.0

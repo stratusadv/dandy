@@ -10,6 +10,14 @@ from dandy_ide.infrastructure.effects.ambient.terminal_climate import (
     terminal_climate_bounds,
     terminal_climate_preset_for_level,
 )
+from dandy_ide.infrastructure.effects.ambient.autumn_breeze import (
+    AUTUMN_BREEZE_FRAGMENT_SHADER_SOURCE,
+    AUTUMN_BREEZE_PRESETS,
+    AutumnBreezePreset,
+    autumn_breeze_bounds,
+    autumn_breeze_preset_for_level,
+    render_autumn_breeze_cpu,
+)
 from dandy_ide.infrastructure.effects.ambient.caustics import (
     CAUSTICS_FRAGMENT_SHADER_SOURCE,
     CAUSTICS_PRESETS,
@@ -77,6 +85,8 @@ from dandy_ide.infrastructure.effects.ambient.synapse import (
 
 __all__ = [
     'AMBIENT_VERTEX_SHADER_SOURCE',
+    'AUTUMN_BREEZE_FRAGMENT_SHADER_SOURCE',
+    'AUTUMN_BREEZE_PRESETS',
     'CAUSTICS_FRAGMENT_SHADER_SOURCE',
     'CAUSTICS_PRESETS',
     'DATA_GOBLIN_FRAGMENT_SHADER_SOURCE',
@@ -95,6 +105,7 @@ __all__ = [
     'SYNAPSE_PRESETS',
     'TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE',
     'TERMINAL_CLIMATE_PRESETS',
+    'AutumnBreezePreset',
     'BinaryParticle',
     'CausticsPreset',
     'DataGoblinPreset',
@@ -109,6 +120,8 @@ __all__ = [
     'SynapseTracker',
     'TerminalClimatePreset',
     'TerminalClimateTracker',
+    'autumn_breeze_bounds',
+    'autumn_breeze_preset_for_level',
     'caustics_preset_for_level',
     'data_goblin_bounds',
     'data_goblin_preset_for_level',
@@ -119,6 +132,7 @@ __all__ = [
     'koi_pond_preset_for_level',
     'pack_data_goblin_uniforms',
     'pack_synapse_segments',
+    'render_autumn_breeze_cpu',
     'render_caustics_cpu',
     'render_data_goblin_cpu',
     'render_desk_moths_cpu',

@@ -1,4 +1,4 @@
-from dandy_ide.domain.explorer.git_models import (
+from dandy_ide.domain.explorer.git.models import (
     GitAheadBehind,
     GitBranch,
     GitCommit,

@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from dandy_ide.infrastructure.display_refresh import detect_refresh_rate_for_display
-from dandy_ide.infrastructure.display_scale import (
+from dandy_ide.infrastructure.display.refresh import detect_refresh_rate_for_display
+from dandy_ide.infrastructure.display.scale import (
     DisplaySnapshot,
     MonitorGeometry,
     detect_display_for_window,

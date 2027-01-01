@@ -1,31 +1,324 @@
 {
-  "panel_explore": "1",
-  "panel_discover": "2",
-  "panel_spec": "3",
+  "panel_explore": [
+    "1",
+    "e"
+  ],
+  "panel_discover": [
+    "2",
+    "d"
+  ],
+  "panel_spec": [
+    "3",
+    "s"
+  ],
+  "panel_prev": [
+    "alt+left",
+    "["
+  ],
+  "panel_next": [
+    "alt+right",
+    "]"
+  ],
   "navigate_back": "b",
-  "explore_changes": "g",
+  "focus_terminal": "alt+down",
+  "archive_item": [
+    "ctrl+shift+a",
+    "shift+a"
+  ],
+  "toggle_archived": [
+    "alt+h",
+    "h"
+  ],
+  "command_palette": "ctrl+p",
+  "command_palette_commands": "ctrl+shift+p",
   "find_in_file": "ctrl+f",
   "search_in_files": "ctrl+shift+f",
   "goto_line": "ctrl+l",
   "terminal": "ctrl+`",
-  "agent_console": "ctrl+alt+c",
-  "command_palette": "ctrl+p",
-  "command_palette_commands": "ctrl+shift+p",
-  "promote_plan": "ctrl+up",
-  "demote_plan": "ctrl+down",
-  "archive_item": "ctrl+shift+a",
-  "toggle_archived": "alt+h",
   "settings": "alt+s",
   "keybindings": "ctrl+k",
+  "agent_console": "ctrl+alt+c",
   "debug_inspector": "ctrl+alt+shift+d",
   "escape": "escape",
-  "quit": "ctrl+q",
+  "copy_surface": "ctrl+c",
+  "select_all_surface": "ctrl+a",
   "maximize_window": "alt+return",
   "toggle_full_screen": "ctrl+alt+return",
-  "ui_zoom_in": "ctrl+=",
-  "ui_zoom_out": "ctrl+-",
-  "ui_zoom_reset": "ctrl+0",
+  "ui_zoom_in": [
+    "ctrl+=",
+    "ctrl+shift+=",
+    "ctrl+kp_plus",
+    "ctrl+plus"
+  ],
+  "ui_zoom_out": [
+    "ctrl+-",
+    "ctrl+kp_minus"
+  ],
+  "ui_zoom_reset": [
+    "ctrl+0",
+    "ctrl+kp_0"
+  ],
+  "quit": "ctrl+q",
+  "explore_toggle_focus": "tab",
+  "explore_filter": "/",
+  "explore_files_mode": "f",
+  "explore_refresh": [
+    "r",
+    "ctrl+r"
+  ],
+  "explore_new_file": "n",
+  "explore_rename": "f2",
+  "explore_delete": [
+    "x",
+    "delete"
+  ],
+  "explore_edit": [
+    "i",
+    "ctrl+e"
+  ],
+  "explore_open": "return",
+  "explore_markdown_mode": "m",
+  "explore_markdown_outline": "o",
+  "explore_save_file": "ctrl+s",
+  "explore_nav_up": [
+    "up",
+    "k"
+  ],
+  "explore_nav_down": [
+    "down",
+    "j"
+  ],
+  "explore_nav_left": [
+    "left",
+    "h"
+  ],
+  "explore_nav_right": [
+    "right",
+    "l"
+  ],
+  "explore_scroll_left_fast": "shift+left",
+  "explore_scroll_right_fast": [
+    "shift+right",
+    "shift+l"
+  ],
+  "explore_page_up": [
+    "pageup",
+    "ctrl+u"
+  ],
+  "explore_page_down": [
+    "pagedown",
+    "ctrl+d"
+  ],
+  "explore_scroll_top": "home",
+  "explore_scroll_bottom": [
+    "end",
+    "shift+g"
+  ],
+  "explore_scroll_left_edge": [
+    "0",
+    "shift+home"
+  ],
+  "explore_image_zoom_in": [
+    "=",
+    "plus",
+    "kp_plus"
+  ],
+  "explore_image_zoom_out": [
+    "-",
+    "kp_minus"
+  ],
+  "explore_image_fit": [
+    "0",
+    "kp_0"
+  ],
+  "explore_image_actual": [
+    "1",
+    "kp_1"
+  ],
+  "explore_image_backdrop": "shift+b",
+  "explore_image_source": "v",
+  "explore_changes": "g",
+  "git_history": "shift+h",
+  "git_toggle_blame": "shift+b",
+  "git_next_gutter_hunk": "alt+]",
+  "git_prev_gutter_hunk": "alt+[",
+  "git_toggle_stage": "space",
+  "git_stage_all": "shift+s",
+  "git_unstage_all": "shift+u",
+  "git_discard": "x",
+  "git_commit": "c",
+  "git_ai_commit_message": "shift+g",
+  "git_stash": "z",
+  "git_toggle_side_by_side": "s",
+  "git_toggle_view": "v",
+  "git_next_hunk": "n",
+  "git_prev_hunk": "shift+n",
+  "git_open_in_files": "o",
+  "editor_save": "ctrl+s",
+  "editor_exit": "escape",
+  "editor_undo": "ctrl+z",
+  "editor_redo": [
+    "ctrl+y",
+    "ctrl+shift+z"
+  ],
+  "editor_copy": "ctrl+c",
+  "editor_cut": "ctrl+x",
+  "editor_paste": "ctrl+v",
+  "editor_select_all": "ctrl+a",
+  "editor_indent": "tab",
+  "editor_dedent": "shift+tab",
+  "editor_md_bold": "ctrl+b",
+  "editor_md_italic": "ctrl+i",
+  "editor_md_code": "ctrl+`",
+  "editor_md_link": "ctrl+k",
+  "editor_doc_start": "ctrl+home",
+  "editor_doc_end": "ctrl+end",
+  "discover_toggle_focus": "tab",
+  "discover_nav_up": [
+    "up",
+    "k"
+  ],
+  "discover_nav_down": [
+    "down",
+    "j"
+  ],
+  "discover_focus_chat": "right",
+  "discover_focus_sidebar": "left",
+  "discover_page_up": "pageup",
+  "discover_page_down": "pagedown",
+  "discover_scroll_top": "home",
+  "discover_scroll_bottom": "end",
+  "discover_filter": "/",
+  "discover_new_chat": "n",
+  "discover_compose": [
+    "return",
+    "i"
+  ],
+  "discover_open_block": "o",
+  "spec_toggle_focus": "tab",
+  "spec_nav_up": [
+    "up",
+    "k"
+  ],
+  "spec_nav_down": [
+    "down",
+    "j"
+  ],
+  "spec_focus_detail": "right",
+  "spec_focus_list": "left",
+  "spec_page_up": "pageup",
+  "spec_page_down": "pagedown",
+  "spec_scroll_top": "home",
+  "spec_scroll_bottom": "end",
+  "spec_open_detail": "return",
+  "spec_filter": "/",
+  "spec_new": "n",
+  "promote_plan": "ctrl+up",
+  "demote_plan": "ctrl+down",
+  "spec_approve": "space",
+  "spec_halt": "x",
+  "spec_steer": "i",
+  "spec_edit_end_state": "u",
+  "spec_rename": "r",
+  "spec_regenerate_zero_state": "shift+r",
+  "spec_remake": "shift+x",
+  "spec_add_criterion": "c",
+  "spec_validate": "v",
+  "spec_cycle_status": "m",
+  "spec_questions": "q",
+  "spec_ask_questions": "shift+q",
+  "spec_inspect_deviations": "shift+d",
+  "spec_ack_deviation": "y",
+  "spec_generate_plans": "shift+g",
+  "terminal_copy": "ctrl+shift+c",
+  "terminal_paste": "ctrl+shift+v",
+  "terminal_new_tab": "ctrl+shift+t",
+  "terminal_close_pane": "ctrl+shift+w",
+  "terminal_split": [
+    "ctrl+shift+\\",
+    "alt+\\"
+  ],
+  "terminal_search": [
+    "ctrl+shift+f",
+    "alt+f"
+  ],
+  "terminal_maximize": "ctrl+shift+m",
+  "terminal_blur": "alt+up",
+  "terminal_prev_pane": "alt+left",
+  "terminal_next_pane": "alt+right",
+  "terminal_scroll_up": "shift+pageup",
+  "terminal_scroll_down": "shift+pagedown",
+  "deviation_explain": "e",
+  "deviation_plan_fix": "shift+p",
+  "deviation_acknowledge": [
+    "a",
+    "return"
+  ],
+  "deviation_unacknowledge": "u",
+  "deviation_prev": [
+    "left",
+    "h",
+    "["
+  ],
+  "deviation_next": [
+    "right",
+    "l",
+    "]"
+  ],
+  "diagram_toggle_source": "s",
+  "diagram_zoom_in": [
+    "=",
+    "plus",
+    "kp_plus"
+  ],
+  "diagram_zoom_out": [
+    "-",
+    "kp_minus"
+  ],
+  "diagram_zoom_reset": [
+    "0",
+    "kp_0"
+  ],
+  "diagram_prev": "alt+left",
+  "diagram_next": "alt+right",
+  "debug_filter": "/",
+  "debug_refresh": "r",
+  "debug_pause": "p",
+  "debug_copy_report": "c",
+  "debug_export": "e",
+  "debug_capture_stacks": "s",
+  "debug_next_tab": "tab",
+  "debug_prev_tab": "shift+tab",
   "field_commit": "return",
   "field_cancel": "escape",
-  "field_backspace": "backspace"
+  "field_newline": "shift+return",
+  "field_backspace": "backspace",
+  "field_delete_word_back": "ctrl+backspace",
+  "field_delete_forward": "delete",
+  "field_delete_word_forward": "ctrl+delete",
+  "field_delete_line_start": "ctrl+u",
+  "field_select_all": "ctrl+a",
+  "field_copy": [
+    "ctrl+c",
+    "ctrl+insert"
+  ],
+  "field_cut": [
+    "ctrl+x",
+    "shift+delete"
+  ],
+  "field_paste": [
+    "ctrl+v",
+    "shift+insert",
+    "ctrl+shift+v"
+  ],
+  "field_undo": "ctrl+z",
+  "field_redo": [
+    "ctrl+y",
+    "ctrl+shift+z"
+  ],
+  "field_toggle_case": "alt+c",
+  "field_find_next": "f3",
+  "field_find_prev": "shift+f3",
+  "field_next_field": "tab",
+  "field_prev_field": "shift+tab"
 }

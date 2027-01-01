@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,6 +25,12 @@ TERMINAL_TRANSITION_SECONDS = 0.18
 TERMINAL_CURSOR_BLINK_SECONDS = 0.55
 MAX_SPLIT_PANES = 4
 MIN_SPLIT_RATIO = 0.15
+
+
+class TerminalStatus(StrEnum):
+    IDLE = 'idle'
+    BUSY = 'busy'
+    ERROR = 'error'
 
 
 @dataclass(frozen=True)
@@ -68,6 +75,7 @@ class TerminalPane:
         self.selection: TextSelection | None = None
         self.exited: bool = False
         self.exit_code: int | None = None
+        self.foreground_busy: bool = False
         self.bell_pulse: PulseState = PulseState(duration=0.35)
         self.cursor_blink_elapsed: float = 0.0
         self.cursor_blink_visible: bool = True
@@ -88,6 +96,21 @@ class TerminalPane:
             return ''
         name = Path(resolved).name
         return name or resolved
+
+    @property
+    def status(self) -> TerminalStatus:
+        if self.exited:
+            if self.exit_code is not None and self.exit_code != 0:
+                return TerminalStatus.ERROR
+            return TerminalStatus.IDLE
+        if self.foreground_busy or self.screen.command_running:
+            return TerminalStatus.BUSY
+        if (
+            self.screen.last_command_exit_code is not None
+            and self.screen.last_command_exit_code != 0
+        ):
+            return TerminalStatus.ERROR
+        return TerminalStatus.IDLE
 
     @property
     def revision(self) -> int:
@@ -237,6 +260,14 @@ class TerminalTab:
             if pane.pane_id == self.active_pane_id:
                 return pane
         return self.panes[0] if self.panes else None
+
+    @property
+    def status(self) -> TerminalStatus:
+        if any(pane.status == TerminalStatus.BUSY for pane in self.panes):
+            return TerminalStatus.BUSY
+        if any(pane.status == TerminalStatus.ERROR for pane in self.panes):
+            return TerminalStatus.ERROR
+        return TerminalStatus.IDLE
 
     @property
     def title(self) -> str:

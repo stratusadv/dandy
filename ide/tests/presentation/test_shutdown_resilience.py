@@ -16,8 +16,8 @@ from dandy_ide.application.terminal_service import TerminalService
 from dandy_ide.domain.explorer import GitStatusResult
 from dandy_ide.domain.ports import GitActionResult, GitReadResult
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.infrastructure.sentinel_worker import SentinelWorker
 from dandy_ide.infrastructure.sqlite_state.repository import SqliteStateRepository
@@ -185,7 +185,9 @@ def test_ide_service_close_isolates_step_failures_and_fans_out_stops(tmp_path: P
 def test_sqlite_state_repository_close_checkpoints_wal_idempotently(tmp_path: Path) -> None:
     db_path = tmp_path / '.dandy' / 'ide' / 'workspace.db'
     repo = SqliteStateRepository(db_path)
-    repo.save({'last_project': str(tmp_path), 'projects': {str(tmp_path): {'active_panel': 'spec'}}})
+    repo.save(
+        {'last_project': str(tmp_path), 'projects': {str(tmp_path): {'active_panel': 'spec'}}}
+    )
     assert db_path.is_file()
 
     repo.close()
@@ -333,9 +335,7 @@ def test_unsaved_quick_edit_second_quit_and_os_signal_bypass_prompt(tmp_path: Pa
         app.close()
 
 
-def test_launcher_releases_lock_and_permanently_shuts_down_futures_on_crash(
-    tmp_path: Path,
-) -> None:
+def test_launcher_releases_lock_and_permanently_shuts_down_futures_on_crash(tmp_path: Path) -> None:
     closed_calls: list[str] = []
     shutdown_calls: list[dict[str, object]] = []
     lock_released = False

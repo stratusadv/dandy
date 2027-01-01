@@ -4,9 +4,9 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.workspace_renderer import layout
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     hovered_vertical_row_index,
     vertical_row_hit_rect,
@@ -47,10 +47,7 @@ def test_vertical_row_hit_testing_preserves_large_section_dividers_and_columns()
     ]
     assert hovered_vertical_row_index((50, 132), rows_with_divider) is None
 
-    disjoint_columns = [
-        pygame.Rect(10, 100, 100, 20),
-        pygame.Rect(200, 121, 100, 20),
-    ]
+    disjoint_columns = [pygame.Rect(10, 100, 100, 20), pygame.Rect(200, 121, 100, 20)]
     assert hovered_vertical_row_index((50, 120), disjoint_columns) is None
     assert hovered_vertical_row_index((250, 120), disjoint_columns) is None
 
@@ -77,7 +74,9 @@ def test_clicking_1px_gap_between_list_rows_selects_item_across_panels(tmp_path:
     assert len(tree_rows) >= 2
     gap_y = tree_rows[0][2].bottom
     assert gap_y < tree_rows[1][2].top
-    explorer_routing.handle_click((tree_rows[1][2].centerx, gap_y), rects['widgets']['explore'], service)
+    explorer_routing.handle_click(
+        (tree_rows[1][2].centerx, gap_y), rects['widgets']['explore'], service
+    )
     assert service.explorer.explorer.selected_path in (tree_rows[0][0], tree_rows[1][0])
 
     # 2. Discover chat rows (1px gap between chats)

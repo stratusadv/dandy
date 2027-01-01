@@ -1,7 +1,7 @@
-from dandy_ide.domain.diagram.flowchart_layout import layout_flowchart
-from dandy_ide.domain.diagram.mermaid import parse_mermaid
-from dandy_ide.domain.diagram.mermaid_flowchart import parse_mermaid_flowchart
-from dandy_ide.domain.diagram.mermaid_sequence import parse_mermaid_sequence
+from dandy_ide.domain.diagram.flowchart.layout import layout_flowchart
+from dandy_ide.domain.diagram.mermaid.mermaid import parse_mermaid
+from dandy_ide.domain.diagram.mermaid.flowchart import parse_mermaid_flowchart
+from dandy_ide.domain.diagram.mermaid.sequence import parse_mermaid_sequence
 from dandy_ide.domain.diagram.models import (
     DiagramPoint,
     DiagramRect,

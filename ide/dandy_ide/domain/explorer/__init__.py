@@ -10,7 +10,7 @@ from dandy_ide.domain.explorer.editor import (
     visual_column_for_index,
 )
 from dandy_ide.domain.explorer.explorer import MAX_RECENT_FILES, Explorer
-from dandy_ide.domain.explorer.git_changes import (
+from dandy_ide.domain.explorer.git.changes import (
     BRANCH_TAB_BRANCHES,
     BRANCH_TAB_STASHES,
     CHANGE_SCOPE_STAGED,
@@ -42,7 +42,7 @@ from dandy_ide.domain.explorer.git_changes import (
     source_line_for_diff_index,
     split_multi_file_diff,
 )
-from dandy_ide.domain.explorer.git_models import (
+from dandy_ide.domain.explorer.git.models import (
     GitAheadBehind,
     GitBranch,
     GitCommit,

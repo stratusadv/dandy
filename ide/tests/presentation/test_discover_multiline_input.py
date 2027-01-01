@@ -2,10 +2,10 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
-from dandy_ide.infrastructure.workspace_renderer.layout_discover import DISCOVER_INPUT_MAX_LINES
+from dandy_ide.infrastructure.workspace_renderer.layout.discover import DISCOVER_INPUT_MAX_LINES
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 

@@ -71,10 +71,6 @@ def debug_inspector_widgets(
     refresh_button = pygame.Rect(copy_report_button.left - gap - refresh_w, btn_y, refresh_w, btn_h)
     pause_w = metrics.scaled_pixels(62)
     pause_button = pygame.Rect(refresh_button.left - gap - pause_w, btn_y, pause_w, btn_h)
-    debug_logging_w = metrics.scaled_pixels(112)
-    debug_logging_button = pygame.Rect(
-        pause_button.left - gap - debug_logging_w, btn_y, debug_logging_w, btn_h
-    )
 
     inner_x = rect.left + pad
     inner_w = max(160, rect.width - 2 * pad)
@@ -82,12 +78,20 @@ def debug_inspector_widgets(
 
     tab_h = metrics.scaled_pixels(26)
     tab_gap = metrics.scaled_pixels(5)
+    toggle_label_w = metrics.scaled_pixels(96)
+    toggle_gap = metrics.scaled_pixels(8)
+    toggle_switch_w = metrics.scaled_pixels(38)
+    debug_logging_w = toggle_label_w + toggle_gap + toggle_switch_w
+    debug_logging_button = pygame.Rect(
+        rect.right - pad - debug_logging_w, cursor_y, debug_logging_w, tab_h
+    )
+
     tab_x = inner_x
-    tab_limit = rect.right - pad
+    tab_limit = debug_logging_button.left - metrics.scaled_pixels(10)
     tabs: list[tuple[str, str, pygame.Rect]] = []
     for index, (tab_id, label) in enumerate(DEBUG_TABS, start=1):
         tab_label = f'{index} {label}'
-        tab_w = metrics.scaled_pixels(max(68, len(tab_label) * 7 + 18))
+        tab_w = metrics.scaled_pixels(max(66, len(tab_label) * 7 + 14))
         if tab_x + tab_w > tab_limit and tabs:
             break
         tabs.append((tab_id, tab_label, pygame.Rect(tab_x, cursor_y, tab_w, tab_h)))

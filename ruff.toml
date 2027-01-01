@@ -183,7 +183,7 @@ per-file-ignores = {
     "ide/dandy_ide/infrastructure/sqlite_state/codec.py" = ["S608"],
     # Git and APFS/Windows snapshot helpers intentionally resolve `git`/`cp`/`cmd`
     # via PATH.
-    "ide/dandy_ide/infrastructure/git_code_repository.py" = ["S607"],
+    "ide/dandy_ide/infrastructure/git/code_repository.py" = ["S607"],
     "ide/dandy_ide/infrastructure/workspace_snapshot.py" = ["S607"],
 }
 dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pygame
 
 from dandy_ide.domain.highlight import PLAIN, Token
+from dandy_ide.domain.keymap import Keymap
 from dandy_ide.domain.text.emoji import iter_grapheme_spans, split_emoji_runs
 from dandy_ide.domain.theme import DEFAULT_THEME, Theme
 from dandy_ide.infrastructure.emoji import SvgEmojiLibrary, default_emoji_library
@@ -23,6 +24,7 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     TextViewportMetrics,
 )
 from dandy_ide.infrastructure.scale import scaled_pixel
+from dandy_ide.infrastructure.workspace_renderer.constants import INDICATOR_DOT_RADIUS_PX
 from dandy_ide.infrastructure.workspace_renderer.constants import (
     BORDER_RADIUS,
     ICON_BUTTON_PX,
@@ -184,6 +186,7 @@ class Painter:
         self.code_font: pygame.font.Font = code_font if code_font is not None else small_font
         self.scale = scale
         self.theme = theme
+        self.keymap: Keymap = Keymap()
         self.icons: SvgIconLibrary = icons if icons is not None else default_icon_library()
         self.emoji: SvgEmojiLibrary = emoji if emoji is not None else default_emoji_library()
         self.scrollbars: list[ScrollbarHandle] = []
@@ -312,6 +315,9 @@ class Painter:
         region = backing.subsurface(pygame.Rect(0, 0, safe_w, safe_h))
         region.fill((0, 0, 0, 0))
         return region
+
+    def hint_key(self, command: str) -> str:
+        return self.keymap.primary_hint(command)
 
     def hint_color(self) -> tuple[int, int, int]:
         theme = self.theme
@@ -460,6 +466,17 @@ class Painter:
             computed = scaled_pixel(value, self.scale)
             self._scaled_cache[value] = computed
             return computed
+
+    @property
+    def indicator_dot_radius(self) -> int:
+        return max(2, self.scaled_pixels(INDICATOR_DOT_RADIUS_PX))
+
+    def indicator_dot(
+        self, center: tuple[int, int], color: tuple[int, int, int], *, hollow: bool = False
+    ) -> int:
+        radius = self.indicator_dot_radius
+        pygame.draw.circle(self.surface, color, center, radius, 1 if hollow else 0)
+        return radius
 
     def space_width(self, font: pygame.font.Font) -> int:
         return self._font_metrics(font).space_width

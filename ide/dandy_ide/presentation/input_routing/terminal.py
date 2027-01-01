@@ -4,7 +4,7 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.events import FeedbackEvent
-from dandy_ide.domain.keymap import GLOBAL_SCOPE, KeyChord
+from dandy_ide.domain.keymap import GLOBAL_SCOPE, TERMINAL_SCOPE, KeyChord
 from dandy_ide.domain.palette import PaletteCategory
 from dandy_ide.domain.repositories import Clipboard
 from dandy_ide.domain.terminal.key_encoder import encode_key_input, encode_mouse_event
@@ -80,84 +80,70 @@ def handle_terminal_key(
     shift = bool(event.mod & pygame.KMOD_SHIFT)
     pane = service.terminal.active_pane
 
-    # IDE escape hatches inside focused terminal
-    if ctrl and shift and not alt:
-        if event.key == pygame.K_c:
-            if not is_repeat and pane is not None and pane.has_selection:
-                selected = pane.selected_text()
-                if selected:
-                    clipboard.set_text(selected)
-                    service.emit(FeedbackEvent.SELECT)
-                    service.show_notice('Copied terminal selection')
-            return HandledClick(), ''
-        if event.key == pygame.K_v:
-            pasted = clipboard.get_text()
-            if pasted:
-                service.terminal.paste_text(pasted)
-            return HandledClick(), ''
-        if event.key == pygame.K_t:
-            if not is_repeat:
-                service.terminal.new_tab()
-                service.emit(FeedbackEvent.CREATE)
-            return HandledClick(), ''
-        if event.key == pygame.K_w:
-            if not is_repeat:
-                service.terminal.close_pane()
-                service.emit(FeedbackEvent.NAVIGATE)
-            return HandledClick(), ''
-        if event.key == pygame.K_BACKSLASH:
-            if not is_repeat and service.terminal.split_active_pane() is not None:
-                service.emit(FeedbackEvent.CREATE)
-            return HandledClick(), ''
-        if event.key == pygame.K_f:
-            if not is_repeat:
-                service.terminal.open_search()
-                return ActivateField('terminal_search', service.terminal.workspace.search.query), ''
-            return HandledClick(), ''
-        if event.key == pygame.K_m:
-            if not is_repeat:
-                service.toggle_terminal_maximized()
-            return HandledClick(), ''
-
-    if alt and not ctrl and not shift:
-        if event.key == pygame.K_f:
-            if not is_repeat:
-                service.terminal.open_search()
-                return ActivateField('terminal_search', service.terminal.workspace.search.query), ''
-            return HandledClick(), ''
-        if event.key == pygame.K_UP:
-            if not is_repeat:
-                service.terminal.blur()
-                if service.settings.animations:
-                    service.workspace.focus_pulse.trigger(service.workspace.active_panel)
-                service.emit(FeedbackEvent.NAVIGATE)
-            return HandledClick(), ''
-        if event.key == pygame.K_DOWN:
-            return HandledClick(), ''
-        if event.key == pygame.K_BACKSLASH:
-            if not is_repeat and service.terminal.split_active_pane() is not None:
-                service.emit(FeedbackEvent.CREATE)
-            return HandledClick(), ''
-        if event.key == pygame.K_LEFT:
-            if not is_repeat:
-                if not service.terminal.step_pane(-1):
-                    service.terminal.step_tab(-1)
-                service.emit(FeedbackEvent.NAVIGATE)
-            return HandledClick(), ''
-        if event.key == pygame.K_RIGHT:
-            if not is_repeat:
-                if not service.terminal.step_pane(1):
-                    service.terminal.step_tab(1)
-                service.emit(FeedbackEvent.NAVIGATE)
-            return HandledClick(), ''
-
-    if shift and not ctrl and not alt and pane is not None:
-        if event.key == pygame.K_PAGEUP:
-            pane.scroll_lines(max(1, pane.screen.rows // 2))
-            return HandledClick(), ''
-        if event.key == pygame.K_PAGEDOWN:
-            pane.scroll_lines(-max(1, pane.screen.rows // 2))
-            return HandledClick(), ''
+    terminal_command = service.keymap.command_for(chord, TERMINAL_SCOPE)
+    if terminal_command == 'terminal_copy':
+        if not is_repeat and pane is not None and pane.has_selection:
+            selected = pane.selected_text()
+            if selected:
+                clipboard.set_text(selected)
+                service.emit(FeedbackEvent.SELECT)
+                service.show_notice('Copied terminal selection')
+        return HandledClick(), ''
+    if terminal_command == 'terminal_paste':
+        pasted = clipboard.get_text()
+        if pasted:
+            service.terminal.paste_text(pasted)
+        return HandledClick(), ''
+    if terminal_command == 'terminal_new_tab':
+        if not is_repeat:
+            service.terminal.new_tab()
+            service.emit(FeedbackEvent.CREATE)
+        return HandledClick(), ''
+    if terminal_command == 'terminal_close_pane':
+        if not is_repeat:
+            service.terminal.close_pane()
+            service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick(), ''
+    if terminal_command == 'terminal_split':
+        if not is_repeat and service.terminal.split_active_pane() is not None:
+            service.emit(FeedbackEvent.CREATE)
+        return HandledClick(), ''
+    if terminal_command == 'terminal_search':
+        if not is_repeat:
+            service.terminal.open_search()
+            return ActivateField('terminal_search', service.terminal.workspace.search.query), ''
+        return HandledClick(), ''
+    if terminal_command == 'terminal_maximize':
+        if not is_repeat:
+            service.toggle_terminal_maximized()
+        return HandledClick(), ''
+    if terminal_command == 'terminal_blur':
+        if not is_repeat:
+            service.terminal.blur()
+            if service.settings.animations:
+                service.workspace.focus_pulse.trigger(service.workspace.active_panel)
+            service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick(), ''
+    if terminal_command == 'terminal_prev_pane':
+        if not is_repeat:
+            if not service.terminal.step_pane(-1):
+                service.terminal.step_tab(-1)
+            service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick(), ''
+    if terminal_command == 'terminal_next_pane':
+        if not is_repeat:
+            if not service.terminal.step_pane(1):
+                service.terminal.step_tab(1)
+            service.emit(FeedbackEvent.NAVIGATE)
+        return HandledClick(), ''
+    if terminal_command == 'terminal_scroll_up' and pane is not None:
+        pane.scroll_lines(max(1, pane.screen.rows // 2))
+        return HandledClick(), ''
+    if terminal_command == 'terminal_scroll_down' and pane is not None:
+        pane.scroll_lines(-max(1, pane.screen.rows // 2))
+        return HandledClick(), ''
+    if global_command == 'focus_terminal':
+        return HandledClick(), ''
 
     if pane is None:
         return HandledClick(), ''
@@ -195,7 +181,6 @@ def handle_click(
 ) -> RoutingOutcome:
     widgets = rects['terminal']
 
-    # Profile menu popover (may extend above terminal_rect)
     profile_menu = widgets['profile_menu']
     if profile_menu is not None:
         if profile_menu.collidepoint(position):
@@ -232,11 +217,14 @@ def handle_click(
 
     if not widgets['expanded'] or not service.terminal.is_open:
         if button == 1:
+            for tab_id, _title, chip_rect in widgets['collapsed_tabs']:
+                if chip_rect.collidepoint(position):
+                    service.terminal.select_tab(tab_id)
+                    break
             service.toggle_terminal(open_state=True)
         return HandledClick()
 
     if button == 1:
-        # Expanded header controls
         for tab_id, _title, tab_rect, close_rect in widgets['tabs']:
             if close_rect.collidepoint(position):
                 service.terminal.close_tab(tab_id)
@@ -281,7 +269,6 @@ def handle_click(
             service.toggle_terminal(open_state=False)
             return HandledClick()
 
-        # Search bar controls
         if widgets['search_bar'] is not None and widgets['search_bar'].collidepoint(position):
             if widgets['search_input'] is not None and widgets['search_input'].collidepoint(
                 position
@@ -305,12 +292,10 @@ def handle_click(
                 return ClearField()
             return HandledClick()
 
-        # Split dividers
         for div_index, div_rect in widgets['dividers']:
             if div_rect.collidepoint(position):
                 return StartTerminalDividerDrag(divider_index=div_index)
 
-    # Panes
     active_tab = service.terminal.active_tab
     if active_tab is None:
         return HandledClick()
@@ -351,7 +336,6 @@ def handle_click(
         alt = bool(mods & pygame.KMOD_ALT)
         shift = bool(mods & pygame.KMOD_SHIFT)
 
-        # Ctrl+Click opens file links in Explore or URLs in browser
         if button == 1 and ctrl:
             row_obj = pane.screen.row_at_absolute(abs_line)
             if row_obj is not None:
@@ -367,7 +351,6 @@ def handle_click(
                         service.show_notice(f'Opened {found.url}')
                         return HandledClick()
 
-        # TUI mouse reporting (bypass with Shift to select text)
         if pane.screen.modes.mouse_mode != MouseTrackingMode.OFF and not shift:
             encoded = encode_mouse_event(
                 button=_mouse_button_index(button),
@@ -544,7 +527,7 @@ def handle_wheel(
                 service.terminal.send_bytes(encoded, pane_id=pane.pane_id)
             return True
         if pane.screen.modes.alternate_screen:
-            # Forward arrow keys in alternate screen apps like `less` when mouse tracking isn't on
+            # provider-documented: VT100/xterm alternate-screen pagers without mouse tracking expect arrow keys for wheel scroll.
             arrow = b'\x1b[A' if delta_y > 0 else b'\x1b[B'
             if pane.screen.modes.application_cursor_keys:
                 arrow = b'\x1bOA' if delta_y > 0 else b'\x1bOB'

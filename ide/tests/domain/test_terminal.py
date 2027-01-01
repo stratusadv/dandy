@@ -207,12 +207,7 @@ def test_cursor_styles_dsr_da_sync_output_and_origin_mode() -> None:
     assert screen.modes.mouse_mode == MouseTrackingMode.NORMAL
     assert screen.modes.mouse_sgr is True
     assert screen.modes.cursor_style == CursorStyle.BAR
-    assert screen.drain_responses() == [
-        b'\x1b[3;7R',
-        b'\x1b[0n',
-        b'\x1b[?1;2c',
-        b'\x1b[>0;10;1c',
-    ]
+    assert screen.drain_responses() == [b'\x1b[3;7R', b'\x1b[0n', b'\x1b[?1;2c', b'\x1b[>0;10;1c']
 
     # DECOM origin mode coordinates relative to scroll region [3..7] (1-based)
     _feed(screen, '\x1b[3;7r\x1b[?6h\x1b[1;1H\x1b[6n\x1b[?2026l')
@@ -236,9 +231,7 @@ def test_scroll_region_decstbm_and_resize() -> None:
 
 def test_key_and_mouse_encoding_matrix() -> None:
     modes = TerminalModes(
-        application_cursor_keys=True,
-        mouse_mode=MouseTrackingMode.BUTTON_EVENT,
-        mouse_sgr=True,
+        application_cursor_keys=True, mouse_mode=MouseTrackingMode.BUTTON_EVENT, mouse_sgr=True
     )
     assert encode_key_input('c', control=True, modes=modes) == b'\x03'
     assert encode_key_input('d', control=True, modes=modes) == b'\x04'

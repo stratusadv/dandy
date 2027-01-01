@@ -41,6 +41,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         settings.synapse,
         settings.terminal_climate,
         settings.data_goblin,
+        settings.autumn_breeze,
         settings.animations,
         settings.sound,
         settings.interface_font,
@@ -103,7 +104,11 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         workspace.inspected_tension_id,
         workspace.tension_counter_draft,
         (
-            (t_ctx[1].resolution, t_ctx[1].counter_reason)
+            (
+                t_ctx[1].resolution,
+                t_ctx[1].counter_reason,
+                workspace.pending_tension_advance is not None,
+            )
             if (t_ctx := service.inspected_tension_context()) is not None
             else None
         ),
@@ -381,18 +386,23 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         tuple(workspace.pending_spec_files),
         tuple(service.discover.library.pending_images),
         tuple(service.discover.library.pending_files),
-        tuple(
-            (
-                spec.id,
-                spec.status,
-                spec.archived,
-                spec.kind,
-                spec.classifying,
-                spec.zero_state_ready,
-                spec.zero_state_working,
-                len(spec.plans),
-            )
-            for spec in library.specifications
+        (
+            len(library.specifications),
+            library.archived_spec_count,
+            tuple(
+                (
+                    spec.id,
+                    spec.status,
+                    spec.archived,
+                    spec.kind,
+                    spec.classifying,
+                    spec.zero_state_ready,
+                    spec.zero_state_working,
+                    len(spec.plans),
+                )
+                for spec in library.specifications
+                if workspace.show_archived_specs or not spec.archived
+            ),
         ),
         (
             (
@@ -506,7 +516,13 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         terminal_drawer.hovered_link,
         terminal_ws.active_tab_id,
         tuple(
-            (tab.tab_id, tab.title, len(tab.panes), tuple(round(r, 3) for r in tab.split_ratios))
+            (
+                tab.tab_id,
+                tab.title,
+                tab.status.value,
+                len(tab.panes),
+                tuple(round(ratio, 3) for ratio in tab.split_ratios),
+            )
             for tab in terminal_ws.tabs
         ),
         (
@@ -520,6 +536,8 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
                         pane.selection,
                         pane.exited,
                         pane.exit_code,
+                        pane.foreground_busy,
+                        pane.status.value,
                         pane.cursor_blink_visible,
                         pane.bell_pulse.active,
                     )
@@ -545,6 +563,8 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         palette_state.category_filter,
         service.keymap_open,
         service.keymap.capturing,
+        service.keymap.capturing_mode,
+        service.keymap.revision,
         service.notice,
         round(service.notice_alpha, 2),
         app.active_field,

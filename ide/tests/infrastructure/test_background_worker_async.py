@@ -14,24 +14,24 @@ class FakeCodeRepository:
             self.call_thread_ids.append(threading.get_ident())
 
     def current_branch(self) -> str | None:
-        return "main"
+        return 'main'
 
     def status(self) -> str:
         self._record_call_thread()
-        return "on branch main"
+        return 'on branch main'
 
     def porcelain_status(self) -> str | None:
         self._record_call_thread()
-        return " M file.txt\n"
+        return ' M file.txt\n'
 
     def diff(self, path=None, staged=False) -> str:
-        return ""
+        return ''
 
     def diff_head(self, path: str) -> str:
-        return ""
+        return ''
 
     def read(self, path: str) -> str:
-        return "x = 1\n"
+        return 'x = 1\n'
 
 
 def _wait_for(predicate, timeout=5.0):
@@ -57,9 +57,7 @@ def test_trigger_runs_repository_status_calls_off_the_main_thread(tmp_path) -> N
 
     assert repository.call_thread_ids
     main_thread_id = threading.main_thread().ident
-    assert all(
-        thread_id != main_thread_id for thread_id in repository.call_thread_ids
-    )
+    assert all(thread_id != main_thread_id for thread_id in repository.call_thread_ids)
 
 
 def test_trigger_returns_immediately_while_slow_status_is_in_flight(tmp_path) -> None:
@@ -71,7 +69,7 @@ def test_trigger_returns_immediately_while_slow_status_is_in_flight(tmp_path) ->
             self._record_call_thread()
             started.set()
             release.wait(5.0)
-            return " M file.txt\n"
+            return ' M file.txt\n'
 
     repository = _BlockingRepository()
     worker = GitStatusWorker(repository_factory=lambda root: repository)
@@ -81,9 +79,7 @@ def test_trigger_returns_immediately_while_slow_status_is_in_flight(tmp_path) ->
         trigger_elapsed = time.perf_counter() - trigger_started
 
         assert started.wait(5.0)
-        assert trigger_elapsed < 0.5, (
-            f"trigger() blocked the caller for {trigger_elapsed:.3f}s"
-        )
+        assert trigger_elapsed < 0.5, f'trigger() blocked the caller for {trigger_elapsed:.3f}s'
         assert worker.pending
         assert repository.call_thread_ids
         assert repository.call_thread_ids[0] != threading.main_thread().ident
@@ -92,6 +88,6 @@ def test_trigger_returns_immediately_while_slow_status_is_in_flight(tmp_path) ->
         assert _wait_for(lambda: not worker.pending)
         results = worker.collect()
         assert len(results) == 1
-        assert [item.path for item in results[0].changes] == ["file.txt"]
+        assert [item.path for item in results[0].changes] == ['file.txt']
     finally:
         worker.close(join_timeout=2.0)

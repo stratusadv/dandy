@@ -5,7 +5,7 @@ import pygame
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.planning import WorkStatus
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.workspace_renderer import layout
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from tests.fakes import (
     StubAgentRunner,
     StubBotRunner,

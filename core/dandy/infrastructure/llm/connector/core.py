@@ -158,9 +158,8 @@ class LlmConnector(BaseConnector):
                 if self.post_diligence_handler.requires_new_llm_request:
                     response_intel_object = self.request_to_intel()
         except Exception:
-            # Cleanup-and-rethrow: the retry chain can surface any provider,
-            # validation, or transport failure, and none of them may leave the
-            # retry prompts in the caller's history.
+            # Declared retry-rollback boundary: the retry chain can surface any provider,
+            # validation, or transport failure, and none may leave retry prompts in caller history.
             roll_back_retry_history(self)
             raise
         finally:

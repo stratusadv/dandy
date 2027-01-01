@@ -1,6 +1,7 @@
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.keymap import hint_item, join_hints
 from dandy_ide.domain.planning import Specification, SpecQuestion
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     QuestionInspectorWidgets,
@@ -8,7 +9,7 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     SelectableLineHit,
     SelectableRunHit,
 )
-from dandy_ide.infrastructure.workspace_renderer.markdown import selection_span_for_item
+from dandy_ide.infrastructure.workspace_renderer.markdown.markdown import selection_span_for_item
 from dandy_ide.infrastructure.workspace_renderer.modal_window import (
     draw_modal_body_box,
     draw_modal_footer_nav,
@@ -19,7 +20,7 @@ from dandy_ide.infrastructure.workspace_renderer.modal_window import (
     resolve_animated_border_color,
     wrap_paragraphs,
 )
-from dandy_ide.infrastructure.workspace_renderer.planning_rows import draw_theme_button
+from dandy_ide.infrastructure.workspace_renderer.planning.rows import draw_theme_button
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 
@@ -360,12 +361,15 @@ def draw(
     if clamped_scroll != ide.workspace.question_inspector_scroll:
         ide.workspace.question_inspector_scroll = clamped_scroll
 
+    keymap = ide.keymap.keymap
+    newline_key = keymap.primary_hint('field_newline')
+    newline_suffix = f' · {newline_key} for newline' if newline_key else ''
     if question.answered:
-        placeholder = 'Type a new answer to update · Shift+Enter for newline'
+        placeholder = f'Type a new answer to update{newline_suffix}'
     elif question.options:
-        placeholder = 'Type a choice (e.g. 1, 1 & 2) or your own answer · Shift+Enter for newline'
+        placeholder = f'Type a choice (e.g. 1, 1 & 2) or your own answer{newline_suffix}'
     else:
-        placeholder = 'Type your answer · Shift+Enter for newline'
+        placeholder = f'Type your answer{newline_suffix}'
 
     painter.wrapped_field(
         widgets['answer_field'],
@@ -376,7 +380,12 @@ def draw(
     )
 
     rec_rect = widgets['recommended_button']
-    hint_text = 'Enter submit · Shift+Enter newline · Tab step · Esc close'
+    hint_text = join_hints(
+        hint_item(keymap, 'field_commit', 'submit'),
+        hint_item(keymap, 'field_newline', 'newline'),
+        hint_item(keymap, 'field_next_field', 'step'),
+        hint_item(keymap, 'field_cancel', 'close'),
+    )
     draw_modal_footer_nav(
         painter,
         widgets['prev_button'],

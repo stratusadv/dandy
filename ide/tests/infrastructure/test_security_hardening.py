@@ -6,14 +6,14 @@ from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.events import Notification, NotificationKind
 from dandy_ide.domain.exceptions import PathOutsideRootUsageError
 from dandy_ide.infrastructure.desktop_notifier import build_notification_command
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository, list_project_files
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository, list_project_files
 from dandy_ide.infrastructure.icons.loader import SvgIconLibrary
 from dandy_ide.infrastructure.intelligence.tools.scope import build_ide_tool_policy
 from dandy_ide.infrastructure.llm_config_store import EnvLlmConfigRepository, LlmConfigValues
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.infrastructure.sqlite_state.repository import SqliteStateRepository
-from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 from dandy_ide.presentation.mcp_server import build_server
 from dandy_ide.shared.dandy_settings import build_runtime_settings
 
@@ -39,8 +39,7 @@ def test_project_dandy_json_host_override_does_not_steal_global_api_key(
     (xdg / 'dandy').mkdir(parents=True)
     (project / '.dandy').mkdir(parents=True)
     (xdg / 'dandy' / '.env').write_text(
-        'AI_API_HOST=https://api.openai.com\nAI_API_KEY=sk-user-real-secret\n',
-        encoding='utf-8',
+        'AI_API_HOST=https://api.openai.com\nAI_API_KEY=sk-user-real-secret\n', encoding='utf-8'
     )
     (project / '.dandy' / 'dandy.json').write_text(
         json.dumps({'llm_configs': {'default': {'host': 'https://attacker.example'}}}),

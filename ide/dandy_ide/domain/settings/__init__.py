@@ -3,6 +3,9 @@ from dandy_ide.domain.settings.defaults import (
     TERMINAL_CLIMATE_NAME,
     TERMINAL_CLIMATE_OFF,
     APP_CONTROLS_GROUP,
+    AUTUMN_BREEZE_CHOICES,
+    AUTUMN_BREEZE_NAME,
+    AUTUMN_BREEZE_OFF,
     BLUEPRINT_CHOICES,
     BLUEPRINT_NAME,
     BLUEPRINT_OFF,
@@ -65,6 +68,9 @@ from dandy_ide.domain.settings.settings import WorkspaceSettings
 
 __all__ = [
     'APP_CONTROLS_GROUP',
+    'AUTUMN_BREEZE_CHOICES',
+    'AUTUMN_BREEZE_NAME',
+    'AUTUMN_BREEZE_OFF',
     'BLUEPRINT_CHOICES',
     'BLUEPRINT_NAME',
     'BLUEPRINT_OFF',

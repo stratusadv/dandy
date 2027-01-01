@@ -18,8 +18,8 @@ from dandy_ide.domain.highlight.tokens import COMMENT, DEFINITION, KEYWORD, NUMB
 from dandy_ide.domain.markdown import HeadingBlock, ListBlock, ParagraphBlock, parse_markdown
 from dandy_ide.domain.workspace import SystemStats
 from dandy_ide.infrastructure.clipboard import MemoryClipboard
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 from tests.fakes import StubAgentRunner, StubBotRunner
 
@@ -76,17 +76,7 @@ def md_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_markdown_ast_line_spans_and_outline() -> None:
-    sample = (
-        '# Title\n'
-        '\n'
-        'First paragraph\n'
-        'continues here.\n'
-        '\n'
-        '## Tasks\n'
-        '\n'
-        '- [ ] Alpha\n'
-        '- [x] Beta\n'
-    )
+    sample = '# Title\n\nFirst paragraph\ncontinues here.\n\n## Tasks\n\n- [ ] Alpha\n- [x] Beta\n'
     blocks = parse_markdown(sample)
     assert isinstance(blocks[0], HeadingBlock)
     assert (blocks[0].start_line, blocks[0].end_line) == (0, 0)
@@ -103,10 +93,7 @@ def test_markdown_ast_line_spans_and_outline() -> None:
     assert blocks[3].items[1].source_line == 8
 
     outline = extract_markdown_outline(blocks)
-    assert [(o.level, o.title, o.start_line) for o in outline] == [
-        (1, 'Title', 0),
-        (2, 'Tasks', 5),
-    ]
+    assert [(o.level, o.title, o.start_line) for o in outline] == [(1, 'Title', 0), (2, 'Tasks', 5)]
 
     toggled = toggle_checkbox_at_line(sample.splitlines(), 7)
     assert toggled is not None

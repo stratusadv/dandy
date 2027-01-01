@@ -16,7 +16,9 @@ from dandy_ide.infrastructure.terminal.shell_resolver import (
 from dandy_ide.infrastructure.terminal.win_pty import WinPtyProcess
 
 
-def _wait_for_text(proc: PosixPtyProcess, pane: TerminalPane, needle: str, timeout: float = 4.0) -> str:
+def _wait_for_text(
+    proc: PosixPtyProcess, pane: TerminalPane, needle: str, timeout: float = 4.0
+) -> str:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         chunk = proc.drain_output()
@@ -132,7 +134,11 @@ def test_posix_pty_interactive_commands_dynamic_resize_and_sigint(tmp_path: Path
 def test_posix_pty_handles_large_output_burst_within_frame_budget(tmp_path: Path) -> None:
     # Produce ~150 KB of output quickly and drain in bounded 32 KB slices
     proc = PosixPtyProcess(
-        command=['/bin/sh', '-c', 'awk "BEGIN { for (i=1; i<=3000; i++) printf \\"ROW_%04d_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\\n\\", i }"'],
+        command=[
+            '/bin/sh',
+            '-c',
+            'awk "BEGIN { for (i=1; i<=3000; i++) printf \\"ROW_%04d_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\\n\\", i }"',
+        ],
         cwd=str(tmp_path),
         columns=80,
         rows=24,
@@ -161,7 +167,9 @@ def test_win_pty_adapter_contract_with_mocked_winpty(
     class _FakeWinBackend:
         instances: list['_FakeWinBackend'] = []
 
-        def __init__(self, command: list[str], cwd: str, env: dict[str, str], dimensions: tuple[int, int]) -> None:
+        def __init__(
+            self, command: list[str], cwd: str, env: dict[str, str], dimensions: tuple[int, int]
+        ) -> None:
             self.command = command
             self.cwd = cwd
             self.env = env
@@ -175,7 +183,9 @@ def test_win_pty_adapter_contract_with_mocked_winpty(
             self.closed = False
 
         @classmethod
-        def spawn(cls, command: list[str], *, cwd: str, env: dict[str, str], dimensions: tuple[int, int]) -> '_FakeWinBackend':
+        def spawn(
+            cls, command: list[str], *, cwd: str, env: dict[str, str], dimensions: tuple[int, int]
+        ) -> '_FakeWinBackend':
             inst = cls(command, cwd, env, dimensions)
             cls.instances.append(inst)
             return inst

@@ -21,7 +21,7 @@ def test_spec_complete_celebration_sound_lasts_about_two_seconds() -> None:
     pcm = synthesize_voice(_EVENT_VOICES[FeedbackEvent.SPEC_COMPLETE])
     duration_seconds = (len(pcm) // 2) / SAMPLE_RATE
     assert 1.75 <= duration_seconds <= 2.15
-    samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+    samples = struct.unpack(f'<{len(pcm) // 2}h', pcm)
     peak = max(abs(sample) for sample in samples)
     assert 2000 < peak < 32767
 

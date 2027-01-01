@@ -7,10 +7,11 @@ from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.agent import ActivityBeat, AgentResult, BotResult, GeneratedPlanDraft
 from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
 from dandy_ide.domain.workspace import PANEL_IDS, SystemStats
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.fonts import load_font
-from dandy_ide.infrastructure.workspace_renderer import WorkspaceRenderer, layout
+from dandy_ide.infrastructure.workspace_renderer import WorkspaceRenderer
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 from tests.fakes import StubAgentRunner, StubBotRunner
 
@@ -270,12 +271,12 @@ def test_render_spec_plans_dropdown_with_large_unicode_outputs(tmp_path: Path) -
 
 
 def test_explore_file_displays_share_file_tree_row_spacing(tmp_path: Path) -> None:
-    from dandy_ide.domain.explorer.git_changes import (
+    from dandy_ide.domain.explorer.git.changes import (
         CHANGE_SCOPE_STAGED,
         CHANGE_SCOPE_UNSTAGED,
         GitChangeItem,
     )
-    from dandy_ide.infrastructure.workspace_renderer.layout_explore import (
+    from dandy_ide.infrastructure.workspace_renderer.layout.explore import (
         EXPLORE_ROW_GAP,
         EXPLORE_ROW_HEIGHT,
     )
@@ -451,7 +452,7 @@ def test_panel_headers_omit_total_counts(tmp_path: Path) -> None:
 
 
 def test_spec_criteria_heading_format(tmp_path: Path) -> None:
-    from dandy_ide.infrastructure.workspace_renderer.spec import _criteria_heading
+    from dandy_ide.infrastructure.workspace_renderer.spec.spec import _criteria_heading
 
     ide = _build_ide(tmp_path)
     spec = ide.create_spec('Format criteria heading cleanly')
@@ -661,7 +662,7 @@ def test_command_palette_scales_up_to_70_percent_viewport_height(tmp_path: Path)
 def test_discover_thinking_badge_animates_dandy_top_hat_across_themes_and_scales():
     from dandy_ide.domain.theme import build_theme
     from dandy_ide.infrastructure.fonts import load_font
-    from dandy_ide.infrastructure.workspace_renderer.discover_thinking import draw_thinking_badge
+    from dandy_ide.infrastructure.workspace_renderer.discover.thinking import draw_thinking_badge
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
     pygame.font.init()
@@ -1149,7 +1150,7 @@ def test_spec_list_renders_completed_divider_reorder_controls_and_vertical_parit
         assert info_spec['section_dividers'][0][1].top == div_rect.top
 
         from dandy_ide.domain.workspace import PanelViewState
-        from dandy_ide.infrastructure.workspace_renderer import layout_spec
+        from dandy_ide.infrastructure.workspace_renderer.layout import spec as layout_spec
         from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
 
         compact_spec = layout_spec.widgets(
@@ -1307,7 +1308,7 @@ def test_discover_thinking_sparkles_grow_10px_per_second_and_clamp_at_panel_edge
     tmp_path: Path,
 ) -> None:
     from dandy_ide.domain.theme import build_theme
-    from dandy_ide.infrastructure.workspace_renderer.discover_thinking import (
+    from dandy_ide.infrastructure.workspace_renderer.discover.thinking import (
         THINKING_BASE_WIDTH_PX,
         THINKING_GROWTH_PX_PER_SECOND,
         draw_thinking_badge,
@@ -1369,7 +1370,7 @@ def test_discover_thinking_sparkles_grow_10px_per_second_and_clamp_at_panel_edge
 
 def test_discover_thinking_sparkles_move_rightward_at_constant_velocity_while_expanding() -> None:
     from dandy_ide.domain.theme import build_theme
-    from dandy_ide.infrastructure.workspace_renderer.discover_thinking import (
+    from dandy_ide.infrastructure.workspace_renderer.discover.thinking import (
         _SPARKS,
         active_spark_positions,
         draw_thinking_badge,
@@ -1672,9 +1673,7 @@ def test_all_panel_scrollbars_use_accent_and_border_strong_colors(tmp_path: Path
 
 
 @pytest.mark.parametrize('theme_mode', ['dark', 'light'])
-def test_spec_buttons_and_options_use_unified_theme_colors(
-    tmp_path: Path, theme_mode: str
-) -> None:
+def test_spec_buttons_and_options_use_unified_theme_colors(tmp_path: Path, theme_mode: str) -> None:
     """Spec solid/outline buttons and option switchers must use unified theme colors."""
     from dandy_ide.domain.planning import WorkStatus
 
@@ -1757,7 +1756,7 @@ def test_spec_buttons_and_options_use_unified_theme_colors(
 def test_spec_detail_layout_caches_markdown_across_scroll_and_animation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dandy_ide.infrastructure.workspace_renderer import markdown_measure as mm
+    from dandy_ide.infrastructure.workspace_renderer.markdown import measure as mm
 
     pygame.font.init()
     try:
@@ -1874,9 +1873,7 @@ def test_code_view_caches_line_tokens_and_palette_build_avoids_relative_to(
 
         monkeypatch.setattr(Path, 'relative_to', _forbid_relative_to)
         ide.open_command_palette()
-        file_items = [
-            item for item in ide.palette.palette.items if item.id == f'file:{sample}'
-        ]
+        file_items = [item for item in ide.palette.palette.items if item.id == f'file:{sample}']
         assert len(file_items) == 1
         assert file_items[0].subtitle == 'sample.py'
     finally:
@@ -1914,9 +1911,7 @@ def test_large_text_field_and_wrapped_field_render_fast_without_oversized_surfac
 
         started = time.perf_counter()
         painter.active_selection = (len(huge_single_line) // 2 - 40, len(huge_single_line) // 2)
-        painter.field(
-            field_rect, huge_single_line, active=True, cursor=len(huge_single_line) // 2
-        )
+        painter.field(field_rect, huge_single_line, active=True, cursor=len(huge_single_line) // 2)
         painter.active_selection = None
         painter.header_filter_field(
             filter_rect, huge_single_line, active=True, cursor=len(huge_single_line)
@@ -1932,16 +1927,12 @@ def test_large_text_field_and_wrapped_field_render_fast_without_oversized_surfac
         )
         wrapped_rect = pygame.Rect(20, 120, 500, 140)
         started_wrap = time.perf_counter()
-        painter.wrapped_field(
-            wrapped_rect, huge_wrapped, active=True, cursor=len(huge_wrapped) - 5
-        )
+        painter.wrapped_field(wrapped_rect, huge_wrapped, active=True, cursor=len(huge_wrapped) - 5)
         wrap_elapsed = time.perf_counter() - started_wrap
         assert wrap_elapsed < 1.0
 
         started_cached = time.perf_counter()
-        painter.wrapped_field(
-            wrapped_rect, huge_wrapped, active=True, cursor=len(huge_wrapped) - 3
-        )
+        painter.wrapped_field(wrapped_rect, huge_wrapped, active=True, cursor=len(huge_wrapped) - 3)
         cached_elapsed = time.perf_counter() - started_cached
         assert cached_elapsed < 0.25
     finally:
@@ -1978,7 +1969,7 @@ def test_format_timestamp_converts_utc_iso_to_system_local_timezone(
 
 def test_quick_spec_list_row_displays_status_left_and_quick_right(tmp_path: Path) -> None:
     from dandy_ide.domain.planning import SpecQuestion, WorkStatus
-    from dandy_ide.infrastructure.workspace_renderer.spec import _draw_spec_row
+    from dandy_ide.infrastructure.workspace_renderer.spec.spec import _draw_spec_row
 
     pygame.font.init()
     try:

@@ -11,7 +11,7 @@ from dandy.application.coding.coding_agent import CodingAgent
 from dandy.shared.settings.load import has_agent_llm_config
 from dandy_ide.domain.agent import DiscoverWorkspaceAction, GeneratedPlanDraft, GeneratedSpecDraft
 from dandy_ide.infrastructure.intelligence.bots.discover_bot import IdeDiscoverBot
-from dandy_ide.infrastructure.intelligence.tools.ide_tools import (
+from dandy_ide.infrastructure.intelligence.tools.ide.tools import (
     build_ide_action_tools,
     build_ide_inspection_tools,
 )
@@ -70,7 +70,9 @@ class IdeDiscoverAgent(CodingAgent):
         tools.extend(build_ide_inspection_tools(ide_snapshot, terminal_reader=terminal_reader))
         tools.extend(build_workspace_draft_tools(spec_sink, plan_sink))
         if action_sink is not None:
-            tools.extend(build_ide_action_tools(action_sink, ide_snapshot))
+            tools.extend(
+                build_ide_action_tools(action_sink, ide_snapshot, project_root=project_root)
+            )
         skills = load_project_skills(project_root)
         super().__init__(
             skills=skills,

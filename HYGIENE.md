@@ -44,6 +44,12 @@ internal harnesses such as `visual_matrix/`).
   all existing siblings in the same change**. Half-migrations — creating a
   folder for new additions while leaving earlier siblings at the layer root —
   are a hygiene violation, not optional follow-up debt.
+- **Shared-prefix families become packages**: When sibling files in a directory
+  share a filename prefix and implement related functionality (e.g.,
+  `<topic>_alpha.py`, `<topic>_beta.py`), promote them into a folder package
+  named after the shared prefix (`<topic>/alpha.py`, `<topic>/beta.py`), strip
+  the redundant prefix from the inner module names, and update all imports and
+  tests in the same change.
 - **Clean layer roots**: Layer roots (`shared/`, `domain/`, `application/`,
   `infrastructure/`, `presentation/`) hold cohesive subpackages and a small
   number of genuine cross-cutting modules, not dozens of flat files. Layer-root
@@ -181,7 +187,8 @@ directives are exempt. Keep docstrings where they carry real meaning (public
 Run this check before finishing any feature or refactor:
 
 1. **Placement**: Does every new or touched file live in the single package for
-   its capability family, with no siblings stranded at a layer root?
+   its capability family, with no siblings stranded at a layer root or grouped
+   only by a repeated filename prefix?
 2. **Filename accuracy**: Does every touched file's name accurately match what
    it does *today* (no drifted legacy or umbrella names)?
 3. **Module size & cohesion**: Does each module have one reason to change, stay

@@ -7,12 +7,15 @@ import pygame
 
 from dandy_ide.infrastructure.effects.ambient import (
     AMBIENT_VERTEX_SHADER_SOURCE,
+    AUTUMN_BREEZE_FRAGMENT_SHADER_SOURCE,
     CAUSTICS_FRAGMENT_SHADER_SOURCE,
     DATA_GOBLIN_FRAGMENT_SHADER_SOURCE,
     DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
     KOI_POND_FRAGMENT_SHADER_SOURCE,
     SYNAPSE_FRAGMENT_SHADER_SOURCE,
     TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE,
+    autumn_breeze_bounds,
+    autumn_breeze_preset_for_level,
     caustics_preset_for_level,
     data_goblin_bounds,
     data_goblin_preset_for_level,
@@ -243,6 +246,7 @@ class OpenGlWindowPresenter:
         'desk_moths': (AMBIENT_VERTEX_SHADER_SOURCE, DESK_MOTHS_FRAGMENT_SHADER_SOURCE),
         'caustics': (AMBIENT_VERTEX_SHADER_SOURCE, CAUSTICS_FRAGMENT_SHADER_SOURCE),
         'koi_pond': (AMBIENT_VERTEX_SHADER_SOURCE, KOI_POND_FRAGMENT_SHADER_SOURCE),
+        'autumn_breeze': (AMBIENT_VERTEX_SHADER_SOURCE, AUTUMN_BREEZE_FRAGMENT_SHADER_SOURCE),
         'retro_neon': (AMBIENT_VERTEX_SHADER_SOURCE, RETRO_NEON_FRAGMENT_SHADER_SOURCE),
         'synapse': (AMBIENT_VERTEX_SHADER_SOURCE, SYNAPSE_FRAGMENT_SHADER_SOURCE),
         'terminal_climate': (AMBIENT_VERTEX_SHADER_SOURCE, TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE),
@@ -448,6 +452,34 @@ class OpenGlWindowPresenter:
                 )
                 self._set_uniform(caustics_u, caustics_program, 'u_speed', float(preset.speed))
                 caustics_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
+                continue
+            if effect.kind == 'autumn_breeze':
+                preset = autumn_breeze_preset_for_level(effect.level)
+                if preset is None or preset.count <= 0:
+                    continue
+                bounds = autumn_breeze_bounds(
+                    level=effect.level,
+                    time_seconds=float(effect.time),
+                    resolution=resolution,
+                    scale=float(effect.scale),
+                )
+                if bounds is None or not self._apply_scissor(
+                    bounds, scale_x=scale_x, scale_y=scale_y, win_w=win_w, win_h=win_h
+                ):
+                    continue
+                breeze_program, breeze_vao, breeze_u = self._get_effect_pipeline('autumn_breeze')
+                self._set_uniform(breeze_u, breeze_program, 'u_resolution', res)
+                self._set_uniform(breeze_u, breeze_program, 'u_time', float(effect.time))
+                self._set_uniform(breeze_u, breeze_program, 'u_scale', float(effect.scale))
+                self._set_uniform(
+                    breeze_u, breeze_program, 'u_is_light', 1 if effect.light_mode else 0
+                )
+                self._set_uniform(breeze_u, breeze_program, 'u_count', int(preset.count))
+                self._set_uniform(breeze_u, breeze_program, 'u_opacity', float(preset.opacity))
+                self._set_uniform(breeze_u, breeze_program, 'u_speed', float(preset.speed))
+                self._set_uniform(breeze_u, breeze_program, 'u_wind', float(preset.wind))
+                self._set_uniform(breeze_u, breeze_program, 'u_size', float(preset.size))
+                breeze_vao.render(self._moderngl.TRIANGLES, vertices=3)  # type: ignore[attr-defined]
                 continue
             if effect.kind == 'koi_pond':
                 preset = koi_pond_preset_for_level(effect.level)

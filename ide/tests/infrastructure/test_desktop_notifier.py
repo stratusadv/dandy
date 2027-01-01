@@ -33,9 +33,7 @@ def test_build_command_linux_includes_app_name_urgency_icon_and_separator(tmp_pa
 
 def test_build_command_linux_omits_missing_icon(tmp_path: Path) -> None:
     notification = Notification(
-        kind=NotificationKind.PLAN_COMPLETE,
-        title='Plan Complete',
-        body='All tasks finished',
+        kind=NotificationKind.PLAN_COMPLETE, title='Plan Complete', body='All tasks finished'
     )
 
     command = build_notification_command(
@@ -70,9 +68,7 @@ def test_build_command_macos_escapes_quotes_and_backslashes() -> None:
 
 def test_build_command_windows_escapes_xml_and_quotes() -> None:
     notification = Notification(
-        kind=NotificationKind.DEVIATION,
-        title="Plan <A> & 'B'",
-        body='Check "output"',
+        kind=NotificationKind.DEVIATION, title="Plan <A> & 'B'", body='Check "output"'
     )
 
     command = build_notification_command(notification, platform='win32')
@@ -131,9 +127,7 @@ def test_os_notifier_spawns_detached_and_coalesces_duplicates(
     assert kwargs['start_new_session'] is True
 
 
-def test_os_notifier_caches_missing_binary_without_raising(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_os_notifier_caches_missing_binary_without_raising(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('SDL_VIDEODRIVER', 'x11')
     notifier = OsDesktopNotifier(icon_path=None, cooldown_seconds=0.0)
     notification = Notification(

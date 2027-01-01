@@ -1,6 +1,7 @@
 import pygame
 
 from dandy_ide.domain.animation import ease_out_cubic
+from dandy_ide.domain.keymap import hint_item, join_hints
 from dandy_ide.domain.palette import (
     CATEGORY_LABELS,
     CommandPalette,
@@ -410,13 +411,16 @@ def draw(
         max(20, pos_x - footer_rect.left - footer_pad - painter.scaled_pixels(8)),
         footer_rect.height,
     )
+    palette_hint = join_hints(
+        '↑↓ navigate',
+        hint_item(painter.keymap, 'field_next_field', 'filter'),
+        '> cmd',
+        ':line',
+        hint_item(painter.keymap, 'field_commit', 'open'),
+        hint_item(painter.keymap, 'field_cancel', 'close'),
+    )
     painter.clipped(
-        '↑↓ navigate · Tab filter · > cmd · :line · Enter open · Esc close',
-        hint_rect,
-        painter.hint_color(),
-        small=True,
-        pad=0,
-        font=painter.hint_font,
+        palette_hint, hint_rect, painter.hint_color(), small=True, pad=0, font=painter.hint_font
     )
 
 

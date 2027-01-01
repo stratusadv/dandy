@@ -31,7 +31,7 @@ _STRUCTURAL_CHAT_KEYS: frozenset[str] = frozenset({'messages'})
 
 # Dynamic seam: arbitrary JSON-serializable payloads encoded into SQLite text columns.
 def _encode(value: Any) -> str:
-    return json.dumps(value, separators=(',', ':'), sort_keys=True)
+    return json.dumps(value, separators=(',', ':'))
 
 
 def _decode_dict(raw: str) -> JsonObject:
@@ -42,6 +42,7 @@ def _decode_dict(raw: str) -> JsonObject:
     return parsed if isinstance(parsed, dict) else {}
 
 
+# Dynamic seam: arbitrary JSON values stored in SQLite meta/payload columns.
 def _decode(raw: str) -> Any:
     try:
         return json.loads(raw)
@@ -60,17 +61,23 @@ def _sync_keyed_table(
     project_key: str,
     key_column: str,
     desired_rows: dict[str, tuple[object, ...]],
+    *,
+    table_cache: dict[str, dict[object, tuple[object, ...]]] | None = None,
 ) -> None:
     """Incrementally upsert only changed rows and delete removed rows for ``project_key``."""
     col_list = ', '.join(columns)
-    existing: dict[str, tuple[object, ...]] = {}
-    cursor = connection.execute(
-        f'SELECT {col_list} FROM {table} WHERE project_key = ?;', (project_key,)
-    )
-    key_index = columns.index(key_column)
-    for row in cursor.fetchall():
-        row_tuple = tuple(row)
-        existing[str(row_tuple[key_index])] = row_tuple
+    cached_existing = table_cache.get(table) if table_cache is not None else None
+    if cached_existing is not None:
+        existing: dict[object, tuple[object, ...]] = cached_existing
+    else:
+        existing = {}
+        cursor = connection.execute(
+            f'SELECT {col_list} FROM {table} WHERE project_key = ?;', (project_key,)
+        )
+        key_index = columns.index(key_column)
+        for row in cursor.fetchall():
+            row_tuple = tuple(row)
+            existing[str(row_tuple[key_index])] = row_tuple
 
     removed_keys = [key for key in existing if key not in desired_rows]
     if removed_keys:
@@ -84,32 +91,50 @@ def _sync_keyed_table(
     ]
     if changed_rows:
         placeholders = ', '.join('?' for _ in columns)
+        update_columns = [column for column in columns if column not in ('project_key', key_column)]
+        # verified-live: ON CONFLICT DO UPDATE updates in-place without triggering ON DELETE
+        # CASCADE on child tables (unlike INSERT OR REPLACE which deletes before inserting).
+        update_clause = ', '.join(f'{column} = excluded.{column}' for column in update_columns)
         connection.executemany(
-            f'INSERT OR REPLACE INTO {table} ({col_list}) VALUES ({placeholders});', changed_rows
+            f'INSERT INTO {table} ({col_list}) VALUES ({placeholders}) '
+            f'ON CONFLICT(project_key, {key_column}) DO UPDATE SET {update_clause};',
+            changed_rows,
         )
+    if table_cache is not None:
+        table_cache[table] = dict(desired_rows)
 
 
 def _sync_discover_messages(
     connection: sqlite3.Connection,
     project_key: str,
     desired_rows: dict[tuple[str, int], tuple[object, ...]],
+    *,
+    table_cache: dict[str, dict[object, tuple[object, ...]]] | None = None,
 ) -> None:
     """Incrementally upsert changed discover messages and delete removed ones."""
-    existing: dict[tuple[str, int], tuple[object, ...]] = {}
-    cursor = connection.execute(
-        'SELECT project_key, chat_id, position, role, content, payload_json '
-        'FROM discover_messages WHERE project_key = ?;',
-        (project_key,),
-    )
-    for row in cursor.fetchall():
-        row_tuple = tuple(row)
-        existing[(str(row_tuple[1]), int(row_tuple[2]))] = row_tuple
+    cached_existing = table_cache.get('discover_messages') if table_cache is not None else None
+    if cached_existing is not None:
+        existing: dict[object, tuple[object, ...]] = cached_existing
+    else:
+        existing = {}
+        cursor = connection.execute(
+            'SELECT project_key, chat_id, position, role, content, payload_json '
+            'FROM discover_messages WHERE project_key = ?;',
+            (project_key,),
+        )
+        for row in cursor.fetchall():
+            row_tuple = tuple(row)
+            existing[(str(row_tuple[1]), int(row_tuple[2]))] = row_tuple
 
     removed = [key for key in existing if key not in desired_rows]
     if removed:
         connection.executemany(
             'DELETE FROM discover_messages WHERE project_key = ? AND chat_id = ? AND position = ?;',
-            [(project_key, chat_id, position) for chat_id, position in removed],
+            [
+                (project_key, str(key[0]), int(key[1]))
+                for key in removed
+                if isinstance(key, tuple) and len(key) == 2
+            ],
         )
 
     changed = [
@@ -117,14 +142,53 @@ def _sync_discover_messages(
     ]
     if changed:
         connection.executemany(
-            'INSERT OR REPLACE INTO discover_messages '
+            'INSERT INTO discover_messages '
             '(project_key, chat_id, position, role, content, payload_json) '
-            'VALUES (?, ?, ?, ?, ?, ?);',
+            'VALUES (?, ?, ?, ?, ?, ?) '
+            'ON CONFLICT(project_key, chat_id, position) DO UPDATE SET '
+            'role = excluded.role, content = excluded.content, '
+            'payload_json = excluded.payload_json;',
             changed,
         )
+    if table_cache is not None:
+        table_cache['discover_messages'] = dict(desired_rows)
 
 
-def write_workspace_state(connection: sqlite3.Connection, state: JsonObject) -> None:
+def write_project_state(
+    connection: sqlite3.Connection,
+    project_key: str,
+    entry: JsonObject,
+    *,
+    last_project: str | None = None,
+    table_cache: dict[str, dict[object, tuple[object, ...]]] | None = None,
+) -> None:
+    """Persist one project's state atomically without reading or touching sibling projects."""
+    connection.execute('BEGIN IMMEDIATE;')
+    try:
+        if last_project is not None:
+            encoded_last = _encode(last_project)
+            existing_row = connection.execute(
+                "SELECT value_json FROM workspace_meta WHERE key = 'last_project';"
+            ).fetchone()
+            if existing_row is None or str(existing_row[0]) != encoded_last:
+                connection.execute(
+                    "INSERT OR REPLACE INTO workspace_meta (key, value_json) VALUES ('last_project', ?);",
+                    (encoded_last,),
+                )
+        _write_single_project(connection, project_key, entry, table_cache=table_cache)
+        connection.execute('COMMIT;')
+    except BaseException:
+        # Declared transaction rollback boundary (verified-live): roll back any mid-write failure before re-raising.
+        connection.execute('ROLLBACK;')
+        raise
+
+
+def write_workspace_state(
+    connection: sqlite3.Connection,
+    state: JsonObject,
+    *,
+    project_table_caches: dict[str, dict[str, dict[object, tuple[object, ...]]]] | None = None,
+) -> None:
     """Persist the workspace state envelope atomically inside one SQLite transaction."""
     projects = state.get('projects')
     project_map: dict[str, JsonObject] = (
@@ -171,9 +235,16 @@ def write_workspace_state(connection: sqlite3.Connection, state: JsonObject) -> 
         for stale_project in existing_projects - set(project_map):
             for table in ('project_meta', 'specifications', 'discover_chats', 'agent_metrics'):
                 connection.execute(f'DELETE FROM {table} WHERE project_key = ?;', (stale_project,))
+            if project_table_caches is not None:
+                project_table_caches.pop(stale_project, None)
 
         for project_key, entry in project_map.items():
-            _write_single_project(connection, project_key, entry)
+            cache = (
+                project_table_caches.setdefault(project_key, {})
+                if project_table_caches is not None
+                else None
+            )
+            _write_single_project(connection, project_key, entry, table_cache=cache)
 
         connection.execute('COMMIT;')
     except BaseException:
@@ -183,7 +254,11 @@ def write_workspace_state(connection: sqlite3.Connection, state: JsonObject) -> 
 
 
 def _write_single_project(
-    connection: sqlite3.Connection, project_key: str, entry: JsonObject
+    connection: sqlite3.Connection,
+    project_key: str,
+    entry: JsonObject,
+    *,
+    table_cache: dict[str, dict[object, tuple[object, ...]]] | None = None,
 ) -> None:
     meta_rows: dict[str, tuple[object, ...]] = {}
     for key, value in entry.items():
@@ -204,6 +279,7 @@ def _write_single_project(
         project_key,
         'key',
         meta_rows,
+        table_cache=table_cache,
     )
 
     spec_rows: dict[str, tuple[object, ...]] = {}
@@ -306,6 +382,7 @@ def _write_single_project(
         project_key,
         'id',
         spec_rows,
+        table_cache=table_cache,
     )
     _sync_keyed_table(
         connection,
@@ -314,6 +391,7 @@ def _write_single_project(
         project_key,
         'id',
         plan_rows,
+        table_cache=table_cache,
     )
     _sync_keyed_table(
         connection,
@@ -322,6 +400,7 @@ def _write_single_project(
         project_key,
         'id',
         task_rows,
+        table_cache=table_cache,
     )
     _sync_keyed_table(
         connection,
@@ -330,6 +409,7 @@ def _write_single_project(
         project_key,
         'id',
         deviation_rows,
+        table_cache=table_cache,
     )
     _sync_keyed_table(
         connection,
@@ -338,6 +418,7 @@ def _write_single_project(
         project_key,
         'id',
         question_rows,
+        table_cache=table_cache,
     )
 
     chat_rows: dict[str, tuple[object, ...]] = {}
@@ -378,8 +459,9 @@ def _write_single_project(
         project_key,
         'id',
         chat_rows,
+        table_cache=table_cache,
     )
-    _sync_discover_messages(connection, project_key, message_rows)
+    _sync_discover_messages(connection, project_key, message_rows, table_cache=table_cache)
 
     metric_rows: dict[str, tuple[object, ...]] = {}
     raw_metrics = entry.get('agent_metrics')
@@ -394,7 +476,15 @@ def _write_single_project(
         project_key,
         'metric_key',
         metric_rows,
+        table_cache=table_cache,
     )
+
+
+def read_project_state(
+    connection: sqlite3.Connection, project_key: str, *, include_archived: bool = True
+) -> JsonObject:
+    """Load one project's state dictionary directly without scanning sibling projects."""
+    return _read_single_project(connection, project_key, include_archived=include_archived)
 
 
 def read_workspace_state(
@@ -433,7 +523,7 @@ def read_specifications(
 ) -> list[JsonObject]:
     """Load specifications (with nested plans, tasks, deviations, questions) for one project."""
     where_clause = 'WHERE project_key = ?'
-    params: list[Any] = [project_key]
+    params: list[object] = [project_key]
     if archived is not None:
         where_clause += ' AND archived = ?'
         params.append(1 if archived else 0)
@@ -455,25 +545,8 @@ def read_specifications(
         if spec_id in spec_ids:
             questions_by_spec.setdefault(spec_id, []).append(_decode(str(row['payload_json'])))
 
-    deviations_by_task: dict[str, list[JsonObject]] = {}
-    for row in connection.execute(
-        'SELECT task_id, payload_json FROM deviations WHERE project_key = ? ORDER BY position ASC;',
-        (project_key,),
-    ):
-        deviations_by_task.setdefault(str(row['task_id']), []).append(
-            _decode(str(row['payload_json']))
-        )
-
-    tasks_by_plan: dict[str, list[JsonObject]] = {}
-    for row in connection.execute(
-        'SELECT id, plan_id, payload_json FROM tasks WHERE project_key = ? ORDER BY position ASC;',
-        (project_key,),
-    ):
-        task_dict = _decode_dict(str(row['payload_json']))
-        task_dict['deviations'] = deviations_by_task.get(str(row['id']), [])
-        tasks_by_plan.setdefault(str(row['plan_id']), []).append(task_dict)
-
     plans_by_spec: dict[str, list[JsonObject]] = {}
+    plan_ids: set[str] = set()
     for row in connection.execute(
         'SELECT id, spec_id, payload_json FROM plans WHERE project_key = ? ORDER BY position ASC;',
         (project_key,),
@@ -481,9 +554,42 @@ def read_specifications(
         spec_id = str(row['spec_id'])
         if spec_id not in spec_ids:
             continue
+        plan_id = str(row['id'])
+        plan_ids.add(plan_id)
         plan_dict = _decode_dict(str(row['payload_json']))
-        plan_dict['tasks'] = tasks_by_plan.get(str(row['id']), [])
         plans_by_spec.setdefault(spec_id, []).append(plan_dict)
+
+    tasks_by_plan: dict[str, list[JsonObject]] = {}
+    task_ids: set[str] = set()
+    if plan_ids:
+        for row in connection.execute(
+            'SELECT id, plan_id, payload_json FROM tasks WHERE project_key = ? ORDER BY position ASC;',
+            (project_key,),
+        ):
+            plan_id = str(row['plan_id'])
+            if plan_id not in plan_ids:
+                continue
+            task_id = str(row['id'])
+            task_ids.add(task_id)
+            task_dict = _decode_dict(str(row['payload_json']))
+            tasks_by_plan.setdefault(plan_id, []).append(task_dict)
+
+    deviations_by_task: dict[str, list[JsonObject]] = {}
+    if task_ids:
+        for row in connection.execute(
+            'SELECT task_id, payload_json FROM deviations WHERE project_key = ? ORDER BY position ASC;',
+            (project_key,),
+        ):
+            task_id = str(row['task_id'])
+            if task_id in task_ids:
+                deviations_by_task.setdefault(task_id, []).append(_decode(str(row['payload_json'])))
+
+    for plan_list in plans_by_spec.values():
+        for plan_dict in plan_list:
+            plan_tasks = tasks_by_plan.get(str(plan_dict.get('id') or ''), [])
+            for task_dict in plan_tasks:
+                task_dict['deviations'] = deviations_by_task.get(str(task_dict.get('id') or ''), [])
+            plan_dict['tasks'] = plan_tasks
 
     specs: list[JsonObject] = []
     for row in spec_rows:
@@ -530,7 +636,7 @@ def _read_single_project(
     )
 
     chat_where = 'WHERE project_key = ?'
-    chat_params: list[Any] = [project_key]
+    chat_params: list[object] = [project_key]
     if not include_archived:
         chat_where += ' AND archived = 0'
     chat_rows = connection.execute(

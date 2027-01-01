@@ -278,9 +278,8 @@ class BrowserSession:
 
             self.attach_page()
         except BaseException:
-            # measured: without the blanket cleanup a launch interrupted at any
-            # point (including a user stop landing mid-launch) left a launched
-            # browser process and its throwaway profile behind.
+            # Declared launch-cleanup boundary (measured): without blanket cleanup, an interrupted
+            # launch (including a user stop mid-launch) leaves a browser process and profile behind.
             self._shutdown()
             raise
 

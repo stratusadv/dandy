@@ -13,7 +13,7 @@ from dandy_ide.infrastructure.effects.ui_shaders import (
     collect_workspace_shader_effects,
     flame_quad_rect,
 )
-from dandy_ide.infrastructure.workspace_renderer.layout import layout
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from tests.fakes import (
     StubAgentRunner,
     StubBotRunner,
@@ -259,12 +259,13 @@ def test_new_creative_effects_render_on_cpu_and_collect_cleanly(tmp_path) -> Non
     ide.settings.desk_moths = 'flock'
     ide.settings.caustics = 'lagoon'
     ide.settings.koi_pond = 'lively'
+    ide.settings.autumn_breeze = 'squall'
     rects = layout((1280, 800), ide)
 
     effects = collect_workspace_shader_effects(rects, ide, mouse_pos=(640, 400), time_seconds=2.4)
-    assert [e.kind for e in effects] == ['caustics', 'koi_pond', 'desk_moths']
-    assert effects[2].mouse is not None
-    assert effects[2].mouse != (640.0, 400.0)
+    assert [e.kind for e in effects] == ['caustics', 'autumn_breeze', 'koi_pond', 'desk_moths']
+    assert effects[3].mouse is not None
+    assert effects[3].mouse != (640.0, 400.0)
 
     for effect in effects:
         surf = pygame.Surface((320, 220))
@@ -290,6 +291,35 @@ def test_new_creative_effects_render_on_cpu_and_collect_cleanly(tmp_path) -> Non
     TubeTvCpuEffect().apply(tv_surf, 'vintage', time_seconds=1.2)
     assert tv_surf.get_at((1, 1))[:3] == (7, 8, 10)
     assert tv_surf.get_at((120, 80))[:3] != (7, 8, 10)
+
+
+def test_autumn_breeze_collects_cpu_renders_and_scissors_gpu_bounds(tmp_path) -> None:
+    from dandy_ide.infrastructure.effects.ambient import autumn_breeze_bounds
+
+    ide = _make_ide(tmp_path)
+    ide.select_panel('spec')
+    ide.settings.autumn_breeze = 'gust'
+    rects = layout((1280, 800), ide)
+
+    effects = collect_workspace_shader_effects(rects, ide, time_seconds=2.4)
+    assert [effect.kind for effect in effects] == ['autumn_breeze']
+    assert effects[0].level == 'gust'
+    assert effects[0].rect == pygame.Rect(0, 0, 1280, 800)
+
+    surface = pygame.Surface((320, 220))
+    surface.fill((18, 22, 30))
+    apply_shader_effects_cpu(surface, (effects[0],))
+    changed = sum(
+        1
+        for y in range(0, 220, 4)
+        for x in range(0, 320, 4)
+        if surface.get_at((x, y))[:3] != (18, 22, 30)
+    )
+    assert changed > 10
+
+    bounds = autumn_breeze_bounds(level='gust', time_seconds=2.4, resolution=(1280, 800))
+    assert bounds is not None
+    assert bounds.width > 0 and bounds.height > 0
 
 
 def test_map_tube_tv_pointer_tracks_curved_screen_coordinates() -> None:
@@ -334,6 +364,7 @@ def test_desk_moths_follow_keyboard_selected_list_items(tmp_path) -> None:
 def test_all_new_effect_glsl_shaders_compile_and_render() -> None:
     from dandy_ide.infrastructure.effects.ambient import (
         AMBIENT_VERTEX_SHADER_SOURCE,
+        AUTUMN_BREEZE_FRAGMENT_SHADER_SOURCE,
         CAUSTICS_FRAGMENT_SHADER_SOURCE,
         DESK_MOTHS_FRAGMENT_SHADER_SOURCE,
         KOI_POND_FRAGMENT_SHADER_SOURCE,
@@ -399,6 +430,24 @@ def test_all_new_effect_glsl_shaders_compile_and_render() -> None:
         p_koi['u_opacity'].value = 0.44
         p_koi['u_speed'].value = 1.0
         v_koi.render(moderngl.TRIANGLES, vertices=3)
+        assert any(b > 0 for b in fbo.read(components=4))
+
+        p_breeze = ctx.program(
+            vertex_shader=AMBIENT_VERTEX_SHADER_SOURCE,
+            fragment_shader=AUTUMN_BREEZE_FRAGMENT_SHADER_SOURCE,
+        )
+        v_breeze = ctx.vertex_array(p_breeze, [])
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        p_breeze['u_resolution'].value = (128.0, 96.0)
+        p_breeze['u_time'].value = 2.4
+        p_breeze['u_scale'].value = 1.0
+        p_breeze['u_is_light'].value = 0
+        p_breeze['u_count'].value = 18
+        p_breeze['u_opacity'].value = 0.74
+        p_breeze['u_speed'].value = 1.18
+        p_breeze['u_wind'].value = 1.42
+        p_breeze['u_size'].value = 1.06
+        v_breeze.render(moderngl.TRIANGLES, vertices=3)
         assert any(b > 0 for b in fbo.read(components=4))
 
         from dandy_ide.infrastructure.effects.retro_neon import (
@@ -561,23 +610,11 @@ def test_desk_moths_resolve_focus_targets_and_smooth_edge_orbits(tmp_path) -> No
         active_field='spec_criterion',
     ) == (float(criterion_rect.centerx), float(criterion_rect.centery))
     assert resolve_moth_focus_target(
-        {'widgets': {'spec': {'steer_input': steer_input_rect}}},
-        ide,
-        active_field='spec_steer',
+        {'widgets': {'spec': {'steer_input': steer_input_rect}}}, ide, active_field='spec_steer'
     ) == (float(steer_input_rect.centerx), float(steer_input_rect.centery))
     ide.set_spec_focus_area('list')
     assert resolve_moth_focus_target(
-        {
-            'widgets': {
-                'spec': {
-                    'cards': [
-                        (spec_a.id, spec_a_rect),
-                        (spec_b.id, spec_b_rect),
-                    ],
-                }
-            }
-        },
-        ide,
+        {'widgets': {'spec': {'cards': [(spec_a.id, spec_a_rect), (spec_b.id, spec_b_rect)]}}}, ide
     ) == (float(spec_b_rect.centerx), float(spec_b_rect.centery))
 
     # Near the top-left corner, soft anchor padding prevents moths from flattening on x=edge.
@@ -629,7 +666,7 @@ def test_rain_ledges_include_current_spec_plan_widgets_and_cache_unchanged_layou
                 'approve_btn': approve_rect,
                 'steer_input': steer_rect,
                 'cards': [('s1', spec_card_rect)],
-            },
+            }
         },
     }
 
@@ -725,7 +762,9 @@ def test_synapse_tracker_routing_packing_theme_palette_and_cpu_render(tmp_path) 
         render_synapse_cpu(
             surf,
             level=level,
-            bolts=(SynapseBolt(origin=(60.0, 80.0), target=(380.0, 220.0), born_at=1.0, duration=0.8),),
+            bolts=(
+                SynapseBolt(origin=(60.0, 80.0), target=(380.0, 220.0), born_at=1.0, duration=0.8),
+            ),
             time_seconds=1.22,
             scale=1.0,
             light_mode=light_mode,
@@ -734,10 +773,7 @@ def test_synapse_tracker_routing_packing_theme_palette_and_cpu_render(tmp_path) 
         )
         # Midpoint pixel differs from untouched background.
         changed = sum(
-            1
-            for y in range(60, 240, 4)
-            for x in range(50, 400, 4)
-            if surf.get_at((x, y))[:3] != bg
+            1 for y in range(60, 240, 4) for x in range(50, 400, 4) if surf.get_at((x, y))[:3] != bg
         )
         assert changed > 25
 
@@ -754,7 +790,7 @@ def test_synapse_panel_slide_fires_single_bolt_to_settled_position_without_chasi
         SynapseTracker,
         resolve_synapse_focus,
     )
-    from dandy_ide.infrastructure.workspace_renderer import layout
+    from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 
     ide = _make_ide(tmp_path)
     ide.settings.animations = True
@@ -915,7 +951,9 @@ def test_terminal_climate_tracker_freezes_when_idle_thaws_warms_and_blazes_when_
     assert tracker.flame_phase == 0.0
 
 
-def test_terminal_climate_flame_phase_is_monotonic_during_growth_and_shrink_at_high_uptime() -> None:
+def test_terminal_climate_flame_phase_is_monotonic_during_growth_and_shrink_at_high_uptime() -> (
+    None
+):
     from dandy_ide.infrastructure.effects.ambient.terminal_climate import (
         TERMINAL_CLIMATE_FRAGMENT_SHADER_SOURCE,
         TerminalClimateTracker,
@@ -953,7 +991,7 @@ def test_terminal_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp
         render_terminal_climate_cpu,
     )
     from dandy_ide.infrastructure.effects.ui_shaders import collect_workspace_shader_effects
-    from dandy_ide.infrastructure.workspace_renderer import layout
+    from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 
     ide = _make_ide(tmp_path)
     ide.settings.terminal_climate = 'intense'
@@ -1008,8 +1046,7 @@ def test_terminal_climate_collect_and_cpu_render_ice_and_fire_dark_and_light(tmp
             1
             for y_coord in range(80, 278, 2)
             if any(
-                surface.get_at((x_coord, y_coord))[:3] != background
-                for x_coord in range(8, 632, 8)
+                surface.get_at((x_coord, y_coord))[:3] != background for x_coord in range(8, 632, 8)
             )
         )
 
@@ -1282,14 +1319,9 @@ def test_data_goblin_glsl_shader_compiles_and_renders_when_gl_available() -> Non
             ),
             particles=(),
         )
-        (
-            solo_g_count,
-            solo_g,
-            solo_gm,
-            solo_p_count,
-            solo_p,
-            solo_pm,
-        ) = pack_data_goblin_uniforms(solo_snapshot)
+        (solo_g_count, solo_g, solo_gm, solo_p_count, solo_p, solo_pm) = pack_data_goblin_uniforms(
+            solo_snapshot
+        )
         fbo.clear(0.0, 0.0, 0.0, 0.0)
         prog['u_goblin_count'].value = int(solo_g_count)
         prog['u_goblins'].write(solo_g)

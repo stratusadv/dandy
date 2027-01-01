@@ -89,6 +89,10 @@ class WinPtyProcess:
             self._exit_code = int(raw_status) if raw_status is not None else 0
         return self._exit_code
 
+    @property
+    def has_foreground_child(self) -> bool:
+        return False
+
     def write(self, data: bytes) -> None:
         if not data or self._closed:
             return

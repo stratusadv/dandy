@@ -9,11 +9,7 @@ from dandy_ide.domain.explorer import FileNode, GitStatusResult
 from dandy_ide.domain.ports import GitActionResult
 from dandy_ide.domain.serialization import JsonObject
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.noop_runners import (
-    NoopAgentRunner,
-    NoopBotRunner,
-    NoopCodeRepository,
-)
+from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner, NoopCodeRepository
 
 
 class StubAgentRunner(NoopAgentRunner):

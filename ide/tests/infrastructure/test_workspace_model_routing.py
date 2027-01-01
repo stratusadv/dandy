@@ -90,8 +90,7 @@ def test_build_runtime_settings_merges_global_and_project_json_and_applies_works
         encoding='utf-8',
     )
     (project / '.dandy' / 'dandy.json').write_text(
-        json.dumps({'llm_configs': {'PROJ_DEEP': {'model': 'o3-pro'}}}),
-        encoding='utf-8',
+        json.dumps({'llm_configs': {'PROJ_DEEP': {'model': 'o3-pro'}}}), encoding='utf-8'
     )
 
     with (
@@ -222,7 +221,7 @@ def test_connection_dropdown_click_routing_selects_disables_and_resets_roles(
 ) -> None:
     import pygame
 
-    from dandy_ide.infrastructure.workspace_renderer import layout
+    from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
     from dandy_ide.presentation.input_routing.outcome import HandledClick
     from dandy_ide.presentation.input_routing.top_bar import handle_click
 

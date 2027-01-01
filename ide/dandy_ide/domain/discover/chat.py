@@ -334,7 +334,7 @@ class DiscoverLibrary:
 
     @property
     def archived_chat_count(self) -> int:
-        return len(self.archived_chats)
+        return sum(1 for chat in self.chats if chat.archived)
 
     @property
     def running_chat_count(self) -> int:
@@ -342,7 +342,7 @@ class DiscoverLibrary:
 
     @property
     def unread_chat_count(self) -> int:
-        return sum(1 for chat in self.active_chats if chat.has_new_output)
+        return sum(1 for chat in self.chats if not chat.archived and chat.has_new_output)
 
     def visible_chats(self, include_archived: bool = False) -> list[DiscoverChat]:
         ordered = self.active_chats + self.archived_chats if include_archived else self.active_chats

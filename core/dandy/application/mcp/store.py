@@ -122,8 +122,8 @@ def _sniffed_mime_type(block: McpContentIntel, sniffer: Callable[[str], str]) ->
     try:
         return sniffer(block.base64_data)
     except Exception:
-        # Dynamic seam: the bytes came from a third-party server, so the header
-        # may be anything; "not the media it claims" is the only answer here.
+        # Declared MCP-payload boundary (Dynamic seam): bytes come from a third-party server,
+        # so the header may be anything; "not the media it claims" is the only answer here.
         return None
 
 

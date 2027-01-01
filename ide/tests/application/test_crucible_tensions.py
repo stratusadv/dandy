@@ -7,7 +7,7 @@ from mcp.client import Client
 import pygame
 import pytest
 
-from dandy_ide.application.discover_workspace_bridge import build_discover_ide_snapshot
+from dandy_ide.application.discover.workspace_bridge import build_discover_ide_snapshot
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.agent import BotJobKind, BotResult, GeneratedTensionDraft
 from dandy_ide.domain.explorer import FileNode
@@ -312,7 +312,7 @@ def test_gui_tension_banner_inspector_and_settings_intelligence(tmp_path: Path) 
         ti = app._last_layout['tension_inspector']
         assert ti is not None
         assert set(ti.keys()) >= {'hold_button', 'spar_button', 'adopt_button'}
-        # Click Hold Ground -> records reason and closes inspector
+        # Click Hold Ground -> shows confirmation beat first (PendingInspectorAdvance), then closes
         ide.workspace.tension_counter_draft = 'Prefer zero-copy in-memory domain objects.'
         pygame.event.post(
             pygame.event.Event(
@@ -320,9 +320,62 @@ def test_gui_tension_banner_inspector_and_settings_intelligence(tmp_path: Path) 
             )
         )
         app.run_frame(0.02)
-        assert ide.workspace.inspected_tension_id is None
         assert spec.tensions[0].resolution == TENSION_RESOLUTION_COUNTERED
         assert spec.tensions[0].counter_reason == 'Prefer zero-copy in-memory domain objects.'
+        assert ide.workspace.pending_tension_advance is not None
+        assert ide.workspace.inspected_tension_id == spec.tensions[0].id
+        app.run_frame(0.60)
+        assert ide.workspace.inspected_tension_id is None
+
+        # Multi-tension slide animation ticks smoothly to completion
+        t_extra = spec.add_tension(kind='alien_angle', claim='Try an orthogonal approach.')
+        ide.inspect_spec_tension(spec.tensions[0].id)
+        ide.step_inspected_tension(1)
+        assert ide.workspace.inspected_tension_id == t_extra.id
+        assert ide.workspace.tension_slide.active is True
+        ide.tick(0.08)
+        assert 0.0 < ide.workspace.tension_slide.progress < 1.0
+        ide.tick(0.50)
+        assert ide.workspace.tension_slide.active is False
+        ide.close_tension_inspector()
+
+        # Scrolling stays responsive when counter input is active, after overscroll, and after adopt
+        long_t = spec.add_tension(
+            kind='contradiction',
+            claim='Long challenge ' + 'detail ' * 70,
+            evidence=('file_a.py ' + 'x ' * 25, 'file_b.py ' + 'y ' * 25),
+            proposed_end_state='Shorter adopted end state.',
+            proposed_criteria=('Keep scrolling clamped cleanly.',),
+        )
+        ide.inspect_spec_tension(long_t.id)
+        app.run_frame(0.02)
+        ti2 = app._last_layout['tension_inspector']
+        assert ti2 is not None
+        # Focus counter input and scroll with Down/Up keys
+        pygame.event.post(
+            pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN, {'pos': ti2['counter_field'].center, 'button': 1}
+            )
+        )
+        app.run_frame(0.02)
+        assert app.active_field == 'tension_counter'
+        pygame.event.post(
+            pygame.event.Event(pygame.KEYDOWN, {'key': pygame.K_DOWN, 'mod': 0, 'unicode': ''})
+        )
+        app.run_frame(0.02)
+        assert ide.workspace.tension_inspector_scroll > 0
+        # Overscroll far past bottom via wheel -> clamped cleanly so scrolling back up works immediately
+        pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, {'x': 0, 'y': -40}))
+        for _ in range(5):
+            app.run_frame(0.02)
+        max_after_overscroll = ide.workspace.tension_inspector_scroll
+        assert max_after_overscroll > 0
+        assert ide.workspace.smooth_scroll_target('tension_inspector') <= max_after_overscroll
+        pygame.event.post(pygame.event.Event(pygame.MOUSEWHEEL, {'x': 0, 'y': 2}))
+        for _ in range(10):
+            app.run_frame(0.02)
+        assert ide.workspace.tension_inspector_scroll < max_after_overscroll
+        ide.close_tension_inspector()
 
         # Settings -> Intelligence -> click Relentless segment
         ide.toggle_settings()
@@ -369,8 +422,8 @@ def test_live_bot_extractor_and_discover_mid_session_sync(
     from dandy_ide.domain.exceptions import InvalidSpecificationUsageError
     from dandy_ide.domain.planning import WorkStatus
     from dandy_ide.infrastructure.intelligence.bootstrap import ensure_dandy_environment
-    from dandy_ide.infrastructure.intelligence.bot_extractors import extract_bot_result
-    from dandy_ide.infrastructure.intelligence.bot_runner import DandyBotRunner
+    from dandy_ide.infrastructure.intelligence.bot.extractors import extract_bot_result
+    from dandy_ide.infrastructure.intelligence.bot.runner import DandyBotRunner
     from dandy_ide.infrastructure.intelligence.bots.discover_bot import IdeDiscoverBot
     from dandy_ide.infrastructure.intelligence.bots.planning_bots import SpecTensionsBot
     from dandy_ide.infrastructure.intelligence.intel.planning import (

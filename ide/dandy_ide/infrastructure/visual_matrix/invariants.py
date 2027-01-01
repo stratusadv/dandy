@@ -264,12 +264,26 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             violations.append(
                 f'settings.sidebar overlaps content_pane: {settings_w["sidebar"]} vs {settings_w["content_pane"]}'
             )
+        if settings_w['back_button'] is not None:
+            _check_rect('settings.back_button', settings_w['back_button'])
+            if not settings_w['content_pane'].contains(settings_w['back_button']):
+                violations.append(
+                    f'settings.back_button outside content_pane: '
+                    f'{settings_w["back_button"]} vs {settings_w["content_pane"]}'
+                )
         if settings_w['reset_keymap_button'] is not None:
             _check_rect('settings.reset_keymap_button', settings_w['reset_keymap_button'])
             if not settings_w['content_pane'].contains(settings_w['reset_keymap_button']):
                 violations.append(
                     f'settings.reset_keymap_button outside content_pane: '
                     f'{settings_w["reset_keymap_button"]} vs {settings_w["content_pane"]}'
+                )
+            if settings_w['back_button'] is not None and settings_w['back_button'].colliderect(
+                settings_w['reset_keymap_button']
+            ):
+                violations.append(
+                    f'settings.back_button overlaps reset_keymap_button: '
+                    f'{settings_w["back_button"]} vs {settings_w["reset_keymap_button"]}'
                 )
         for idx, (_key, cat_rect) in enumerate(settings_w['categories']):
             _check_rect(f'settings.category[{idx}]', cat_rect)
@@ -294,6 +308,13 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
             if control_rect is not None and test_rect.colliderect(control_rect):
                 violations.append(
                     f'settings.notification_test[{key}] overlaps control_rect: {test_rect} vs {control_rect}'
+                )
+        for key, add_rect in settings_w['add_chord_buttons'].items():
+            _check_rect(f'settings.add_chord[{key}]', add_rect)
+            control_rect = settings_w['control_rects'].get(key)
+            if control_rect is not None and add_rect.colliderect(control_rect):
+                violations.append(
+                    f'settings.add_chord[{key}] overlaps control_rect: {add_rect} vs {control_rect}'
                 )
         settings_dd = settings_w['dropdown']
         if settings_dd is not None:

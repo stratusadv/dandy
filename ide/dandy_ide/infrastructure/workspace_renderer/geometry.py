@@ -93,6 +93,7 @@ class ExploreWidgets(TypedDict, total=False):
     markdown_blocks: list[tuple[int, pygame.Rect]]
     markdown_outline_rows: list[tuple[int, pygame.Rect]]
     markdown_doc_area: pygame.Rect | None
+    target_viewer_width: int
     conflict_bar: pygame.Rect | None
     conflict_reload: pygame.Rect | None
     conflict_keep: pygame.Rect | None
@@ -112,6 +113,7 @@ class ExploreWidgets(TypedDict, total=False):
     goto_close: pygame.Rect | None
     viewer_body: pygame.Rect
     image_canvas: pygame.Rect | None
+    target_image_canvas: pygame.Rect | None
     gutter: pygame.Rect
     code_area: pygame.Rect
     h_scrollbar: pygame.Rect
@@ -354,6 +356,7 @@ class SettingsWidgets(TypedDict):
     control_rects: dict[str, pygame.Rect]
     sound_play_buttons: dict[str, pygame.Rect]
     notification_test_buttons: dict[str, pygame.Rect]
+    add_chord_buttons: dict[str, pygame.Rect]
     segmented_options: dict[str, list[tuple[str, pygame.Rect]]]
     dropdown: SettingsDropdownWidgets | None
     content_height: int
@@ -544,6 +547,7 @@ class TerminalWidgets(TypedDict):
     splitter: pygame.Rect | None
     body: pygame.Rect | None
     tabs: list[tuple[str, str, pygame.Rect, pygame.Rect]]
+    collapsed_tabs: list[tuple[str, str, pygame.Rect]]
     new_tab: pygame.Rect | None
     profile_button: pygame.Rect | None
     profile_menu: pygame.Rect | None

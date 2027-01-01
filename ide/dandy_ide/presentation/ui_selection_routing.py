@@ -10,7 +10,7 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     SelectableLineHit,
     SelectableRunHit,
 )
-from dandy_ide.infrastructure.workspace_renderer.markdown_measure import _font_for_kind
+from dandy_ide.infrastructure.workspace_renderer.markdown.measure import _font_for_kind
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 from dandy_ide.presentation.copy_routing import allowed_copy_scopes
 

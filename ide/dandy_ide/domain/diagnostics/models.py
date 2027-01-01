@@ -33,7 +33,6 @@ LOGS_FILTERS: tuple[tuple[str, str], ...] = (
     ('error', 'Errors'),
     ('pylog', 'Py Logs'),
     ('applog', 'App Log'),
-    ('console', 'Console'),
 )
 
 PROCESS_FILTERS: tuple[tuple[str, str], ...] = (

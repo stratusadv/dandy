@@ -183,10 +183,10 @@ def handle_click(
             return ClearField()
         if tension_inspector['prev_button'].collidepoint(position):
             service.step_inspected_tension(-1)
-            return ClearField()
+            return HandledClick()
         if tension_inspector['next_button'].collidepoint(position):
             service.step_inspected_tension(1)
-            return ClearField()
+            return HandledClick()
         if tension_inspector['adopt_button'].collidepoint(position):
             context = service.inspected_tension_context()
             if (
@@ -196,14 +196,13 @@ def handle_click(
                 and context[1].has_proposal
             ):
                 service.adopt_spec_tension()
-                return ClearField()
             return HandledClick()
         if tension_inspector['spar_button'].collidepoint(position):
             service.spar_spec_tension()
             return ClearField()
         if tension_inspector['hold_button'].collidepoint(position):
             service.counter_spec_tension(reason=service.workspace.tension_counter_draft)
-            return ClearField()
+            return HandledClick()
         if tension_inspector['counter_field'].collidepoint(position):
             return ActivateField('tension_counter', service.workspace.tension_counter_draft)
         if tension_inspector['rect'].collidepoint(position):
@@ -293,6 +292,7 @@ def handle_click(
         if settings_w['back_button'] is not None and settings_w['back_button'].collidepoint(
             position
         ):
+            service.cancel_rebind()
             service.settings.leave()
             return HandledClick()
         cat_rows = settings_w['categories']
@@ -306,6 +306,7 @@ def handle_click(
             segmented_options = settings_w['segmented_options']
             sound_play_buttons = settings_w['sound_play_buttons']
             notification_test_buttons = settings_w['notification_test_buttons']
+            add_chord_buttons = settings_w['add_chord_buttons']
             setting_rows = settings_w['rows']
             hit_setting = hovered_vertical_row_index(position, [r for _k, r in setting_rows])
             if hit_setting is not None:
@@ -314,6 +315,12 @@ def handle_click(
                 service.settings.focused_key = key
                 if service.settings.is_inactive(key):
                     service.close_setting_dropdown()
+                    return HandledClick()
+                add_rect = add_chord_buttons.get(key)
+                if add_rect is not None and add_rect.collidepoint(position):
+                    linked_command = service.settings.chord_command(key)
+                    if linked_command is not None:
+                        service.begin_add_rebind(linked_command)
                     return HandledClick()
                 play_rect = sound_play_buttons.get(key)
                 if play_rect is not None and play_rect.collidepoint(position):

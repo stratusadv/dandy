@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 
 from dandy_ide.domain.animation import SmoothScroll
-from dandy_ide.domain.explorer.git_changes import (
+from dandy_ide.domain.explorer.git.changes import (
     EXPLORE_MODE_CHANGES,
     EXPLORE_MODE_FILES,
     EXPLORE_MODE_HISTORY,

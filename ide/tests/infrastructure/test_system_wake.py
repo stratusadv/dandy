@@ -5,7 +5,7 @@ import pytest
 
 from dandy_ide.domain.console import ConsoleEntryKind
 from dandy_ide.infrastructure.diagnostics.sink import get_diagnostic_sink
-from dandy_ide.infrastructure.system_wake import SystemWakeDetector
+from dandy_ide.infrastructure.system.wake import SystemWakeDetector
 from dandy_ide.presentation.composition import default_service
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 

@@ -12,6 +12,7 @@ class NoopPtyProcess:
         self.resized: list[tuple[int, int]] = []
         self._alive: bool = True
         self._exit_code: int | None = None
+        self.foreground_busy: bool = False
 
     @property
     def is_alive(self) -> bool:
@@ -20,6 +21,10 @@ class NoopPtyProcess:
     @property
     def exit_code(self) -> int | None:
         return self._exit_code
+
+    @property
+    def has_foreground_child(self) -> bool:
+        return self._alive and self.foreground_busy
 
     def push_output(self, data: bytes) -> None:
         self._buffer.extend(data)

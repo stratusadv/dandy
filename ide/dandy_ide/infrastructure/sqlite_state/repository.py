@@ -8,8 +8,10 @@ import threading
 
 from dandy_ide.infrastructure.sqlite_state.codec import (
     read_chat_messages,
+    read_project_state,
     read_specifications,
     read_workspace_state,
+    write_project_state,
     write_workspace_state,
 )
 from dandy_ide.infrastructure.sqlite_state.migration import migrate_json_into_sqlite
@@ -37,8 +39,28 @@ class SqliteStateRepository:
         self._lock = threading.RLock()
         self.last_recovery_notice: str | None = None
         self._initialized: bool = False
+        self._connection: sqlite3.Connection | None = None
+        self._cached_data_version: int | None = None
+        self._table_caches: dict[str, dict[str, dict[object, tuple[object, ...]]]] = {}
 
-    def _open(self, *, create: bool) -> sqlite3.Connection | None:
+    def _invalidate_cache(self) -> None:
+        self._cached_data_version = None
+        self._table_caches.clear()
+
+    def _close_connection(self) -> None:
+        if self._connection is not None:
+            with contextlib.suppress(Exception):
+                self._connection.close()
+            self._connection = None
+        self._invalidate_cache()
+
+    def _ensure_connection(self, *, create: bool) -> sqlite3.Connection | None:
+        if self._connection is not None:
+            if not self.path.is_file():
+                self._close_connection()
+            else:
+                return self._connection
+
         if (
             not create
             and not self.path.is_file()
@@ -54,50 +76,57 @@ class SqliteStateRepository:
             if notice is not None:
                 self.last_recovery_notice = notice
         self._initialized = True
+        self._connection = connection
+        self._invalidate_cache()
         return connection
+
+    def _sync_cache_with_data_version(self, connection: sqlite3.Connection) -> None:
+        # measured: PRAGMA data_version increments whenever another connection commits, so
+        # matching versions let incremental saves diff against in-memory rows without SELECT *.
+        row = connection.execute('PRAGMA data_version;').fetchone()
+        version = int(row[0]) if row else -1
+        if self._cached_data_version != version:
+            self._table_caches.clear()
+            self._cached_data_version = version
 
     def load(self, *, include_archived: bool = True) -> JsonObject:
         with self._lock:
-            connection = self._open(create=False)
+            connection = self._ensure_connection(create=False)
             if connection is None:
                 return {}
-            try:
-                return read_workspace_state(connection, include_archived=include_archived)
-            finally:
-                connection.close()
+            return read_workspace_state(connection, include_archived=include_archived)
+
+    def load_project(self, project_key: str, *, include_archived: bool = True) -> JsonObject:
+        """Load one project's state directly without scanning sibling projects."""
+        with self._lock:
+            connection = self._ensure_connection(create=False)
+            if connection is None:
+                return {}
+            return read_project_state(connection, project_key, include_archived=include_archived)
 
     def load_archived_specifications(self, project_key: str) -> list[JsonObject]:
         """Lazily fetch only archived specifications for ``project_key``."""
         with self._lock:
-            connection = self._open(create=False)
+            connection = self._ensure_connection(create=False)
             if connection is None:
                 return []
-            try:
-                return read_specifications(connection, project_key, archived=True)
-            finally:
-                connection.close()
+            return read_specifications(connection, project_key, archived=True)
 
     def load_chat_messages(self, project_key: str, chat_id: str) -> list[JsonObject]:
         """Lazily fetch messages for one discover chat without loading all chats."""
         with self._lock:
-            connection = self._open(create=False)
+            connection = self._ensure_connection(create=False)
             if connection is None:
                 return []
-            try:
-                return read_chat_messages(connection, project_key, chat_id)
-            finally:
-                connection.close()
+            return read_chat_messages(connection, project_key, chat_id)
 
     def journal_mode(self) -> str:
         """Return the active SQLite journal mode (``wal``)."""
         with self._lock:
-            connection = self._open(create=True)
+            connection = self._ensure_connection(create=True)
             assert connection is not None
-            try:
-                row = connection.execute('PRAGMA journal_mode;').fetchone()
-                return str(row[0]).lower() if row else ''
-            finally:
-                connection.close()
+            row = connection.execute('PRAGMA journal_mode;').fetchone()
+            return str(row[0]).lower() if row else ''
 
     def consume_recovery_notice(self) -> str | None:
         notice = self.last_recovery_notice
@@ -106,26 +135,52 @@ class SqliteStateRepository:
 
     def save(self, state: JsonObject) -> None:
         with self._lock:
-            connection = self._open(create=True)
+            connection = self._ensure_connection(create=True)
             assert connection is not None
+            self._sync_cache_with_data_version(connection)
             try:
-                write_workspace_state(connection, state)
-            finally:
-                connection.close()
+                write_workspace_state(connection, state, project_table_caches=self._table_caches)
+            except BaseException:
+                # Declared transaction-cleanup boundary: any failure invalidates the row cache before re-raising.
+                self._invalidate_cache()
+                raise
+
+    def save_project(
+        self, project_key: str, entry: JsonObject, *, last_project: str | None = None
+    ) -> None:
+        """Incrementally persist one project's state without re-reading the database."""
+        with self._lock:
+            connection = self._ensure_connection(create=True)
+            assert connection is not None
+            self._sync_cache_with_data_version(connection)
+            cache = self._table_caches.setdefault(project_key, {})
+            try:
+                write_project_state(
+                    connection, project_key, entry, last_project=last_project, table_cache=cache
+                )
+            except BaseException:
+                # Declared transaction-cleanup boundary: any failure invalidates the row cache before re-raising.
+                self._invalidate_cache()
+                raise
 
     def close(self) -> None:
         """Best-effort WAL checkpoint on clean shutdown so workspace.db stays self-contained."""
         with self._lock:
             if not self.path.is_file():
+                self._close_connection()
                 return
-            connection: sqlite3.Connection | None = None
+            connection = self._connection
+            owns_temp = False
             try:
-                connection = connect_workspace_db(self.path)
+                if connection is None:
+                    connection = connect_workspace_db(self.path)
+                    owns_temp = True
                 connection.execute('PRAGMA wal_checkpoint(TRUNCATE);')
             except Exception:
                 # Declared best-effort boundary (verified-live): WAL is crash-safe if busy or read-only.
                 return
             finally:
-                if connection is not None:
+                if owns_temp and connection is not None:
                     with contextlib.suppress(Exception):
                         connection.close()
+                self._close_connection()

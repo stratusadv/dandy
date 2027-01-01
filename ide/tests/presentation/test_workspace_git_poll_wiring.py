@@ -32,12 +32,12 @@ class _FakeStatsRepo:
 
 class _FakeTreeRepo(StubFileTreeRepository):
     def build_tree(self, path: str, *, expanded_paths=()) -> FileNode:
-        return FileNode(name="proj", path=path, is_dir=True, children=())
+        return FileNode(name='proj', path=path, is_dir=True, children=())
 
 
 class _FakeDocRepo(StubDocumentRepository):
     def load(self, path: str) -> str:
-        return "x = 1\n"
+        return 'x = 1\n'
 
 
 class _NeverPorcelainCodeRepo(StubCodeRepository):
@@ -45,14 +45,14 @@ class _NeverPorcelainCodeRepo(StubCodeRepository):
         self.porcelain_calls = 0
 
     def current_branch(self) -> str | None:
-        return "main"
+        return 'main'
 
     def status(self) -> str:
-        return "on branch main"
+        return 'on branch main'
 
     def porcelain_status(self) -> str | None:
         self.porcelain_calls += 1
-        return ""
+        return ''
 
 
 class _NullAgent(StubAgentRunner):
@@ -95,15 +95,11 @@ def _make_ide(tmp_path: Path, worker: _ScriptWorker) -> IdeService:
     )
 
 
-def test_run_frame_delivers_worker_results_through_service_poll(
-    tmp_path: Path,
-) -> None:
+def test_run_frame_delivers_worker_results_through_service_poll(tmp_path: Path) -> None:
     result = GitStatusResult(
         sequence=1,
         timestamp=1.0,
-        changes=(
-            GitChangeItem(path="app.py", status_code="M", scope=CHANGE_SCOPE_UNSTAGED),
-        ),
+        changes=(GitChangeItem(path='app.py', status_code='M', scope=CHANGE_SCOPE_UNSTAGED),),
         root=str(tmp_path),
     )
     worker = _ScriptWorker([[result]])
@@ -117,27 +113,19 @@ def test_run_frame_delivers_worker_results_through_service_poll(
         assert ide.explorer.explorer.git_changes.items == ()
 
         app.run_frame(0.016)
-        assert [
-            item.path for item in ide.explorer.explorer.git_changes.items
-        ] == ["app.py"]
+        assert [item.path for item in ide.explorer.explorer.git_changes.items] == ['app.py']
         assert ide.code.repository.porcelain_calls == build_calls
     finally:
         pygame.quit()
 
 
-def test_default_service_wires_git_status_worker(
-    monkeypatch, tmp_path: Path
-) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+def test_default_service_wires_git_status_worker(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'xdg'))
     monkeypatch.setattr(
-        composition,
-        "workspace_db_path",
-        lambda *args, **kwargs: tmp_path / "workspace.db",
+        composition, 'workspace_db_path', lambda *args, **kwargs: tmp_path / 'workspace.db'
     )
     monkeypatch.setattr(
-        composition,
-        "workspace_state_path",
-        lambda *args, **kwargs: tmp_path / "workspace.json",
+        composition, 'workspace_state_path', lambda *args, **kwargs: tmp_path / 'workspace.json'
     )
     service = composition.default_service(project_arg=str(tmp_path))
     try:

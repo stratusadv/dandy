@@ -1,20 +1,65 @@
+from dandy_ide.domain.keymap.bindings import (
+    UNBOUND_LABEL,
+    Keymap,
+    SerializedChordValue,
+    SerializedKeymap,
+)
 from dandy_ide.domain.keymap.chord import (
     KeyChord,
     canonical_key_name,
     display_spelling,
+    format_hint_chord,
     parse_chord,
 )
-from dandy_ide.domain.keymap.commands import COMMANDS, FIELD_SCOPE, GLOBAL_SCOPE
-from dandy_ide.domain.keymap.bindings import UNBOUND_LABEL, Keymap
+from dandy_ide.domain.keymap.commands import (
+    CATEGORIES,
+    COMMANDS,
+    DEBUG_SCOPE,
+    DEVIATION_SCOPE,
+    DIAGRAM_SCOPE,
+    DISCOVER_SCOPE,
+    EDITOR_SCOPE,
+    EXPLORE_IMAGE_SCOPE,
+    EXPLORE_SCOPE,
+    FIELD_SCOPE,
+    GIT_SCOPE,
+    GLOBAL_SCOPE,
+    SPEC_SCOPE,
+    TERMINAL_SCOPE,
+    CategorySpec,
+    CommandSpec,
+)
+from dandy_ide.domain.keymap.hints import hint_group, hint_item, hint_key, hint_keys, join_hints
 
 __all__ = [
+    'CATEGORIES',
     'COMMANDS',
+    'DEBUG_SCOPE',
+    'DEVIATION_SCOPE',
+    'DIAGRAM_SCOPE',
+    'DISCOVER_SCOPE',
+    'EDITOR_SCOPE',
+    'EXPLORE_IMAGE_SCOPE',
+    'EXPLORE_SCOPE',
     'FIELD_SCOPE',
+    'GIT_SCOPE',
     'GLOBAL_SCOPE',
+    'SPEC_SCOPE',
+    'TERMINAL_SCOPE',
     'UNBOUND_LABEL',
+    'CategorySpec',
+    'CommandSpec',
     'KeyChord',
     'Keymap',
+    'SerializedChordValue',
+    'SerializedKeymap',
     'canonical_key_name',
     'display_spelling',
+    'format_hint_chord',
+    'hint_group',
+    'hint_item',
+    'hint_key',
+    'hint_keys',
+    'join_hints',
     'parse_chord',
 ]

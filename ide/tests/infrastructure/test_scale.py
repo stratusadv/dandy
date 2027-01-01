@@ -21,7 +21,7 @@ def test_scaled_pixel_resolves_a_half_pixel_toward_the_even_neighbour():
     assert scaled_pixel(3.5, 1.0) == 4
 
 
-@pytest.mark.parametrize("value", [0.0, 0.2, 0.6, 0.9])
+@pytest.mark.parametrize('value', [0.0, 0.2, 0.6, 0.9])
 def test_scaled_pixel_never_rounds_away_a_visible_pixel(value):
     assert scaled_pixel(value, 1.0) == MINIMUM_PIXEL_SIZE
 

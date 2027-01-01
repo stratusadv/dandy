@@ -23,10 +23,10 @@ class FakeEvent:
 def test_usage_monitor_drains_llm_requests_responses_and_tool_calls_once() -> None:
     events: list[FakeEvent] = [
         FakeEvent(
-            id="old-1",
-            object_name="LLM Service",
-            callable_name="Response",
-            type="response",
+            id='old-1',
+            object_name='LLM Service',
+            callable_name='Response',
+            type='response',
             start_time=0.5,
             token_usage=999,
         )
@@ -41,44 +41,44 @@ def test_usage_monitor_drains_llm_requests_responses_and_tool_calls_once() -> No
 
     events.append(
         FakeEvent(
-            id="ev-1",
-            object_name="LLM Service",
-            callable_name="Request",
-            type="request",
+            id='ev-1',
+            object_name='LLM Service',
+            callable_name='Request',
+            type='request',
             start_time=1.0,
             token_usage=1200,
         )
     )
     events.append(
         FakeEvent(
-            id="ev-1",
-            object_name="LLM Service",
-            callable_name="Response",
-            type="response",
+            id='ev-1',
+            object_name='LLM Service',
+            callable_name='Response',
+            type='response',
             start_time=1.4,
             token_usage=150,
         )
     )
     events.append(
         FakeEvent(
-            id="ev-1",
-            object_name="LLM Tool Service",
-            callable_name="Tool Call",
-            type="response",
+            id='ev-1',
+            object_name='LLM Tool Service',
+            callable_name='Tool Call',
+            type='response',
             start_time=1.41,
             token_usage=0,
             attributes=[
-                FakeAttr("Name", "read_file"),
-                FakeAttr("Arguments", '{"path": "dandy_ide/domain/agent.py"}'),
+                FakeAttr('Name', 'read_file'),
+                FakeAttr('Arguments', '{"path": "dandy_ide/domain/agent.py"}'),
             ],
         )
     )
     events.append(
         FakeEvent(
-            id="ev-1",
-            object_name="LLM Service",
-            callable_name="Success",
-            type="success",
+            id='ev-1',
+            object_name='LLM Service',
+            callable_name='Success',
+            type='success',
             start_time=1.45,
             token_usage=500,
         )
@@ -103,10 +103,10 @@ def test_usage_monitor_reset_cursor_skips_unseen_events() -> None:
 
     events.append(
         FakeEvent(
-            id="ev-2",
-            object_name="LLM Service",
-            callable_name="Response",
-            type="response",
+            id='ev-2',
+            object_name='LLM Service',
+            callable_name='Response',
+            type='response',
             start_time=2.0,
             token_usage=300,
         )
@@ -128,18 +128,18 @@ def test_usage_monitor_subscribes_directly_to_recorder_listeners() -> None:
 
         Recorder.add_event(
             Event(
-                id="live-1",
-                object_name="LLM Service",
-                callable_name="Request",
+                id='live-1',
+                object_name='LLM Service',
+                callable_name='Request',
                 type=EventType.REQUEST,
                 token_usage=800,
             )
         )
         Recorder.add_event(
             Event(
-                id="live-1",
-                object_name="LLM Service",
-                callable_name="Response",
+                id='live-1',
+                object_name='LLM Service',
+                callable_name='Response',
                 type=EventType.RESPONSE,
                 token_usage=250,
             )
@@ -159,9 +159,9 @@ def test_usage_monitor_subscribes_directly_to_recorder_listeners() -> None:
 
     Recorder.add_event(
         Event(
-            id="live-2",
-            object_name="LLM Service",
-            callable_name="Response",
+            id='live-2',
+            object_name='LLM Service',
+            callable_name='Response',
             type=EventType.RESPONSE,
             token_usage=500,
         )

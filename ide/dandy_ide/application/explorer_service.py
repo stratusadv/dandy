@@ -364,7 +364,7 @@ class ExplorerService:
             for section_path, section_text in sections
         }
         if not files and sections:
-            from dandy_ide.domain.explorer.git_models import GitCommitFile
+            from dandy_ide.domain.explorer.git.models import GitCommitFile
 
             files = tuple(
                 GitCommitFile(

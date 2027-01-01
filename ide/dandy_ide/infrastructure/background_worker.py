@@ -16,8 +16,8 @@ from dandy_ide.domain.explorer import (
 )
 from dandy_ide.domain.repositories import CodeRepository
 from dandy_ide.infrastructure.diagnostics import record_diagnostic_exception
-from dandy_ide.infrastructure.file_tree import list_project_files
-from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
+from dandy_ide.infrastructure.file.tree import list_project_files
+from dandy_ide.infrastructure.git.code_repository import GitCodeRepository
 
 JOB_CLOSE_SENTINEL = None
 

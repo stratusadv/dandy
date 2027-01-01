@@ -25,9 +25,7 @@ from dandy_ide.presentation.input_routing.text_entry import (
 
 
 def test_ascii_fast_path_and_ui_chrome_symbols_never_become_color_emoji():
-    assert split_emoji_runs('plain ascii 0123 #*') == (
-        split_emoji_runs('plain ascii 0123 #*')[0],
-    )
+    assert split_emoji_runs('plain ascii 0123 #*') == (split_emoji_runs('plain ascii 0123 #*')[0],)
     assert split_emoji_runs('plain ascii 0123 #*')[0].is_emoji is False
 
     chrome_text = '↑↓ navigate · ✓ done · × close · • ◦ ▪ bullets · ▶ play · © 2026 ™ ℹ ⚠ 0123 #*'

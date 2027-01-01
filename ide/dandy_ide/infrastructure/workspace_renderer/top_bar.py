@@ -124,14 +124,9 @@ def draw(
                 git_changes.items
                 and right_edge > icon_x + branch_icon_size // 2 + painter.scaled_pixels(30)
             ):
-                dirty_r = max(2, painter.scaled_pixels(2))
+                dirty_r = painter.indicator_dot_radius
                 dirty_x = right_edge - dirty_r - painter.scaled_pixels(3)
-                pygame.draw.circle(
-                    painter.surface,
-                    theme.color('git_modified'),
-                    (dirty_x, branch_rect.centery),
-                    dirty_r,
-                )
+                painter.indicator_dot((dirty_x, branch_rect.centery), theme.color('git_modified'))
                 right_edge = dirty_x - dirty_r - painter.scaled_pixels(4)
 
             branch_color = (
@@ -192,9 +187,7 @@ def draw(
     elif conn_hovered:
         painter.box(conn_rect, fill=theme.box, radius=conn_rect.height // 2)
     dot_x = conn_rect.left + painter.scaled_pixels(10)
-    pygame.draw.circle(
-        painter.surface, dot_color, (dot_x, conn_rect.centery), painter.scaled_pixels(3)
-    )
+    painter.indicator_dot((dot_x, conn_rect.centery), dot_color)
     label_rect = pygame.Rect(
         dot_x + painter.scaled_pixels(8),
         conn_rect.top,
@@ -807,11 +800,15 @@ def draw_branch_dropdown(
     filter_rect = widgets['filter_input']
     if filter_rect is not None:
         filter_active = active_field == 'git_branch_filter'
+        commit_key = painter.hint_key('field_commit')
+        branch_placeholder = (
+            f'Filter branches (↑↓, {commit_key})...' if commit_key else 'Filter branches (↑↓)...'
+        )
         painter.field(
             filter_rect,
             buffer if filter_active else changes.branch_filter,
             active=filter_active,
-            placeholder='Filter branches (↑↓, Enter)...',
+            placeholder=branch_placeholder,
             cursor=cursor if filter_active else None,
         )
 
@@ -1024,9 +1021,9 @@ def draw_connection_dropdown(
     status_title = (
         'Connected' if info.status == ConnectionStatus.CONNECTED else info.status.value.title()
     )
-    dot_r = painter.scaled_pixels(4)
+    dot_r = painter.indicator_dot_radius
     dot_cy = y + line_h // 2
-    pygame.draw.circle(painter.surface, dot_color, (rect.left + pad + dot_r, dot_cy), dot_r)
+    painter.indicator_dot((rect.left + pad + dot_r, dot_cy), dot_color)
     header_rect = pygame.Rect(
         rect.left + pad + dot_r * 2 + painter.scaled_pixels(8),
         y,
@@ -1086,7 +1083,11 @@ def draw_connection_dropdown(
                 'llm_api_key',
                 widgets['api_key_input'],
                 masked_key,
-                'Paste API key (Ctrl+V)...',
+                (
+                    f'Paste API key ({painter.hint_key("field_paste")})...'
+                    if painter.hint_key('field_paste')
+                    else 'Paste API key...'
+                ),
             ),
             (
                 'DEFAULT MODEL (Fast / Discover / Quick)',
@@ -1172,14 +1173,14 @@ def draw_connection_dropdown(
             pad=0,
             font=painter.hint_font,
         )
-        ep_dot_r = painter.scaled_pixels(3)
+        ep_dot_r = painter.indicator_dot_radius
         for ep_idx, ep_rect in ep_rows:
             if ep_idx >= len(info.endpoints):
                 continue
             ep = info.endpoints[ep_idx]
             ep_dot_color = theme.color(ep.status.value)
             dot_cx = ep_rect.left + painter.scaled_pixels(6) + ep_dot_r
-            pygame.draw.circle(painter.surface, ep_dot_color, (dot_cx, ep_rect.centery), ep_dot_r)
+            painter.indicator_dot((dot_cx, ep_rect.centery), ep_dot_color)
 
             if len(ep.config_names) <= 2:
                 tags = ', '.join(ep.config_names)
@@ -1278,10 +1279,8 @@ def draw_connection_dropdown(
         role_x = row_rect.left + painter.scaled_pixels(8)
         role_w = painter.scaled_pixels(72)
         if is_overridden:
-            ov_r = painter.scaled_pixels(3)
-            pygame.draw.circle(
-                painter.surface, theme.accent, (role_x + ov_r, row_rect.centery), ov_r
-            )
+            ov_r = painter.indicator_dot_radius
+            painter.indicator_dot((role_x + ov_r, row_rect.centery), theme.accent)
             role_x += ov_r * 2 + painter.scaled_pixels(5)
             role_w -= ov_r * 2 + painter.scaled_pixels(5)
         painter.clipped(
@@ -1487,14 +1486,9 @@ def draw_system_dropdown(painter: Painter, widgets: SystemDropdownWidgets, ide: 
     cursor_y = rect.top + padding
 
     header_height = painter.scaled_pixels(22)
-    dot_radius = painter.scaled_pixels(4)
+    dot_radius = painter.indicator_dot_radius
     dot_center_y = cursor_y + header_height // 2
-    pygame.draw.circle(
-        painter.surface,
-        pressure_color,
-        (rect.left + padding + dot_radius, dot_center_y),
-        dot_radius,
-    )
+    painter.indicator_dot((rect.left + padding + dot_radius, dot_center_y), pressure_color)
 
     pressure_percent_text = f'{round(stats.pressure * 100)}%'
     percent_surface = painter.glyphs(painter.small_font, pressure_percent_text, pressure_color)

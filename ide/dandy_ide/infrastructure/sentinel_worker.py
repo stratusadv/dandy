@@ -12,7 +12,7 @@ import uuid
 from dandy.shared.env import build_subprocess_env
 from dandy_ide.domain.agent import ActivityBeat, SentinelResult
 from dandy_ide.infrastructure.diagnostics import record_diagnostic_exception
-from dandy_ide.infrastructure.project_checks import VerificationStep, discover_project_checks
+from dandy_ide.infrastructure.project.checks import VerificationStep, discover_project_checks
 from dandy_ide.infrastructure.workspace_snapshot import (
     build_snapshot_env,
     cleanup_snapshot,

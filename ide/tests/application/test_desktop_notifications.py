@@ -1,12 +1,7 @@
 from pathlib import Path
 
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.domain.agent import (
-    AgentResult,
-    BotJobKind,
-    BotResult,
-    GeneratedQuestionDraft,
-)
+from dandy_ide.domain.agent import AgentResult, BotJobKind, BotResult, GeneratedQuestionDraft
 from dandy_ide.domain.events import Notification, NotificationKind, NotificationUrgency
 from dandy_ide.domain.workspace import SystemStats
 from tests.fakes import (
@@ -62,9 +57,7 @@ class _ControllableBotRunner(StubBotRunner):
         self._counter += 1
         return f'{prefix}-{self._counter}'
 
-    def start_zero_state(
-        self, end_state: str, project_root: str, *, spec_context: str = ''
-    ) -> str:
+    def start_zero_state(self, end_state: str, project_root: str, *, spec_context: str = '') -> str:
         return self._next('zero')
 
     def start_classify_spec(
@@ -112,9 +105,7 @@ def _make_service(
 def test_notify_respects_focus_gating_when_setting_and_per_kind_toggles(tmp_path: Path) -> None:
     service, notifier, _, _ = _make_service(tmp_path)
     sample = Notification(
-        kind=NotificationKind.PLAN_COMPLETE,
-        title='Plan Complete',
-        body='All tasks finished',
+        kind=NotificationKind.PLAN_COMPLETE, title='Plan Complete', body='All tasks finished'
     )
 
     assert service.window_focused is True
@@ -254,10 +245,7 @@ def test_tick_emits_notification_for_discover_reply_and_error(tmp_path: Path) ->
     notifier.received.clear()
     service.send_discover_message('Check broken endpoint')
     err_job = next(iter(service.discover._pending_jobs))
-    bot.complete(
-        err_job,
-        BotResult(success=False, kind=BotJobKind.DISCOVER, error='LLM timeout'),
-    )
+    bot.complete(err_job, BotResult(success=False, kind=BotJobKind.DISCOVER, error='LLM timeout'))
     service.tick(0.05)
 
     assert [item.kind for item in notifier.received] == [NotificationKind.ERROR]

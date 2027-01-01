@@ -386,6 +386,7 @@ class Workspace:
         self.inspected_tension_id: str | None = None
         self.tension_counter_draft: str = ''
         self.tension_slide = SlideTransition()
+        self.pending_tension_advance: PendingInspectorAdvance | None = None
         self.inspected_diagram: DiagramModalState | None = None
         self.debug_inspector: DebugInspectorState | None = None
         self._smooth_scrolls: dict[str, SmoothScroll] = {
@@ -515,6 +516,9 @@ class Workspace:
     def smooth_scroll_target(self, key: str) -> float:
         return self._smooth_scrolls[key].target
 
+    def clamp_scroll_max(self, key: str, max_scroll: float) -> None:
+        self._smooth_scrolls[key].clamp_max(max_scroll)
+
     @property
     def is_panel_transitioning(self) -> bool:
         return self._progress < 1.0
@@ -594,6 +598,7 @@ class Workspace:
         self.focus_pulse.tick(dt)
         self.deviation_slide.tick(dt)
         self.question_slide.tick(dt)
+        self.tension_slide.tick(dt)
         if self._progress < 1.0 and self.transition_seconds > 0:
             self._progress = min(1.0, self._progress + dt / self.transition_seconds)
         self.spinner.tick(dt, active_workers=active_workers)

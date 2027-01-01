@@ -3,8 +3,8 @@ import pygame
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 
@@ -30,7 +30,9 @@ def _make_app(tmp_path):
         '# Rocket Notes 🚀\n\nAlpha bravo charlie delta echo.\n\n- [ ] Task item\n',
         encoding='utf-8',
     )
-    (tmp_path / 'emoji_code.py').write_text('label = "Hi 👨\u200d👩\u200d👧\u200d👦 ok"\n', encoding='utf-8')
+    (tmp_path / 'emoji_code.py').write_text(
+        'label = "Hi 👨\u200d👩\u200d👧\u200d👦 ok"\n', encoding='utf-8'
+    )
     service = IdeService(
         project_root=tmp_path,
         stats_repository=_FakeStatsRepo(),
@@ -49,7 +51,9 @@ def _drag(app: WorkspaceApp, start: tuple[int, int], end: tuple[int, int]) -> No
         0.016,
         pending_events=[
             pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=start),
-            pygame.event.Event(pygame.MOUSEMOTION, pos=end, rel=(end[0] - start[0], end[1] - start[1])),
+            pygame.event.Event(
+                pygame.MOUSEMOTION, pos=end, rel=(end[0] - start[0], end[1] - start[1])
+            ),
             pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=end),
         ],
     )
@@ -79,7 +83,9 @@ def test_discover_cross_message_drag_select_and_copy_with_emoji(tmp_path):
         service.select_panel('discover')
         chat = service.discover.library.create_chat('Emoji Chat')
         chat.add_user_message('Ship 🚀 feature with 🇺🇸 flag')
-        chat.add_assistant_message('Confirmed ✅ ready with `inline_fn()` and 👨\u200d👩\u200d👧\u200d👦!')
+        chat.add_assistant_message(
+            'Confirmed ✅ ready with `inline_fn()` and 👨\u200d👩\u200d👧\u200d👦!'
+        )
         service.select_discover_chat(chat.id)
         service.tick(1.0)
         app.run_frame(0.016)
@@ -242,9 +248,7 @@ def test_deviation_inspector_drag_select_and_escape_clears_before_closing(tmp_pa
         doc = app._last_layout['selectable_documents']['deviation_inspector']
         line = doc.lines[0]
         _drag(
-            app,
-            (line.rect.left + 2, line.rect.centery),
-            (line.rect.right - 2, line.rect.centery),
+            app, (line.rect.left + 2, line.rect.centery), (line.rect.right - 2, line.rect.centery)
         )
         assert app._ui_text_selection is not None
         _press_ctrl_c(app)
@@ -285,7 +289,9 @@ def test_discover_tabbed_code_block_selection_and_wrapped_deviation_copy(tmp_pat
         assert app._last_layout is not None
 
         doc = app._last_layout['selectable_documents']['discover']
-        code_line = next(line for line in doc.lines if any(r.font_kind == 'code' for r in line.runs))
+        code_line = next(
+            line for line in doc.lines if any(r.font_kind == 'code' for r in line.runs)
+        )
         _drag(
             app,
             (code_line.rect.left + 1, code_line.rect.centery),

@@ -5,7 +5,14 @@ import re
 from dandy_ide.domain.discover import DiscoverLibrary
 from dandy_ide.domain.explorer import Explorer
 from dandy_ide.domain.keymap import GLOBAL_SCOPE, Keymap
-from dandy_ide.domain.palette import CommandPalette, PaletteCategory, PaletteHistory, PaletteItem
+from dandy_ide.domain.palette import (
+    CommandPalette,
+    JustRecipe,
+    PaletteCategory,
+    PaletteHistory,
+    PaletteItem,
+    discover_just_recipes,
+)
 from dandy_ide.domain.planning import SpecificationLibrary, WorkStatus
 from dandy_ide.domain.serialization import JsonObject
 from dandy_ide.domain.settings import WorkspaceSettings
@@ -31,6 +38,15 @@ def _is_low_signal_file(file_name: str, relative_path: str) -> bool:
     if dot_index != -1 and lower_name[dot_index:] in _LOW_SIGNAL_EXTENSIONS:
         return True
     return _LOW_SIGNAL_SEGMENT_PATTERN.search(relative_path) is not None
+
+
+def _just_recipe_subtitle(recipe: JustRecipe) -> str:
+    prefix = f'Just ({recipe.group})' if recipe.group else 'Just'
+    if recipe.doc:
+        return f'{prefix} · {recipe.doc}'
+    if recipe.parameters:
+        return f'{prefix} · {" ".join(recipe.parameters)}'
+    return f'{prefix} · justfile'
 
 
 class PaletteService:
@@ -131,6 +147,10 @@ class PaletteService:
                     priority=spec_priority,
                 )
             )
+            # measured: archived specs remain searchable by title, while skipping their nested
+            # archived plans/tasks/deviations avoids adding thousands of low-signal rows on mature workspaces.
+            if spec.archived:
+                continue
             for plan in spec.plans:
                 plan_prefix = 'Archived · ' if plan.archived else ''
                 completed_tasks = plan.completed_task_count
@@ -222,7 +242,7 @@ class PaletteService:
                     title=keymap.title(cmd_id),
                     subtitle='Command',
                     target_id=cmd_id,
-                    shortcut=keymap.display(cmd_id),
+                    shortcut=keymap.primary_hint(cmd_id),
                     priority=10 + self.history.bonus(cmd_item_id),
                 )
             )
@@ -243,10 +263,18 @@ class PaletteService:
 
         if explorer.git_changes.is_git_repo:
             git_commands: list[tuple[str, str, str]] = [
-                ('git_stage_all', 'Git: Stage All Changes', 'Shift+S'),
-                ('git_unstage_all', 'Git: Unstage All Changes', 'Shift+U'),
-                ('git_ai_commit_message', 'Git: Draft AI Commit Message', 'Shift+G'),
-                ('git_commit', 'Git: Commit Changes', 'c'),
+                ('git_stage_all', 'Git: Stage All Changes', keymap.primary_hint('git_stage_all')),
+                (
+                    'git_unstage_all',
+                    'Git: Unstage All Changes',
+                    keymap.primary_hint('git_unstage_all'),
+                ),
+                (
+                    'git_ai_commit_message',
+                    'Git: Draft AI Commit Message',
+                    keymap.primary_hint('git_ai_commit_message'),
+                ),
+                ('git_commit', 'Git: Commit Changes', keymap.primary_hint('git_commit')),
                 ('git_toggle_amend', 'Git: Toggle Amend Last Commit', ''),
                 ('git_undo_commit', 'Git: Undo Last Commit (Soft)', ''),
                 ('git_branches', 'Git: Switch / Create Branch', ''),
@@ -255,11 +283,19 @@ class PaletteService:
                 ('git_pull_rebase', 'Git: Pull (Rebase)', ''),
                 ('git_push', 'Git: Push to Remote', ''),
                 ('git_push_force_with_lease', 'Git: Push (Force with Lease)', ''),
-                ('git_stash', 'Git: Stash Working Tree', 'z'),
+                ('git_stash', 'Git: Stash Working Tree', keymap.primary_hint('git_stash')),
                 ('git_stash_pop', 'Git: Pop Latest Stash', ''),
-                ('git_history', 'Git: Commit History', 'Shift+H'),
-                ('git_toggle_side_by_side', 'Git: Toggle Side-by-Side Diff', 's'),
-                ('git_toggle_blame', 'Git: Toggle Inline Blame', 'Shift+B'),
+                ('git_history', 'Git: Commit History', keymap.primary_hint('git_history')),
+                (
+                    'git_toggle_side_by_side',
+                    'Git: Toggle Side-by-Side Diff',
+                    keymap.primary_hint('git_toggle_side_by_side'),
+                ),
+                (
+                    'git_toggle_blame',
+                    'Git: Toggle Inline Blame',
+                    keymap.primary_hint('git_toggle_blame'),
+                ),
                 ('git_spec_branch', 'Git: Create Branch for Selected Spec', ''),
             ]
             if explorer.git_changes.repo_state.is_in_operation:
@@ -300,11 +336,19 @@ class PaletteService:
             )
 
         terminal_commands: tuple[tuple[str, str, str], ...] = (
-            ('terminal_new_tab', 'Terminal: New Tab', 'Ctrl+Shift+T'),
-            ('terminal_split', 'Terminal: Split Pane Side-by-Side', 'Ctrl+Shift+\\'),
-            ('terminal_search', 'Terminal: Search Output', 'Ctrl+Shift+F'),
+            ('terminal_new_tab', 'Terminal: New Tab', keymap.primary_hint('terminal_new_tab')),
+            (
+                'terminal_split',
+                'Terminal: Split Pane Side-by-Side',
+                keymap.primary_hint('terminal_split'),
+            ),
+            ('terminal_search', 'Terminal: Search Output', keymap.primary_hint('terminal_search')),
             ('terminal_clear', 'Terminal: Clear Active Pane', ''),
-            ('terminal_maximize', 'Terminal: Toggle Maximize Drawer', 'Ctrl+Shift+M'),
+            (
+                'terminal_maximize',
+                'Terminal: Toggle Maximize Drawer',
+                keymap.primary_hint('terminal_maximize'),
+            ),
             ('terminal_open_here', 'Terminal: Open Selected Folder in Terminal', ''),
             ('terminal_run_file', 'Terminal: Run Selected File in Terminal', ''),
         )
@@ -319,6 +363,19 @@ class PaletteService:
                     target_id=cmd_id,
                     shortcut=shortcut,
                     priority=self.history.bonus(item_id),
+                )
+            )
+
+        for recipe in discover_just_recipes(project_root):
+            just_item_id = f'command:just:{recipe.name}'
+            items.append(
+                PaletteItem(
+                    id=just_item_id,
+                    category=PaletteCategory.COMMAND,
+                    title=f'Just: {recipe.name}',
+                    subtitle=_just_recipe_subtitle(recipe),
+                    target_id=f'just_recipe:{recipe.name}',
+                    priority=8 + self.history.bonus(just_item_id),
                 )
             )
 
@@ -349,7 +406,46 @@ class PaletteService:
         }
         selected_file = explorer.selected_file
 
-        for file_node in explorer.searchable_files():
+        indexed_files = explorer.indexed_files
+        if indexed_files and explorer.root is not None:
+            tree_root_prefix = explorer.root.path.rstrip('/\\') + os.sep
+            seen_file_paths: set[str] = set()
+            is_posix_sep = os.sep == '/'
+            for rel_posix in indexed_files:
+                os_rel = rel_posix if is_posix_sep else rel_posix.replace('/', os.sep)
+                path_str = tree_root_prefix + os_rel
+                seen_file_paths.add(path_str)
+                file_name = rel_posix.rsplit('/', 1)[-1]
+                normalized_rel = rel_posix.lstrip('./')
+                file_item_id = f'file:{path_str}'
+                file_priority = self.history.bonus(file_item_id)
+                if path_str in recent_file_ranks:
+                    file_priority += recent_file_ranks[path_str]
+                elif selected_file and path_str == selected_file:
+                    file_priority += 50
+                if normalized_rel in dirty_rel_paths:
+                    file_priority += 55
+                if active_panel == 'explore':
+                    file_priority += 15
+                if _is_low_signal_file(file_name, normalized_rel):
+                    file_priority += _NOISE_FILE_PENALTY
+                items.append(
+                    PaletteItem(
+                        id=file_item_id,
+                        category=PaletteCategory.FILE,
+                        title=file_name,
+                        subtitle=rel_posix,
+                        target_id=path_str,
+                        priority=file_priority,
+                    )
+                )
+            extra_nodes = [
+                node for node in explorer.all_files() if node.path not in seen_file_paths
+            ]
+        else:
+            extra_nodes = explorer.searchable_files()
+
+        for file_node in extra_nodes:
             path_str = file_node.path
             if root_prefix and path_str.startswith(root_prefix):
                 rel = path_str[len(root_prefix) :]

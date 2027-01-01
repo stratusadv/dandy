@@ -4,6 +4,7 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.events import FeedbackEvent
+from dandy_ide.domain.keymap import EDITOR_SCOPE, KeyChord
 from dandy_ide.domain.repositories import Clipboard
 from dandy_ide.presentation.input_routing.outcome import (
     HandledClick,
@@ -15,6 +16,7 @@ from dandy_ide.presentation.input_routing.text_entry import sanitize_pasted_text
 
 def handle_editor_key(
     event: pygame.event.Event,
+    chord: KeyChord | None,
     service: IdeService,
     *,
     clipboard: Clipboard,
@@ -40,7 +42,9 @@ def handle_editor_key(
     def _keep_caret_visible() -> None:
         explorer.ensure_cursor_visible(visible_lines, visible_columns)
 
-    if event.key == pygame.K_ESCAPE and not ctrl and not alt:
+    command = service.keymap.command_for(chord, EDITOR_SCOPE)
+
+    if command == 'editor_exit':
         if is_repeat:
             return HandledClick(), ''
         if explorer.in_file_search.open:
@@ -58,69 +62,86 @@ def handle_editor_key(
         service.explorer_request_exit_edit()
         return HandledClick(), ''
 
-    if ctrl and not alt:
-        if event.key == pygame.K_s and not shift:
-            if not is_repeat:
-                service.explorer_save_file()
-            return HandledClick(), ''
-        if explorer.language == 'markdown' and not shift:
-            if event.key == pygame.K_b:
-                if explorer.edit_wrap_markdown('**', now=ts):
-                    _keep_caret_visible()
-                return HandledClick(), ''
-            if event.key == pygame.K_i:
-                if explorer.edit_wrap_markdown('*', now=ts):
-                    _keep_caret_visible()
-                return HandledClick(), ''
-            if event.key == pygame.K_BACKQUOTE:
-                if explorer.edit_wrap_markdown('`', now=ts):
-                    _keep_caret_visible()
-                return HandledClick(), ''
-            if event.key == pygame.K_k:
-                if explorer.edit_wrap_markdown('[', '](url)', select_suffix_inner='url', now=ts):
-                    _keep_caret_visible()
-                return HandledClick(), ''
-        if event.key == pygame.K_z and not shift:
-            if explorer.edit_undo():
+    if command == 'editor_save':
+        if not is_repeat:
+            service.explorer_save_file()
+        return HandledClick(), ''
+    if explorer.language == 'markdown':
+        if command == 'editor_md_bold':
+            if explorer.edit_wrap_markdown('**', now=ts):
                 _keep_caret_visible()
             return HandledClick(), ''
-        if (event.key == pygame.K_z and shift) or (event.key == pygame.K_y and not shift):
-            if explorer.edit_redo():
+        if command == 'editor_md_italic':
+            if explorer.edit_wrap_markdown('*', now=ts):
                 _keep_caret_visible()
             return HandledClick(), ''
-        if event.key == pygame.K_a and not shift:
-            explorer.select_all_viewer_lines()
+        if command == 'editor_md_code':
+            if explorer.edit_wrap_markdown('`', now=ts):
+                _keep_caret_visible()
+            return HandledClick(), ''
+        if command == 'editor_md_link':
+            if explorer.edit_wrap_markdown('[', '](url)', select_suffix_inner='url', now=ts):
+                _keep_caret_visible()
+            return HandledClick(), ''
+    if command == 'editor_undo':
+        if explorer.edit_undo():
+            _keep_caret_visible()
+        return HandledClick(), ''
+    if command == 'editor_redo':
+        if explorer.edit_redo():
+            _keep_caret_visible()
+        return HandledClick(), ''
+    if command == 'editor_select_all':
+        explorer.select_all_viewer_lines()
+        service.emit(FeedbackEvent.SELECT)
+        return HandledClick(), ''
+    if command == 'editor_copy':
+        if explorer.has_viewer_selection:
+            payload = explorer.selected_viewer_text()
+            notice = 'Copied selection'
+        elif explorer.lines:
+            cur_line = max(0, min(explorer.editor_cursor.line, len(explorer.lines) - 1))
+            payload = explorer.lines[cur_line]
+            notice = 'Copied line'
+        else:
+            payload = ''
+            notice = ''
+        if payload:
+            clipboard.set_text(payload)
             service.emit(FeedbackEvent.SELECT)
-            return HandledClick(), ''
-        if event.key == pygame.K_c and not shift:
-            if explorer.has_viewer_selection:
-                payload = explorer.selected_viewer_text()
-                notice = 'Copied selection'
-            elif explorer.lines:
-                cur_line = max(0, min(explorer.editor_cursor.line, len(explorer.lines) - 1))
-                payload = explorer.lines[cur_line]
-                notice = 'Copied line'
-            else:
-                payload = ''
-                notice = ''
-            if payload:
-                clipboard.set_text(payload)
-                service.emit(FeedbackEvent.SELECT)
-                service.show_notice(notice)
-            return HandledClick(), ''
-        if event.key == pygame.K_x and not shift:
-            cut_text = explorer.edit_cut(now=ts)
-            if cut_text:
-                clipboard.set_text(cut_text)
-                service.emit(FeedbackEvent.SELECT)
-                service.show_notice('Cut to clipboard')
-                _keep_caret_visible()
-            return HandledClick(), ''
-        if event.key == pygame.K_v and not shift:
-            pasted = sanitize_pasted_text(clipboard.get_text(), multiline=True)
-            if pasted and explorer.edit_insert_text(pasted, now=ts):
-                _keep_caret_visible()
-            return HandledClick(), ''
+            service.show_notice(notice)
+        return HandledClick(), ''
+    if command == 'editor_cut':
+        cut_text = explorer.edit_cut(now=ts)
+        if cut_text:
+            clipboard.set_text(cut_text)
+            service.emit(FeedbackEvent.SELECT)
+            service.show_notice('Cut to clipboard')
+            _keep_caret_visible()
+        return HandledClick(), ''
+    if command == 'editor_paste':
+        pasted = sanitize_pasted_text(clipboard.get_text(), multiline=True)
+        if pasted and explorer.edit_insert_text(pasted, now=ts):
+            _keep_caret_visible()
+        return HandledClick(), ''
+    if command == 'editor_doc_start':
+        explorer.edit_move_cursor(edge='doc_start', extend_selection=False)
+        _keep_caret_visible()
+        return HandledClick(), ''
+    if command == 'editor_doc_end':
+        explorer.edit_move_cursor(edge='doc_end', extend_selection=False)
+        _keep_caret_visible()
+        return HandledClick(), ''
+    if command == 'editor_indent':
+        explorer.edit_indent(dedent=False, now=ts)
+        _keep_caret_visible()
+        return HandledClick(), ''
+    if command == 'editor_dedent':
+        explorer.edit_indent(dedent=True, now=ts)
+        _keep_caret_visible()
+        return HandledClick(), ''
+
+    if ctrl and not alt:
         if event.key == pygame.K_HOME:
             explorer.edit_move_cursor(edge='doc_start', extend_selection=shift)
             _keep_caret_visible()
@@ -133,10 +154,6 @@ def handle_editor_key(
     if not alt:
         if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and not ctrl:
             explorer.edit_insert_newline(now=ts)
-            _keep_caret_visible()
-            return HandledClick(), ''
-        if event.key == pygame.K_TAB and not ctrl:
-            explorer.edit_indent(dedent=shift, now=ts)
             _keep_caret_visible()
             return HandledClick(), ''
         if event.key == pygame.K_BACKSPACE:

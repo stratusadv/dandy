@@ -1,7 +1,6 @@
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.domain.planning import WorkStatus
 from dandy_ide.domain.settings.defaults import (
     DEFAULT_CODE_FONT_SIZE,
     DEFAULT_FONT_FAMILY,
@@ -18,14 +17,14 @@ from dandy_ide.infrastructure.workspace_renderer.constants import ICON_HEADER_PX
 from dandy_ide.infrastructure.workspace_renderer.deviation_inspector import (
     draw as draw_deviation_inspector,
 )
-from dandy_ide.infrastructure.workspace_renderer.diagram_inspector import (
+from dandy_ide.infrastructure.workspace_renderer.diagram.inspector import (
     draw as draw_diagram_inspector,
 )
-from dandy_ide.infrastructure.workspace_renderer.discover import draw as draw_discover
-from dandy_ide.infrastructure.workspace_renderer.explore import draw as draw_explore
+from dandy_ide.infrastructure.workspace_renderer.discover.discover import draw as draw_discover
+from dandy_ide.infrastructure.workspace_renderer.explore.explore import draw as draw_explore
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, SceneLayout
 from dandy_ide.infrastructure.workspace_renderer.keymap import draw as draw_keymap
-from dandy_ide.infrastructure.workspace_renderer.layout import layout
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from dandy_ide.infrastructure.workspace_renderer.message_blocks import MessageBlockSource
 from dandy_ide.infrastructure.workspace_renderer.palette import draw as draw_palette
 from dandy_ide.infrastructure.workspace_renderer.palette import draw_impact_pulse
@@ -33,13 +32,14 @@ from dandy_ide.infrastructure.workspace_renderer.panel_footer import (
     draw_side_footer,
     summarize_side_footer,
 )
+from dandy_ide.infrastructure.workspace_renderer.panel_hints import panel_footer_hint
 from dandy_ide.infrastructure.workspace_renderer.question_inspector import (
     draw as draw_question_inspector,
 )
 from dandy_ide.infrastructure.workspace_renderer.search_overlay import draw_repo_search
 from dandy_ide.infrastructure.workspace_renderer.settings import draw as draw_settings
-from dandy_ide.infrastructure.workspace_renderer.spec import draw as draw_spec
-from dandy_ide.infrastructure.workspace_renderer.spec_crucible_ui import draw_tension_inspector
+from dandy_ide.infrastructure.workspace_renderer.spec.spec import draw as draw_spec
+from dandy_ide.infrastructure.workspace_renderer.spec.crucible_ui import draw_tension_inspector
 from dandy_ide.infrastructure.workspace_renderer.top_bar import draw as draw_top_bar
 from dandy_ide.infrastructure.workspace_renderer.top_bar import (
     draw_branch_dropdown,
@@ -54,30 +54,6 @@ WORKSPACE_SMALL_FONT_SIZE = 13
 WORKSPACE_HINT_FONT_SIZE = 11
 WORKSPACE_HEADING_FONT_SIZE = 16
 WORKSPACE_SUBHEADING_FONT_SIZE = 14
-
-EXPLORE_CHANGES_HINT = 'Space stage · S/U all · x discard · c commit · G AI msg · s split · n/N hunks · v view · H history'
-EXPLORE_HISTORY_HINT = (
-    '↑↓ commits · s split · Tab list/diff · / filter · f files · g changes · H back · e/d/s panels'
-)
-EXPLORE_EDIT_HINT = (
-    'Ctrl+S save · Ctrl+Z/Y undo · Tab indent · Ctrl+F find · Ctrl+L line · Esc done'
-)
-EXPLORE_MD_READ_HINT = (
-    '↑↓/PgUp/PgDn scroll · i/2×click edit · m source · o outline · Tab tree/viewer'
-)
-EXPLORE_MD_EDIT_HINT = 'Ctrl+S save · Ctrl+B/I/`/K format · Tab indent · Ctrl+F find · Esc read'
-EXPLORE_IMAGE_HINT = (
-    'drag/arrows pan · +/- zoom · 0 fit · 1 100% · B backdrop · b back · Tab tree/viewer'
-)
-EXPLORE_SVG_IMAGE_HINT = (
-    'drag/arrows pan · +/- zoom · 0 fit · 1 100% · B backdrop · v source · b back · Tab tree/viewer'
-)
-
-PANEL_HINTS: dict[str, str] = {
-    'explore': '↑↓ navigate · n new · F2 rename · x del · Tab tree/viewer · i edit · / filter · g changes · H history · e/d/s',
-    'discover': '↑↓ chats · Enter chat · n new · / filter · A archive · b back · e/d/s panels',
-    'spec': '↑↓ specs · Space approve · x halt · n new · u edit · r rename · c criterion · b back · e/d/s panels',
-}
 
 
 def _header_title(panel: str, _ide: IdeService, _state: PanelViewState) -> str:
@@ -236,6 +212,7 @@ class WorkspaceRenderer:
             code_font_size=ide.settings.code_font_size,
         )
         self.painter.theme = ide.theme
+        self.painter.keymap = ide.keymap.keymap
         self.painter.active_selection = selection
         self.painter.active_field_name = active_field
         if ide.palette.palette.open:
@@ -432,6 +409,8 @@ class WorkspaceRenderer:
                 ide.settings,
                 mouse_pos=mouse_pos,
                 capturing_command=ide.keymap.capturing,
+                capturing_mode=ide.keymap.capturing_mode,
+                keymap=ide.keymap.keymap,
             )
         if rects['keymap'] is not None:
             draw_keymap(self.painter, rects['keymap'], ide.keymap)
@@ -544,12 +523,9 @@ class WorkspaceRenderer:
             icon_name, button_rect.center, self.painter.scaled_pixels(ICON_HEADER_PX), icon_color
         )
         if indicator_dot is not None:
-            dot_r = max(2, self.painter.scaled_pixels(2))
-            dot_center = (
-                button_rect.right - self.painter.scaled_pixels(5),
-                button_rect.top + self.painter.scaled_pixels(5),
-            )
-            pygame.draw.circle(self.surface, indicator_dot, dot_center, dot_r)
+            dot_inset = self.painter.indicator_dot_radius + self.painter.scaled_pixels(3)
+            dot_center = (button_rect.right - dot_inset, button_rect.top + dot_inset)
+            self.painter.indicator_dot(dot_center, indicator_dot)
 
     def _draw_panel_header(
         self,
@@ -595,7 +571,6 @@ class WorkspaceRenderer:
             self.painter.centered(title, header_rect, header_color, small=True)
             return
 
-        # Draw flush square header filter input (exact width of the list pane below).
         search_rect = widgets.get('search')
         if is_full and search_rect is not None and header_rect.collidepoint(search_rect.center):
             search_spec: tuple[str, str, str] | None = None
@@ -627,7 +602,6 @@ class WorkspaceRenderer:
                     hovered=mouse_pos is not None and search_rect.collidepoint(mouse_pos),
                 )
 
-        # Draw Explore's left-side square mode icon selector (Files | Git Changes | Git History).
         if panel_id == 'explore' and is_full:
             explorer = ide.explorer.explorer
             has_changes = bool(explorer.git_changes.items)
@@ -734,72 +708,7 @@ class WorkspaceRenderer:
             (footer_rect.right, footer_rect.top - 1),
             1,
         )
-        if panel_id == 'explore' and ide.explorer.explorer.is_previewing_image:
-            preview = ide.explorer.explorer.image_preview
-            hint = (
-                EXPLORE_SVG_IMAGE_HINT
-                if preview is not None and preview.has_source
-                else EXPLORE_IMAGE_HINT
-            )
-        elif panel_id == 'explore' and ide.explorer.explorer.is_editing:
-            hint = (
-                EXPLORE_MD_EDIT_HINT
-                if ide.explorer.explorer.is_markdown_file
-                else EXPLORE_EDIT_HINT
-            )
-        elif panel_id == 'explore' and ide.explorer.explorer.is_reading_markdown:
-            hint = EXPLORE_MD_READ_HINT
-        elif panel_id == 'explore' and ide.explorer.explorer.is_history_mode:
-            hint = EXPLORE_HISTORY_HINT
-        elif panel_id == 'explore' and ide.explorer.explorer.is_changes_mode:
-            hint = EXPLORE_CHANGES_HINT
-        elif panel_id == 'discover':
-            if ide.discover.library.focus_area == 'chat':
-                hint = '↑↓/PgUp/PgDn scroll · o block · i/Enter compose · ←/Tab chats · n new · e/d/s panels'
-            else:
-                hint = '↑↓ chats · →/Tab scroll chat · Enter compose · n new · / filter · A archive · b back · e/d/s panels'
-        elif panel_id == 'spec':
-            selected_spec = ide.planning.library.selected_spec
-            if creating_spec or (
-                selected_spec is None and ide.planning.library.archived_spec_count == 0
-            ):
-                hint = 'Enter create · Shift+Enter newline · Tab name · Esc cancel'
-            elif selected_spec is None:
-                hint = 'n new · h show archived · e/d/s panels'
-            elif ide.workspace.spec_focus_area == 'detail':
-                exec_part = ''
-                if selected_spec.is_executing or (
-                    ide.planning.is_agent_running and selected_spec.status == WorkStatus.IN_PROGRESS
-                ):
-                    exec_part = 'x halt · i steer · '
-                elif selected_spec.has_approval_countdown:
-                    exec_part = 'Space cancel · '
-                elif selected_spec.status in (WorkStatus.HALTED, WorkStatus.ERRORED):
-                    exec_part = 'Space resume · '
-                elif selected_spec.can_approve:
-                    exec_part = 'Space approve · '
-                dev_part = 'Shift+D dev · ' if selected_spec.all_deviations else ''
-                q_part = 'q questions · ' if selected_spec.questions else ''
-                val_part = 'v validate · ' if selected_spec.can_validate_criteria else ''
-                crit_part = 'c criterion · ' if selected_spec.can_revise else ''
-                hint = f'↑↓/PgUp/PgDn scroll · ←/Tab specs · {exec_part}{dev_part}{val_part}{q_part}{crit_part}e/d/s panels'
-            elif selected_spec.is_executing or (
-                ide.planning.is_agent_running and selected_spec.status == WorkStatus.IN_PROGRESS
-            ):
-                dev_part = 'Shift+D dev · ' if selected_spec.all_deviations else ''
-                hint = f'↑↓ specs · →/Tab detail · x halt · i steer · {dev_part}n new · r rename · A archive'
-            elif selected_spec.has_unanswered_questions:
-                hint = '↑↓ specs · →/Tab detail · q answer questions · Q ask · u edit · r rename · c criterion · A archive'
-            elif selected_spec.can_approve:
-                move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
-                hint = f'↑↓ specs · →/Tab detail · {move_part}Space approve · u edit · c criterion · n new · A archive'
-            else:
-                q_part = 'q decisions · ' if selected_spec.questions else ''
-                dev_part = 'Shift+D dev · ' if selected_spec.all_deviations else ''
-                move_part = 'Ctrl+↑↓ move · ' if len(ide.planning.library.open_specs) > 1 else ''
-                hint = f'↑↓ specs · →/Tab detail · {move_part}n new · u edit · {q_part}{dev_part}r rename · A archive'
-        else:
-            hint = PANEL_HINTS.get(panel_id, '')
+        hint = panel_footer_hint(panel_id, ide, creating_spec=creating_spec)
         if hint:
             self.painter.clipped(
                 hint,
@@ -878,6 +787,12 @@ class WorkspaceRenderer:
                 agent_running=ide.planning.is_agent_running,
                 timing_expanded=ide.workspace.spec_timing_expanded,
             )
+            detail_total = int(widgets.get('detail_total', 0))
+            detail_capacity = int(widgets.get('detail_capacity', 0))
+            if detail_capacity > 0:
+                ide.workspace.clamp_scroll_max(
+                    'spec_detail', max(0, detail_total - detail_capacity)
+                )
 
     def _draw_notice(self, text: str, alpha: float, console_top: int) -> None:
         theme = self.painter.theme

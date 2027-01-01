@@ -262,6 +262,7 @@ class McpHub:
         except asyncio.CancelledError:
             raise
         except BaseException as error:
+            # Declared MCP-connection boundary: record any transport/task failure for waiters.
             connection.error = failure_text(error, timeout_seconds)
         finally:
             connection.client = None
@@ -431,6 +432,7 @@ def close_connection(connection: _Connection) -> None:
         except concurrent.futures.TimeoutError:
             continue
         except BaseException:
+            # Declared MCP-teardown boundary: ignore shutdown errors while awaiting cleanup.
             return
         else:
             return

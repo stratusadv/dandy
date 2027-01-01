@@ -20,6 +20,9 @@ from dandy_ide.domain.settings.defaults import (
     TERMINAL_SHELL_PROFILE_NAME,
     AUTOMATIC_FRAME_RATE,
     AUTOMATIC_UI_SCALE,
+    AUTUMN_BREEZE_CHOICES,
+    AUTUMN_BREEZE_NAME,
+    AUTUMN_BREEZE_OFF,
     BLUEPRINT_CHOICES,
     BLUEPRINT_NAME,
     BLUEPRINT_OFF,
@@ -121,6 +124,11 @@ class WorkspaceSettings:
         self._levels, self._leaves, self._groups = index_schema(self._schema)
         self._specs: LeafIndex = {**self._groups, **self._leaves}
         self._resolved: dict[str, str] = {}
+        self._command_paths: dict[str, str] = {}
+        for path, spec in self._leaves.items():
+            command_name = spec.get('command')
+            if isinstance(command_name, str) and command_name:
+                self._command_paths[command_name] = path
         self._values: ValueMap = {key: binding_default(spec) for key, spec in self._leaves.items()}
         stored = read_values(self._levels, self._leaves, values or {})
         self._apply_legacy_code_font_values(values or {}, stored)
@@ -428,9 +436,21 @@ class WorkspaceSettings:
         if cached_path is not None:
             return cached_path
         resolved_path = resolve(self._paths(), key)
+        if resolved_path is None and key.startswith('keybindings.') and key.count('.') == 1:
+            resolved_path = self._command_paths.get(key.split('.', 1)[1])
         if resolved_path is not None:
             self._resolved[key] = resolved_path
         return resolved_path
+
+    def key_for_command(self, command: str) -> str | None:
+        return self._command_paths.get(command)
+
+    def entry_count(self, key: str) -> int:
+        resolved = self.holds(key)
+        if resolved is None or resolved not in self._groups:
+            return 0
+        prefix = tuple(resolved.split(PATH_SEPARATOR))
+        return len(self.entries_at(prefix))
 
     def is_group(self, key: str) -> bool:
         return self.holds(key) in self._groups
@@ -999,6 +1019,22 @@ class WorkspaceSettings:
         return self.data_goblin != DATA_GOBLIN_OFF
 
     @property
+    def autumn_breeze(self) -> str:
+        return self._get_choice_setting(
+            AUTUMN_BREEZE_NAME, AUTUMN_BREEZE_CHOICES, AUTUMN_BREEZE_OFF
+        )
+
+    @autumn_breeze.setter
+    def autumn_breeze(self, value: str) -> None:
+        self._set_choice_setting(
+            AUTUMN_BREEZE_NAME, value, AUTUMN_BREEZE_CHOICES, AUTUMN_BREEZE_OFF
+        )
+
+    @property
+    def autumn_breeze_active(self) -> bool:
+        return self.autumn_breeze != AUTUMN_BREEZE_OFF
+
+    @property
     def has_animated_effects(self) -> bool:
         return (
             self.rain_effect_active
@@ -1008,6 +1044,7 @@ class WorkspaceSettings:
             or self.retro_neon_active
             or self.terminal_climate_active
             or self.data_goblin_active
+            or self.autumn_breeze_active
             or self.tube_tv in (TUBE_TV_HEAVY, TUBE_TV_VINTAGE)
         )
 

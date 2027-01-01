@@ -48,6 +48,7 @@ from dandy_ide.domain.terminal.session import (
     ShellProfile,
     TerminalDrawerState,
     TerminalPane,
+    TerminalStatus,
     TerminalTab,
 )
 
@@ -86,6 +87,7 @@ __all__ = [
     'TerminalScreen',
     'TerminalSearchMatch',
     'TerminalSearchState',
+    'TerminalStatus',
     'TerminalTab',
     'VtHandler',
     'VtParser',

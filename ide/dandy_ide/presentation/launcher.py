@@ -221,6 +221,7 @@ def _run_foreground(project_arg: str | None) -> None:
         app = WorkspaceApp(project_arg=str(target_project), workspace_lock=lock)
         app.run()
     except BaseException as error:
+        # Declared CLI-entry boundary: record any fatal exit before finally teardown runs.
         raised_exception = error
         raise
     finally:

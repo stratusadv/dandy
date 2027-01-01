@@ -11,13 +11,27 @@
       "properties": {
         "theme": {
           "type": "string",
-          "enum": ["system", "light", "dark", "cyan_light", "one_dark", "rose_pine"],
+          "enum": [
+            "system",
+            "light",
+            "dark",
+            "cyan_light",
+            "one_dark",
+            "rose_pine"
+          ],
           "default": "system",
           "title": "Theme"
         },
         "ui_scale": {
           "type": "string",
-          "enum": ["auto", "1", "1.25", "1.5", "1.75", "2"],
+          "enum": [
+            "auto",
+            "1",
+            "1.25",
+            "1.5",
+            "1.75",
+            "2"
+          ],
           "default": "auto",
           "title": "UI scale"
         },
@@ -130,7 +144,10 @@
         },
         "when": {
           "type": "string",
-          "enum": ["unfocused", "always"],
+          "enum": [
+            "unfocused",
+            "always"
+          ],
           "default": "unfocused",
           "title": "Deliver When"
         },
@@ -179,63 +196,126 @@
       "properties": {
         "tube_tv": {
           "type": "string",
-          "enum": ["off", "subtle", "normal", "heavy", "vintage"],
+          "enum": [
+            "off",
+            "subtle",
+            "normal",
+            "heavy",
+            "vintage"
+          ],
           "default": "off",
           "title": "Tube TV"
         },
         "rain_effect": {
           "type": "string",
-          "enum": ["off", "light", "normal", "heavy", "storm"],
+          "enum": [
+            "off",
+            "light",
+            "normal",
+            "heavy",
+            "storm"
+          ],
           "default": "off",
           "title": "Rain Effect"
         },
         "desk_moths": {
           "type": "string",
-          "enum": ["off", "single", "pair", "flock"],
+          "enum": [
+            "off",
+            "single",
+            "pair",
+            "flock"
+          ],
           "default": "off",
           "title": "Desk Moths"
         },
         "caustics": {
           "type": "string",
-          "enum": ["off", "gentle", "lagoon", "deep"],
+          "enum": [
+            "off",
+            "gentle",
+            "lagoon",
+            "deep"
+          ],
           "default": "off",
           "title": "Water Caustics"
         },
         "blueprint": {
           "type": "string",
-          "enum": ["off", "trace", "classic", "vellum"],
+          "enum": [
+            "off",
+            "trace",
+            "classic",
+            "vellum"
+          ],
           "default": "off",
           "title": "Blueprint"
         },
         "koi_pond": {
           "type": "string",
-          "enum": ["off", "quiet", "pond", "lively"],
+          "enum": [
+            "off",
+            "quiet",
+            "pond",
+            "lively"
+          ],
           "default": "off",
           "title": "Koi Pond"
         },
         "retro_neon": {
           "type": "string",
-          "enum": ["off", "arcade", "outrun", "cyberpunk"],
+          "enum": [
+            "off",
+            "arcade",
+            "outrun",
+            "cyberpunk"
+          ],
           "default": "off",
           "title": "Retro Neon"
         },
         "synapse": {
           "type": "string",
-          "enum": ["off", "pulse", "circuit", "surge"],
+          "enum": [
+            "off",
+            "pulse",
+            "circuit",
+            "surge"
+          ],
           "default": "off",
           "title": "Synapse"
         },
         "terminal_climate": {
           "type": "string",
-          "enum": ["off", "subtle", "normal", "intense"],
+          "enum": [
+            "off",
+            "subtle",
+            "normal",
+            "intense"
+          ],
           "default": "off",
           "title": "Terminal Climate"
         },
         "data_goblin": {
           "type": "string",
-          "enum": ["off", "prospector", "hoarder", "swarm"],
+          "enum": [
+            "off",
+            "prospector",
+            "hoarder",
+            "swarm"
+          ],
           "default": "off",
           "title": "Data Goblin"
+        },
+        "autumn_breeze": {
+          "type": "string",
+          "enum": [
+            "off",
+            "breeze",
+            "gust",
+            "squall"
+          ],
+          "default": "off",
+          "title": "Autumn Breeze"
         }
       }
     },
@@ -280,13 +360,30 @@
         },
         "interface_font_size": {
           "type": "string",
-          "enum": ["11", "12", "13", "14", "15", "16", "18"],
+          "enum": [
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "18"
+          ],
           "default": "13",
           "title": "Interface Font Size"
         },
         "code_font_size": {
           "type": "string",
-          "enum": ["11", "12", "13", "14", "15", "16", "18", "20"],
+          "enum": [
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "18",
+            "20"
+          ],
           "default": "13",
           "title": "Code Font Size"
         }
@@ -299,7 +396,14 @@
       "properties": {
         "frame_rate": {
           "type": "string",
-          "enum": ["auto", "60", "120", "144", "240", "unlimited"],
+          "enum": [
+            "auto",
+            "60",
+            "120",
+            "144",
+            "240",
+            "unlimited"
+          ],
           "default": "auto",
           "title": "Frame Rate"
         }
@@ -317,13 +421,21 @@
         },
         "key_repeat_speed": {
           "type": "string",
-          "enum": ["slow", "normal", "fast"],
+          "enum": [
+            "slow",
+            "normal",
+            "fast"
+          ],
           "default": "normal",
           "title": "Repeat Speed"
         },
         "scroll_speed": {
           "type": "string",
-          "enum": ["slow", "normal", "fast"],
+          "enum": [
+            "slow",
+            "normal",
+            "fast"
+          ],
           "default": "normal",
           "title": "Scroll Speed"
         }
@@ -334,150 +446,986 @@
       "title": "Keybindings",
       "additionalProperties": false,
       "properties": {
-        "panel_explore": {
-          "type": "string",
-          "title": "Focus Explore panel",
-          "command": "panel_explore"
+        "navigation": {
+          "type": "object",
+          "title": "Navigation",
+          "properties": {
+            "panel_explore": {
+              "type": "string",
+              "title": "Focus Explore panel",
+              "command": "panel_explore"
+            },
+            "panel_discover": {
+              "type": "string",
+              "title": "Focus Discover panel",
+              "command": "panel_discover"
+            },
+            "panel_spec": {
+              "type": "string",
+              "title": "Focus Spec panel",
+              "command": "panel_spec"
+            },
+            "panel_prev": {
+              "type": "string",
+              "title": "Previous panel",
+              "command": "panel_prev"
+            },
+            "panel_next": {
+              "type": "string",
+              "title": "Next panel",
+              "command": "panel_next"
+            },
+            "navigate_back": {
+              "type": "string",
+              "title": "Go back to last panel / item",
+              "command": "navigate_back"
+            },
+            "focus_terminal": {
+              "type": "string",
+              "title": "Focus open Terminal",
+              "command": "focus_terminal"
+            },
+            "archive_item": {
+              "type": "string",
+              "title": "Archive or restore selected item",
+              "command": "archive_item"
+            },
+            "toggle_archived": {
+              "type": "string",
+              "title": "Toggle showing archived items",
+              "command": "toggle_archived"
+            }
+          }
         },
-        "panel_discover": {
-          "type": "string",
-          "title": "Focus Discover panel",
-          "command": "panel_discover"
+        "search": {
+          "type": "object",
+          "title": "Search & Overlays",
+          "properties": {
+            "command_palette": {
+              "type": "string",
+              "title": "Open Command Palette",
+              "command": "command_palette"
+            },
+            "command_palette_commands": {
+              "type": "string",
+              "title": "Open Command Palette (Commands)",
+              "command": "command_palette_commands"
+            },
+            "find_in_file": {
+              "type": "string",
+              "title": "Find in current file",
+              "command": "find_in_file"
+            },
+            "search_in_files": {
+              "type": "string",
+              "title": "Search text across project files",
+              "command": "search_in_files"
+            },
+            "goto_line": {
+              "type": "string",
+              "title": "Go to line in current file",
+              "command": "goto_line"
+            },
+            "terminal": {
+              "type": "string",
+              "title": "Toggle Terminal",
+              "command": "terminal"
+            },
+            "settings": {
+              "type": "string",
+              "title": "Toggle Settings menu",
+              "command": "settings"
+            },
+            "keybindings": {
+              "type": "string",
+              "title": "Toggle Keymap panel",
+              "command": "keybindings"
+            },
+            "agent_console": {
+              "type": "string",
+              "title": "Open Agent Console (Debug)",
+              "command": "agent_console"
+            },
+            "debug_inspector": {
+              "type": "string",
+              "title": "Toggle Debug Inspector",
+              "command": "debug_inspector"
+            },
+            "escape": {
+              "type": "string",
+              "title": "Dismiss overlay",
+              "command": "escape"
+            }
+          }
         },
-        "panel_spec": {
-          "type": "string",
-          "title": "Focus Spec panel",
-          "command": "panel_spec"
+        "window": {
+          "type": "object",
+          "title": "Window & General",
+          "properties": {
+            "copy_surface": {
+              "type": "string",
+              "title": "Copy selection or active item",
+              "command": "copy_surface"
+            },
+            "select_all_surface": {
+              "type": "string",
+              "title": "Select all in active view",
+              "command": "select_all_surface"
+            },
+            "maximize_window": {
+              "type": "string",
+              "title": "Maximize Window",
+              "command": "maximize_window"
+            },
+            "toggle_full_screen": {
+              "type": "string",
+              "title": "Toggle Full Screen",
+              "command": "toggle_full_screen"
+            },
+            "ui_zoom_in": {
+              "type": "string",
+              "title": "Zoom In UI",
+              "command": "ui_zoom_in"
+            },
+            "ui_zoom_out": {
+              "type": "string",
+              "title": "Zoom Out UI",
+              "command": "ui_zoom_out"
+            },
+            "ui_zoom_reset": {
+              "type": "string",
+              "title": "Reset UI Scale to Auto",
+              "command": "ui_zoom_reset"
+            },
+            "quit": {
+              "type": "string",
+              "title": "Quit Dandy IDE",
+              "command": "quit"
+            }
+          }
         },
-        "navigate_back": {
-          "type": "string",
-          "title": "Go back to last panel / item",
-          "command": "navigate_back"
+        "explore": {
+          "type": "object",
+          "title": "Explore",
+          "properties": {
+            "explore_toggle_focus": {
+              "type": "string",
+              "title": "Switch between tree and viewer",
+              "command": "explore_toggle_focus"
+            },
+            "explore_filter": {
+              "type": "string",
+              "title": "Filter files, changes, or commits",
+              "command": "explore_filter"
+            },
+            "explore_files_mode": {
+              "type": "string",
+              "title": "Switch Explore to Files",
+              "command": "explore_files_mode"
+            },
+            "explore_refresh": {
+              "type": "string",
+              "title": "Refresh files & git status",
+              "command": "explore_refresh"
+            },
+            "explore_new_file": {
+              "type": "string",
+              "title": "New file or folder",
+              "command": "explore_new_file"
+            },
+            "explore_rename": {
+              "type": "string",
+              "title": "Rename selected file or folder",
+              "command": "explore_rename"
+            },
+            "explore_delete": {
+              "type": "string",
+              "title": "Delete selected file or folder",
+              "command": "explore_delete"
+            },
+            "explore_edit": {
+              "type": "string",
+              "title": "Edit current file (Quick Edit)",
+              "command": "explore_edit"
+            },
+            "explore_open": {
+              "type": "string",
+              "title": "Open selected item / edit Markdown",
+              "command": "explore_open"
+            },
+            "explore_markdown_mode": {
+              "type": "string",
+              "title": "Toggle Markdown read / source",
+              "command": "explore_markdown_mode"
+            },
+            "explore_markdown_outline": {
+              "type": "string",
+              "title": "Toggle Markdown outline",
+              "command": "explore_markdown_outline"
+            },
+            "explore_save_file": {
+              "type": "string",
+              "title": "Save file (Markdown reader)",
+              "command": "explore_save_file"
+            },
+            "explore_nav_up": {
+              "type": "string",
+              "title": "Move up / scroll up",
+              "command": "explore_nav_up"
+            },
+            "explore_nav_down": {
+              "type": "string",
+              "title": "Move down / scroll down",
+              "command": "explore_nav_down"
+            },
+            "explore_nav_left": {
+              "type": "string",
+              "title": "Collapse / scroll left / focus tree",
+              "command": "explore_nav_left"
+            },
+            "explore_nav_right": {
+              "type": "string",
+              "title": "Expand / scroll right / focus viewer",
+              "command": "explore_nav_right"
+            },
+            "explore_scroll_left_fast": {
+              "type": "string",
+              "title": "Scroll viewer left fast",
+              "command": "explore_scroll_left_fast"
+            },
+            "explore_scroll_right_fast": {
+              "type": "string",
+              "title": "Scroll viewer right fast",
+              "command": "explore_scroll_right_fast"
+            },
+            "explore_page_up": {
+              "type": "string",
+              "title": "Page up in viewer",
+              "command": "explore_page_up"
+            },
+            "explore_page_down": {
+              "type": "string",
+              "title": "Page down in viewer",
+              "command": "explore_page_down"
+            },
+            "explore_scroll_top": {
+              "type": "string",
+              "title": "Scroll viewer to top",
+              "command": "explore_scroll_top"
+            },
+            "explore_scroll_bottom": {
+              "type": "string",
+              "title": "Scroll viewer to bottom",
+              "command": "explore_scroll_bottom"
+            },
+            "explore_scroll_left_edge": {
+              "type": "string",
+              "title": "Reset horizontal scroll",
+              "command": "explore_scroll_left_edge"
+            },
+            "explore_image_zoom_in": {
+              "type": "string",
+              "title": "Image: Zoom in",
+              "command": "explore_image_zoom_in"
+            },
+            "explore_image_zoom_out": {
+              "type": "string",
+              "title": "Image: Zoom out",
+              "command": "explore_image_zoom_out"
+            },
+            "explore_image_fit": {
+              "type": "string",
+              "title": "Image: Fit to view",
+              "command": "explore_image_fit"
+            },
+            "explore_image_actual": {
+              "type": "string",
+              "title": "Image: 100% actual size",
+              "command": "explore_image_actual"
+            },
+            "explore_image_backdrop": {
+              "type": "string",
+              "title": "Image: Cycle backdrop",
+              "command": "explore_image_backdrop"
+            },
+            "explore_image_source": {
+              "type": "string",
+              "title": "Image: Toggle SVG source",
+              "command": "explore_image_source"
+            }
+          }
         },
-        "explore_changes": {
-          "type": "string",
-          "title": "Toggle Explore Git Changes",
-          "command": "explore_changes"
+        "git": {
+          "type": "object",
+          "title": "Git & Diff",
+          "properties": {
+            "explore_changes": {
+              "type": "string",
+              "title": "Toggle Explore Git Changes",
+              "command": "explore_changes"
+            },
+            "git_history": {
+              "type": "string",
+              "title": "Toggle Commit History",
+              "command": "git_history"
+            },
+            "git_toggle_blame": {
+              "type": "string",
+              "title": "Toggle Inline Git Blame",
+              "command": "git_toggle_blame"
+            },
+            "git_next_gutter_hunk": {
+              "type": "string",
+              "title": "Next changed gutter hunk",
+              "command": "git_next_gutter_hunk"
+            },
+            "git_prev_gutter_hunk": {
+              "type": "string",
+              "title": "Previous changed gutter hunk",
+              "command": "git_prev_gutter_hunk"
+            },
+            "git_toggle_stage": {
+              "type": "string",
+              "title": "Stage / unstage file, hunk, or lines",
+              "command": "git_toggle_stage"
+            },
+            "git_stage_all": {
+              "type": "string",
+              "title": "Stage all changes",
+              "command": "git_stage_all"
+            },
+            "git_unstage_all": {
+              "type": "string",
+              "title": "Unstage all changes",
+              "command": "git_unstage_all"
+            },
+            "git_discard": {
+              "type": "string",
+              "title": "Discard change or hunk",
+              "command": "git_discard"
+            },
+            "git_commit": {
+              "type": "string",
+              "title": "Focus commit message",
+              "command": "git_commit"
+            },
+            "git_ai_commit_message": {
+              "type": "string",
+              "title": "Draft AI commit message",
+              "command": "git_ai_commit_message"
+            },
+            "git_stash": {
+              "type": "string",
+              "title": "Stash working tree",
+              "command": "git_stash"
+            },
+            "git_toggle_side_by_side": {
+              "type": "string",
+              "title": "Toggle side-by-side diff",
+              "command": "git_toggle_side_by_side"
+            },
+            "git_toggle_view": {
+              "type": "string",
+              "title": "Toggle diff / file view",
+              "command": "git_toggle_view"
+            },
+            "git_next_hunk": {
+              "type": "string",
+              "title": "Next diff hunk",
+              "command": "git_next_hunk"
+            },
+            "git_prev_hunk": {
+              "type": "string",
+              "title": "Previous diff hunk",
+              "command": "git_prev_hunk"
+            },
+            "git_open_in_files": {
+              "type": "string",
+              "title": "Open change in Files",
+              "command": "git_open_in_files"
+            }
+          }
         },
-        "find_in_file": {
-          "type": "string",
-          "title": "Find in current file",
-          "command": "find_in_file"
+        "editor": {
+          "type": "object",
+          "title": "Code Editor",
+          "properties": {
+            "editor_save": {
+              "type": "string",
+              "title": "Save file",
+              "command": "editor_save"
+            },
+            "editor_exit": {
+              "type": "string",
+              "title": "Exit Quick Edit / clear selection",
+              "command": "editor_exit"
+            },
+            "editor_undo": {
+              "type": "string",
+              "title": "Undo edit",
+              "command": "editor_undo"
+            },
+            "editor_redo": {
+              "type": "string",
+              "title": "Redo edit",
+              "command": "editor_redo"
+            },
+            "editor_copy": {
+              "type": "string",
+              "title": "Copy selection or line",
+              "command": "editor_copy"
+            },
+            "editor_cut": {
+              "type": "string",
+              "title": "Cut selection or line",
+              "command": "editor_cut"
+            },
+            "editor_paste": {
+              "type": "string",
+              "title": "Paste from clipboard",
+              "command": "editor_paste"
+            },
+            "editor_select_all": {
+              "type": "string",
+              "title": "Select all text",
+              "command": "editor_select_all"
+            },
+            "editor_indent": {
+              "type": "string",
+              "title": "Indent line or selection",
+              "command": "editor_indent"
+            },
+            "editor_dedent": {
+              "type": "string",
+              "title": "Dedent line or selection",
+              "command": "editor_dedent"
+            },
+            "editor_md_bold": {
+              "type": "string",
+              "title": "Markdown: Bold",
+              "command": "editor_md_bold"
+            },
+            "editor_md_italic": {
+              "type": "string",
+              "title": "Markdown: Italic",
+              "command": "editor_md_italic"
+            },
+            "editor_md_code": {
+              "type": "string",
+              "title": "Markdown: Inline code",
+              "command": "editor_md_code"
+            },
+            "editor_md_link": {
+              "type": "string",
+              "title": "Markdown: Insert link",
+              "command": "editor_md_link"
+            },
+            "editor_doc_start": {
+              "type": "string",
+              "title": "Jump to start of document",
+              "command": "editor_doc_start"
+            },
+            "editor_doc_end": {
+              "type": "string",
+              "title": "Jump to end of document",
+              "command": "editor_doc_end"
+            }
+          }
         },
-        "search_in_files": {
-          "type": "string",
-          "title": "Search text across project files",
-          "command": "search_in_files"
+        "discover": {
+          "type": "object",
+          "title": "Discover",
+          "properties": {
+            "discover_toggle_focus": {
+              "type": "string",
+              "title": "Switch between chats and messages",
+              "command": "discover_toggle_focus"
+            },
+            "discover_nav_up": {
+              "type": "string",
+              "title": "Previous chat / scroll up",
+              "command": "discover_nav_up"
+            },
+            "discover_nav_down": {
+              "type": "string",
+              "title": "Next chat / scroll down",
+              "command": "discover_nav_down"
+            },
+            "discover_focus_chat": {
+              "type": "string",
+              "title": "Focus chat messages",
+              "command": "discover_focus_chat"
+            },
+            "discover_focus_sidebar": {
+              "type": "string",
+              "title": "Focus chats sidebar",
+              "command": "discover_focus_sidebar"
+            },
+            "discover_page_up": {
+              "type": "string",
+              "title": "Page up in chat",
+              "command": "discover_page_up"
+            },
+            "discover_page_down": {
+              "type": "string",
+              "title": "Page down in chat",
+              "command": "discover_page_down"
+            },
+            "discover_scroll_top": {
+              "type": "string",
+              "title": "Scroll chat to top",
+              "command": "discover_scroll_top"
+            },
+            "discover_scroll_bottom": {
+              "type": "string",
+              "title": "Scroll chat to bottom",
+              "command": "discover_scroll_bottom"
+            },
+            "discover_filter": {
+              "type": "string",
+              "title": "Filter chats",
+              "command": "discover_filter"
+            },
+            "discover_new_chat": {
+              "type": "string",
+              "title": "New Discover chat",
+              "command": "discover_new_chat"
+            },
+            "discover_compose": {
+              "type": "string",
+              "title": "Compose message",
+              "command": "discover_compose"
+            },
+            "discover_open_block": {
+              "type": "string",
+              "title": "Open latest code / diagram block",
+              "command": "discover_open_block"
+            }
+          }
         },
-        "goto_line": {
-          "type": "string",
-          "title": "Go to line in current file",
-          "command": "goto_line"
+        "spec": {
+          "type": "object",
+          "title": "Spec",
+          "properties": {
+            "spec_toggle_focus": {
+              "type": "string",
+              "title": "Switch between spec list and detail",
+              "command": "spec_toggle_focus"
+            },
+            "spec_nav_up": {
+              "type": "string",
+              "title": "Previous spec / scroll up",
+              "command": "spec_nav_up"
+            },
+            "spec_nav_down": {
+              "type": "string",
+              "title": "Next spec / scroll down",
+              "command": "spec_nav_down"
+            },
+            "spec_focus_detail": {
+              "type": "string",
+              "title": "Focus spec detail",
+              "command": "spec_focus_detail"
+            },
+            "spec_focus_list": {
+              "type": "string",
+              "title": "Focus spec list",
+              "command": "spec_focus_list"
+            },
+            "spec_page_up": {
+              "type": "string",
+              "title": "Page up in spec detail",
+              "command": "spec_page_up"
+            },
+            "spec_page_down": {
+              "type": "string",
+              "title": "Page down in spec detail",
+              "command": "spec_page_down"
+            },
+            "spec_scroll_top": {
+              "type": "string",
+              "title": "Scroll spec detail to top",
+              "command": "spec_scroll_top"
+            },
+            "spec_scroll_bottom": {
+              "type": "string",
+              "title": "Scroll spec detail to bottom",
+              "command": "spec_scroll_bottom"
+            },
+            "spec_open_detail": {
+              "type": "string",
+              "title": "Open detail / toggle Plans & Tasks",
+              "command": "spec_open_detail"
+            },
+            "spec_filter": {
+              "type": "string",
+              "title": "Filter specs",
+              "command": "spec_filter"
+            },
+            "spec_new": {
+              "type": "string",
+              "title": "Create new spec",
+              "command": "spec_new"
+            },
+            "promote_plan": {
+              "type": "string",
+              "title": "Promote selected spec",
+              "command": "promote_plan"
+            },
+            "demote_plan": {
+              "type": "string",
+              "title": "Demote selected spec",
+              "command": "demote_plan"
+            },
+            "spec_approve": {
+              "type": "string",
+              "title": "Approve / resume / cancel countdown",
+              "command": "spec_approve"
+            },
+            "spec_halt": {
+              "type": "string",
+              "title": "Halt agent / cancel countdown",
+              "command": "spec_halt"
+            },
+            "spec_steer": {
+              "type": "string",
+              "title": "Steer running spec",
+              "command": "spec_steer"
+            },
+            "spec_edit_end_state": {
+              "type": "string",
+              "title": "Edit spec end state",
+              "command": "spec_edit_end_state"
+            },
+            "spec_rename": {
+              "type": "string",
+              "title": "Rename spec",
+              "command": "spec_rename"
+            },
+            "spec_regenerate_zero_state": {
+              "type": "string",
+              "title": "Regenerate zero state",
+              "command": "spec_regenerate_zero_state"
+            },
+            "spec_remake": {
+              "type": "string",
+              "title": "Remake spec",
+              "command": "spec_remake"
+            },
+            "spec_add_criterion": {
+              "type": "string",
+              "title": "Add completion criterion",
+              "command": "spec_add_criterion"
+            },
+            "spec_validate": {
+              "type": "string",
+              "title": "Validate spec criteria",
+              "command": "spec_validate"
+            },
+            "spec_cycle_status": {
+              "type": "string",
+              "title": "Cycle spec status",
+              "command": "spec_cycle_status"
+            },
+            "spec_questions": {
+              "type": "string",
+              "title": "Answer / review spec questions",
+              "command": "spec_questions"
+            },
+            "spec_ask_questions": {
+              "type": "string",
+              "title": "Ask clarifying questions",
+              "command": "spec_ask_questions"
+            },
+            "spec_inspect_deviations": {
+              "type": "string",
+              "title": "Inspect deviations",
+              "command": "spec_inspect_deviations"
+            },
+            "spec_ack_deviation": {
+              "type": "string",
+              "title": "Acknowledge next deviation",
+              "command": "spec_ack_deviation"
+            },
+            "spec_generate_plans": {
+              "type": "string",
+              "title": "Generate plans and tasks",
+              "command": "spec_generate_plans"
+            }
+          }
         },
         "terminal": {
-          "type": "string",
-          "title": "Toggle Terminal",
-          "command": "terminal"
+          "type": "object",
+          "title": "Terminal",
+          "properties": {
+            "terminal_copy": {
+              "type": "string",
+              "title": "Copy terminal selection",
+              "command": "terminal_copy"
+            },
+            "terminal_paste": {
+              "type": "string",
+              "title": "Paste into terminal",
+              "command": "terminal_paste"
+            },
+            "terminal_new_tab": {
+              "type": "string",
+              "title": "New terminal tab",
+              "command": "terminal_new_tab"
+            },
+            "terminal_close_pane": {
+              "type": "string",
+              "title": "Close terminal pane",
+              "command": "terminal_close_pane"
+            },
+            "terminal_split": {
+              "type": "string",
+              "title": "Split terminal pane",
+              "command": "terminal_split"
+            },
+            "terminal_search": {
+              "type": "string",
+              "title": "Search terminal output",
+              "command": "terminal_search"
+            },
+            "terminal_maximize": {
+              "type": "string",
+              "title": "Toggle maximize terminal",
+              "command": "terminal_maximize"
+            },
+            "terminal_blur": {
+              "type": "string",
+              "title": "Return focus to workspace panels",
+              "command": "terminal_blur"
+            },
+            "terminal_prev_pane": {
+              "type": "string",
+              "title": "Previous terminal pane / tab",
+              "command": "terminal_prev_pane"
+            },
+            "terminal_next_pane": {
+              "type": "string",
+              "title": "Next terminal pane / tab",
+              "command": "terminal_next_pane"
+            },
+            "terminal_scroll_up": {
+              "type": "string",
+              "title": "Scroll terminal history up",
+              "command": "terminal_scroll_up"
+            },
+            "terminal_scroll_down": {
+              "type": "string",
+              "title": "Scroll terminal history down",
+              "command": "terminal_scroll_down"
+            }
+          }
         },
-        "agent_console": {
-          "type": "string",
-          "title": "Open Agent Console (Debug)",
-          "command": "agent_console"
+        "overlays": {
+          "type": "object",
+          "title": "Inspectors & Debug",
+          "properties": {
+            "deviation_explain": {
+              "type": "string",
+              "title": "Deviation: Explain in Discover",
+              "command": "deviation_explain"
+            },
+            "deviation_plan_fix": {
+              "type": "string",
+              "title": "Deviation: Plan fix spec",
+              "command": "deviation_plan_fix"
+            },
+            "deviation_acknowledge": {
+              "type": "string",
+              "title": "Deviation: Acknowledge & advance",
+              "command": "deviation_acknowledge"
+            },
+            "deviation_unacknowledge": {
+              "type": "string",
+              "title": "Deviation: Unacknowledge",
+              "command": "deviation_unacknowledge"
+            },
+            "deviation_prev": {
+              "type": "string",
+              "title": "Deviation: Previous",
+              "command": "deviation_prev"
+            },
+            "deviation_next": {
+              "type": "string",
+              "title": "Deviation: Next",
+              "command": "deviation_next"
+            },
+            "diagram_toggle_source": {
+              "type": "string",
+              "title": "Diagram: Toggle source view",
+              "command": "diagram_toggle_source"
+            },
+            "diagram_zoom_in": {
+              "type": "string",
+              "title": "Diagram: Zoom in",
+              "command": "diagram_zoom_in"
+            },
+            "diagram_zoom_out": {
+              "type": "string",
+              "title": "Diagram: Zoom out",
+              "command": "diagram_zoom_out"
+            },
+            "diagram_zoom_reset": {
+              "type": "string",
+              "title": "Diagram: Reset zoom",
+              "command": "diagram_zoom_reset"
+            },
+            "diagram_prev": {
+              "type": "string",
+              "title": "Diagram: Previous block",
+              "command": "diagram_prev"
+            },
+            "diagram_next": {
+              "type": "string",
+              "title": "Diagram: Next block",
+              "command": "diagram_next"
+            },
+            "debug_filter": {
+              "type": "string",
+              "title": "Debug: Focus filter",
+              "command": "debug_filter"
+            },
+            "debug_refresh": {
+              "type": "string",
+              "title": "Debug: Refresh diagnostics",
+              "command": "debug_refresh"
+            },
+            "debug_pause": {
+              "type": "string",
+              "title": "Debug: Pause / resume live updates",
+              "command": "debug_pause"
+            },
+            "debug_copy_report": {
+              "type": "string",
+              "title": "Debug: Copy markdown report",
+              "command": "debug_copy_report"
+            },
+            "debug_export": {
+              "type": "string",
+              "title": "Debug: Export diagnostic bundle",
+              "command": "debug_export"
+            },
+            "debug_capture_stacks": {
+              "type": "string",
+              "title": "Debug: Capture thread stacks",
+              "command": "debug_capture_stacks"
+            },
+            "debug_next_tab": {
+              "type": "string",
+              "title": "Debug: Next tab",
+              "command": "debug_next_tab"
+            },
+            "debug_prev_tab": {
+              "type": "string",
+              "title": "Debug: Previous tab",
+              "command": "debug_prev_tab"
+            }
+          }
         },
-        "command_palette": {
-          "type": "string",
-          "title": "Open Command Palette",
-          "command": "command_palette"
-        },
-        "command_palette_commands": {
-          "type": "string",
-          "title": "Open Command Palette (Commands)",
-          "command": "command_palette_commands"
-        },
-        "promote_plan": {
-          "type": "string",
-          "title": "Promote selected spec",
-          "command": "promote_plan"
-        },
-        "demote_plan": {
-          "type": "string",
-          "title": "Demote selected spec",
-          "command": "demote_plan"
-        },
-        "archive_item": {
-          "type": "string",
-          "title": "Archive or restore selected item",
-          "command": "archive_item"
-        },
-        "toggle_archived": {
-          "type": "string",
-          "title": "Toggle showing archived items",
-          "command": "toggle_archived"
-        },
-        "settings": {
-          "type": "string",
-          "title": "Toggle Settings menu",
-          "command": "settings"
-        },
-        "keybindings": {
-          "type": "string",
-          "title": "Toggle Keymap panel",
-          "command": "keybindings"
-        },
-        "debug_inspector": {
-          "type": "string",
-          "title": "Toggle Debug Inspector",
-          "command": "debug_inspector"
-        },
-        "escape": {
-          "type": "string",
-          "title": "Dismiss overlay",
-          "command": "escape"
-        },
-        "quit": {
-          "type": "string",
-          "title": "Quit Dandy IDE",
-          "command": "quit"
-        },
-        "maximize_window": {
-          "type": "string",
-          "title": "Maximize Window",
-          "command": "maximize_window"
-        },
-        "toggle_full_screen": {
-          "type": "string",
-          "title": "Toggle Full Screen",
-          "command": "toggle_full_screen"
-        },
-        "ui_zoom_in": {
-          "type": "string",
-          "title": "Zoom In UI",
-          "command": "ui_zoom_in"
-        },
-        "ui_zoom_out": {
-          "type": "string",
-          "title": "Zoom Out UI",
-          "command": "ui_zoom_out"
-        },
-        "ui_zoom_reset": {
-          "type": "string",
-          "title": "Reset UI Scale to Auto",
-          "command": "ui_zoom_reset"
-        },
-        "field_commit": {
-          "type": "string",
-          "title": "Submit text field",
-          "command": "field_commit"
-        },
-        "field_cancel": {
-          "type": "string",
-          "title": "Cancel text field",
-          "command": "field_cancel"
-        },
-        "field_backspace": {
-          "type": "string",
-          "title": "Delete character",
-          "command": "field_backspace"
+        "text_fields": {
+          "type": "object",
+          "title": "Text Fields",
+          "properties": {
+            "field_commit": {
+              "type": "string",
+              "title": "Submit text field",
+              "command": "field_commit"
+            },
+            "field_cancel": {
+              "type": "string",
+              "title": "Cancel text field",
+              "command": "field_cancel"
+            },
+            "field_newline": {
+              "type": "string",
+              "title": "Insert newline (multiline fields)",
+              "command": "field_newline"
+            },
+            "field_backspace": {
+              "type": "string",
+              "title": "Delete character",
+              "command": "field_backspace"
+            },
+            "field_delete_word_back": {
+              "type": "string",
+              "title": "Delete word backward",
+              "command": "field_delete_word_back"
+            },
+            "field_delete_forward": {
+              "type": "string",
+              "title": "Delete character forward",
+              "command": "field_delete_forward"
+            },
+            "field_delete_word_forward": {
+              "type": "string",
+              "title": "Delete word forward",
+              "command": "field_delete_word_forward"
+            },
+            "field_delete_line_start": {
+              "type": "string",
+              "title": "Delete to start of line",
+              "command": "field_delete_line_start"
+            },
+            "field_select_all": {
+              "type": "string",
+              "title": "Select all text",
+              "command": "field_select_all"
+            },
+            "field_copy": {
+              "type": "string",
+              "title": "Copy field text",
+              "command": "field_copy"
+            },
+            "field_cut": {
+              "type": "string",
+              "title": "Cut field text",
+              "command": "field_cut"
+            },
+            "field_paste": {
+              "type": "string",
+              "title": "Paste into field",
+              "command": "field_paste"
+            },
+            "field_undo": {
+              "type": "string",
+              "title": "Undo field edit",
+              "command": "field_undo"
+            },
+            "field_redo": {
+              "type": "string",
+              "title": "Redo field edit",
+              "command": "field_redo"
+            },
+            "field_toggle_case": {
+              "type": "string",
+              "title": "Toggle search case sensitivity",
+              "command": "field_toggle_case"
+            },
+            "field_find_next": {
+              "type": "string",
+              "title": "Next find match",
+              "command": "field_find_next"
+            },
+            "field_find_prev": {
+              "type": "string",
+              "title": "Previous find match",
+              "command": "field_find_prev"
+            },
+            "field_next_field": {
+              "type": "string",
+              "title": "Next field / palette category",
+              "command": "field_next_field"
+            },
+            "field_prev_field": {
+              "type": "string",
+              "title": "Previous field / palette category",
+              "command": "field_prev_field"
+            }
+          }
         }
       }
     },
@@ -488,19 +1436,39 @@
       "properties": {
         "shell_profile": {
           "type": "string",
-          "enum": ["auto", "bash", "zsh", "fish", "sh", "pwsh", "powershell", "cmd", "git_bash"],
+          "enum": [
+            "auto",
+            "bash",
+            "zsh",
+            "fish",
+            "sh",
+            "pwsh",
+            "powershell",
+            "cmd",
+            "git_bash"
+          ],
           "default": "auto",
           "title": "Shell Profile"
         },
         "scrollback_lines": {
           "type": "string",
-          "enum": ["1000", "2500", "5000", "10000", "25000"],
+          "enum": [
+            "1000",
+            "2500",
+            "5000",
+            "10000",
+            "25000"
+          ],
           "default": "5000",
           "title": "Scrollback Lines"
         },
         "cursor_style": {
           "type": "string",
-          "enum": ["block", "bar", "underline"],
+          "enum": [
+            "block",
+            "bar",
+            "underline"
+          ],
           "default": "block",
           "title": "Cursor Style"
         },
@@ -523,7 +1491,11 @@
       "properties": {
         "challenge_level": {
           "type": "string",
-          "enum": ["off", "balanced", "relentless"],
+          "enum": [
+            "off",
+            "balanced",
+            "relentless"
+          ],
           "default": "balanced",
           "title": "Challenge Level"
         }

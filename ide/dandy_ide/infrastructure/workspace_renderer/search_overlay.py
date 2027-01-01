@@ -1,6 +1,7 @@
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.keymap import hint_item, join_hints
 from dandy_ide.infrastructure.workspace_renderer.constants import ICON_ROW_PX
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     RepoSearchWidgets,
@@ -172,11 +173,13 @@ def draw_repo_search(
         (rect.right - 1, footer_rect.top),
         1,
     )
+    search_hint = join_hints(
+        '↑↓ navigate',
+        hint_item(ide.keymap.keymap, 'field_commit', 'open file'),
+        hint_item(ide.keymap.keymap, 'field_toggle_case', 'case'),
+        hint_item(ide.keymap.keymap, 'field_cancel', 'close'),
+        separator='  ·  ',
+    )
     painter.clipped(
-        '↑↓ navigate  ·  Enter open file  ·  Alt+C case  ·  Esc close',
-        footer_rect,
-        painter.hint_color(),
-        small=True,
-        pad=12,
-        font=painter.hint_font,
+        search_hint, footer_rect, painter.hint_color(), small=True, pad=12, font=painter.hint_font
     )

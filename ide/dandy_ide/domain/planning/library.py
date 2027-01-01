@@ -39,7 +39,16 @@ class SpecificationLibrary:
 
     @property
     def active_specs(self) -> list[Specification]:
-        return self.open_specs + self.completed_specs
+        open_items: list[Specification] = []
+        completed_items: list[Specification] = []
+        for spec in self.specifications:
+            if spec.archived:
+                continue
+            if spec.status == WorkStatus.COMPLETE:
+                completed_items.append(spec)
+            else:
+                open_items.append(spec)
+        return open_items + completed_items
 
     @property
     def archived_specs(self) -> list[Specification]:
@@ -47,7 +56,7 @@ class SpecificationLibrary:
 
     @property
     def archived_spec_count(self) -> int:
-        return len(self.archived_specs)
+        return sum(1 for spec in self.specifications if spec.archived)
 
     def visible_specs(self, include_archived: bool = False) -> list[Specification]:
         ordered = self.active_specs + self.archived_specs if include_archived else self.active_specs

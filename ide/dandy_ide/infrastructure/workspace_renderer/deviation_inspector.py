@@ -1,6 +1,7 @@
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
+from dandy_ide.domain.keymap import hint_group, hint_item, join_hints
 from dandy_ide.domain.planning import Deviation, Plan, Task
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     DeviationInspectorWidgets,
@@ -8,7 +9,7 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     SelectableLineHit,
     SelectableRunHit,
 )
-from dandy_ide.infrastructure.workspace_renderer.markdown import selection_span_for_item
+from dandy_ide.infrastructure.workspace_renderer.markdown.markdown import selection_span_for_item
 from dandy_ide.infrastructure.workspace_renderer.modal_window import (
     draw_modal_body_box,
     draw_modal_footer_nav,
@@ -19,7 +20,7 @@ from dandy_ide.infrastructure.workspace_renderer.modal_window import (
     resolve_animated_border_color,
     wrap_paragraphs,
 )
-from dandy_ide.infrastructure.workspace_renderer.planning_rows import draw_theme_button
+from dandy_ide.infrastructure.workspace_renderer.planning.rows import draw_theme_button
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 
@@ -297,17 +298,27 @@ def draw(
         not plan_fix_disabled and mouse_pos is not None and plan_fix_rect.collidepoint(mouse_pos)
     )
     ack_hovered = mouse_pos is not None and ack_rect.collidepoint(mouse_pos)
+    keymap = ide.keymap.keymap
+    ack_part = (
+        hint_item(keymap, 'deviation_unacknowledge', 'unack')
+        if deviation.acknowledged
+        else hint_item(keymap, 'deviation_acknowledge', 'ack')
+    )
+    dev_hint = join_hints(
+        '↑↓ scroll',
+        hint_group(keymap, ('deviation_prev', 'deviation_next'), 'step'),
+        hint_item(keymap, 'deviation_explain', 'explain'),
+        ack_part,
+        hint_item(keymap, 'deviation_plan_fix', 'fix'),
+        hint_item(keymap, 'escape', 'close'),
+    )
     draw_modal_footer_nav(
         painter,
         widgets['prev_button'],
         widgets['next_button'],
         total=total,
         right_bound=explain_rect.left,
-        hint_text=(
-            '↑↓ scroll · ←→ step · e explain · u unack · Shift+P fix · Esc close'
-            if deviation.acknowledged
-            else '↑↓ scroll · ←→ step · e explain · a ack · Shift+P fix · Esc close'
-        ),
+        hint_text=dev_hint,
         mouse_pos=mouse_pos,
     )
 

@@ -23,47 +23,47 @@ def test_parse_args_defaults_and_flags(capsys: pytest.CaptureFixture[str]) -> No
     assert default_args.project is None
     assert default_args.foreground is False
 
-    project_args = parse_args(["/tmp/demo"])
-    assert project_args.project == "/tmp/demo"
+    project_args = parse_args(['/tmp/demo'])
+    assert project_args.project == '/tmp/demo'
     assert project_args.foreground is False
 
-    fg_args = parse_args(["-f", "/tmp/demo"])
-    assert fg_args.project == "/tmp/demo"
+    fg_args = parse_args(['-f', '/tmp/demo'])
+    assert fg_args.project == '/tmp/demo'
     assert fg_args.foreground is True
 
-    dash_args = parse_args(["--foreground", "--", "-weird-dir"])
-    assert dash_args.project == "-weird-dir"
+    dash_args = parse_args(['--foreground', '--', '-weird-dir'])
+    assert dash_args.project == '-weird-dir'
     assert dash_args.foreground is True
 
     with pytest.raises(SystemExit) as exit_info:
-        parse_args(["--version"])
+        parse_args(['--version'])
     assert exit_info.value.code == 0
     assert __version__ in capsys.readouterr().out
 
 
 def test_should_detach_respects_flag_and_env() -> None:
     assert should_detach(parse_args([]), env={}) is True
-    assert should_detach(parse_args(["--foreground"]), env={}) is False
-    assert should_detach(parse_args(["-f"]), env={}) is False
-    assert should_detach(parse_args([]), env={FOREGROUND_ENV_VAR: "1"}) is False
-    assert should_detach(parse_args([]), env={FOREGROUND_ENV_VAR: "true"}) is False
-    assert should_detach(parse_args([]), env={FOREGROUND_ENV_VAR: "0"}) is True
+    assert should_detach(parse_args(['--foreground']), env={}) is False
+    assert should_detach(parse_args(['-f']), env={}) is False
+    assert should_detach(parse_args([]), env={FOREGROUND_ENV_VAR: '1'}) is False
+    assert should_detach(parse_args([]), env={FOREGROUND_ENV_VAR: 'true'}) is False
+    assert should_detach(parse_args([]), env={FOREGROUND_ENV_VAR: '0'}) is True
 
 
 def test_build_detached_command() -> None:
-    assert build_detached_command(None, executable="/usr/bin/python3") == [
-        "/usr/bin/python3",
-        "-m",
-        "dandy_ide",
-        "--foreground",
+    assert build_detached_command(None, executable='/usr/bin/python3') == [
+        '/usr/bin/python3',
+        '-m',
+        'dandy_ide',
+        '--foreground',
     ]
-    assert build_detached_command("/tmp/proj", executable="/usr/bin/python3") == [
-        "/usr/bin/python3",
-        "-m",
-        "dandy_ide",
-        "--foreground",
-        "--",
-        "/tmp/proj",
+    assert build_detached_command('/tmp/proj', executable='/usr/bin/python3') == [
+        '/usr/bin/python3',
+        '-m',
+        'dandy_ide',
+        '--foreground',
+        '--',
+        '/tmp/proj',
     ]
 
 
@@ -71,59 +71,57 @@ def test_spawn_detached_sets_session_env_and_log_file(tmp_path: Path) -> None:
     recorded: dict[str, Any] = {}
 
     def fake_popen(command: list[str], **kwargs: Any) -> str:
-        recorded["command"] = command
-        recorded["kwargs"] = kwargs
-        recorded["stdout_closed_during_popen"] = kwargs["stdout"].closed
-        return "child-proc"
+        recorded['command'] = command
+        recorded['kwargs'] = kwargs
+        recorded['stdout_closed_during_popen'] = kwargs['stdout'].closed
+        return 'child-proc'
 
-    log_file = tmp_path / "logs" / "dandy-ide.log"
-    base_env = {"PATH": "/usr/bin"}
+    log_file = tmp_path / 'logs' / 'dandy-ide.log'
+    base_env = {'PATH': '/usr/bin'}
     result = spawn_detached(
-        "/tmp/my-project",
+        '/tmp/my-project',
         popen=fake_popen,
         log_path=log_file,
-        executable="/opt/venv/bin/python",
+        executable='/opt/venv/bin/python',
         env=base_env,
     )
 
-    assert result == "child-proc"
-    assert recorded["command"] == [
-        "/opt/venv/bin/python",
-        "-m",
-        "dandy_ide",
-        "--foreground",
-        "--",
-        "/tmp/my-project",
+    assert result == 'child-proc'
+    assert recorded['command'] == [
+        '/opt/venv/bin/python',
+        '-m',
+        'dandy_ide',
+        '--foreground',
+        '--',
+        '/tmp/my-project',
     ]
-    kwargs = recorded["kwargs"]
-    assert kwargs["stdin"] == subprocess.DEVNULL
-    assert kwargs["stderr"] == subprocess.STDOUT
-    assert kwargs["close_fds"] is True
-    assert kwargs["env"][FOREGROUND_ENV_VAR] == "1"
+    kwargs = recorded['kwargs']
+    assert kwargs['stdin'] == subprocess.DEVNULL
+    assert kwargs['stderr'] == subprocess.STDOUT
+    assert kwargs['close_fds'] is True
+    assert kwargs['env'][FOREGROUND_ENV_VAR] == '1'
     assert FOREGROUND_ENV_VAR not in base_env
-    if os.name == "nt":
-        assert "creationflags" in kwargs
+    if os.name == 'nt':
+        assert 'creationflags' in kwargs
     else:
-        assert kwargs["start_new_session"] is True
-    assert recorded["stdout_closed_during_popen"] is False
-    assert kwargs["stdout"].closed is True
+        assert kwargs['start_new_session'] is True
+    assert recorded['stdout_closed_during_popen'] is False
+    assert kwargs['stdout'].closed is True
     assert log_file.is_file()
 
 
-def test_spawn_detached_falls_back_to_devnull_when_log_unwritable(
-    tmp_path: Path,
-) -> None:
+def test_spawn_detached_falls_back_to_devnull_when_log_unwritable(tmp_path: Path) -> None:
     recorded: dict[str, Any] = {}
 
     def fake_popen(command: list[str], **kwargs: Any) -> None:
-        recorded["kwargs"] = kwargs
+        recorded['kwargs'] = kwargs
 
-    unwritable_path = tmp_path / "is-a-dir"
+    unwritable_path = tmp_path / 'is-a-dir'
     unwritable_path.mkdir()
 
     spawn_detached(None, popen=fake_popen, log_path=unwritable_path, env={})
-    assert recorded["kwargs"]["stdout"] == subprocess.DEVNULL
-    assert recorded["kwargs"]["stderr"] == subprocess.DEVNULL
+    assert recorded['kwargs']['stdout'] == subprocess.DEVNULL
+    assert recorded['kwargs']['stderr'] == subprocess.DEVNULL
 
 
 def test_main_auto_detaches_unless_foreground(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -131,28 +129,28 @@ def test_main_auto_detaches_unless_foreground(monkeypatch: pytest.MonkeyPatch) -
     calls: list[tuple[str, str | None]] = []
 
     main(
-        ["/tmp/project"],
-        spawn=lambda project: calls.append(("spawn", project)),
-        run_app=lambda project: calls.append(("run", project)),
+        ['/tmp/project'],
+        spawn=lambda project: calls.append(('spawn', project)),
+        run_app=lambda project: calls.append(('run', project)),
     )
-    assert calls == [("spawn", "/tmp/project")]
+    assert calls == [('spawn', '/tmp/project')]
 
     calls.clear()
     main(
-        ["--foreground", "/tmp/project"],
-        spawn=lambda project: calls.append(("spawn", project)),
-        run_app=lambda project: calls.append(("run", project)),
+        ['--foreground', '/tmp/project'],
+        spawn=lambda project: calls.append(('spawn', project)),
+        run_app=lambda project: calls.append(('run', project)),
     )
-    assert calls == [("run", "/tmp/project")]
+    assert calls == [('run', '/tmp/project')]
 
     calls.clear()
-    monkeypatch.setenv(FOREGROUND_ENV_VAR, "1")
+    monkeypatch.setenv(FOREGROUND_ENV_VAR, '1')
     main(
-        ["/tmp/project"],
-        spawn=lambda project: calls.append(("spawn", project)),
-        run_app=lambda project: calls.append(("run", project)),
+        ['/tmp/project'],
+        spawn=lambda project: calls.append(('spawn', project)),
+        run_app=lambda project: calls.append(('run', project)),
     )
-    assert calls == [("run", "/tmp/project")]
+    assert calls == [('run', '/tmp/project')]
 
 
 def test_main_dispatches_mcp_subcommand() -> None:
@@ -160,39 +158,39 @@ def test_main_dispatches_mcp_subcommand() -> None:
     app_calls: list[str | None] = []
 
     main(
-        ["mcp", "--transport", "streamable-http", "--project", "/tmp/demo"],
+        ['mcp', '--transport', 'streamable-http', '--project', '/tmp/demo'],
         spawn=lambda project: app_calls.append(project),
         run_app=lambda project: app_calls.append(project),
         run_mcp=lambda mcp_argv: mcp_calls.append(mcp_argv),
     )
-    assert mcp_calls == [["--transport", "streamable-http", "--project", "/tmp/demo"]]
+    assert mcp_calls == [['--transport', 'streamable-http', '--project', '/tmp/demo']]
     assert app_calls == []
 
     main(
-        ["--foreground", "--", "mcp"],
+        ['--foreground', '--', 'mcp'],
         spawn=lambda project: app_calls.append(project),
         run_app=lambda project: app_calls.append(project),
         run_mcp=lambda mcp_argv: mcp_calls.append(mcp_argv),
     )
-    assert app_calls == ["mcp"]
+    assert app_calls == ['mcp']
 
 
 def test_detached_log_path_respects_xdg_cache_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    assert detached_log_path() == tmp_path / "dandy" / "dandy-ide.log"
+    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path))
+    assert detached_log_path() == tmp_path / 'dandy' / 'dandy-ide.log'
 
 
 def test_launcher_import_does_not_import_heavy_modules() -> None:
     completed = subprocess.run(
         [
             sys.executable,
-            "-c",
+            '-c',
             (
-                "import sys, dandy_ide.presentation.launcher; "
+                'import sys, dandy_ide.presentation.launcher; '
                 "forbidden = ('pygame', 'pydantic', 'requests', 'dandy_ide.domain.repositories'); "
-                "loaded = [name for name in forbidden if name in sys.modules]; "
+                'loaded = [name for name in forbidden if name in sys.modules]; '
                 "assert not loaded, f'unexpectedly imported: {loaded}'"
             ),
         ],
@@ -206,58 +204,47 @@ def test_launcher_import_does_not_import_heavy_modules() -> None:
 def test_spawn_detached_appends_log_and_rotates_when_oversized(tmp_path: Path) -> None:
     from dandy_ide.presentation.launcher import _rotate_log_if_oversized
 
-    log_file = tmp_path / "dandy-ide.log"
-    log_file.write_text("previous-crash-trace\n", encoding="utf-8")
+    log_file = tmp_path / 'dandy-ide.log'
+    log_file.write_text('previous-crash-trace\n', encoding='utf-8')
 
-    spawn_detached(
-        None,
-        popen=lambda *args, **kwargs: "child",
-        log_path=log_file,
-        env={},
-    )
-    content = log_file.read_text(encoding="utf-8")
-    assert "previous-crash-trace" in content
-    assert "dandy-ide" in content
+    spawn_detached(None, popen=lambda *args, **kwargs: 'child', log_path=log_file, env={})
+    content = log_file.read_text(encoding='utf-8')
+    assert 'previous-crash-trace' in content
+    assert 'dandy-ide' in content
 
     _rotate_log_if_oversized(log_file, max_bytes=10)
-    rotated = tmp_path / "dandy-ide.log.1"
+    rotated = tmp_path / 'dandy-ide.log.1'
     assert rotated.is_file()
-    assert "previous-crash-trace" in rotated.read_text(encoding="utf-8")
+    assert 'previous-crash-trace' in rotated.read_text(encoding='utf-8')
 
 
 def test_spawn_detached_reports_crash_on_immediate_exit(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    log_file = tmp_path / "dandy-ide.log"
+    log_file = tmp_path / 'dandy-ide.log'
 
     class CrashingProc:
         def poll(self) -> int:
             return 1
 
     def fake_popen(command: list[str], **kwargs: Any) -> CrashingProc:
-        kwargs["stdout"].write(b"RuntimeError: boom on boot\n")
-        kwargs["stdout"].flush()
+        kwargs['stdout'].write(b'RuntimeError: boom on boot\n')
+        kwargs['stdout'].flush()
         return CrashingProc()
 
     with pytest.raises(SystemExit) as exit_info:
-        spawn_detached(
-            None,
-            popen=fake_popen,
-            log_path=log_file,
-            env={},
-            startup_check_seconds=0.2,
-        )
+        spawn_detached(None, popen=fake_popen, log_path=log_file, env={}, startup_check_seconds=0.2)
     assert exit_info.value.code == 1
     stderr = capsys.readouterr().err
-    assert "failed to start" in stderr
-    assert "RuntimeError: boom on boot" in stderr
+    assert 'failed to start' in stderr
+    assert 'RuntimeError: boom on boot' in stderr
 
 
 def test_instance_lock_prevents_overlap_and_hands_off_on_release(tmp_path: Path) -> None:
     import threading
     from dandy_ide.presentation.launcher import InstanceLock
 
-    lock_file = tmp_path / "ide.lock"
+    lock_file = tmp_path / 'ide.lock'
     first = InstanceLock(lock_file)
     second = InstanceLock(lock_file)
 
@@ -277,12 +264,12 @@ def test_per_project_locks_allow_side_by_side_and_block_same_project(
 ) -> None:
     from dandy_ide.presentation.launcher import InstanceLock, instance_lock_path
 
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    proj_a = tmp_path / "alpha"
-    proj_b = tmp_path / "beta"
+    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path / 'cache'))
+    proj_a = tmp_path / 'alpha'
+    proj_b = tmp_path / 'beta'
     proj_a.mkdir()
     proj_b.mkdir()
-    non_normalized_a = proj_a / "."
+    non_normalized_a = proj_a / '.'
 
     assert instance_lock_path(proj_a) == instance_lock_path(non_normalized_a)
     assert instance_lock_path(proj_a) != instance_lock_path(proj_b)
@@ -307,10 +294,10 @@ def test_instance_lock_switch_project_hands_off_and_preserves_current_on_conflic
 ) -> None:
     from dandy_ide.presentation.launcher import InstanceLock
 
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-    proj_a = tmp_path / "alpha"
-    proj_b = tmp_path / "beta"
-    proj_c = tmp_path / "gamma"
+    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path / 'cache'))
+    proj_a = tmp_path / 'alpha'
+    proj_b = tmp_path / 'beta'
+    proj_c = tmp_path / 'gamma'
     proj_a.mkdir()
     proj_b.mkdir()
     proj_c.mkdir()
@@ -337,13 +324,13 @@ def test_instance_lock_switch_project_hands_off_and_preserves_current_on_conflic
 
 def test_ide_service_switch_project_blocks_when_target_workspace_locked(tmp_path: Path) -> None:
     from dandy_ide.application.ide_service import IdeService
-    from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-    from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+    from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+    from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
     from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
-    from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+    from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 
-    proj_a = tmp_path / "alpha"
-    proj_b = tmp_path / "beta"
+    proj_a = tmp_path / 'alpha'
+    proj_b = tmp_path / 'beta'
     proj_a.mkdir()
     proj_b.mkdir()
 
@@ -367,7 +354,7 @@ def test_ide_service_switch_project_blocks_when_target_workspace_locked(tmp_path
     )
     assert service.switch_project(str(proj_b)) is False
     assert Path(service.project.root).resolve() == proj_a.resolve()
-    assert "42424" in service.notice
+    assert '42424' in service.notice
 
 
 def test_workspace_app_cleans_up_on_partial_init_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -378,19 +365,18 @@ def test_workspace_app_cleans_up_on_partial_init_failure(monkeypatch: pytest.Mon
 
     class DummyService:
         def __init__(self) -> None:
-            self.settings = type("S", (), {"ui_scale": 1.0})()
+            self.settings = type('S', (), {'ui_scale': 1.0})()
 
         def close(self) -> None:
             closed_services.append(True)
 
     def exploding_presenter(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError("gl driver failed")
+        raise RuntimeError('gl driver failed')
 
-    monkeypatch.setattr(workspace_app, "create_window_presenter", exploding_presenter)
+    monkeypatch.setattr(workspace_app, 'create_window_presenter', exploding_presenter)
 
-    with pytest.raises(RuntimeError, match="gl driver failed"):
+    with pytest.raises(RuntimeError, match='gl driver failed'):
         workspace_app.WorkspaceApp(service=DummyService())  # type: ignore[arg-type]
 
     assert closed_services == [True]
     assert pygame.get_init() is False
-

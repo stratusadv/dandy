@@ -84,7 +84,6 @@ def draw(
     )
 
     beacon_x = header.left + painter.scaled_pixels(16)
-    beacon_radius = painter.scaled_pixels(4)
     latest = console.latest_entry()
     if active_workers > 0:
         beacon_color = _blend_color(theme.panel('task'), theme.accent, 0.45 + 0.55 * breath)
@@ -98,7 +97,7 @@ def draw(
         beacon_color = theme.warning
     else:
         beacon_color = theme.muted
-    pygame.draw.circle(painter.surface, beacon_color, (beacon_x, header.centery), beacon_radius)
+    painter.indicator_dot((beacon_x, header.centery), beacon_color)
 
     cursor_x = beacon_x + painter.scaled_pixels(11)
     title_surf = painter.glyphs(painter.small_font, 'Agent Console', theme.text)

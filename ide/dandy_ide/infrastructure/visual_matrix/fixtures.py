@@ -4,15 +4,15 @@ from __future__ import annotations
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.planning import WorkStatus
 from dandy_ide.domain.theme import build_theme
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
-from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
-from dandy_ide.infrastructure.image_repository import FileImageRepository
-from dandy_ide.infrastructure.json_keymap import JsonKeymapRepository
-from dandy_ide.infrastructure.json_settings import JsonSettingsRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.git.code_repository import GitCodeRepository
+from dandy_ide.infrastructure.image.repository import FileImageRepository
+from dandy_ide.infrastructure.json.keymap import JsonKeymapRepository
+from dandy_ide.infrastructure.json.settings import JsonSettingsRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.infrastructure.state_paths import keymap_defaults_path, settings_schema_path
-from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:

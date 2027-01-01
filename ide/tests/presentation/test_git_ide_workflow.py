@@ -6,11 +6,11 @@ import pygame
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.ports import GitActionResult
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
-from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.git.code_repository import GitCodeRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
-from dandy_ide.infrastructure.workspace_renderer.layout import layout
+from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 
 
@@ -233,7 +233,9 @@ def test_history_file_chips_gutter_peek_and_git_init_cta(tmp_path: Path) -> None
     repo_dir = tmp_path / 'repo'
     repo_dir.mkdir()
     _init_sample_repo(repo_dir)
-    (repo_dir / 'app.py').write_text('line_1 = 999\n' + ''.join(f'line_{i} = {i}\n' for i in range(2, 22)), encoding='utf-8')
+    (repo_dir / 'app.py').write_text(
+        'line_1 = 999\n' + ''.join(f'line_{i} = {i}\n' for i in range(2, 22)), encoding='utf-8'
+    )
     service2, app2 = _make_app(repo_dir)
     try:
         service2.explorer_open_file(str(repo_dir / 'app.py'))
@@ -288,9 +290,7 @@ def test_side_by_side_hunk_jump_commit_buffer_sync_and_gutter_revert(tmp_path: P
         pygame.quit()
 
 
-def test_branch_dropdown_refresh_button_and_external_commit_auto_refresh(
-    tmp_path: Path,
-) -> None:
+def test_branch_dropdown_refresh_button_and_external_commit_auto_refresh(tmp_path: Path) -> None:
     from dandy_ide.application.ide_service import GIT_BACKGROUND_REFRESH_SECONDS
 
     remote_dir = tmp_path / 'remote.git'

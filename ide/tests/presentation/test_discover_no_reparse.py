@@ -17,8 +17,8 @@ from tests.fakes import (
 )
 
 _REPLY = (
-    "# Design notes\n\nThe renderer **caches** parsed blocks per message.\n\n"
-    "- parse once\n- measure once\n- draw many times\n"
+    '# Design notes\n\nThe renderer **caches** parsed blocks per message.\n\n'
+    '- parse once\n- measure once\n- draw many times\n'
 )
 
 
@@ -31,12 +31,12 @@ class _FakeTreeRepo(StubFileTreeRepository):
     def build_tree(self, path: str, *, expanded_paths=()):  # type: ignore[no-untyped-def]
         from dandy_ide.domain.explorer import FileNode
 
-        return FileNode(name="project", path=path, is_dir=True, children=())
+        return FileNode(name='project', path=path, is_dir=True, children=())
 
 
 class _FakeDocRepo(StubDocumentRepository):
     def load(self, path: str) -> str:
-        return "x = 1\n"
+        return 'x = 1\n'
 
 
 class _NullAgent(StubAgentRunner):
@@ -51,7 +51,7 @@ def _mock_parse(monkeypatch) -> MagicMock:
     import dandy_ide.presentation.markdown_block_cache as block_cache_module
 
     mock_parse = MagicMock(side_effect=block_cache_module.parse_markdown)
-    monkeypatch.setattr(block_cache_module, "parse_markdown", mock_parse)
+    monkeypatch.setattr(block_cache_module, 'parse_markdown', mock_parse)
     return mock_parse
 
 
@@ -64,16 +64,14 @@ def _ide_with_chat(tmp_path: Path) -> tuple[IdeService, DiscoverChat]:
         agent_runner=_NullAgent(),
         bot_runner=_NullBot(),
     )
-    chat = ide.create_discover_chat("No-reparse chat")
+    chat = ide.create_discover_chat('No-reparse chat')
     chat.add_assistant_message(_REPLY, mark_unread=False)
     ide.select_discover_chat(chat.id)
-    ide.select_panel("discover")
+    ide.select_panel('discover')
     return ide, chat
 
 
-def test_repeated_discover_draws_of_unchanged_chat_parse_once(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_repeated_discover_draws_of_unchanged_chat_parse_once(tmp_path: Path, monkeypatch) -> None:
     mock_parse = _mock_parse(monkeypatch)
     ide, _chat = _ide_with_chat(tmp_path)
     try:

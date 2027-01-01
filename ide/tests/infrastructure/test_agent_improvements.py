@@ -2,7 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from dandy.domain.guard.guard import GuardEvent
-from dandy_ide.application.planning_service import PlanningService
+from dandy_ide.application.planning.service import PlanningService
 from dandy_ide.domain.agent import AgentResult, BotResult, SentinelResult
 from dandy_ide.domain.console import AgentConsole
 from dandy_ide.domain.planning import SpecKind, WorkStatus
@@ -271,9 +271,7 @@ def test_planning_live_steering_obsolete_scout_cancel_cross_plan_and_validator_b
 
 def test_coding_churn_guard_nudges_without_hard_stopping() -> None:
     guard = CodingChurnGuard(
-        same_file_edit_threshold=3,
-        same_file_edit_step=2,
-        consecutive_failure_threshold=2,
+        same_file_edit_threshold=3, same_file_edit_step=2, consecutive_failure_threshold=2
     )
     guard.on_turn_start(1, 'Edit AGENTS.md', 100, 1000)
 
@@ -361,7 +359,7 @@ def test_coding_churn_guard_nudges_without_hard_stopping() -> None:
 
 
 def test_quick_and_full_spec_prompts_encode_batching_and_scope_discipline() -> None:
-    from dandy_ide.application.planning_task_prompt import build_task_prompt
+    from dandy_ide.application.planning.task_prompt import build_task_prompt
     from dandy_ide.domain.planning.specification import Specification
     from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import DISCOVER_GUIDELINES
     from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (

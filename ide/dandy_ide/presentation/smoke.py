@@ -3,13 +3,13 @@ from pathlib import Path
 import pygame
 
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
-from dandy_ide.infrastructure.git_code_repository import GitCodeRepository
-from dandy_ide.infrastructure.image_repository import FileImageRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.git.code_repository import GitCodeRepository
+from dandy_ide.infrastructure.image.repository import FileImageRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.infrastructure.sound import ProceduralSoundPlayer
-from dandy_ide.infrastructure.system_stats import ProcStatsRepository
+from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 
 

@@ -10,8 +10,8 @@ import pytest
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.workspace import SystemStats
 from dandy_ide.infrastructure.clipboard import MemoryClipboard
-from dandy_ide.infrastructure.file_repository import FileDocumentRepository
-from dandy_ide.infrastructure.file_tree import DiskFileTreeRepository
+from dandy_ide.infrastructure.file.repository import FileDocumentRepository
+from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.workspace_renderer.laser_caret import LaserCaretTracker
 from dandy_ide.presentation.input_routing import text_entry
 from dandy_ide.presentation.workspace_app import WorkspaceApp

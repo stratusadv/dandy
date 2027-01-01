@@ -117,6 +117,8 @@ class TerminalScreen:
         self.style: CellStyle = DEFAULT_CELL_STYLE
         self.title: str = ''
         self.cwd: str = ''
+        self.command_running: bool = False
+        self.last_command_exit_code: int | None = None
         self.bell_count: int = 0
         self.revision: int = 1
         self._wrap_pending: bool = False
@@ -235,6 +237,8 @@ class TerminalScreen:
         self._saved_cursor = None
         self._grid = [TerminalRow(self.columns) for _ in range(self.rows)]
         self._scrollback.clear()
+        self.command_running = False
+        self.last_command_exit_code = None
         self.revision += 1
 
     def resize(self, columns: int, rows: int) -> bool:
@@ -289,8 +293,6 @@ class TerminalScreen:
             self._tab_stops.add(stop)
         self.revision += 1
         return True
-
-    # --- VtHandler callbacks ---
 
     def print_ascii_run(self, text: str) -> None:
         if not text:
@@ -656,8 +658,72 @@ class TerminalScreen:
             if separator >= 0:
                 uri = payload[separator + 1 :].strip()
                 self.style = replace(self.style, hyperlink=uri)
+        elif command_number == 133:
+            self._handle_osc_133(payload)
+        elif command_number == 3008:
+            self._handle_osc_3008(payload)
 
-    # --- Internal screen operations ---
+    def _handle_osc_133(self, payload: str) -> None:
+        parts = payload.split(';')
+        marker = parts[0].strip() if parts else ''
+        if marker == 'C':
+            if not self.command_running:
+                self.command_running = True
+                self.revision += 1
+        elif marker == 'D':
+            exit_code = 0
+            if len(parts) >= 2:
+                raw_code = parts[1].strip()
+                if raw_code.lstrip('-').isdigit():
+                    exit_code = int(raw_code)
+            if self.command_running or self.last_command_exit_code != exit_code:
+                self.command_running = False
+                self.last_command_exit_code = exit_code
+                self.revision += 1
+        elif marker in ('A', 'B') and self.command_running:
+            self.command_running = False
+            self.revision += 1
+
+    def _handle_osc_3008(self, payload: str) -> None:
+        fields: dict[str, str] = {}
+        for part in payload.split(';'):
+            eq_index = part.find('=')
+            if eq_index > 0:
+                fields[part[:eq_index].strip()] = part[eq_index + 1 :].strip()
+        if not fields:
+            return
+        changed = False
+        if 'start' in fields and fields.get('type') == 'command':
+            if not self.command_running:
+                self.command_running = True
+                changed = True
+        elif 'end' in fields:
+            if self.command_running:
+                self.command_running = False
+                changed = True
+            exit_kind = fields.get('exit', '').lower()
+            raw_status = fields.get('status', '')
+            if exit_kind == 'failure':
+                parsed_status = int(raw_status) if raw_status.lstrip('-').isdigit() else 1
+                next_code = parsed_status if parsed_status != 0 else 1
+                if self.last_command_exit_code != next_code:
+                    self.last_command_exit_code = next_code
+                    changed = True
+            elif exit_kind == 'success':
+                if self.last_command_exit_code != 0:
+                    self.last_command_exit_code = 0
+                    changed = True
+            elif raw_status.lstrip('-').isdigit():
+                next_code = int(raw_status)
+                if self.last_command_exit_code != next_code:
+                    self.last_command_exit_code = next_code
+                    changed = True
+        cwd_value = fields.get('cwd')
+        if cwd_value and cwd_value != self.cwd:
+            self.cwd = cwd_value
+            changed = True
+        if changed:
+            self.revision += 1
 
     def _erase_style(self) -> CellStyle:
         return CellStyle(background=self.style.background)
