@@ -218,6 +218,7 @@ def _spec_footer_hint(ide: IdeService, keymap: Keymap, *, creating_spec: bool) -
             hint_item(keymap, 'spec_new', 'new'),
             hint_item(keymap, 'spec_rename', 'rename'),
             hint_item(keymap, 'archive_item', 'archive'),
+            _panels_hint(keymap),
         )
     if selected_spec.has_unanswered_questions:
         return join_hints(
@@ -229,6 +230,7 @@ def _spec_footer_hint(ide: IdeService, keymap: Keymap, *, creating_spec: bool) -
             hint_item(keymap, 'spec_rename', 'rename'),
             hint_item(keymap, 'spec_add_criterion', 'criterion'),
             hint_item(keymap, 'archive_item', 'archive'),
+            _panels_hint(keymap),
         )
     if selected_spec.can_approve:
         return join_hints(
@@ -240,6 +242,7 @@ def _spec_footer_hint(ide: IdeService, keymap: Keymap, *, creating_spec: bool) -
             hint_item(keymap, 'spec_add_criterion', 'criterion'),
             hint_item(keymap, 'spec_new', 'new'),
             hint_item(keymap, 'archive_item', 'archive'),
+            _panels_hint(keymap),
         )
     return join_hints(
         nav_part,
@@ -251,4 +254,5 @@ def _spec_footer_hint(ide: IdeService, keymap: Keymap, *, creating_spec: bool) -
         hint_item(keymap, 'spec_inspect_deviations', 'dev') if selected_spec.all_deviations else '',
         hint_item(keymap, 'spec_rename', 'rename'),
         hint_item(keymap, 'archive_item', 'archive'),
+        _panels_hint(keymap),
     )
