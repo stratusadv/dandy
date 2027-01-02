@@ -4,7 +4,7 @@ import pygame
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.agent import ActivityBeat, AgentResult, BotResult
-from dandy_ide.domain.discover import DiscoverChat, DiscoverMessage
+from dandy_ide.domain.chat import Chat, ChatMessage
 from dandy_ide.domain.workspace import SystemStats
 from dandy_ide.infrastructure.workspace_renderer import WorkspaceRenderer
 from dandy_ide.presentation.markdown_block_cache import BlockCache
@@ -96,7 +96,7 @@ class _NullBot(StubBotRunner):
     pass
 
 
-def _ide_with_chat(tmp_path: Path) -> tuple[IdeService, DiscoverChat]:
+def _ide_with_chat(tmp_path: Path) -> tuple[IdeService, Chat]:
     ide = IdeService(
         project_root=tmp_path,
         stats_repository=_FakeStatsRepo(),
@@ -105,12 +105,12 @@ def _ide_with_chat(tmp_path: Path) -> tuple[IdeService, DiscoverChat]:
         agent_runner=_NullAgent(),
         bot_runner=_NullBot(),
     )
-    chat = ide.create_discover_chat('Cache probe chat')
+    chat = ide.create_chat('Cache probe chat')
     chat.add_user_message('How does caching work?')
     chat.add_assistant_message(_RICH_REPLY, mark_unread=False)
     chat.add_assistant_message('A short follow-up note.', mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     return ide, chat
 
 
@@ -142,7 +142,7 @@ def test_streamed_message_reparse_does_not_reparse_older_messages(
         renderer.render(ide)
         assert len(calls) == 3
         last = chat.messages[-1]
-        chat.messages[-1] = DiscoverMessage(
+        chat.messages[-1] = ChatMessage(
             role=last.role,
             content=last.content + ' streamed tokens keep arriving…',
             timestamp=last.timestamp + 1.0,

@@ -67,11 +67,9 @@ def terminal_climate_preset_for_level(level: str) -> TerminalClimatePreset | Non
 
 
 def resolve_terminal_climate_activity(ide: IdeService) -> int:
-    """Count currently active agents across Planning and Discover workers."""
-    discover_workers = max(
-        ide.discover.active_worker_count, ide.discover.library.running_chat_count
-    )
-    return max(0, ide.planning.active_worker_count + discover_workers)
+    """Count currently active agents across Planning and Chat workers."""
+    chat_workers = max(ide.chat.active_worker_count, ide.chat.library.running_chat_count)
+    return max(0, ide.planning.active_worker_count + chat_workers)
 
 
 def resolve_terminal_rect(rects: Mapping[str, object] | None) -> pygame.Rect | None:

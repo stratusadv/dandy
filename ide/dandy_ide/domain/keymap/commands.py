@@ -7,8 +7,8 @@ EXPLORE_SCOPE = 'explore'
 EXPLORE_IMAGE_SCOPE = 'explore_image'
 GIT_SCOPE = 'git'
 EDITOR_SCOPE = 'editor'
-DISCOVER_SCOPE = 'discover'
-SPEC_SCOPE = 'spec'
+CHAT_SCOPE = 'chat'
+BUILD_SCOPE = 'build'
 TERMINAL_SCOPE = 'terminal'
 DEVIATION_SCOPE = 'deviation'
 DIAGRAM_SCOPE = 'diagram'
@@ -45,8 +45,8 @@ CATEGORIES: dict[str, CategorySpec] = {
         CategorySpec('explore', 'Explore'),
         CategorySpec('git', 'Git & Diff'),
         CategorySpec('editor', 'Code Editor'),
-        CategorySpec('discover', 'Discover'),
-        CategorySpec('spec', 'Spec'),
+        CategorySpec('chat', 'Chat'),
+        CategorySpec('build', 'Build'),
         CategorySpec('terminal', 'Terminal'),
         CategorySpec('overlays', 'Inspectors & Debug'),
         CategorySpec('text_fields', 'Text Fields'),
@@ -61,14 +61,12 @@ COMMANDS: dict[str, CommandSpec] = {
     for spec in (
         # Navigation
         CommandSpec('panel_explore', 'Focus Explore panel', 'navigation', GLOBAL_SCOPE, ('1', 'e')),
-        CommandSpec(
-            'panel_discover', 'Focus Discover panel', 'navigation', GLOBAL_SCOPE, ('2', 'd')
-        ),
-        CommandSpec('panel_spec', 'Focus Spec panel', 'navigation', GLOBAL_SCOPE, ('3', 's')),
+        CommandSpec('panel_chat', 'Focus Chat panel', 'navigation', GLOBAL_SCOPE, ('2', 'c')),
+        CommandSpec('panel_build', 'Focus Build panel', 'navigation', GLOBAL_SCOPE, ('3', 'b')),
         CommandSpec('panel_prev', 'Previous panel', 'navigation', GLOBAL_SCOPE, ('alt+left', '[')),
         CommandSpec('panel_next', 'Next panel', 'navigation', GLOBAL_SCOPE, ('alt+right', ']')),
         CommandSpec(
-            'navigate_back', 'Go back to last panel / item', 'navigation', GLOBAL_SCOPE, ('b',)
+            'navigate_back', 'Go back to last panel / item', 'navigation', GLOBAL_SCOPE, ('p',)
         ),
         CommandSpec(
             'focus_terminal', 'Focus open Terminal', 'navigation', GLOBAL_SCOPE, ('alt+down',)
@@ -363,103 +361,91 @@ COMMANDS: dict[str, CommandSpec] = {
         CommandSpec(
             'editor_doc_end', 'Jump to end of document', 'editor', EDITOR_SCOPE, ('ctrl+end',)
         ),
-        # Discover
+        # Chat
         CommandSpec(
-            'discover_toggle_focus',
-            'Switch between chats and messages',
-            'discover',
-            DISCOVER_SCOPE,
+            'chat_toggle_focus', 'Switch between chats and messages', 'chat', CHAT_SCOPE, ('tab',)
+        ),
+        CommandSpec('chat_nav_up', 'Previous chat / scroll up', 'chat', CHAT_SCOPE, ('up', 'k')),
+        CommandSpec('chat_nav_down', 'Next chat / scroll down', 'chat', CHAT_SCOPE, ('down', 'j')),
+        CommandSpec('chat_focus_chat', 'Focus chat messages', 'chat', CHAT_SCOPE, ('right',)),
+        CommandSpec('chat_focus_sidebar', 'Focus chats sidebar', 'chat', CHAT_SCOPE, ('left',)),
+        CommandSpec('chat_page_up', 'Page up in chat', 'chat', CHAT_SCOPE, ('pageup',)),
+        CommandSpec('chat_page_down', 'Page down in chat', 'chat', CHAT_SCOPE, ('pagedown',)),
+        CommandSpec('chat_scroll_top', 'Scroll chat to top', 'chat', CHAT_SCOPE, ('home',)),
+        CommandSpec('chat_scroll_bottom', 'Scroll chat to bottom', 'chat', CHAT_SCOPE, ('end',)),
+        CommandSpec('chat_filter', 'Filter chats', 'chat', CHAT_SCOPE, ('/',)),
+        CommandSpec('chat_new_chat', 'New chat', 'chat', CHAT_SCOPE, ('n',)),
+        CommandSpec('chat_compose', 'Compose message', 'chat', CHAT_SCOPE, ('return', 'i')),
+        CommandSpec(
+            'chat_open_block', 'Open latest code / diagram block', 'chat', CHAT_SCOPE, ('o',)
+        ),
+        # Build
+        CommandSpec(
+            'spec_toggle_focus',
+            'Switch between spec list and detail',
+            'build',
+            BUILD_SCOPE,
             ('tab',),
         ),
+        CommandSpec('spec_nav_up', 'Previous spec / scroll up', 'build', BUILD_SCOPE, ('up', 'k')),
         CommandSpec(
-            'discover_nav_up', 'Previous chat / scroll up', 'discover', DISCOVER_SCOPE, ('up', 'k')
+            'spec_nav_down', 'Next spec / scroll down', 'build', BUILD_SCOPE, ('down', 'j')
+        ),
+        CommandSpec('spec_focus_detail', 'Focus spec detail', 'build', BUILD_SCOPE, ('right',)),
+        CommandSpec('spec_focus_list', 'Focus spec list', 'build', BUILD_SCOPE, ('left',)),
+        CommandSpec('spec_page_up', 'Page up in spec detail', 'build', BUILD_SCOPE, ('pageup',)),
+        CommandSpec(
+            'spec_page_down', 'Page down in spec detail', 'build', BUILD_SCOPE, ('pagedown',)
         ),
         CommandSpec(
-            'discover_nav_down',
-            'Next chat / scroll down',
-            'discover',
-            DISCOVER_SCOPE,
-            ('down', 'j'),
+            'spec_scroll_top', 'Scroll spec detail to top', 'build', BUILD_SCOPE, ('home',)
         ),
         CommandSpec(
-            'discover_focus_chat', 'Focus chat messages', 'discover', DISCOVER_SCOPE, ('right',)
-        ),
-        CommandSpec(
-            'discover_focus_sidebar', 'Focus chats sidebar', 'discover', DISCOVER_SCOPE, ('left',)
-        ),
-        CommandSpec('discover_page_up', 'Page up in chat', 'discover', DISCOVER_SCOPE, ('pageup',)),
-        CommandSpec(
-            'discover_page_down', 'Page down in chat', 'discover', DISCOVER_SCOPE, ('pagedown',)
-        ),
-        CommandSpec(
-            'discover_scroll_top', 'Scroll chat to top', 'discover', DISCOVER_SCOPE, ('home',)
-        ),
-        CommandSpec(
-            'discover_scroll_bottom', 'Scroll chat to bottom', 'discover', DISCOVER_SCOPE, ('end',)
-        ),
-        CommandSpec('discover_filter', 'Filter chats', 'discover', DISCOVER_SCOPE, ('/',)),
-        CommandSpec('discover_new_chat', 'New Discover chat', 'discover', DISCOVER_SCOPE, ('n',)),
-        CommandSpec(
-            'discover_compose', 'Compose message', 'discover', DISCOVER_SCOPE, ('return', 'i')
-        ),
-        CommandSpec(
-            'discover_open_block',
-            'Open latest code / diagram block',
-            'discover',
-            DISCOVER_SCOPE,
-            ('o',),
-        ),
-        # Spec
-        CommandSpec(
-            'spec_toggle_focus', 'Switch between spec list and detail', 'spec', SPEC_SCOPE, ('tab',)
-        ),
-        CommandSpec('spec_nav_up', 'Previous spec / scroll up', 'spec', SPEC_SCOPE, ('up', 'k')),
-        CommandSpec('spec_nav_down', 'Next spec / scroll down', 'spec', SPEC_SCOPE, ('down', 'j')),
-        CommandSpec('spec_focus_detail', 'Focus spec detail', 'spec', SPEC_SCOPE, ('right',)),
-        CommandSpec('spec_focus_list', 'Focus spec list', 'spec', SPEC_SCOPE, ('left',)),
-        CommandSpec('spec_page_up', 'Page up in spec detail', 'spec', SPEC_SCOPE, ('pageup',)),
-        CommandSpec(
-            'spec_page_down', 'Page down in spec detail', 'spec', SPEC_SCOPE, ('pagedown',)
-        ),
-        CommandSpec('spec_scroll_top', 'Scroll spec detail to top', 'spec', SPEC_SCOPE, ('home',)),
-        CommandSpec(
-            'spec_scroll_bottom', 'Scroll spec detail to bottom', 'spec', SPEC_SCOPE, ('end',)
+            'spec_scroll_bottom', 'Scroll spec detail to bottom', 'build', BUILD_SCOPE, ('end',)
         ),
         CommandSpec(
             'spec_open_detail',
             'Open detail / toggle Plans & Tasks',
-            'spec',
-            SPEC_SCOPE,
+            'build',
+            BUILD_SCOPE,
             ('return',),
         ),
-        CommandSpec('spec_filter', 'Filter specs', 'spec', SPEC_SCOPE, ('/',)),
-        CommandSpec('spec_new', 'Create new spec', 'spec', SPEC_SCOPE, ('n',)),
-        CommandSpec('promote_plan', 'Promote selected spec', 'spec', GLOBAL_SCOPE, ('ctrl+up',)),
-        CommandSpec('demote_plan', 'Demote selected spec', 'spec', GLOBAL_SCOPE, ('ctrl+down',)),
+        CommandSpec('spec_filter', 'Filter specs', 'build', BUILD_SCOPE, ('/',)),
+        CommandSpec('spec_new', 'Create new spec', 'build', BUILD_SCOPE, ('n',)),
+        CommandSpec('promote_plan', 'Promote selected spec', 'build', GLOBAL_SCOPE, ('ctrl+up',)),
+        CommandSpec('demote_plan', 'Demote selected spec', 'build', GLOBAL_SCOPE, ('ctrl+down',)),
         CommandSpec(
-            'spec_approve', 'Approve / resume / cancel countdown', 'spec', SPEC_SCOPE, ('space',)
+            'spec_approve', 'Approve / resume / cancel countdown', 'build', BUILD_SCOPE, ('space',)
         ),
-        CommandSpec('spec_halt', 'Halt agent / cancel countdown', 'spec', SPEC_SCOPE, ('x',)),
-        CommandSpec('spec_steer', 'Steer running spec', 'spec', SPEC_SCOPE, ('i',)),
-        CommandSpec('spec_edit_end_state', 'Edit spec end state', 'spec', SPEC_SCOPE, ('u',)),
-        CommandSpec('spec_rename', 'Rename spec', 'spec', SPEC_SCOPE, ('r',)),
+        CommandSpec('spec_halt', 'Halt agent / cancel countdown', 'build', BUILD_SCOPE, ('x',)),
+        CommandSpec('spec_steer', 'Steer running spec', 'build', BUILD_SCOPE, ('i',)),
+        CommandSpec('spec_edit_end_state', 'Edit spec end state', 'build', BUILD_SCOPE, ('u',)),
+        CommandSpec('spec_rename', 'Rename spec', 'build', BUILD_SCOPE, ('r',)),
         CommandSpec(
-            'spec_regenerate_zero_state', 'Regenerate zero state', 'spec', SPEC_SCOPE, ('shift+r',)
+            'spec_regenerate_zero_state',
+            'Regenerate zero state',
+            'build',
+            BUILD_SCOPE,
+            ('shift+r',),
         ),
-        CommandSpec('spec_remake', 'Remake spec', 'spec', SPEC_SCOPE, ('shift+x',)),
-        CommandSpec('spec_add_criterion', 'Add completion criterion', 'spec', SPEC_SCOPE, ('c',)),
-        CommandSpec('spec_validate', 'Validate spec criteria', 'spec', SPEC_SCOPE, ('v',)),
-        CommandSpec('spec_cycle_status', 'Cycle spec status', 'spec', SPEC_SCOPE, ('m',)),
-        CommandSpec('spec_questions', 'Answer / review spec questions', 'spec', SPEC_SCOPE, ('q',)),
+        CommandSpec('spec_remake', 'Remake spec', 'build', BUILD_SCOPE, ('shift+x',)),
+        CommandSpec('spec_add_criterion', 'Add completion criterion', 'build', BUILD_SCOPE, ('a',)),
+        CommandSpec('spec_validate', 'Validate spec criteria', 'build', BUILD_SCOPE, ('v',)),
+        CommandSpec('spec_cycle_status', 'Cycle spec status', 'build', BUILD_SCOPE, ('m',)),
         CommandSpec(
-            'spec_ask_questions', 'Ask clarifying questions', 'spec', SPEC_SCOPE, ('shift+q',)
+            'spec_questions', 'Answer / review spec questions', 'build', BUILD_SCOPE, ('q',)
         ),
         CommandSpec(
-            'spec_inspect_deviations', 'Inspect deviations', 'spec', SPEC_SCOPE, ('shift+d',)
+            'spec_ask_questions', 'Ask clarifying questions', 'build', BUILD_SCOPE, ('shift+q',)
         ),
-        CommandSpec('spec_ack_deviation', 'Acknowledge next deviation', 'spec', SPEC_SCOPE, ('y',)),
         CommandSpec(
-            'spec_generate_plans', 'Generate plans and tasks', 'spec', SPEC_SCOPE, ('shift+g',)
+            'spec_inspect_deviations', 'Inspect deviations', 'build', BUILD_SCOPE, ('shift+d',)
+        ),
+        CommandSpec(
+            'spec_ack_deviation', 'Acknowledge next deviation', 'build', BUILD_SCOPE, ('y',)
+        ),
+        CommandSpec(
+            'spec_generate_plans', 'Generate plans and tasks', 'build', BUILD_SCOPE, ('shift+g',)
         ),
         # Terminal
         CommandSpec(
@@ -540,11 +526,7 @@ COMMANDS: dict[str, CommandSpec] = {
         ),
         # Inspectors & Debug
         CommandSpec(
-            'deviation_explain',
-            'Deviation: Explain in Discover',
-            'overlays',
-            DEVIATION_SCOPE,
-            ('e',),
+            'deviation_explain', 'Deviation: Explain in Chat', 'overlays', DEVIATION_SCOPE, ('e',)
         ),
         CommandSpec(
             'deviation_plan_fix',

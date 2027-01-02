@@ -1,4 +1,4 @@
-from dandy_ide.domain.discover import IdeLink
+from dandy_ide.domain.chat import IdeLink
 from dandy_ide.domain.markdown import (
     CodeBlock,
     HeadingBlock,

@@ -20,7 +20,7 @@ from dandy_ide.infrastructure.workspace_renderer.deviation_inspector import (
 from dandy_ide.infrastructure.workspace_renderer.diagram.inspector import (
     draw as draw_diagram_inspector,
 )
-from dandy_ide.infrastructure.workspace_renderer.discover.discover import draw as draw_discover
+from dandy_ide.infrastructure.workspace_renderer.chat.chat import draw as draw_chat
 from dandy_ide.infrastructure.workspace_renderer.explore.explore import draw as draw_explore
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, SceneLayout
 from dandy_ide.infrastructure.workspace_renderer.keymap import draw as draw_keymap
@@ -38,8 +38,8 @@ from dandy_ide.infrastructure.workspace_renderer.question_inspector import (
 )
 from dandy_ide.infrastructure.workspace_renderer.search_overlay import draw_repo_search
 from dandy_ide.infrastructure.workspace_renderer.settings import draw as draw_settings
-from dandy_ide.infrastructure.workspace_renderer.spec.spec import draw as draw_spec
-from dandy_ide.infrastructure.workspace_renderer.spec.crucible_ui import draw_tension_inspector
+from dandy_ide.infrastructure.workspace_renderer.build.build import draw as draw_build
+from dandy_ide.infrastructure.workspace_renderer.build.crucible_ui import draw_tension_inspector
 from dandy_ide.infrastructure.workspace_renderer.top_bar import draw as draw_top_bar
 from dandy_ide.infrastructure.workspace_renderer.top_bar import (
     draw_branch_dropdown,
@@ -199,7 +199,7 @@ class WorkspaceRenderer:
         dragging_console_splitter: bool = False,
         spec_draft_name: str = '',
         spec_draft_end_state: str = '',
-        discover_draft: str = '',
+        chat_draft: str = '',
         selection: tuple[int, int] | None = None,
         ui_selection: UiTextSelection | None = None,
         active_scrollbar: str | None = None,
@@ -238,7 +238,7 @@ class WorkspaceRenderer:
             active_field=active_field,
             painter=self.painter,
             buffer=buffer,
-            discover_draft=discover_draft,
+            chat_draft=chat_draft,
         )
         theme = ide.theme
         self.surface.fill(theme.background)
@@ -276,7 +276,7 @@ class WorkspaceRenderer:
                 dragging_splitter=dragging_splitter,
                 spec_draft_name=spec_draft_name,
                 spec_draft_end_state=spec_draft_end_state,
-                discover_draft=discover_draft,
+                chat_draft=chat_draft,
             )
             if footer_rect is not None:
                 if state == PanelViewState.FULL:
@@ -582,13 +582,9 @@ class WorkspaceRenderer:
                     else ('Filter changes...' if explorer.is_changes_mode else 'Filter files...')
                 )
                 search_spec = ('explore_search', explorer.active_search_query, placeholder)
-            elif panel_id == 'discover':
-                search_spec = (
-                    'discover_search',
-                    ide.discover.library.search_query,
-                    'Filter chats...',
-                )
-            elif panel_id == 'spec':
+            elif panel_id == 'chat':
+                search_spec = ('chat_search', ide.chat.library.search_query, 'Filter chats...')
+            elif panel_id == 'build':
                 search_spec = ('spec_search', ide.planning.library.search_query, 'Filter specs...')
             if search_spec is not None:
                 field_name, stored_query, placeholder = search_spec
@@ -732,7 +728,7 @@ class WorkspaceRenderer:
         dragging_splitter: bool = False,
         spec_draft_name: str = '',
         spec_draft_end_state: str = '',
-        discover_draft: str = '',
+        chat_draft: str = '',
     ) -> None:
         if panel_id == 'explore':
             draw_explore(
@@ -748,23 +744,23 @@ class WorkspaceRenderer:
                 agent_running=ide.planning.is_agent_running,
                 pulse_clock=ide.workspace.pulse_clock,
             )
-        elif panel_id == 'discover':
-            draw_discover(
+        elif panel_id == 'chat':
+            draw_chat(
                 self.painter,
                 body_rect,
                 widgets,
-                ide.discover.library,
+                ide.chat.library,
                 active_field=active_field,
                 buffer=buffer,
                 cursor=cursor,
                 pulse_clock=ide.workspace.pulse_clock,
                 mouse_pos=mouse_pos,
-                show_archived=ide.workspace.shows_archived('discover'),
+                show_archived=ide.workspace.shows_archived('chat'),
                 project_root=ide.project.root,
-                discover_draft=discover_draft,
+                chat_draft=chat_draft,
             )
-        elif panel_id == 'spec':
-            draw_spec(
+        elif panel_id == 'build':
+            draw_build(
                 self.painter,
                 body_rect,
                 widgets,
@@ -773,7 +769,7 @@ class WorkspaceRenderer:
                 buffer=buffer,
                 cursor=cursor,
                 pulse_clock=ide.workspace.pulse_clock,
-                show_archived=ide.workspace.shows_archived('spec'),
+                show_archived=ide.workspace.shows_archived('build'),
                 list_scroll=ide.workspace.spec_list_scroll,
                 detail_scroll=ide.workspace.spec_detail_scroll,
                 focus_area=ide.workspace.spec_focus_area,

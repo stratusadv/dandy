@@ -56,12 +56,10 @@ class FakeAgentRunner(StubAgentRunner):
 
 
 class FakeBotRunner(StubBotRunner):
-    def start_discover_title(
-        self, user_message: str, assistant_reply: str, current_title: str
-    ) -> str:
+    def start_chat_title(self, user_message: str, assistant_reply: str, current_title: str) -> str:
         return 'dt-1'
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,
         history: list[tuple[str, str]],
@@ -278,7 +276,7 @@ def test_discover_spec_handoff_carries_context_source_chat_and_seeded_task_brief
             self.jobs: dict[str, BotResult] = {}
             self.seen_contexts: list[tuple[str, str]] = []
 
-        def start_discover_reply(
+        def start_chat_reply(
             self,
             message: str,
             history: list[tuple[str, str]],
@@ -291,7 +289,7 @@ def test_discover_spec_handoff_carries_context_source_chat_and_seeded_task_brief
             job_id = f'disc-{len(self.jobs) + 1}'
             self.jobs[job_id] = BotResult(
                 success=True,
-                kind='discover',
+                kind='chat',
                 reply='Created the quick spec with our agreed fix.',
                 specs=(
                     GeneratedSpecDraft(
@@ -331,8 +329,8 @@ def test_discover_spec_handoff_carries_context_source_chat_and_seeded_task_brief
         agent_runner=FakeAgentRunner(),
         bot_runner=bot,
     )
-    chat = ide.create_discover_chat('Fix app constant')
-    ide.send_discover_message('Make a quick spec for changing VALUE to 42')
+    chat = ide.create_chat('Fix app constant')
+    ide.send_chat_message('Make a quick spec for changing VALUE to 42')
     ide.tick(0.25)
 
     spec = ide.planning.library.selected_spec
@@ -360,11 +358,11 @@ def test_discover_spec_handoff_carries_context_source_chat_and_seeded_task_brief
     assert 're-read before editing' in prompt_stale
     assert '- app.py' in prompt_stale
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     assert ide.open_spec_source_chat(spec.id) is True
-    assert ide.workspace.active_panel == 'discover'
-    assert ide.discover.library.selected_chat is not None
-    assert ide.discover.library.selected_chat.id == chat.id
+    assert ide.workspace.active_panel == 'chat'
+    assert ide.chat.library.selected_chat is not None
+    assert ide.chat.library.selected_chat.id == chat.id
 
     restored = Specification.from_dict(spec.to_dict())
     assert restored.context == spec.context
@@ -418,7 +416,7 @@ def test_quick_spec_with_discover_criteria_and_question_completes_without_valida
             self.jobs: dict[str, BotResult] = {}
             self.validator_calls = 0
 
-        def start_discover_reply(
+        def start_chat_reply(
             self,
             message: str,
             history: list[tuple[str, str]],
@@ -431,7 +429,7 @@ def test_quick_spec_with_discover_criteria_and_question_completes_without_valida
             job_id = f'disc-{len(self.jobs) + 1}'
             self.jobs[job_id] = BotResult(
                 success=True,
-                kind='discover',
+                kind='chat',
                 reply='Drafted spec.',
                 specs=(
                     GeneratedSpecDraft(
@@ -491,8 +489,8 @@ def test_quick_spec_with_discover_criteria_and_question_completes_without_valida
         agent_runner=CompletingAgentRunner(),
         bot_runner=bot,
     )
-    ide.create_discover_chat('Console entry kind')
-    ide.send_discover_message('Create a quick spec for run_tests')
+    ide.create_chat('Console entry kind')
+    ide.send_chat_message('Create a quick spec for run_tests')
     ide.tick(0.25)
     ide.tick(0.25)
 

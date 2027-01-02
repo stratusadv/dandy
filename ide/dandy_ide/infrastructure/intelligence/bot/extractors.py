@@ -9,7 +9,7 @@ from dandy_ide.domain.agent import (
     GeneratedTensionDraft,
 )
 from dandy_ide.domain.planning.tension import normalize_tension_kind
-from dandy_ide.infrastructure.intelligence.intel.discover import DiscoverTitleIntel
+from dandy_ide.infrastructure.intelligence.intel.chat import ChatTitleIntel
 from dandy_ide.infrastructure.intelligence.intel.git import CommitMessageIntel
 from dandy_ide.infrastructure.intelligence.intel.planning import (
     CriteriaSuggestionIntel,
@@ -447,7 +447,7 @@ def _extract_validate_criteria(kind: str, raw: object) -> BotResult:
     return BotResult(success=True, kind=kind, validated_criteria=validated, plans=follow_up_drafts)
 
 
-def _extract_discover(kind: str, raw: object) -> BotResult:
+def _extract_chat(kind: str, raw: object) -> BotResult:
     if isinstance(raw, tuple) and len(raw) in (3, 4):
         if len(raw) == 4:
             agent_output, specs_tuple, plans_tuple, actions_tuple = raw
@@ -488,10 +488,10 @@ def _extract_discover(kind: str, raw: object) -> BotResult:
     )
 
 
-def _extract_discover_title(kind: str, raw: object) -> BotResult:
+def _extract_chat_title(kind: str, raw: object) -> BotResult:
     raw_title = (
         raw.title
-        if isinstance(raw, DiscoverTitleIntel)
+        if isinstance(raw, ChatTitleIntel)
         else str(getattr(raw, 'title', None) or _raw_text(raw))
     )
     cleaned_title = _clean_title(raw_title)
@@ -577,8 +577,8 @@ _EXTRACTORS = {
     BotJobKind.PLAN_TASKS: _extract_plan_tasks,
     BotJobKind.DEVIATION_FIX_PLAN: _extract_deviation_fix_plan,
     BotJobKind.VALIDATE_CRITERIA: _extract_validate_criteria,
-    BotJobKind.DISCOVER: _extract_discover,
-    BotJobKind.DISCOVER_TITLE: _extract_discover_title,
+    BotJobKind.CHAT: _extract_chat,
+    BotJobKind.CHAT_TITLE: _extract_chat_title,
     BotJobKind.TASK_SCOUT: _extract_task_scout,
 }
 

@@ -1,23 +1,23 @@
 import math
 from dataclasses import dataclass
 
-DISCOVER_BREATH_STEP_SECONDS = 0.45
+CHAT_BREATH_STEP_SECONDS = 0.45
 DEVIATION_SLIDE_SECONDS = 0.22
 SMOOTH_SCROLL_SPEED = 18.0
 EXPLORE_WHEEL_LINES_PER_NOTCH = 3.5
 EXPLORE_HORIZONTAL_WHEEL_COLS_PER_NOTCH = 6.0
-_DISCOVER_BREATH_SEQUENCE: tuple[int, ...] = (0, 1, 2, 1)
+_CHAT_BREATH_SEQUENCE: tuple[int, ...] = (0, 1, 2, 1)
 
 
-def discover_breath_frame(pulse_clock: float) -> int:
-    step_index = int(max(0.0, pulse_clock) // DISCOVER_BREATH_STEP_SECONDS)
-    return _DISCOVER_BREATH_SEQUENCE[step_index % len(_DISCOVER_BREATH_SEQUENCE)]
+def chat_breath_frame(pulse_clock: float) -> int:
+    step_index = int(max(0.0, pulse_clock) // CHAT_BREATH_STEP_SECONDS)
+    return _CHAT_BREATH_SEQUENCE[step_index % len(_CHAT_BREATH_SEQUENCE)]
 
 
-def seconds_until_next_discover_breath(pulse_clock: float) -> float:
+def seconds_until_next_chat_breath(pulse_clock: float) -> float:
     elapsed = max(0.0, pulse_clock)
-    remainder = elapsed % DISCOVER_BREATH_STEP_SECONDS
-    return max(0.01, DISCOVER_BREATH_STEP_SECONDS - remainder)
+    remainder = elapsed % CHAT_BREATH_STEP_SECONDS
+    return max(0.01, CHAT_BREATH_STEP_SECONDS - remainder)
 
 
 def clamp(value: float, low: float, high: float) -> float:

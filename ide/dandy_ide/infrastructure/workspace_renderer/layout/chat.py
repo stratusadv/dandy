@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from dandy_ide.domain.discover import DiscoverLibrary
+from dandy_ide.domain.chat import ChatLibrary
 from dandy_ide.domain.workspace import PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
 from dandy_ide.infrastructure.workspace_renderer.layout.explore import (
@@ -15,10 +15,10 @@ from dandy_ide.infrastructure.workspace_renderer.metrics import Metrics
 if TYPE_CHECKING:
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
-DISCOVER_INPUT_MAX_LINES = 4
+CHAT_INPUT_MAX_LINES = 4
 
 
-def _discover_input_height(
+def _chat_input_height(
     buffer: str, input_width: int, max_height: int, metrics: Metrics, painter: 'Painter | None'
 ) -> tuple[int, int]:
     if not buffer:
@@ -39,7 +39,7 @@ def _discover_input_height(
         line_height = metrics.scaled_pixels(19)
     if line_count <= 1:
         return metrics.input_height, 1
-    visible_lines = min(DISCOVER_INPUT_MAX_LINES, line_count)
+    visible_lines = min(CHAT_INPUT_MAX_LINES, line_count)
     desired_height = max(
         metrics.input_height, visible_lines * line_height + metrics.scaled_pixels(12)
     )
@@ -48,7 +48,7 @@ def _discover_input_height(
 
 
 def _compact_widgets(
-    panel_rect: pygame.Rect, view_state: PanelViewState, library: DiscoverLibrary, metrics: Metrics
+    panel_rect: pygame.Rect, view_state: PanelViewState, library: ChatLibrary, metrics: Metrics
 ) -> PanelWidgets:
     pad_x = min(metrics.scaled_pixels(PANEL_LIST_PADDING), max(0, panel_rect.width // 2))
     pad_y = min(metrics.scaled_pixels(PANEL_LIST_PADDING), max(0, panel_rect.height // 2))
@@ -77,12 +77,12 @@ def widgets(
     panel_rect: pygame.Rect,
     header_rect: pygame.Rect,
     view_state: PanelViewState,
-    library: DiscoverLibrary,
+    library: ChatLibrary,
     metrics: Metrics,
     *,
     show_archived: bool = False,
     target_panel_width: int | None = None,
-    discover_buffer: str = '',
+    chat_buffer: str = '',
     painter: 'Painter | None' = None,
 ) -> PanelWidgets:
     if view_state != PanelViewState.FULL:
@@ -177,8 +177,8 @@ def widgets(
         - padding
         - metrics.scaled_pixels(48),
     )
-    input_height, input_line_count = _discover_input_height(
-        discover_buffer, input_width, max_composer_height, metrics, painter
+    input_height, input_line_count = _chat_input_height(
+        chat_buffer, input_width, max_composer_height, metrics, painter
     )
     input_bottom = chat_pane.bottom - padding
     input_top = input_bottom - input_height

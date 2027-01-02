@@ -5,7 +5,7 @@ from dandy_ide.domain.workspace import SystemStats
 from dandy_ide.infrastructure.file.repository import FileDocumentRepository
 from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
-from dandy_ide.infrastructure.workspace_renderer.layout.discover import DISCOVER_INPUT_MAX_LINES
+from dandy_ide.infrastructure.workspace_renderer.layout.chat import CHAT_INPUT_MAX_LINES
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
 from dandy_ide.presentation.workspace_app import WorkspaceApp
 
@@ -31,19 +31,19 @@ def _make_app(tmp_path):
 def test_discover_multiline_input_grows_up_to_4_lines_and_sends(tmp_path):
     app, service = _make_app(tmp_path)
     try:
-        service.select_panel('discover')
-        chat = service.discover.library.create_chat('Composer Test')
-        service.select_discover_chat(chat.id)
+        service.select_panel('chat')
+        chat = service.chat.library.create_chat('Composer Test')
+        service.select_chat(chat.id)
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
 
         metrics = metrics_for_scale(service.settings.ui_scale)
-        initial_discover = app._last_layout['widgets']['discover']
+        initial_discover = app._last_layout['widgets']['chat']
         base_input = initial_discover['input']
         assert base_input.height == metrics.input_height
 
-        # Click composer to activate discover_input.
+        # Click composer to activate chat_input.
         app.run_frame(
             0.016,
             pending_events=[
@@ -51,14 +51,14 @@ def test_discover_multiline_input_grows_up_to_4_lines_and_sends(tmp_path):
                 pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=base_input.center),
             ],
         )
-        assert app.active_field == 'discover_input'
+        assert app.active_field == 'chat_input'
 
         # Single line keeps base height.
         app.buffer = 'First line'
         app.cursor = len(app.buffer)
         app.run_frame(0.016)
         assert app._last_layout is not None
-        h1 = app._last_layout['widgets']['discover']['input'].height
+        h1 = app._last_layout['widgets']['chat']['input'].height
         assert h1 == metrics.input_height
 
         # Shift+Enter adds line 2 -> box grows upward, buttons stay bottom-aligned.
@@ -74,7 +74,7 @@ def test_discover_multiline_input_grows_up_to_4_lines_and_sends(tmp_path):
         app.buffer = 'First line\nSecond line'
         app.cursor = len(app.buffer)
         app.run_frame(0.016)
-        w2 = app._last_layout['widgets']['discover']
+        w2 = app._last_layout['widgets']['chat']
         h2 = w2['input'].height
         assert h2 > h1
         assert w2['input'].bottom == base_input.bottom
@@ -86,22 +86,22 @@ def test_discover_multiline_input_grows_up_to_4_lines_and_sends(tmp_path):
         app.buffer = 'Line 1\nLine 2\nLine 3'
         app.cursor = len(app.buffer)
         app.run_frame(0.016)
-        h3 = app._last_layout['widgets']['discover']['input'].height
+        h3 = app._last_layout['widgets']['chat']['input'].height
         assert h3 > h2
 
         # 4 lines -> reaches max height.
         app.buffer = 'Line 1\nLine 2\nLine 3\nLine 4'
         app.cursor = len(app.buffer)
         app.run_frame(0.016)
-        h4 = app._last_layout['widgets']['discover']['input'].height
+        h4 = app._last_layout['widgets']['chat']['input'].height
         assert h4 > h3
-        assert DISCOVER_INPUT_MAX_LINES == 4
+        assert CHAT_INPUT_MAX_LINES == 4
 
         # 6 lines -> stays capped at exact 4-line height.
         app.buffer = 'Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6'
         app.cursor = len(app.buffer)
         app.run_frame(0.016)
-        w6 = app._last_layout['widgets']['discover']
+        w6 = app._last_layout['widgets']['chat']
         assert w6['input'].height == h4
         assert w6['input_line_count'] == 6
         assert w6['messages_area'].bottom < w6['input'].top
@@ -115,7 +115,7 @@ def test_discover_multiline_input_grows_up_to_4_lines_and_sends(tmp_path):
         )
         assert app.buffer == ''
         assert chat.messages[-1].content == 'Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6'
-        assert app._last_layout['widgets']['discover']['input'].height == metrics.input_height
+        assert app._last_layout['widgets']['chat']['input'].height == metrics.input_height
     finally:
         app.presenter.release()
         pygame.quit()
@@ -124,15 +124,15 @@ def test_discover_multiline_input_grows_up_to_4_lines_and_sends(tmp_path):
 def test_discover_multiline_input_grows_on_soft_wrap_without_newlines(tmp_path):
     app, service = _make_app(tmp_path)
     try:
-        service.select_panel('discover')
-        chat = service.discover.library.create_chat('Soft Wrap')
-        service.select_discover_chat(chat.id)
+        service.select_panel('chat')
+        chat = service.chat.library.create_chat('Soft Wrap')
+        service.select_chat(chat.id)
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
 
         metrics = metrics_for_scale(service.settings.ui_scale)
-        base_input = app._last_layout['widgets']['discover']['input']
+        base_input = app._last_layout['widgets']['chat']['input']
         app.run_frame(
             0.016,
             pending_events=[
@@ -143,7 +143,7 @@ def test_discover_multiline_input_grows_on_soft_wrap_without_newlines(tmp_path):
         app.buffer = ' '.join(['multiline'] * 40)
         app.cursor = len(app.buffer)
         app.run_frame(0.016)
-        w = app._last_layout['widgets']['discover']
+        w = app._last_layout['widgets']['chat']
         assert w['input_line_count'] >= 2
         assert w['input'].height > metrics.input_height
     finally:

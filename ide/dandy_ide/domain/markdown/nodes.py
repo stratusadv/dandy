@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.chat.links import IdeLink
 
 
 @dataclass(frozen=True)

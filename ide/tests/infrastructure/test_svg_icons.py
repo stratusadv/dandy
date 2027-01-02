@@ -54,7 +54,7 @@ def test_user_override_directory_overrides_bundled_icons_and_discovers_custom_ic
     )
     (override_dir / 'icons.json').write_text(
         json.dumps(
-            {'aliases': {'ui/launch': 'custom/rocket'}, 'roles': {'custom/rocket': 'panel_spec'}}
+            {'aliases': {'ui/launch': 'custom/rocket'}, 'roles': {'custom/rocket': 'panel_build'}}
         ),
         encoding='utf-8',
     )
@@ -66,7 +66,7 @@ def test_user_override_directory_overrides_bundled_icons_and_discovers_custom_ic
     assert library.source_path('ui/gear') == (override_dir / 'ui' / 'gear.svg').resolve()
     assert library.has_icon('custom/rocket')
     assert library.has_icon('ui/launch')
-    assert library.default_role('ui/launch') == 'panel_spec'
+    assert library.default_role('ui/launch') == 'panel_build'
 
     by_name = {item.name: item for item in library.descriptors()}
     assert by_name['ui/gear'].source == 'override'

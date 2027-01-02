@@ -215,15 +215,15 @@ def draw_thinking_badge(
     card_rect = pygame.Rect(
         status_rect.left, status_rect.centery - card_height // 2, card_width, card_height
     )
-    discover_accent = theme.panel('discover')
-    band_accent = theme.panel('spec')
+    chat_accent = theme.panel('chat')
+    band_accent = theme.panel('build')
     magic_accent = theme.color('status_in_progress')
     is_light = _is_light_surface(theme.background)
 
     ss = _SUPERSAMPLE
     hi_w = max(2, card_rect.width * ss)
     hi_h = max(2, card_rect.height * ss)
-    overlay = painter.acquire_scratch_surface('discover_thinking_hi', hi_w, hi_h)
+    overlay = painter.acquire_scratch_surface('chat_thinking_hi', hi_w, hi_h)
 
     hat_center_x_logical = card_rect.left + painter.scaled_pixels(16)
     hat_float_px = math.sin(pulse_clock * 2.05) * painter.scaled_pixels(1.5)
@@ -236,7 +236,7 @@ def draw_thinking_badge(
     shadow_h = max(2, round(painter.scaled_pixels(2.6) * ss))
     shadow_y = round((card_rect.height - painter.scaled_pixels(5)) * ss)
     shadow_alpha = round((32 if not is_light else 22) * (0.7 + 0.5 * float_norm))
-    shadow_rgb = (0, 0, 0) if not is_light else _blend_rgb(theme.muted, discover_accent, 0.35)
+    shadow_rgb = (0, 0, 0) if not is_light else _blend_rgb(theme.muted, chat_accent, 0.35)
     shadow_rect = pygame.Rect(
         round(hat_rel_x - shadow_w / 2), shadow_y - shadow_h // 2, shadow_w, shadow_h
     )
@@ -248,7 +248,7 @@ def draw_thinking_badge(
         r = max(2, round(painter.scaled_pixels(layer_radius_px) * ss * (0.94 + 0.08 * aura_pulse)))
         a = round((16 if not is_light else 12) * layer_factor * (0.78 + 0.32 * aura_pulse))
         if a > 1:
-            pygame.draw.circle(overlay, (*discover_accent, a), aura_center, r)
+            pygame.draw.circle(overlay, (*chat_accent, a), aura_center, r)
 
     scale_unit = safe_scale * ss
     stream_start_x = _STREAM_ORIGIN_PX * scale_unit
@@ -270,7 +270,7 @@ def draw_thinking_badge(
             speed_px=36.0,
             phase_offset=0.0,
             wavelength_px=92.0,
-            color=discover_accent,
+            color=chat_accent,
             peak_alpha=44 if not is_light else 56,
             thickness=max(1, round(1.1 * ss)),
         )
@@ -290,7 +290,7 @@ def draw_thinking_badge(
             thickness=max(1, round(0.95 * ss)),
         )
 
-        triad = (discover_accent, band_accent, magic_accent)
+        triad = (chat_accent, band_accent, magic_accent)
         core_highlight = (255, 255, 255) if not is_light else theme.surface
 
         for track_index, spark_id, x_px, fade in active_spark_positions(
@@ -377,7 +377,7 @@ def draw_thinking_badge(
                 instance += 1
 
     downsampled = painter.acquire_scratch_surface(
-        'discover_thinking_lo', card_rect.width, card_rect.height
+        'chat_thinking_lo', card_rect.width, card_rect.height
     )
     pygame.transform.smoothscale(overlay, card_rect.size, downsampled)
     painter.surface.blit(downsampled, card_rect.topleft)
@@ -389,6 +389,6 @@ def draw_thinking_badge(
         'ui/top_hat',
         (round(hat_center_x_logical), round(hat_center_y_logical)),
         hat_size,
-        discover_accent,
+        chat_accent,
         angle=quantized_tilt,
     )

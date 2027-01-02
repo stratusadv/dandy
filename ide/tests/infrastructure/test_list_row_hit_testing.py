@@ -11,9 +11,9 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     hovered_vertical_row_index,
     vertical_row_hit_rect,
 )
-from dandy_ide.presentation.input_routing import discover as discover_routing
+from dandy_ide.presentation.input_routing import build as build_routing
+from dandy_ide.presentation.input_routing import chat as chat_routing
 from dandy_ide.presentation.input_routing import explorer as explorer_routing
-from dandy_ide.presentation.input_routing import spec as spec_routing
 from tests.fakes import StubAgentRunner, StubBotRunner
 
 
@@ -66,7 +66,6 @@ def test_clicking_1px_gap_between_list_rows_selects_item_across_panels(tmp_path:
         bot_runner=StubBotRunner(),
     )
 
-    # 1. Explore tree rows (1px gap between items)
     service.select_panel('explore')
     service.tick(1.0)
     rects = layout((1440, 900), service)
@@ -79,14 +78,13 @@ def test_clicking_1px_gap_between_list_rows_selects_item_across_panels(tmp_path:
     )
     assert service.explorer.explorer.selected_path in (tree_rows[0][0], tree_rows[1][0])
 
-    # 2. Discover chat rows (1px gap between chats)
-    chat_a = service.create_discover_chat('Alpha Chat')
-    chat_b = service.create_discover_chat('Beta Chat')
-    service.select_discover_chat(chat_a.id)
-    service.select_panel('discover')
+    chat_a = service.create_chat('Alpha Chat')
+    chat_b = service.create_chat('Beta Chat')
+    service.select_chat(chat_a.id)
+    service.select_panel('chat')
     service.tick(1.0)
     rects = layout((1440, 900), service)
-    chat_rows = rects['widgets']['discover']['chat_rows']
+    chat_rows = rects['widgets']['chat']['chat_rows']
     assert len(chat_rows) >= 2
     target_idx = 0 if chat_rows[0][0] == chat_b.id else 1
     other_idx = 1 - target_idx
@@ -94,20 +92,21 @@ def test_clicking_1px_gap_between_list_rows_selects_item_across_panels(tmp_path:
     bot_r = chat_rows[max(target_idx, other_idx)][1]
     gap_y = top_r.bottom
     assert gap_y < bot_r.top
-    discover_routing.handle_click((bot_r.centerx, gap_y), rects['widgets']['discover'], service)
-    assert service.discover.library.selected_chat is not None
-    assert service.discover.library.selected_chat.id == chat_rows[1][0]
+    chat_routing.handle_click((bot_r.centerx, gap_y), rects['widgets']['chat'], service)
+    assert service.chat.library.selected_chat is not None
+    assert service.chat.library.selected_chat.id == chat_rows[1][0]
 
-    # 3. Spec rows (card gap between specs)
     spec_a = service.create_spec('First spec', name='First')
     spec_b = service.create_spec('Second spec', name='Second')
     service.select_spec(spec_a.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.tick(1.0)
     rects = layout((1440, 900), service)
-    spec_rows = rects['widgets']['spec']['spec_rows']
+    spec_rows = rects['widgets']['build']['spec_rows']
     assert len(spec_rows) >= 2
     gap_y = spec_rows[0][1].bottom + (spec_rows[1][1].top - spec_rows[0][1].bottom) // 2
-    spec_routing.handle_click((spec_rows[1][1].left + 12, gap_y), rects['widgets']['spec'], service)
+    build_routing.handle_click(
+        (spec_rows[1][1].left + 12, gap_y), rects['widgets']['build'], service
+    )
     assert service.planning.library.selected_spec is not None
     assert service.planning.library.selected_spec.id == spec_rows[1][0]

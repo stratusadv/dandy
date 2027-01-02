@@ -19,33 +19,31 @@ def test_clicking_diagram_source_button_toggles_between_diagram_and_source(tmp_p
         agent_runner=NoopAgentRunner(),
         bot_runner=NoopBotRunner(),
     )
-    chat = service.discover.create_chat('Flow')
+    chat = service.chat.create_chat('Flow')
     chat.add_user_message('Draw a flow')
     chat.add_assistant_message(
         '```mermaid\nflowchart LR\n    A[Start] --> B[End]\n```', mark_unread=False
     )
-    service.select_discover_chat(chat.id)
-    service.select_panel('discover')
-    service.discover.set_focus_area('chat')
+    service.select_chat(chat.id)
+    service.select_panel('chat')
+    service.chat.set_focus_area('chat')
 
     app = WorkspaceApp(fps=0, service=service)
     try:
         app.run_frame(0.5)
         assert app._last_layout is not None
-        toggle_buttons = app._last_layout['widgets']['discover'].get('diagram_toggle_buttons', [])
+        toggle_buttons = app._last_layout['widgets']['chat'].get('diagram_toggle_buttons', [])
         assert len(toggle_buttons) == 1
         diagram_key, toggle_rect = toggle_buttons[0]
-        assert diagram_key not in service.discover.library.diagram_source_keys
+        assert diagram_key not in service.chat.library.diagram_source_keys
 
         pygame.event.post(
             pygame.event.Event(pygame.MOUSEBUTTONDOWN, {'pos': toggle_rect.center, 'button': 1})
         )
         app.run_frame(0.05)
-        assert diagram_key in service.discover.library.diagram_source_keys
+        assert diagram_key in service.chat.library.diagram_source_keys
 
-        toggle_buttons_after = app._last_layout['widgets']['discover'].get(
-            'diagram_toggle_buttons', []
-        )
+        toggle_buttons_after = app._last_layout['widgets']['chat'].get('diagram_toggle_buttons', [])
         assert len(toggle_buttons_after) == 1
         pygame.event.post(
             pygame.event.Event(
@@ -53,7 +51,7 @@ def test_clicking_diagram_source_button_toggles_between_diagram_and_source(tmp_p
             )
         )
         app.run_frame(0.05)
-        assert diagram_key not in service.discover.library.diagram_source_keys
+        assert diagram_key not in service.chat.library.diagram_source_keys
     finally:
         pygame.quit()
 
@@ -81,18 +79,18 @@ def test_diagram_modal_opens_pans_with_arrows_and_mouse_zooms_and_closes(tmp_pat
             '    N9 --> N10([Send Response])',
         ]
     )
-    chat = service.discover.create_chat('Tall Flow')
+    chat = service.chat.create_chat('Tall Flow')
     chat.add_user_message('Draw a tall flow')
     chat.add_assistant_message(f'```mermaid\n{tall_flowchart}\n```', mark_unread=False)
-    service.select_discover_chat(chat.id)
-    service.select_panel('discover')
-    service.discover.set_focus_area('chat')
+    service.select_chat(chat.id)
+    service.select_panel('chat')
+    service.chat.set_focus_area('chat')
 
     app = WorkspaceApp(size=(900, 560), fps=0, service=service)
     try:
         app.run_frame(0.5)
         assert app._last_layout is not None
-        expand_buttons = app._last_layout['widgets']['discover'].get('diagram_expand_buttons', [])
+        expand_buttons = app._last_layout['widgets']['chat'].get('diagram_expand_buttons', [])
         assert expand_buttons
         _src, _title, expand_rect = expand_buttons[0]
 
@@ -152,7 +150,7 @@ def test_discover_o_hotkey_opens_most_recent_block_first_and_alt_left_right_step
         agent_runner=NoopAgentRunner(),
         bot_runner=NoopBotRunner(),
     )
-    chat = service.discover.create_chat('Multi-Block Chat')
+    chat = service.chat.create_chat('Multi-Block Chat')
     chat.add_user_message('Explain architecture and show code')
     chat.add_assistant_message(
         (
@@ -174,10 +172,10 @@ def test_discover_o_hotkey_opens_most_recent_block_first_and_alt_left_right_step
         '```mermaid\nsequenceDiagram\n    UI->>Worker: Run\n    Worker-->>UI: Done\n```',
         mark_unread=False,
     )
-    service.select_panel('spec')
-    service.select_panel('discover')
-    service.select_discover_chat(chat.id)
-    service.discover.set_focus_area('chat')
+    service.select_panel('build')
+    service.select_panel('chat')
+    service.select_chat(chat.id)
+    service.chat.set_focus_area('chat')
 
     app = WorkspaceApp(size=(1000, 640), fps=0, service=service)
     try:
@@ -243,7 +241,7 @@ def test_discover_o_hotkey_opens_most_recent_block_first_and_alt_left_right_step
         )
         app.run_frame(0.05)
         assert state.block_index == 0
-        assert service.workspace.active_panel == 'discover'
+        assert service.workspace.active_panel == 'chat'
 
         pygame.event.post(
             pygame.event.Event(pygame.KEYDOWN, {'key': pygame.K_ESCAPE, 'mod': 0, 'unicode': ''})
@@ -256,7 +254,7 @@ def test_discover_o_hotkey_opens_most_recent_block_first_and_alt_left_right_step
         )
         app.run_frame(0.05)
         assert service.workspace.inspected_diagram is None
-        assert service.workspace.active_panel == 'spec'
+        assert service.workspace.active_panel == 'build'
     finally:
         pygame.quit()
 
@@ -292,13 +290,13 @@ def test_spec_and_plan_render_markdown_and_clickable_links(tmp_path: Path) -> No
     service.create_task('Update `plan.py` to draw **Markdown** tasks at `runner.py:1`.', plan.id)
     service.select_spec(spec.id)
     service.select_plan(plan.id)
-    service.select_panel('spec')
+    service.select_panel('build')
 
     app = WorkspaceApp(size=(1280, 820), fps=0, service=service)
     try:
         app.run_frame(0.5)
         assert app._last_layout is not None
-        spec_widgets = app._last_layout['widgets']['spec']
+        spec_widgets = app._last_layout['widgets']['build']
         assert spec_widgets.get('end_state_markdown') is not None
         assert spec_widgets.get('zero_state_markdown') is not None
         assert spec_widgets.get('context_markdown') is not None

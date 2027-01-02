@@ -31,7 +31,7 @@ def smoke_service(project_root: Path | None = None) -> IdeService:
 def run_smoke(project_root: Path | None = None) -> None:
     app = WorkspaceApp(fps=0, service=smoke_service(project_root))
     try:
-        for panel_id in ('explore', 'discover', 'spec'):
+        for panel_id in ('explore', 'chat', 'build'):
             app.service.select_panel(panel_id)
             app.run_frame(0.016)
     finally:

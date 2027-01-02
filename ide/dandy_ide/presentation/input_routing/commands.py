@@ -30,7 +30,7 @@ from dandy_ide.presentation.input_routing.overlay_keys import (
     handle_tension_inspector_keys,
 )
 from dandy_ide.presentation.input_routing.panel_keys import (
-    handle_discover_keys,
+    handle_chat_keys,
     handle_explore_keys,
     handle_spec_keys,
 )
@@ -100,11 +100,11 @@ def handle_global_key(
         service.open_command_palette(category=PaletteCategory.COMMAND)
         return HandledClick()
     if command == 'promote_plan':
-        if service.workspace.active_panel == 'spec':
+        if service.workspace.active_panel == 'build':
             service.promote_spec()
         return HandledClick()
     if command == 'demote_plan':
-        if service.workspace.active_panel == 'spec':
+        if service.workspace.active_panel == 'build':
             service.demote_spec()
         return HandledClick()
     if command == 'settings':
@@ -145,9 +145,9 @@ def handle_global_key(
 
     if active == 'explore':
         return handle_explore_keys(event, chord, service, is_repeat=is_repeat)
-    if active == 'discover':
-        return handle_discover_keys(event, chord, service, is_repeat=is_repeat)
-    if active == 'spec':
+    if active == 'chat':
+        return handle_chat_keys(event, chord, service, is_repeat=is_repeat)
+    if active == 'build':
         return handle_spec_keys(event, chord, service, is_repeat=is_repeat)
 
     return None
@@ -176,11 +176,11 @@ def _handle_workspace_navigation_command(
     if command == 'panel_explore':
         service.select_panel('explore')
         return HandledClick()
-    if command == 'panel_discover':
-        service.select_panel('discover')
+    if command == 'panel_chat':
+        service.select_panel('chat')
         return HandledClick()
-    if command == 'panel_spec':
-        service.select_panel('spec')
+    if command == 'panel_build':
+        service.select_panel('build')
         return HandledClick()
     if command == 'panel_prev':
         if not is_repeat:
@@ -234,7 +234,7 @@ def _handle_select_all_surface(service: IdeService) -> RoutingOutcome:
                 explorer_state.select_all_viewer_lines()
                 service.emit(FeedbackEvent.SELECT)
                 return HandledClick()
-        if service.workspace.active_panel in ('discover', 'spec'):
+        if service.workspace.active_panel in ('chat', 'build'):
             return SelectAllSurface()
     return None
 
@@ -370,14 +370,11 @@ def _dismiss(service: IdeService) -> RoutingOutcome:
         service.explorer.clear_search()
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
-    if (
-        service.workspace.active_panel == 'discover'
-        and service.discover.library.focus_area == 'chat'
-    ):
-        service.discover.set_focus_area('sidebar')
+    if service.workspace.active_panel == 'chat' and service.chat.library.focus_area == 'chat':
+        service.chat.set_focus_area('sidebar')
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
-    if service.workspace.active_panel == 'spec':
+    if service.workspace.active_panel == 'build':
         if service.workspace.spec_steering_open:
             service.workspace.spec_steering_open = False
             service.emit(FeedbackEvent.NAVIGATE)

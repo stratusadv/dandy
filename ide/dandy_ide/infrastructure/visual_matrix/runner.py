@@ -33,7 +33,7 @@ def render_scenario(
         creating_spec=ctx.creating_spec,
         active_field=ctx.active_field,
         buffer=ctx.buffer,
-        discover_draft=ctx.discover_draft,
+        chat_draft=ctx.chat_draft,
     )
     violations = tuple(check_layout_invariants(rects, scenario.size))
 
@@ -48,7 +48,7 @@ def render_scenario(
         dragging_splitter=ctx.dragging_splitter,
         spec_draft_name=ctx.spec_draft_name,
         spec_draft_end_state=ctx.spec_draft_end_state,
-        discover_draft=ctx.discover_draft,
+        chat_draft=ctx.chat_draft,
         ui_selection=ctx.ui_selection,
     )
     effects = collect_workspace_shader_effects(

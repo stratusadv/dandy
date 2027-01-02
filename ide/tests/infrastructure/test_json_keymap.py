@@ -33,11 +33,11 @@ def test_defaults_file_alone_loads_the_shipped_map(tmp_path):
 
 def test_user_file_overrides_the_defaults_file(tmp_path):
     write(keymap_defaults_path(tmp_path), json.dumps(default_chords()))
-    write(keymap_path(tmp_path), json.dumps({'panel_spec': 'ctrl+t'}))
+    write(keymap_path(tmp_path), json.dumps({'panel_build': 'ctrl+t'}))
     chords = repository(tmp_path).load()
-    assert chords['panel_spec'] == 'ctrl+t'
+    assert chords['panel_build'] == 'ctrl+t'
     assert chords['panel_explore'] == ['1', 'e']
-    assert Keymap.from_mapping(chords).chord_text('panel_spec') == 'ctrl+t'
+    assert Keymap.from_mapping(chords).chord_text('panel_build') == 'ctrl+t'
 
 
 def test_missing_files_load_empty(tmp_path):
@@ -57,7 +57,7 @@ def test_save_writes_the_whole_map_to_the_user_file_only(tmp_path):
     repository(tmp_path).save(keymap.bindings())
     saved = json.loads(keymap_path(tmp_path).read_text(encoding='utf-8'))
     assert saved['panel_explore'] == 'ctrl+e'
-    assert saved['panel_spec'] == ['3', 's']
+    assert saved['panel_build'] == ['3', 'b']
     assert (
         json.loads(keymap_defaults_path(tmp_path).read_text(encoding='utf-8')) == default_chords()
     )

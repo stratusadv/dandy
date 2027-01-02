@@ -2,7 +2,7 @@ from pathlib import Path
 
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.agent import ActivityBeat, AgentResult, BotResult
-from dandy_ide.domain.discover import IdeLink
+from dandy_ide.domain.chat import IdeLink
 from dandy_ide.domain.explorer import EXPLORE_MODE_CHANGES, FileNode
 from dandy_ide.domain.palette import PaletteCategory, PaletteItem
 from dandy_ide.domain.workspace import SystemStats
@@ -74,9 +74,9 @@ def test_navigate_back_walks_across_panels_and_items(tmp_path: Path):
     file_a = str(tmp_path / 'alpha.py')
     file_b = str(tmp_path / 'beta.py')
 
-    chat_1 = ide.create_discover_chat('First Chat')
-    chat_2 = ide.create_discover_chat('Second Chat')
-    ide.discover.select_chat(chat_1.id)
+    chat_1 = ide.create_chat('First Chat')
+    chat_2 = ide.create_chat('Second Chat')
+    ide.chat.select_chat(chat_1.id)
     spec_1 = ide.create_spec('Spec One', 'End state one')
     spec_2 = ide.create_spec('Spec Two', 'End state two')
     ide.planning.select_spec(spec_1.id)
@@ -85,26 +85,26 @@ def test_navigate_back_walks_across_panels_and_items(tmp_path: Path):
     ide.explorer_open_file(file_a)
     ide.explorer_open_file(file_b)
 
-    ide.select_panel('discover')
-    ide.select_discover_chat(chat_2.id)
+    ide.select_panel('chat')
+    ide.select_chat(chat_2.id)
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.select_spec(spec_2.id)
 
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.planning.library.selected_spec.id == spec_2.id
 
     assert ide.navigate_back() is True
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.planning.library.selected_spec.id == spec_1.id
 
     assert ide.navigate_back() is True
-    assert ide.workspace.active_panel == 'discover'
-    assert ide.discover.library.selected_chat.id == chat_2.id
+    assert ide.workspace.active_panel == 'chat'
+    assert ide.chat.library.selected_chat.id == chat_2.id
 
     assert ide.navigate_back() is True
-    assert ide.workspace.active_panel == 'discover'
-    assert ide.discover.library.selected_chat.id == chat_1.id
+    assert ide.workspace.active_panel == 'chat'
+    assert ide.chat.library.selected_chat.id == chat_1.id
 
     assert ide.navigate_back() is True
     assert ide.workspace.active_panel == 'explore'
@@ -117,11 +117,11 @@ def test_navigate_back_walks_across_panels_and_items(tmp_path: Path):
 
 def test_compound_jumps_record_single_back_step(tmp_path: Path):
     ide = _make_ide(tmp_path)
-    chat = ide.create_discover_chat('Architecture Review')
+    chat = ide.create_chat('Architecture Review')
     spec = ide.create_spec('Feature Spec', 'Ship feature')
     spec.source_chat_id = chat.id
-    ide.select_panel('discover')
-    ide.select_discover_chat(chat.id)
+    ide.select_panel('chat')
+    ide.select_chat(chat.id)
 
     assert (
         ide.open_ide_link(IdeLink(label='beta.py:3', kind='file', target='beta.py', line=3)) is True
@@ -130,8 +130,8 @@ def test_compound_jumps_record_single_back_step(tmp_path: Path):
     assert ide.explorer.explorer.selected_file == str(tmp_path / 'beta.py')
 
     assert ide.navigate_back() is True
-    assert ide.workspace.active_panel == 'discover'
-    assert ide.discover.library.selected_chat.id == chat.id
+    assert ide.workspace.active_panel == 'chat'
+    assert ide.chat.library.selected_chat.id == chat.id
 
     ide.execute_palette_item(
         PaletteItem(
@@ -142,25 +142,25 @@ def test_compound_jumps_record_single_back_step(tmp_path: Path):
             target_id=spec.id,
         )
     )
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.planning.library.selected_spec.id == spec.id
 
     assert ide.open_spec_source_chat(spec.id) is True
-    assert ide.workspace.active_panel == 'discover'
+    assert ide.workspace.active_panel == 'chat'
     assert ide.navigate_back() is True
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.planning.library.selected_spec.id == spec.id
 
     assert ide.explorer_toggle_changes() == EXPLORE_MODE_CHANGES
     assert ide.workspace.active_panel == 'explore'
     assert ide.navigate_back() is True
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
 
 
 def test_navigate_back_clears_on_reset_and_returns_false_when_empty(tmp_path: Path):
     ide = _make_ide(tmp_path)
     assert ide.navigate_back() is False
-    ide.select_panel('spec')
+    ide.select_panel('build')
     assert ide.can_navigate_back is True
     ide.reset_workspace()
     assert ide.can_navigate_back is False

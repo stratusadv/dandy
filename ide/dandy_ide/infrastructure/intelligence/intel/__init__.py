@@ -1,4 +1,4 @@
-from dandy_ide.infrastructure.intelligence.intel.discover import DiscoverTitleIntel
+from dandy_ide.infrastructure.intelligence.intel.chat import ChatTitleIntel
 from dandy_ide.infrastructure.intelligence.intel.git import CommitMessageIntel
 from dandy_ide.infrastructure.intelligence.intel.planning import (
     CriteriaSuggestionIntel,
@@ -13,10 +13,10 @@ from dandy_ide.infrastructure.intelligence.intel.planning import (
 )
 
 __all__ = [
+    'ChatTitleIntel',
     'CommitMessageIntel',
     'CriteriaSuggestionIntel',
     'DeviationFixPlanIntel',
-    'DiscoverTitleIntel',
     'PlanDraftIntel',
     'PlanTasksIntel',
     'PlansAndTasksIntel',

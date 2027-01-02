@@ -23,7 +23,7 @@ class NotificationKind(StrEnum):
     PLAN_COMPLETE = 'plan_complete'
     QUESTIONS_READY = 'questions_ready'
     DEVIATION = 'deviation'
-    DISCOVER_REPLY = 'discover_reply'
+    CHAT_REPLY = 'chat_reply'
     ERROR = 'error'
 
 

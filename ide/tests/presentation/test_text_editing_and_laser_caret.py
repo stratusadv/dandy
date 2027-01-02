@@ -244,15 +244,15 @@ def test_single_line_field_mouse_click_drag_double_and_triple_click(app_fixture)
 def test_multiline_field_mouse_placement_and_drag(app_fixture) -> None:
     app, service, _clipboard = app_fixture
     service.settings.animations = False
-    service.select_panel('discover')
-    service.create_discover_chat('Test Chat')
+    service.select_panel('chat')
+    service.create_chat('Test Chat')
     app.run_frame(0.016)
-    app.apply_outcome(text_entry.ActivateField('discover_input', 'first line\nsecond line'))
+    app.apply_outcome(text_entry.ActivateField('chat_input', 'first line\nsecond line'))
     app.run_frame(0.016)
 
     hitbox = app.renderer.painter.active_field_hitbox
     assert hitbox is not None
-    assert hitbox.field_name == 'discover_input'
+    assert hitbox.field_name == 'chat_input'
     assert hitbox.multiline is True
     assert len(hitbox.visible_lines) >= 2
 

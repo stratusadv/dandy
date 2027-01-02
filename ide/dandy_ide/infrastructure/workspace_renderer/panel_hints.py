@@ -7,15 +7,15 @@ def panel_footer_hint(panel_id: str, ide: IdeService, *, creating_spec: bool = F
     keymap = ide.keymap.keymap
     if panel_id == 'explore':
         return _explore_footer_hint(ide, keymap)
-    if panel_id == 'discover':
-        return _discover_footer_hint(ide, keymap)
-    if panel_id == 'spec':
-        return _spec_footer_hint(ide, keymap, creating_spec=creating_spec)
+    if panel_id == 'chat':
+        return _chat_footer_hint(ide, keymap)
+    if panel_id == 'build':
+        return _build_footer_hint(ide, keymap, creating_spec=creating_spec)
     return ''
 
 
 def _panels_hint(keymap: Keymap) -> str:
-    return hint_group(keymap, ('panel_explore', 'panel_discover', 'panel_spec'), 'panels')
+    return hint_group(keymap, ('panel_explore', 'panel_chat', 'panel_build'), 'panels')
 
 
 def _explore_footer_hint(ide: IdeService, keymap: Keymap) -> str:
@@ -114,38 +114,38 @@ def _explore_footer_hint(ide: IdeService, keymap: Keymap) -> str:
     )
 
 
-def _discover_footer_hint(ide: IdeService, keymap: Keymap) -> str:
-    if ide.discover.library.focus_area == 'chat':
+def _chat_footer_hint(ide: IdeService, keymap: Keymap) -> str:
+    if ide.chat.library.focus_area == 'chat':
         scroll_keys = '/'.join(
             part
             for part in (
-                hint_keys(keymap, ('discover_nav_up', 'discover_nav_down')),
-                hint_key(keymap, 'discover_page_up'),
-                hint_key(keymap, 'discover_page_down'),
+                hint_keys(keymap, ('chat_nav_up', 'chat_nav_down')),
+                hint_key(keymap, 'chat_page_up'),
+                hint_key(keymap, 'chat_page_down'),
             )
             if part
         )
         return join_hints(
             f'{scroll_keys} scroll' if scroll_keys else '',
-            hint_item(keymap, 'discover_open_block', 'block'),
-            hint_item(keymap, 'discover_compose', 'compose'),
-            hint_group(keymap, ('discover_focus_sidebar', 'discover_toggle_focus'), 'chats'),
-            hint_item(keymap, 'discover_new_chat', 'new'),
+            hint_item(keymap, 'chat_open_block', 'block'),
+            hint_item(keymap, 'chat_compose', 'compose'),
+            hint_group(keymap, ('chat_focus_sidebar', 'chat_toggle_focus'), 'chats'),
+            hint_item(keymap, 'chat_new_chat', 'new'),
             _panels_hint(keymap),
         )
     return join_hints(
-        hint_group(keymap, ('discover_nav_up', 'discover_nav_down'), 'chats'),
-        hint_group(keymap, ('discover_focus_chat', 'discover_toggle_focus'), 'scroll chat'),
-        hint_item(keymap, 'discover_compose', 'compose'),
-        hint_item(keymap, 'discover_new_chat', 'new'),
-        hint_item(keymap, 'discover_filter', 'filter'),
+        hint_group(keymap, ('chat_nav_up', 'chat_nav_down'), 'chats'),
+        hint_group(keymap, ('chat_focus_chat', 'chat_toggle_focus'), 'scroll chat'),
+        hint_item(keymap, 'chat_compose', 'compose'),
+        hint_item(keymap, 'chat_new_chat', 'new'),
+        hint_item(keymap, 'chat_filter', 'filter'),
         hint_item(keymap, 'archive_item', 'archive'),
         hint_item(keymap, 'navigate_back', 'back'),
         _panels_hint(keymap),
     )
 
 
-def _spec_footer_hint(ide: IdeService, keymap: Keymap, *, creating_spec: bool) -> str:
+def _build_footer_hint(ide: IdeService, keymap: Keymap, *, creating_spec: bool) -> str:
     selected_spec = ide.planning.library.selected_spec
     if creating_spec or (selected_spec is None and ide.planning.library.archived_spec_count == 0):
         return join_hints(

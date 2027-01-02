@@ -359,9 +359,9 @@ def test_project_switch_preserves_terminal_sessions_and_palette_commands_and_cli
 def test_alt_up_and_alt_down_move_focus_between_panel_and_open_terminal(tmp_path: Path) -> None:
     app, service, spawner, _clip = _make_terminal_app(tmp_path)
     try:
-        service.select_panel('spec')
+        service.select_panel('build')
         app.run_frame(0.016)
-        assert service.workspace.active_panel == 'spec'
+        assert service.workspace.active_panel == 'build'
 
         # Open and focus terminal via Ctrl+`
         app.run_frame(
@@ -385,7 +385,7 @@ def test_alt_up_and_alt_down_move_focus_between_panel_and_open_terminal(tmp_path
         )
         assert service.terminal.is_open is True
         assert service.terminal.is_focused is False
-        assert service.workspace.active_panel == 'spec'
+        assert service.workspace.active_panel == 'build'
         assert proc.written == []
 
         # Panel hotkeys work again immediately while terminal stays visible

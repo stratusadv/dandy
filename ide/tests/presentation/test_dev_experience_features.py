@@ -115,9 +115,9 @@ def ide_fixture(tmp_path: Path):
 
 def test_clipboard_selection_and_multiline_editing(ide_fixture) -> None:
     app, service, clipboard, _a, _b, _llm = ide_fixture
-    service.select_panel('discover')
+    service.select_panel('chat')
     app.run_frame(0.016)
-    app.active_field = 'discover_input'
+    app.active_field = 'chat_input'
     app.buffer = 'hello world'
     app.cursor = len(app.buffer)
 
@@ -312,13 +312,13 @@ def test_discover_click_file_with_line_range_jumps_to_explore(ide_fixture) -> No
     )
     service.explorer.refresh()
 
-    service.select_panel('discover')
-    chat = service.discover.library.create_chat('File Links')
+    service.select_panel('chat')
+    chat = service.chat.library.create_chat('File Links')
     chat.add_assistant_message('The entry lives in `helper.py:10-14` and see pkg/helper.py:5.')
     app.run_frame(0.016)
 
     assert app._last_layout is not None
-    link_buttons = app._last_layout['widgets']['discover']['link_buttons']
+    link_buttons = app._last_layout['widgets']['chat']['link_buttons']
     range_button = next(
         (rect for link, rect in link_buttons if link.line == 10 and link.end_line == 14), None
     )

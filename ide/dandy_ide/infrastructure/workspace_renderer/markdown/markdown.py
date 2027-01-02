@@ -1,6 +1,6 @@
 import pygame
 
-from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.chat.links import IdeLink
 from dandy_ide.domain.text.ui_selection import ui_selection_item_span
 from dandy_ide.infrastructure.workspace_renderer.code_view import draw_code_block
 from dandy_ide.infrastructure.workspace_renderer.diagram.renderer import draw_diagram_block

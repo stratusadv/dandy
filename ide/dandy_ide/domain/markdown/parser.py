@@ -1,7 +1,7 @@
 from functools import lru_cache
 import re
 
-from dandy_ide.domain.discover.links import (
+from dandy_ide.domain.chat.links import (
     find_file_line_references,
     parse_file_line_reference,
     parse_ide_link,

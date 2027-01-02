@@ -8,7 +8,7 @@ from dandy_ide.domain.workspace import PANEL_IDS, PanelViewState
 from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets, SceneLayout
 from dandy_ide.infrastructure.workspace_renderer.layout.console import widgets as console_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout.terminal import widgets as terminal_widgets
-from dandy_ide.infrastructure.workspace_renderer.layout.discover import widgets as discover_widgets
+from dandy_ide.infrastructure.workspace_renderer.layout.chat import widgets as chat_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout.explore import widgets as explore_widgets
 from dandy_ide.infrastructure.workspace_renderer.layout.overlays import (
     branch_dropdown_widgets,
@@ -22,9 +22,9 @@ from dandy_ide.infrastructure.workspace_renderer.layout.overlays import (
     system_dropdown_widgets,
 )
 from dandy_ide.infrastructure.workspace_renderer.layout.settings import widgets as settings_widgets
-from dandy_ide.infrastructure.workspace_renderer.layout.spec import widgets as spec_widgets
+from dandy_ide.infrastructure.workspace_renderer.layout.build import widgets as build_widgets
 from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
-from dandy_ide.infrastructure.workspace_renderer.spec.crucible_ui import tension_inspector_widgets
+from dandy_ide.infrastructure.workspace_renderer.build.crucible_ui import tension_inspector_widgets
 
 if TYPE_CHECKING:
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
@@ -37,7 +37,7 @@ def layout(
     active_field: str | None = None,
     painter: 'Painter | None' = None,
     buffer: str = '',
-    discover_draft: str = '',
+    chat_draft: str = '',
 ) -> SceneLayout:
     width, height = size
     metrics = metrics_for_scale(ide.settings.ui_scale)
@@ -140,7 +140,7 @@ def layout(
         )
         view_state = ide.workspace.view_state(panel_id)
         available_body_height = max(0, window_height - metrics.panel_header_height - 1)
-        has_footer = view_state == PanelViewState.FULL or panel_id in ('discover', 'spec')
+        has_footer = view_state == PanelViewState.FULL or panel_id in ('chat', 'build')
         if has_footer and available_body_height > footer_height * 3:
             body_height = available_body_height - footer_height - 1
             body_rect = pygame.Rect(
@@ -171,20 +171,20 @@ def layout(
                 header_rect=header_rect,
                 target_panel_width=usable_target_width,
             )
-        elif panel_id == 'discover':
-            widgets[panel_id] = discover_widgets(
+        elif panel_id == 'chat':
+            widgets[panel_id] = chat_widgets(
                 body_rect,
                 header_rect,
                 view_state,
-                ide.discover.library,
+                ide.chat.library,
                 metrics,
                 show_archived=ide.workspace.show_archived_chats,
                 target_panel_width=usable_target_width,
-                discover_buffer=buffer if active_field == 'discover_input' else discover_draft,
+                chat_buffer=buffer if active_field == 'chat_input' else chat_draft,
                 painter=painter,
             )
-        elif panel_id == 'spec':
-            widgets[panel_id] = spec_widgets(
+        elif panel_id == 'build':
+            widgets[panel_id] = build_widgets(
                 body_rect,
                 header_rect,
                 view_state,
@@ -198,7 +198,7 @@ def layout(
                 detail_scroll=ide.workspace.spec_detail_scroll,
                 active_field=active_field,
                 painter=painter,
-                diagram_source_keys=ide.discover.library.diagram_source_keys,
+                diagram_source_keys=ide.chat.library.diagram_source_keys,
                 plans_expanded=ide.workspace.spec_plans_expanded,
                 steering_open=ide.workspace.spec_steering_open,
                 pending_rollback_spec_id=ide.workspace.pending_spec_rollback_id,

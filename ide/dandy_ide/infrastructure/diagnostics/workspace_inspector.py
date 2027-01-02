@@ -176,19 +176,19 @@ def _inspect_sqlite(db_path: Path) -> list[WorkspaceInspectItem]:
 
 
 def collect_workspace_items(service: Any, project_root: Path) -> list[WorkspaceInspectItem]:
-    """Collect read-only workspace, planning, discover, SQLite, and JSON inspection items."""
+    """Collect read-only workspace, planning, chat, SQLite, and JSON inspection items."""
     items: list[WorkspaceInspectItem] = []
 
     workspace = getattr(service, 'workspace', None)
     planning = getattr(service, 'planning', None)
     library = getattr(planning, 'library', None)
-    discover_svc = getattr(service, 'discover', None)
-    discover_state = getattr(discover_svc, 'discover', None)
+    chat_svc = getattr(service, 'chat', None)
+    chat_state = getattr(chat_svc, 'library', None)
     explorer_svc = getattr(service, 'explorer', None)
     explorer_state = getattr(explorer_svc, 'explorer', None)
 
     specs = list(getattr(library, 'specs', ()) or ())
-    chats = list(getattr(discover_state, 'chats', ()) or ())
+    chats = list(getattr(chat_state, 'chats', ()) or ())
     active_specs = [spec for spec in specs if not getattr(spec, 'archived', False)]
     archived_specs = [spec for spec in specs if getattr(spec, 'archived', False)]
     total_plans = sum(len(getattr(spec, 'plans', ())) for spec in specs)
@@ -205,7 +205,7 @@ def collect_workspace_items(service: Any, project_root: Path) -> list[WorkspaceI
     selected_spec = getattr(library, 'selected_spec', None)
     selected_plan = getattr(library, 'selected_plan', None)
     selected_task = getattr(library, 'selected_task', None)
-    selected_chat = getattr(discover_state, 'selected_chat', None)
+    selected_chat = getattr(chat_state, 'selected_chat', None)
     active_file = getattr(explorer_state, 'selected_path', '') or '(none)'
 
     summary_lines = [
@@ -213,7 +213,7 @@ def collect_workspace_items(service: Any, project_root: Path) -> list[WorkspaceI
         f'Active Panel: {getattr(workspace, "active_panel", "?")}',
         f'Active File: {active_file}',
         f'Specs: {len(active_specs)} active / {len(archived_specs)} archived ({total_plans} plans, {total_tasks} tasks, {total_deviations} deviations)',
-        f'Discover Chats: {len(chats)}',
+        f'Chats: {len(chats)}',
         f'Selected Spec: {getattr(selected_spec, "id", None)} ({getattr(selected_spec, "title", "-")})',
         f'Selected Plan: {getattr(selected_plan, "id", None)} ({getattr(selected_plan, "name", "-")})',
         f'Selected Task: {getattr(selected_task, "id", None)}',

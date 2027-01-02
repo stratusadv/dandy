@@ -115,14 +115,12 @@ class FakeBotRunner(StubBotRunner):
         super().__init__()
         self.jobs: dict[str, BotResult] = {}
         self.next_validation_result: BotResult | None = None
-        self.next_discover_result: BotResult | None = None
+        self.next_chat_result: BotResult | None = None
         self.next_title_result: BotResult | None = None
         self.title_requests: list[tuple[str, str, str]] = []
         self.pending_activity: list[ActivityBeat] = []
 
-    def start_discover_title(
-        self, user_message: str, assistant_reply: str, current_title: str
-    ) -> str:
+    def start_chat_title(self, user_message: str, assistant_reply: str, current_title: str) -> str:
         self.title_requests.append((user_message, assistant_reply, current_title))
         jid = f'dt-{len(self.jobs) + 1}'
         if self.next_title_result is not None:
@@ -131,19 +129,19 @@ class FakeBotRunner(StubBotRunner):
         else:
             self.jobs[jid] = BotResult(
                 success=True,
-                kind='discover_title',
+                kind='chat_title',
                 reply='Review project architecture and locate main entry point',
             )
         return jid
 
     def drain_activity(self, channel: str | None = None) -> list[ActivityBeat]:
-        if channel not in (None, 'discover'):
+        if channel not in (None, 'chat'):
             return []
         beats = list(self.pending_activity)
         self.pending_activity.clear()
         return beats
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,
         history: list[tuple[str, str]],
@@ -154,12 +152,12 @@ class FakeBotRunner(StubBotRunner):
         ide_snapshot: dict[str, object] | None = None,
     ) -> str:
         jid = f'd-{len(self.jobs) + 1}'
-        if self.next_discover_result is not None:
-            self.jobs[jid] = self.next_discover_result
-            self.next_discover_result = None
+        if self.next_chat_result is not None:
+            self.jobs[jid] = self.next_chat_result
+            self.next_chat_result = None
         else:
             self.jobs[jid] = BotResult(
-                success=True, kind='discover', reply=f'Discover answer to: {message}'
+                success=True, kind='chat', reply=f'Discover answer to: {message}'
             )
         return jid
 
@@ -378,7 +376,7 @@ def test_command_palette_search_and_execution(tmp_path: Path) -> None:
     chosen = ide.palette.selected_item()
     assert chosen is not None and chosen.category == PaletteCategory.PLAN
     ide.execute_palette_item(chosen)
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_plan is not None
     assert ide.planning.library.selected_plan.name == 'Plan Beta'
@@ -410,7 +408,7 @@ def test_agent_console_records_lifecycle_and_jumps_to_task(tmp_path: Path) -> No
     ide.select_panel('explore')
     task_entry = next(entry for entry in entries if entry.task_id == task.id)
     assert ide.jump_to_console_entry(task_entry) is True
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_task is task
 
@@ -512,7 +510,7 @@ def test_recent_files_persist_prune_deleted_and_open_from_compact_list(tmp_path:
     saved_recent = state_repo.load()['projects'][ide.project.root]['recent_files']
     assert saved_recent[:3] == [gamma, beta, alpha]
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.explorer_set_mode('changes')
     assert ide.explorer_open_recent_file(alpha) is True
     assert ide.workspace.active_panel == 'explore'
@@ -611,7 +609,7 @@ def test_archive_workflow_preserves_state_guards_running_and_reveals_from_palett
     assert chosen is not None and chosen.category == PaletteCategory.PLAN
     assert 'Archived' in chosen.subtitle
     ide.execute_palette_item(chosen)
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_plan is plan_two
 
@@ -634,7 +632,7 @@ def test_startup_reconciles_hidden_archived_spec_plans_and_tasks(tmp_path: Path)
     plan = ide.create_plan('Child Plan', 'Unarchived child plan')
     ide.create_task('Unarchived child task', plan.id)
 
-    ide.set_show_archived('spec', True)
+    ide.set_show_archived('build', True)
     ide.set_spec_archived(True, spec.id)
     ide.select_spec(spec.id)
     assert ide.planning.library.selected_spec_id == spec.id
@@ -653,13 +651,13 @@ def test_startup_reconciles_hidden_archived_spec_plans_and_tasks(tmp_path: Path)
     assert restarted.planning.library.selected_plan is None
     assert restarted.planning.library.selected_task is None
 
-    restarted.set_show_archived('spec', True)
+    restarted.set_show_archived('build', True)
     assert restarted.planning.library.selected_spec is not None
     assert restarted.planning.library.selected_spec.id == spec.id
     assert restarted.planning.library.selected_plan is not None
     assert restarted.planning.library.selected_task is not None
 
-    restarted.set_show_archived('spec', False)
+    restarted.set_show_archived('build', False)
     assert restarted.planning.library.selected_spec is None
     assert restarted.planning.library.selected_plan is None
     assert restarted.planning.library.selected_task is None
@@ -870,29 +868,29 @@ def test_concurrent_approved_plans_and_deviation_review_triggers_validation(tmp_
 
 def test_discover_chat_read_only_links_and_spec_plan_creation(tmp_path: Path) -> None:
     ide, _agent, _sound, _state = _make_ide(tmp_path)
-    chat = ide.create_discover_chat('Architecture Review')
-    ide.send_discover_message('Where is the entry point?', chat_id=chat.id)
+    chat = ide.create_chat('Architecture Review')
+    ide.send_chat_message('Where is the entry point?', chat_id=chat.id)
     assert chat.running is True
 
     ide.tick(0.1)
     assert chat.running is False
     assert chat.has_new_output is True
 
-    ide.select_panel('discover')
+    ide.select_panel('chat')
     assert chat.has_new_output is False
 
-    created_spec = ide.create_spec_from_discover(chat.id)
+    created_spec = ide.create_spec_from_chat(chat.id)
     assert created_spec is not None
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     ide.add_criterion('Ship cleanly', created_spec.id)
     ide.tick(0.1)
 
-    created_plan = ide.create_plan_from_discover(chat.id, created_spec.id)
+    created_plan = ide.create_plan_from_chat(chat.id, created_spec.id)
     assert created_plan is not None
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.workspace.spec_plans_expanded is True
 
-    from dandy_ide.domain.discover import IdeLink
+    from dandy_ide.domain.chat import IdeLink
 
     assert ide.open_ide_link(IdeLink(label='Changes', kind='changes')) is True
     assert ide.workspace.active_panel == 'explore'
@@ -911,10 +909,10 @@ def test_discover_agent_creates_spec_and_plan_when_instructed(tmp_path: Path) ->
         state_repository=InMemoryStateRepo(),
         sound_player=RecordingSoundPlayer(),
     )
-    chat = ide.create_discover_chat('Auth Refactor')
-    bot.next_discover_result = BotResult(
+    chat = ide.create_chat('Auth Refactor')
+    bot.next_chat_result = BotResult(
         success=True,
-        kind='discover',
+        kind='chat',
         reply='I drafted the Auth Spec and initial Plan for your review.',
         specs=(
             GeneratedSpecDraft(
@@ -931,7 +929,7 @@ def test_discover_agent_creates_spec_and_plan_when_instructed(tmp_path: Path) ->
         ),
     )
 
-    ide.send_discover_message(
+    ide.send_chat_message(
         'Make a spec and a plan for automatic refresh token rotation', chat_id=chat.id
     )
     ide.tick(0.1)
@@ -954,7 +952,7 @@ def test_discover_agent_creates_spec_and_plan_when_instructed(tmp_path: Path) ->
 
 
 def test_discover_in_chat_links_open_every_ide_destination(tmp_path: Path) -> None:
-    from dandy_ide.domain.discover import IdeLink, parse_ide_links
+    from dandy_ide.domain.chat import IdeLink, parse_ide_links
 
     doc_repo = FakeDocRepo()
     app_py_path = str((tmp_path / 'app.py').resolve())
@@ -977,9 +975,9 @@ def test_discover_in_chat_links_open_every_ide_destination(tmp_path: Path) -> No
     task = ide.create_task('Implement link jumps', plan.id)
     deviation = ide.record_deviation('Used absolute path normalization', task.id)
 
-    archived_chat = ide.create_discover_chat('Archived Reference')
+    archived_chat = ide.create_chat('Archived Reference')
     archived_chat.archived = True
-    active_chat = ide.create_discover_chat('Main Investigation')
+    active_chat = ide.create_chat('Main Investigation')
 
     reply = (
         f'Inspect [app.py](ide://file/app.py#L42), '
@@ -995,8 +993,8 @@ def test_discover_in_chat_links_open_every_ide_destination(tmp_path: Path) -> No
     assert len(parsed) == 8
 
     bot.pending_activity.append(ActivityBeat(label='Reading', description='app.py', kind='tool'))
-    bot.next_discover_result = BotResult(success=True, kind='discover', reply=reply)
-    ide.send_discover_message('Where is everything?', chat_id=active_chat.id)
+    bot.next_chat_result = BotResult(success=True, kind='chat', reply=reply)
+    ide.send_chat_message('Where is everything?', chat_id=active_chat.id)
     ide.tick(0.1)
 
     assert any(
@@ -1021,21 +1019,21 @@ def test_discover_in_chat_links_open_every_ide_destination(tmp_path: Path) -> No
     assert ide.explorer.explorer.is_changes_mode is True
 
     assert ide.open_ide_link(by_kind['chat']) is True
-    assert ide.workspace.active_panel == 'discover'
-    assert ide.discover.library.selected_chat_id == archived_chat.id
+    assert ide.workspace.active_panel == 'chat'
+    assert ide.chat.library.selected_chat_id == archived_chat.id
     assert ide.workspace.show_archived_chats is True
 
     assert ide.open_ide_link(by_kind['spec']) is True
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.planning.library.selected_spec is spec
 
     assert ide.open_ide_link(by_kind['plan']) is True
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_plan is plan
 
     assert ide.open_ide_link(by_kind['task']) is True
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'build'
     assert ide.workspace.spec_plans_expanded is True
     assert ide.planning.library.selected_task is task
 
@@ -1063,41 +1061,39 @@ def test_discover_chat_title_updates_automatically_from_latest_turn(tmp_path: Pa
         state_repository=state,
         sound_player=RecordingSoundPlayer(),
     )
-    chat = ide.create_discover_chat()
+    chat = ide.create_chat()
 
-    bot.next_discover_result = BotResult(
+    bot.next_chat_result = BotResult(
         success=True,
-        kind='discover',
+        kind='chat',
         reply='The GPU presenter uploads a 32-bit surface directly to moderngl.',
     )
     bot.next_title_result = BotResult(
-        success=True,
-        kind='discover_title',
-        reply='Inspect OpenGL zero copy surface upload pipeline',
+        success=True, kind='chat_title', reply='Inspect OpenGL zero copy surface upload pipeline'
     )
-    ide.send_discover_message('How does GPU presentation work?', chat_id=chat.id)
+    ide.send_chat_message('How does GPU presentation work?', chat_id=chat.id)
     ide.tick(0.1)
     assert len(bot.title_requests) == 1
     assert bot.title_requests[0][0] == 'How does GPU presentation work?'
     assert '32-bit surface' in bot.title_requests[0][1]
     assert chat.title == 'Inspect OpenGL zero copy surface upload pipeline'
 
-    bot.next_discover_result = BotResult(
+    bot.next_chat_result = BotResult(
         success=True,
-        kind='discover',
+        kind='chat',
         reply='Criteria validation runs automatically once all plans complete.',
     )
     bot.next_title_result = BotResult(
         success=True,
-        kind='discover_title',
+        kind='chat_title',
         reply='Explain automatic spec completion criteria validation workflow',
     )
-    ide.send_discover_message('How does spec criteria validation trigger?', chat_id=chat.id)
+    ide.send_chat_message('How does spec criteria validation trigger?', chat_id=chat.id)
     ide.tick(0.1)
     assert len(bot.title_requests) == 2
     assert bot.title_requests[1][2] == 'Inspect OpenGL zero copy surface upload pipeline'
     assert chat.title == 'Explain automatic spec completion criteria validation workflow'
-    assert state.data['projects'][str(tmp_path)]['discover']['chats'][0]['title'] == (
+    assert state.data['projects'][str(tmp_path)]['chat']['chats'][0]['title'] == (
         'Explain automatic spec completion criteria validation workflow'
     )
 
@@ -1155,7 +1151,7 @@ def test_git_changes_refresh_on_enter_mode_switch_and_four_second_interval(tmp_p
     assert code_repo.porcelain_calls == initial_calls + 2
     assert len(ide.explorer.explorer.git_changes.items) == 3
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     after_spec_switch = code_repo.porcelain_calls
     assert ide.next_idle_wake_seconds() <= 4.0
     code_repo.porcelain = ' M main.py\n?? notes.txt\n?? extra.py\n?? compact.py\n'
@@ -1168,7 +1164,7 @@ def test_git_changes_refresh_on_enter_mode_switch_and_four_second_interval(tmp_p
     assert code_repo.porcelain_calls == after_spec_switch + 2
     assert len(ide.explorer.explorer.git_changes.items) == 1
 
-    ide.select_panel('discover')
+    ide.select_panel('chat')
     after_discover_switch = code_repo.porcelain_calls
     code_repo.porcelain = ' M main.py\n?? added.py\n'
     assert ide.explorer_open_recent_change('untracked:added.py') is True
@@ -1287,7 +1283,7 @@ def test_git_changes_refresh_preserves_scroll_in_diff_and_file_views(tmp_path: P
     assert ide.explorer.explorer.git_changes.diff_scroll_offset == 12.0
     assert ide.explorer.explorer.git_changes.diff_horizontal_scroll_offset == 8.0
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.select_panel('explore')
     assert ide.explorer.explorer.git_changes.diff_scroll_offset == 12.0
     assert ide.explorer.explorer.git_changes.diff_horizontal_scroll_offset == 8.0
@@ -1468,28 +1464,28 @@ def test_stopped_agent_result_notifies_user_logs_error_and_close_saves_halt(tmp_
 def test_archiving_discover_chat_selects_next_chat_below(tmp_path: Path) -> None:
     ide, _agent, _sound, _state = _make_ide(tmp_path)
     for idx in range(4):
-        chat = ide.create_discover_chat(f'Chat {idx}')
+        chat = ide.create_chat(f'Chat {idx}')
         chat.updated_at = 200.0 + idx
-    ide.select_panel('discover')
+    ide.select_panel('chat')
 
-    visible = ide.discover.library.visible_chats(include_archived=False)
+    visible = ide.chat.library.visible_chats(include_archived=False)
     assert [c.title for c in visible] == ['Chat 3', 'Chat 2', 'Chat 1', 'Chat 0']
 
-    ide.select_discover_chat(visible[1].id)
+    ide.select_chat(visible[1].id)
     assert ide.toggle_archive_selected() is True
-    assert ide.discover.library.selected_chat is not None
-    assert ide.discover.library.selected_chat.title == 'Chat 1'
+    assert ide.chat.library.selected_chat is not None
+    assert ide.chat.library.selected_chat.title == 'Chat 1'
 
     assert ide.toggle_archive_selected() is True
-    assert ide.discover.library.selected_chat is not None
-    assert ide.discover.library.selected_chat.title == 'Chat 0'
+    assert ide.chat.library.selected_chat is not None
+    assert ide.chat.library.selected_chat.title == 'Chat 0'
 
     assert ide.toggle_archive_selected() is True
-    assert ide.discover.library.selected_chat is not None
-    assert ide.discover.library.selected_chat.title == 'Chat 3'
+    assert ide.chat.library.selected_chat is not None
+    assert ide.chat.library.selected_chat.title == 'Chat 3'
 
     assert ide.toggle_archive_selected() is True
-    assert ide.discover.library.selected_chat is None
+    assert ide.chat.library.selected_chat is None
 
 
 def test_reset_workspace_clears_project_state_and_persists_clean_entry(tmp_path: Path) -> None:
@@ -1504,12 +1500,12 @@ def test_reset_workspace_clears_project_state_and_persists_clean_entry(tmp_path:
     plan = ide.create_plan('Plan A', 'State A', spec_id=spec.id)
     task = ide.create_task('Task A', plan.id)
     ide.run_task(task.id)
-    ide.create_discover_chat('Investigation')
+    ide.create_chat('Investigation')
     ide.console.log(ConsoleEntryKind.SYSTEM, 'Test', 'Log before reset')
     ide.toggle_agent_console(open_state=True)
     ide.set_agent_console_height(320)
     ide.explorer_set_tree_width(340)
-    ide.select_panel('spec')
+    ide.select_panel('build')
 
     ide.toggle_project_dropdown()
     assert ide.workspace.project_dropdown_open is True
@@ -1530,7 +1526,7 @@ def test_reset_workspace_clears_project_state_and_persists_clean_entry(tmp_path:
     assert ide.workspace.project_reset_confirming is False
     assert ide.workspace.active_panel == 'explore'
     assert ide.planning.library.specifications == []
-    assert ide.discover.library.chats == []
+    assert ide.chat.library.chats == []
     assert ide.console.console.entries == []
     assert ide.console.console.open is False
     assert ide.console.console.expanded_height == CONSOLE_DEFAULT_HEIGHT
@@ -1539,7 +1535,7 @@ def test_reset_workspace_clears_project_state_and_persists_clean_entry(tmp_path:
     assert state.data['projects']['/other/project'] == {'specifications': [{'id': 'keep-me'}]}
     saved_project = state.data['projects'][str(tmp_path)]
     assert saved_project['specifications'] == []
-    assert saved_project['discover']['chats'] == []
+    assert saved_project['chat']['chats'] == []
     assert saved_project['tree_width'] == DEFAULT_TREE_WIDTH
     assert saved_project['console_height'] == CONSOLE_DEFAULT_HEIGHT
 
@@ -2282,7 +2278,7 @@ def test_spec_top_insert_promote_demote_and_context_commands(tmp_path: Path) -> 
         first.id,
     ]
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.select_spec(second.id)
     sound.events.clear()
     assert ide.execute_command('promote_plan') == 'Promoted spec'
@@ -2426,12 +2422,12 @@ def test_command_palette_and_explore_search_find_and_open_deep_files_beyond_max_
 
 
 def test_discover_receives_full_ide_snapshot_and_executes_workspace_actions(tmp_path: Path) -> None:
-    from dandy_ide.domain.agent import DiscoverWorkspaceAction
+    from dandy_ide.domain.agent import ChatWorkspaceAction
 
     captured_snapshots: list[dict] = []
 
     class _SnapshotBot(FakeBotRunner):
-        def start_discover_reply(
+        def start_chat_reply(
             self,
             message: str,
             history: list[tuple[str, str]],
@@ -2443,7 +2439,7 @@ def test_discover_receives_full_ide_snapshot_and_executes_workspace_actions(tmp_
         ) -> str:
             if ide_snapshot is not None:
                 captured_snapshots.append(ide_snapshot)
-            return super().start_discover_reply(message, history, context, project_root)
+            return super().start_chat_reply(message, history, context, project_root)
 
     bot = _SnapshotBot()
     ide = IdeService(
@@ -2463,34 +2459,34 @@ def test_discover_receives_full_ide_snapshot_and_executes_workspace_actions(tmp_
     plan = ide.create_plan('Webhook Core', 'Add signature check', spec_id=spec.id)
     task = ide.create_task('Check header', plan_id=plan.id)
     dev = ide.record_deviation('Used constant-time compare', task_id=task.id)
-    chat = ide.create_discover_chat('Review Billing Spec')
+    chat = ide.create_chat('Review Billing Spec')
 
-    bot.next_discover_result = BotResult(
+    bot.next_chat_result = BotResult(
         success=True,
-        kind='discover',
+        kind='chat',
         reply='Updated the spec, answered the question, steered the plan, and acknowledged the deviation.',
         actions=(
-            DiscoverWorkspaceAction(
+            ChatWorkspaceAction(
                 action='update_spec',
                 spec_id=spec.id,
                 context='Use HMAC-SHA256 with 5-minute replay window.',
                 add_criteria=('Reject stale timestamps',),
             ),
-            DiscoverWorkspaceAction(
+            ChatWorkspaceAction(
                 action='answer_question', spec_id=spec.id, question_id=question.id, answer='24h'
             ),
-            DiscoverWorkspaceAction(
+            ChatWorkspaceAction(
                 action='manage_plan',
                 plan_id=plan.id,
                 operation='update',
                 add_tasks=('Add replay window test',),
                 steer_note='Keep webhook parser pure',
             ),
-            DiscoverWorkspaceAction(action='acknowledge_deviation', deviation_id=dev.id),
+            ChatWorkspaceAction(action='acknowledge_deviation', deviation_id=dev.id),
         ),
     )
 
-    ide.send_discover_message(
+    ide.send_chat_message(
         'Review my Billing Webhooks spec, answer Retry window with 24h, add a replay criterion, and ack the deviation',
         chat_id=chat.id,
     )
@@ -2573,10 +2569,10 @@ def test_zero_state_without_questions_auto_suggests_criteria_and_manual_suggest_
         def start_plan_tasks(self, *args, **kwargs) -> str:
             return 't-1'
 
-        def start_discover_reply(self, *args, **kwargs) -> str:
+        def start_chat_reply(self, *args, **kwargs) -> str:
             return 'd-1'
 
-        def start_discover_title(self, *args, **kwargs) -> str:
+        def start_chat_title(self, *args, **kwargs) -> str:
             return 'dt-1'
 
         def poll(self, job_id: str) -> BotResult | None:
@@ -2662,18 +2658,18 @@ def test_switch_project_reloads_target_project_state_without_cloning(tmp_path: P
         state_repository=state_repo,
     )
     spec_a = ide.create_spec('Spec belonging only to project A')
-    ide.create_discover_chat('Chat A')
+    ide.create_chat('Chat A')
 
     assert ide.switch_project(str(proj_b)) is True
     assert ide.planning.library.specifications == []
-    assert ide.discover.library.chats == []
+    assert ide.chat.library.chats == []
 
     spec_b = ide.create_spec('Spec belonging only to project B')
-    ide.create_discover_chat('Chat B')
+    ide.create_chat('Chat B')
 
     assert ide.switch_project(str(proj_a)) is True
     assert [s.id for s in ide.planning.library.specifications] == [spec_a.id]
-    assert [c.title for c in ide.discover.library.chats] == ['Chat A']
+    assert [c.title for c in ide.chat.library.chats] == ['Chat A']
 
     projects = state_repo.load()['projects']
     assert len(projects[str(proj_a.resolve())]['specifications']) == 1
@@ -2699,7 +2695,7 @@ def test_restart_resumes_ui_surface_and_announces_halted_plan(tmp_path: Path) ->
     plan = ide.create_plan('Resume Plan', 'Ship it')
     task = ide.create_task('Do the work', plan_id=plan.id)
     ide.run_task(task.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.toggle_agent_console()
     assert ide.console.console.open is True
 
@@ -2714,16 +2710,16 @@ def test_restart_resumes_ui_surface_and_announces_halted_plan(tmp_path: Path) ->
         bot_runner=FakeBotRunner(),
         state_repository=state_repo,
     )
-    assert restarted.workspace.active_panel == 'spec'
+    assert restarted.workspace.active_panel == 'build'
     assert restarted.console.console.open is True
     assert restarted.planning.resumable_plan_id == plan.id
     assert 'Resume Plan' in restarted.notice
     assert 'resume' in restarted.notice.lower()
 
 
-def test_legacy_saved_plan_panel_migrates_to_spec_on_load(tmp_path: Path) -> None:
+def test_unknown_saved_panel_falls_back_to_explore_on_load(tmp_path: Path) -> None:
     state_repo = InMemoryStateRepo()
-    state_repo.data['projects'] = {str(tmp_path): {'active_panel': 'plan', 'specifications': []}}
+    state_repo.data['projects'] = {str(tmp_path): {'active_panel': 'unknown', 'specifications': []}}
     ide = IdeService(
         project_root=tmp_path,
         stats_repository=FakeStatsRepo(),
@@ -2733,7 +2729,7 @@ def test_legacy_saved_plan_panel_migrates_to_spec_on_load(tmp_path: Path) -> Non
         bot_runner=FakeBotRunner(),
         state_repository=state_repo,
     )
-    assert ide.workspace.active_panel == 'spec'
+    assert ide.workspace.active_panel == 'explore'
 
 
 def test_debounced_saves_coalesce_high_frequency_churn_and_flush_on_close(tmp_path: Path) -> None:
@@ -2843,7 +2839,7 @@ def test_markdown_outline_toggle_persists_across_ide_restarts(tmp_path: Path) ->
 def test_discover_sanitizes_dead_and_duplicate_links_and_resolves_flexible_targets(
     tmp_path: Path,
 ) -> None:
-    from dandy_ide.domain.discover import IdeLink
+    from dandy_ide.domain.chat import IdeLink
     from dandy_ide.infrastructure.file.repository import FileDocumentRepository
 
     real_file = tmp_path / 'src' / 'auth.py'
@@ -2863,18 +2859,18 @@ def test_discover_sanitizes_dead_and_duplicate_links_and_resolves_flexible_targe
     )
     spec = ide.create_spec('Rotate webhook tokens', name='Webhook Auth')
     ide.tick(0.1)
-    chat = ide.create_discover_chat('Auth Review')
+    chat = ide.create_chat('Auth Review')
 
-    bot.next_discover_result = BotResult(
+    bot.next_chat_result = BotResult(
         success=True,
-        kind='discover',
+        kind='chat',
         reply=(
             f'Inspect [auth.py](ide://file/./src/auth.py#L2) and [auth.py](ide://file/src/auth.py#L2) '
             f'and [auth.py](ide://file/src/auth.py) and [ghost.py](ide://file/does/not/exist.py#L9) '
             f'and [Webhook Auth](ide://spec/Webhook%20Auth) and [Missing Spec](ide://spec/unknown-id).'
         ),
     )
-    ide.send_discover_message('Where is auth?', chat_id=chat.id)
+    ide.send_chat_message('Where is auth?', chat_id=chat.id)
     ide.tick(0.1)
 
     links = chat.messages[-1].links
@@ -2907,7 +2903,7 @@ def test_discover_and_spec_image_attachments_stage_and_persist(tmp_path: Path) -
     captured_spec_images: list[tuple[str, ...]] = []
 
     class RecordingBot(FakeBotRunner):
-        def start_discover_reply(
+        def start_chat_reply(
             self,
             message: str,
             history: list[tuple[str, str]],
@@ -2919,7 +2915,7 @@ def test_discover_and_spec_image_attachments_stage_and_persist(tmp_path: Path) -
             image_paths: tuple[str, ...] = (),
         ) -> str:
             captured_discover_images.append(image_paths)
-            return super().start_discover_reply(message, history, context, project_root)
+            return super().start_chat_reply(message, history, context, project_root)
 
         def start_zero_state(
             self,
@@ -2944,17 +2940,17 @@ def test_discover_and_spec_image_attachments_stage_and_persist(tmp_path: Path) -
         state_repository=state_repo,
     )
 
-    staged = ide.attach_discover_image(str(source_image))
+    staged = ide.attach_chat_image(str(source_image))
     assert staged is not None
     assert staged.startswith('.dandy/attachments/')
     assert (tmp_path / staged).is_file()
-    assert ide.discover.library.pending_images == [staged]
+    assert ide.chat.library.pending_images == [staged]
 
-    ide.send_discover_message('')
-    assert ide.discover.library.pending_images == []
+    ide.send_chat_message('')
+    assert ide.chat.library.pending_images == []
     assert captured_discover_images == [(staged,)]
-    assert ide.discover.library.selected_chat is not None
-    assert ide.discover.library.selected_chat.messages[-1].image_paths == (staged,)
+    assert ide.chat.library.selected_chat is not None
+    assert ide.chat.library.selected_chat.messages[-1].image_paths == (staged,)
 
     pasted = ide.attach_spec_image_bytes(png_bytes, extension='.png')
     assert pasted is not None
@@ -2975,7 +2971,7 @@ def test_discover_and_spec_image_attachments_stage_and_persist(tmp_path: Path) -
         state_repository=state_repo,
     )
     assert reloaded.planning.library.specifications[0].image_paths == [pasted]
-    assert reloaded.discover.library.chats[0].messages[0].image_paths == (staged,)
+    assert reloaded.chat.library.chats[0].messages[0].image_paths == (staged,)
 
 
 def test_large_paste_and_text_file_attachments_persist_and_forward_to_runners(tmp_path) -> None:
@@ -3018,7 +3014,7 @@ def test_large_paste_and_text_file_attachments_persist_and_forward_to_runners(tm
     captured_zero_state_contexts: list[str] = []
 
     class RecordingBot(FakeBotRunner):
-        def start_discover_reply(
+        def start_chat_reply(
             self,
             message,
             history,
@@ -3031,7 +3027,7 @@ def test_large_paste_and_text_file_attachments_persist_and_forward_to_runners(tm
             file_paths=(),
         ):
             captured_discover_files.append(tuple(file_paths))
-            return super().start_discover_reply(
+            return super().start_chat_reply(
                 message, history, context, project_root, chat_id=chat_id, ide_snapshot=ide_snapshot
             )
 
@@ -3052,17 +3048,17 @@ def test_large_paste_and_text_file_attachments_persist_and_forward_to_runners(tm
     )
 
     large_log = '\n'.join(f'2026-12-28 line {i}: traceback entry' for i in range(55))
-    staged_paste = ide.attach_discover_pasted_text(large_log)
+    staged_paste = ide.attach_chat_pasted_text(large_log)
     assert staged_paste is not None
     assert staged_paste.endswith('_55lines.txt')
     assert (tmp_path / staged_paste).read_text(encoding='utf-8') == large_log
-    assert ide.discover.library.pending_files == [staged_paste]
+    assert ide.chat.library.pending_files == [staged_paste]
 
-    ide.send_discover_message('')
-    assert ide.discover.library.pending_files == []
+    ide.send_chat_message('')
+    assert ide.chat.library.pending_files == []
     assert captured_discover_files == [(staged_paste,)]
-    assert ide.discover.library.selected_chat is not None
-    assert ide.discover.library.selected_chat.messages[-1].file_paths == (staged_paste,)
+    assert ide.chat.library.selected_chat is not None
+    assert ide.chat.library.selected_chat.messages[-1].file_paths == (staged_paste,)
 
     staged_spec_file = ide.attach_spec_pasted_text(large_log)
     assert staged_spec_file is not None
@@ -3082,7 +3078,7 @@ def test_large_paste_and_text_file_attachments_persist_and_forward_to_runners(tm
         state_repository=state_repo,
     )
     assert reloaded.planning.library.specifications[0].file_paths == [staged_spec_file]
-    assert reloaded.discover.library.chats[0].messages[0].file_paths == (staged_paste,)
+    assert reloaded.chat.library.chats[0].messages[0].file_paths == (staged_paste,)
 
 
 def test_plan_deviation_fix_creates_plan_or_raises_and_reports_error_when_nothing_to_fix(

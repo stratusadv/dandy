@@ -65,7 +65,7 @@ class _ControllableBotRunner(StubBotRunner):
     ) -> str | None:
         return self._next('classify')
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,
         history: list[tuple[str, str]],
@@ -227,25 +227,24 @@ def test_tick_emits_notification_for_quick_spec_completion(tmp_path: Path) -> No
     assert NotificationKind.SPEC_COMPLETE in kinds
 
 
-def test_tick_emits_notification_for_discover_reply_and_error(tmp_path: Path) -> None:
+def test_tick_emits_notification_for_chat_reply_and_error(tmp_path: Path) -> None:
     service, notifier, _, bot = _make_service(tmp_path)
     service.set_window_focused(False)
 
-    service.send_discover_message('Where is auth handled?')
-    job_id = next(iter(service.discover._pending_jobs))
+    service.send_chat_message('Where is auth handled?')
+    job_id = next(iter(service.chat._pending_jobs))
     bot.complete(
-        job_id,
-        BotResult(success=True, kind=BotJobKind.DISCOVER, reply='Auth lives in src/auth.py.'),
+        job_id, BotResult(success=True, kind=BotJobKind.CHAT, reply='Auth lives in src/auth.py.')
     )
     service.tick(0.05)
 
-    assert [item.kind for item in notifier.received] == [NotificationKind.DISCOVER_REPLY]
+    assert [item.kind for item in notifier.received] == [NotificationKind.CHAT_REPLY]
     assert 'Auth lives in src/auth.py.' in notifier.received[0].body
 
     notifier.received.clear()
-    service.send_discover_message('Check broken endpoint')
-    err_job = next(iter(service.discover._pending_jobs))
-    bot.complete(err_job, BotResult(success=False, kind=BotJobKind.DISCOVER, error='LLM timeout'))
+    service.send_chat_message('Check broken endpoint')
+    err_job = next(iter(service.chat._pending_jobs))
+    bot.complete(err_job, BotResult(success=False, kind=BotJobKind.CHAT, error='LLM timeout'))
     service.tick(0.05)
 
     assert [item.kind for item in notifier.received] == [NotificationKind.ERROR]

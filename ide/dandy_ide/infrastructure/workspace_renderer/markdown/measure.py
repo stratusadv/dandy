@@ -5,7 +5,7 @@ from collections.abc import Sequence, Set as AbstractSet
 import pygame
 
 from dandy_ide.domain.diagram import LaidOutDiagram, ParsedDiagram, parse_mermaid
-from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.chat.links import IdeLink
 from dandy_ide.domain.highlight import Token, tokenize
 from dandy_ide.domain.text.emoji import iter_grapheme_spans
 from dandy_ide.domain.markdown import (
@@ -472,7 +472,7 @@ def _wrap_spans(
         return empty
 
     # measured: uniform monospace fast path uses Painter._wrap_with_spans and linear span slicing,
-    # cutting cold 35-turn multi-span Discover layout measurement from ~48ms to ~3ms.
+    # cutting cold 35-turn multi-span Chat layout measurement from ~48ms to ~3ms.
     fast_result = _wrap_uniform_monospace_spans(
         painter, spans, safe_width, line_height, heading_level=heading_level, force_bold=force_bold
     )

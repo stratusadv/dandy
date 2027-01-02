@@ -3,13 +3,13 @@
     "1",
     "e"
   ],
-  "panel_discover": [
+  "panel_chat": [
     "2",
-    "d"
+    "c"
   ],
-  "panel_spec": [
+  "panel_build": [
     "3",
-    "s"
+    "b"
   ],
   "panel_prev": [
     "alt+left",
@@ -19,7 +19,7 @@
     "alt+right",
     "]"
   ],
-  "navigate_back": "b",
+  "navigate_back": "p",
   "focus_terminal": "alt+down",
   "archive_item": [
     "ctrl+shift+a",
@@ -173,28 +173,28 @@
   "editor_md_link": "ctrl+k",
   "editor_doc_start": "ctrl+home",
   "editor_doc_end": "ctrl+end",
-  "discover_toggle_focus": "tab",
-  "discover_nav_up": [
+  "chat_toggle_focus": "tab",
+  "chat_nav_up": [
     "up",
     "k"
   ],
-  "discover_nav_down": [
+  "chat_nav_down": [
     "down",
     "j"
   ],
-  "discover_focus_chat": "right",
-  "discover_focus_sidebar": "left",
-  "discover_page_up": "pageup",
-  "discover_page_down": "pagedown",
-  "discover_scroll_top": "home",
-  "discover_scroll_bottom": "end",
-  "discover_filter": "/",
-  "discover_new_chat": "n",
-  "discover_compose": [
+  "chat_focus_chat": "right",
+  "chat_focus_sidebar": "left",
+  "chat_page_up": "pageup",
+  "chat_page_down": "pagedown",
+  "chat_scroll_top": "home",
+  "chat_scroll_bottom": "end",
+  "chat_filter": "/",
+  "chat_new_chat": "n",
+  "chat_compose": [
     "return",
     "i"
   ],
-  "discover_open_block": "o",
+  "chat_open_block": "o",
   "spec_toggle_focus": "tab",
   "spec_nav_up": [
     "up",
@@ -222,7 +222,7 @@
   "spec_rename": "r",
   "spec_regenerate_zero_state": "shift+r",
   "spec_remake": "shift+x",
-  "spec_add_criterion": "c",
+  "spec_add_criterion": "a",
   "spec_validate": "v",
   "spec_cycle_status": "m",
   "spec_questions": "q",

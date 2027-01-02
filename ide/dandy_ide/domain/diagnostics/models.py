@@ -55,7 +55,7 @@ WORKSPACE_FILTERS: tuple[tuple[str, str], ...] = (
     ('all', 'All'),
     ('summary', 'Summary'),
     ('specs', 'Specs & Plans'),
-    ('chats', 'Discover'),
+    ('chats', 'Chat'),
     ('sqlite', 'SQLite'),
     ('json', 'Raw JSON'),
 )
@@ -159,6 +159,7 @@ class DebugRowView:
     subtitle: str
     detail: str
     severity: str = 'normal'
+    key: str = ''
 
 
 @dataclass(frozen=True)

@@ -175,11 +175,11 @@
           "title": "Deviation & Attention",
           "notification_kind": "deviation"
         },
-        "discover_reply": {
+        "chat_reply": {
           "type": "boolean",
           "default": true,
-          "title": "Discover Replies",
-          "notification_kind": "discover_reply"
+          "title": "Chat Replies",
+          "notification_kind": "chat_reply"
         },
         "error": {
           "type": "boolean",
@@ -455,15 +455,15 @@
               "title": "Focus Explore panel",
               "command": "panel_explore"
             },
-            "panel_discover": {
+            "panel_chat": {
               "type": "string",
-              "title": "Focus Discover panel",
-              "command": "panel_discover"
+              "title": "Focus Chat panel",
+              "command": "panel_chat"
             },
-            "panel_spec": {
+            "panel_build": {
               "type": "string",
-              "title": "Focus Spec panel",
-              "command": "panel_spec"
+              "title": "Focus Build panel",
+              "command": "panel_build"
             },
             "panel_prev": {
               "type": "string",
@@ -932,80 +932,80 @@
             }
           }
         },
-        "discover": {
+        "chat": {
           "type": "object",
-          "title": "Discover",
+          "title": "Chat",
           "properties": {
-            "discover_toggle_focus": {
+            "chat_toggle_focus": {
               "type": "string",
               "title": "Switch between chats and messages",
-              "command": "discover_toggle_focus"
+              "command": "chat_toggle_focus"
             },
-            "discover_nav_up": {
+            "chat_nav_up": {
               "type": "string",
               "title": "Previous chat / scroll up",
-              "command": "discover_nav_up"
+              "command": "chat_nav_up"
             },
-            "discover_nav_down": {
+            "chat_nav_down": {
               "type": "string",
               "title": "Next chat / scroll down",
-              "command": "discover_nav_down"
+              "command": "chat_nav_down"
             },
-            "discover_focus_chat": {
+            "chat_focus_chat": {
               "type": "string",
               "title": "Focus chat messages",
-              "command": "discover_focus_chat"
+              "command": "chat_focus_chat"
             },
-            "discover_focus_sidebar": {
+            "chat_focus_sidebar": {
               "type": "string",
               "title": "Focus chats sidebar",
-              "command": "discover_focus_sidebar"
+              "command": "chat_focus_sidebar"
             },
-            "discover_page_up": {
+            "chat_page_up": {
               "type": "string",
               "title": "Page up in chat",
-              "command": "discover_page_up"
+              "command": "chat_page_up"
             },
-            "discover_page_down": {
+            "chat_page_down": {
               "type": "string",
               "title": "Page down in chat",
-              "command": "discover_page_down"
+              "command": "chat_page_down"
             },
-            "discover_scroll_top": {
+            "chat_scroll_top": {
               "type": "string",
               "title": "Scroll chat to top",
-              "command": "discover_scroll_top"
+              "command": "chat_scroll_top"
             },
-            "discover_scroll_bottom": {
+            "chat_scroll_bottom": {
               "type": "string",
               "title": "Scroll chat to bottom",
-              "command": "discover_scroll_bottom"
+              "command": "chat_scroll_bottom"
             },
-            "discover_filter": {
+            "chat_filter": {
               "type": "string",
               "title": "Filter chats",
-              "command": "discover_filter"
+              "command": "chat_filter"
             },
-            "discover_new_chat": {
+            "chat_new_chat": {
               "type": "string",
-              "title": "New Discover chat",
-              "command": "discover_new_chat"
+              "title": "New chat",
+              "command": "chat_new_chat"
             },
-            "discover_compose": {
+            "chat_compose": {
               "type": "string",
               "title": "Compose message",
-              "command": "discover_compose"
+              "command": "chat_compose"
             },
-            "discover_open_block": {
+            "chat_open_block": {
               "type": "string",
               "title": "Open latest code / diagram block",
-              "command": "discover_open_block"
+              "command": "chat_open_block"
             }
           }
         },
-        "spec": {
+        "build": {
           "type": "object",
-          "title": "Spec",
+          "title": "Build",
           "properties": {
             "spec_toggle_focus": {
               "type": "string",
@@ -1226,7 +1226,7 @@
           "properties": {
             "deviation_explain": {
               "type": "string",
-              "title": "Deviation: Explain in Discover",
+              "title": "Deviation: Explain in Chat",
               "command": "deviation_explain"
             },
             "deviation_plan_fix": {

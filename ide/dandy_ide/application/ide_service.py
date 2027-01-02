@@ -9,10 +9,10 @@ from urllib.parse import unquote
 
 from dandy_ide.application.code_service import CodeService
 from dandy_ide.application.console_service import ConsoleService
-from dandy_ide.application.discover.service import DiscoverService
-from dandy_ide.application.discover.workspace_bridge import (
-    apply_discover_workspace_actions,
-    build_discover_ide_snapshot,
+from dandy_ide.application.chat.service import ChatService
+from dandy_ide.application.chat.workspace_bridge import (
+    apply_chat_workspace_actions,
+    build_chat_ide_snapshot,
     resolve_plan_reference,
     resolve_spec_reference,
 )
@@ -34,8 +34,8 @@ from dandy_ide.domain.agent import (
     sanitize_agent_config_overrides,
 )
 from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
-from dandy_ide.domain.discover.blocks import extract_chat_blocks
-from dandy_ide.domain.discover import DiscoverChat, DiscoverLibrary, IdeLink, deduplicate_ide_links
+from dandy_ide.domain.chat.blocks import extract_chat_blocks
+from dandy_ide.domain.chat import Chat, ChatLibrary, IdeLink, deduplicate_ide_links
 from dandy_ide.domain.events import (
     FeedbackEvent,
     Notification,
@@ -159,9 +159,9 @@ _NOTIFICATION_PREVIEW_COPY: dict[NotificationKind, tuple[str, str, NotificationU
         'A task recorded a deviation that needs attention',
         NotificationUrgency.NORMAL,
     ),
-    NotificationKind.DISCOVER_REPLY: (
-        'Discover Reply',
-        'Your Discover assistant finished responding',
+    NotificationKind.CHAT_REPLY: (
+        'Chat Reply',
+        'Your Chat assistant finished responding',
         NotificationUrgency.NORMAL,
     ),
     NotificationKind.ERROR: (
@@ -296,7 +296,7 @@ class IdeService:
             action_worker=action_worker,
             hint_lookup=self.chord_hint,
         )
-        self.discover = DiscoverService(self._bot, console=self.console.console)
+        self.chat = ChatService(self._bot, console=self.console.console)
         self.planning = PlanningService(
             self._agent,
             self._bot,
@@ -525,7 +525,7 @@ class IdeService:
 
     def _reset_project_scoped_state(self) -> None:
         self.planning.reset()
-        self.discover.reset()
+        self.chat.reset()
         self.explorer.explorer.set_recent_files([])
         self.palette.reset_history()
         self.explorer.set_mode(EXPLORE_MODE_FILES)
@@ -606,7 +606,7 @@ class IdeService:
 
     def current_navigation_location(self) -> NavigationLocation:
         explorer = self.explorer.explorer
-        discover_lib = self.discover.library
+        chat_lib = self.chat.library
         spec = self.planning.library.selected_spec
         viewer_line = max(0, round(explorer.active_scroll_offset))
         return NavigationLocation(
@@ -617,8 +617,8 @@ class IdeService:
             change_key=explorer.git_changes.selected_key,
             commit_sha=explorer.git_changes.selected_commit_sha,
             viewer_line=viewer_line,
-            chat_id=discover_lib.selected_chat_id,
-            discover_focus_area=discover_lib.focus_area,
+            chat_id=chat_lib.selected_chat_id,
+            chat_focus_area=chat_lib.focus_area,
             spec_id=spec.id if spec is not None else None,
             spec_focus_area=self.workspace.spec_focus_area,
         )
@@ -668,31 +668,31 @@ class IdeService:
             self.select_panel('explore')
             return True
 
-        if target.panel == 'discover':
+        if target.panel == 'chat':
             if target.chat_id is not None:
                 try:
-                    chat = self.discover.select_chat(target.chat_id)
+                    chat = self.chat.select_chat(target.chat_id)
                 except DandyUsageError:
-                    if current_panel == 'discover':
+                    if current_panel == 'chat':
                         return False
                 else:
                     if chat.archived:
                         self.workspace.show_archived_chats = True
-            self.discover.library.focus_area = target.discover_focus_area
-            self.select_panel('discover')
+            self.chat.library.focus_area = target.chat_focus_area
+            self.select_panel('chat')
             return True
 
-        if target.panel == 'spec':
+        if target.panel == 'build':
             if target.spec_id is not None:
                 try:
                     spec = self.planning.select_spec(target.spec_id)
                 except DandyUsageError:
-                    if current_panel == 'spec':
+                    if current_panel == 'build':
                         return False
                 else:
                     self._reveal_archived_ancestors(spec=spec)
             self.workspace.spec_focus_area = target.spec_focus_area
-            self.select_panel('spec')
+            self.select_panel('build')
             return True
 
         return False
@@ -724,8 +724,8 @@ class IdeService:
     def select_panel(self, panel: str) -> bool:
         with self.navigation_transaction():
             changed = self.workspace_service.select_panel(panel)
-            if panel == 'discover' and self.discover.library.selected_chat is not None:
-                self.discover.library.selected_chat.mark_read()
+            if panel == 'chat' and self.chat.library.selected_chat is not None:
+                self.chat.library.selected_chat.mark_read()
             if changed:
                 self._git_changes_elapsed = 0.0
                 if panel == 'explore':
@@ -828,7 +828,7 @@ class IdeService:
         if self._usage_monitor is not None:
             self._usage_monitor.reset_cursor()
         self.planning.reset()
-        self.discover.reset()
+        self.chat.reset()
         self.console.reset()
         self.explorer.reset(self.project.root)
         self._navigation_history.clear()
@@ -898,7 +898,7 @@ class IdeService:
         if not source.strip():
             return
         self._close_overlays_for_block_modal()
-        chat_blocks = extract_chat_blocks(self.discover.library.selected_chat)
+        chat_blocks = extract_chat_blocks(self.chat.library.selected_chat)
         matched_index = -1
         for idx, candidate in enumerate(chat_blocks):
             if candidate.source == source:
@@ -930,8 +930,8 @@ class IdeService:
             )
         self.emit(FeedbackEvent.OPEN_OVERLAY)
 
-    def open_latest_discover_block(self) -> bool:
-        chat_blocks = extract_chat_blocks(self.discover.library.selected_chat)
+    def open_latest_chat_block(self) -> bool:
+        chat_blocks = extract_chat_blocks(self.chat.library.selected_chat)
         if not chat_blocks:
             self.show_notice('No blocks in this chat')
             self.emit(FeedbackEvent.ERROR)
@@ -1859,7 +1859,7 @@ class IdeService:
                 self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
                 self.planning.select_task(entry.task_id)
                 self.workspace.spec_plans_expanded = True
-                self.select_panel('spec')
+                self.select_panel('build')
                 self.set_spec_focus_area('detail')
                 self.emit(FeedbackEvent.SELECT)
                 return True
@@ -1868,7 +1868,7 @@ class IdeService:
                 self._reveal_archived_ancestors(spec=spec, plan=plan)
                 self.planning.select_plan(entry.plan_id)
                 self.workspace.spec_plans_expanded = True
-                self.select_panel('spec')
+                self.select_panel('build')
                 self.set_spec_focus_area('detail')
                 self.emit(FeedbackEvent.SELECT)
                 return True
@@ -1891,7 +1891,7 @@ class IdeService:
             self.settings,
             self.keymap.keymap,
             self.project.root,
-            discover=self.discover.library,
+            chat=self.chat.library,
             recent_projects=self.recent_projects(),
             active_panel=self.workspace.active_panel,
         )
@@ -1978,16 +1978,16 @@ class IdeService:
             return f'Opened {chosen.title}'
         if chosen.category == PaletteCategory.CHAT:
             with self.navigation_transaction():
-                chat = self.select_discover_chat(chosen.target_id)
+                chat = self.select_chat(chosen.target_id)
                 if chat.archived:
                     self.workspace.show_archived_chats = True
-                self.select_panel('discover')
+                self.select_panel('chat')
             return f'Opened chat: {chat.title}'
         if chosen.category == PaletteCategory.SPEC:
             with self.navigation_transaction():
                 spec = self.planning.select_spec(chosen.target_id)
                 self._reveal_archived_ancestors(spec=spec)
-                self.select_panel('spec')
+                self.select_panel('build')
                 self.set_spec_focus_area('detail')
             return f'Selected spec: {chosen.title}'
         if chosen.category == PaletteCategory.PLAN:
@@ -1996,7 +1996,7 @@ class IdeService:
                 self._reveal_archived_ancestors(spec=spec, plan=plan)
                 self.planning.select_plan(chosen.target_id)
                 self.workspace.spec_plans_expanded = True
-                self.select_panel('spec')
+                self.select_panel('build')
                 self.set_spec_focus_area('detail')
             return f'Selected plan: {chosen.title}'
         if chosen.category == PaletteCategory.TASK:
@@ -2005,11 +2005,11 @@ class IdeService:
                 self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
                 self.planning.select_task(chosen.target_id)
                 self.workspace.spec_plans_expanded = True
-                self.select_panel('spec')
+                self.select_panel('build')
                 self.set_spec_focus_area('detail')
             return f'Selected task: {chosen.title}'
         if chosen.category == PaletteCategory.DEVIATION:
-            self.select_panel('spec')
+            self.select_panel('build')
             self.inspect_deviation(chosen.target_id)
             return 'Opened deviation inspector'
         if chosen.category == PaletteCategory.SETTING:
@@ -2023,12 +2023,12 @@ class IdeService:
         if command_id == 'panel_explore':
             self.select_panel('explore')
             return 'Focused Explore'
-        if command_id == 'panel_discover':
-            self.select_panel('discover')
-            return 'Focused Discover'
-        if command_id == 'panel_spec':
-            self.select_panel('spec')
-            return 'Focused Spec'
+        if command_id == 'panel_chat':
+            self.select_panel('chat')
+            return 'Focused Chat'
+        if command_id == 'panel_build':
+            self.select_panel('build')
+            return 'Focused Build'
         if command_id == 'navigate_back':
             if self.navigate_back():
                 return f'Back to {self.workspace.active_panel.title()}'
@@ -2073,7 +2073,7 @@ class IdeService:
                 return self.notice or 'Updated archive state'
             return None
         if command_id == 'toggle_archived':
-            if self.workspace.active_panel in ('discover', 'spec'):
+            if self.workspace.active_panel in ('chat', 'build'):
                 showing = self.toggle_show_archived(self.workspace.active_panel)
                 return 'Showing archived items' if showing else 'Hid archived items'
             return None
@@ -3267,69 +3267,67 @@ class IdeService:
         self.workspace.clear_pending_spec_images()
         self.workspace.clear_pending_spec_files()
 
-    def attach_discover_image(self, source_path: str) -> str | None:
+    def attach_chat_image(self, source_path: str) -> str | None:
         staged = self._stage_image_file(source_path)
         if staged is None:
             return None
-        if self.discover.library.add_pending_image(staged):
+        if self.chat.library.add_pending_image(staged):
             self.emit(FeedbackEvent.CREATE)
             self.show_notice(f'Attached {Path(staged).name}')
         return staged
 
-    def attach_discover_image_bytes(
-        self, image_bytes: bytes, *, extension: str = '.png'
-    ) -> str | None:
-        staged = self._stage_image_bytes(image_bytes, extension=extension, prefix='discover')
+    def attach_chat_image_bytes(self, image_bytes: bytes, *, extension: str = '.png') -> str | None:
+        staged = self._stage_image_bytes(image_bytes, extension=extension, prefix='chat')
         if staged is None:
             return None
-        if self.discover.library.add_pending_image(staged):
+        if self.chat.library.add_pending_image(staged):
             self.emit(FeedbackEvent.CREATE)
             self.show_notice(f'Pasted image {Path(staged).name}')
         return staged
 
-    def attach_discover_file(self, source_path: str) -> str | None:
+    def attach_chat_file(self, source_path: str) -> str | None:
         staged = self._stage_text_file(source_path)
         if staged is None:
             return None
-        if self.discover.library.add_pending_file(staged):
+        if self.chat.library.add_pending_file(staged):
             self.emit(FeedbackEvent.CREATE)
             self.show_notice(f'Attached {Path(staged).name}')
         return staged
 
-    def attach_discover_pasted_text(self, text: str) -> str | None:
+    def attach_chat_pasted_text(self, text: str) -> str | None:
         staged = self._stage_pasted_text(text, prefix='pasted')
         if staged is None:
             return None
-        if self.discover.library.add_pending_file(staged):
+        if self.chat.library.add_pending_file(staged):
             self.emit(FeedbackEvent.CREATE)
             line_count = text.count('\n') + 1
             self.show_notice(f'Attached large paste ({line_count:,} lines, {len(text):,} chars)')
         return staged
 
-    def attach_discover_dropped_file(self, source_path: str) -> str | None:
+    def attach_chat_dropped_file(self, source_path: str) -> str | None:
         staged = self._stage_dropped_attachment(source_path)
         if staged is None:
             return None
         rel_path, kind = staged
         added = (
-            self.discover.library.add_pending_image(rel_path)
+            self.chat.library.add_pending_image(rel_path)
             if kind == 'image'
-            else self.discover.library.add_pending_file(rel_path)
+            else self.chat.library.add_pending_file(rel_path)
         )
         if added:
             self.emit(FeedbackEvent.CREATE)
             self.show_notice(f'Attached {Path(rel_path).name}')
         return rel_path
 
-    def remove_discover_pending_image(self, index: int) -> bool:
-        removed = self.discover.library.remove_pending_image(index)
+    def remove_chat_pending_image(self, index: int) -> bool:
+        removed = self.chat.library.remove_pending_image(index)
         if removed is None:
             return False
         self.emit(FeedbackEvent.NAVIGATE)
         return True
 
-    def remove_discover_pending_file(self, index: int) -> bool:
-        removed = self.discover.library.remove_pending_file(index)
+    def remove_chat_pending_file(self, index: int) -> bool:
+        removed = self.chat.library.remove_pending_file(index)
         if removed is None:
             return False
         self.emit(FeedbackEvent.NAVIGATE)
@@ -3500,15 +3498,15 @@ class IdeService:
             if not spec.source_chat_id:
                 return False
             try:
-                chat = self.select_discover_chat(spec.source_chat_id)
+                chat = self.select_chat(spec.source_chat_id)
             except DandyUsageError:
-                self.show_notice('Original Discover chat is no longer available')
+                self.show_notice('Original chat is no longer available')
                 self.emit(FeedbackEvent.ERROR)
                 return False
             if chat.archived:
                 self.workspace.show_archived_chats = True
-            self.select_panel('discover')
-            self.show_notice(f'Opened Discover chat: {chat.title}')
+            self.select_panel('chat')
+            self.show_notice(f'Opened chat: {chat.title}')
             return True
 
     def regenerate_spec_zero_state(
@@ -3540,7 +3538,7 @@ class IdeService:
             self.emit(FeedbackEvent.ERROR)
             raise
         self.workspace.spec_detail_scroll = 0
-        self._reconcile_archive_selection('spec')
+        self._reconcile_archive_selection('build')
         self._save_state()
         self.emit(FeedbackEvent.CLOSE_OVERLAY)
         esc_key = self.chord_hint('escape')
@@ -3628,7 +3626,7 @@ class IdeService:
             self.emit(FeedbackEvent.ERROR)
             raise
         if archived:
-            self._reconcile_archive_selection('spec')
+            self._reconcile_archive_selection('build')
             self.show_notice(f"Archived spec '{spec.title[:36]}' ({spec.status.label} preserved)")
         else:
             self.planning.library.selected_spec_id = spec.id
@@ -4076,19 +4074,17 @@ class IdeService:
     def toggle_archive_selected(self) -> bool:
         active_panel = self.workspace.active_panel
         try:
-            if active_panel == 'discover':
-                chat = self.discover.library.selected_chat
+            if active_panel == 'chat':
+                chat = self.chat.library.selected_chat
                 if chat is None:
                     return False
                 include_archived = self.workspace.show_archived_chats
-                visible_before = self.discover.library.visible_chats(
-                    include_archived=include_archived
-                )
+                visible_before = self.chat.library.visible_chats(include_archived=include_archived)
                 previous_index = next(
                     (index for index, item in enumerate(visible_before) if item.id == chat.id), None
                 )
-                self.discover.library.set_chat_archived(chat.id, not chat.archived)
-                self.discover.library.reconcile_selection(
+                self.chat.library.set_chat_archived(chat.id, not chat.archived)
+                self.chat.library.reconcile_selection(
                     include_archived=include_archived, preferred_index=previous_index
                 )
                 self._save_state()
@@ -4099,7 +4095,7 @@ class IdeService:
                     else f"Restored chat '{chat.title[:36]}'"
                 )
                 return True
-            if active_panel == 'spec':
+            if active_panel == 'build':
                 spec = self.planning.library.selected_spec
                 if spec is None:
                     return False
@@ -4117,7 +4113,7 @@ class IdeService:
 
     def toggle_show_archived(self, panel_id: str | None = None) -> bool:
         target_panel = panel_id if panel_id is not None else self.workspace.active_panel
-        if target_panel not in ('discover', 'spec'):
+        if target_panel not in ('chat', 'build'):
             return False
         actual = self.workspace.toggle_show_archived(target_panel)
         self._reconcile_archive_selection(target_panel)
@@ -4125,12 +4121,12 @@ class IdeService:
         return actual
 
     def _reconcile_archive_selection(self, panel_id: str) -> None:
-        if panel_id == 'discover':
-            self.discover.library.reconcile_selection(
+        if panel_id == 'chat':
+            self.chat.library.reconcile_selection(
                 include_archived=self.workspace.show_archived_chats
             )
             return
-        if panel_id == 'spec':
+        if panel_id == 'build':
             self.planning.library.reconcile_selection(
                 include_archived=self.workspace.show_archived_specs
             )
@@ -4484,7 +4480,7 @@ class IdeService:
             self.console.log(ConsoleEntryKind.ERROR, 'Planner', error_message)
             return None
 
-    def explain_deviation(self, deviation_id: str | None = None) -> DiscoverChat:
+    def explain_deviation(self, deviation_id: str | None = None) -> Chat:
         target_id = deviation_id or self.workspace.inspected_deviation_id
         context = self.deviation_context_for(target_id) if target_id is not None else None
         if context is None:
@@ -4496,9 +4492,9 @@ class IdeService:
             chat_title = f'Explain deviation: {plan.name}'
             if len(chat_title) > 64:
                 chat_title = chat_title[:63].rstrip() + '…'
-            chat = self.create_discover_chat(title=chat_title)
-            self.select_panel('discover')
-            self.discover.set_focus_area('chat')
+            chat = self.create_chat(title=chat_title)
+            self.select_panel('chat')
+            self.chat.set_focus_area('chat')
             prompt = '\n'.join(
                 [
                     'Please explain this deviation and what is going on in the codebase.',
@@ -4516,18 +4512,18 @@ class IdeService:
                     ),
                 ]
             )
-            self.send_discover_message(prompt, chat_id=chat.id, include_pending_attachments=False)
-        self.show_notice('Explaining deviation in Discover…')
+            self.send_chat_message(prompt, chat_id=chat.id, include_pending_attachments=False)
+        self.show_notice('Explaining deviation in Chat…')
         return chat
 
-    def explain_inspected_deviation(self) -> DiscoverChat | None:
+    def explain_inspected_deviation(self) -> Chat | None:
         try:
             return self.explain_deviation()
         except DandyUsageError as error:
             error_message = str(error)
             self.emit(FeedbackEvent.ERROR)
             self.show_notice(error_message)
-            self.console.log(ConsoleEntryKind.ERROR, 'Discover', error_message)
+            self.console.log(ConsoleEntryKind.ERROR, 'Chat', error_message)
             return None
 
     def scroll_deviation_inspector(self, delta_lines: float, *, animated: bool = False) -> None:
@@ -4718,7 +4714,7 @@ class IdeService:
         self._advance_or_close_tension_inspector(spec, tension.id)
         return tension
 
-    def spar_spec_tension(self, tension_id: str | None = None) -> DiscoverChat | None:
+    def spar_spec_tension(self, tension_id: str | None = None) -> Chat | None:
         target_id = tension_id or self.workspace.inspected_tension_id
         context = self.tension_context_for(target_id) if target_id is not None else None
         if context is None:
@@ -4731,9 +4727,9 @@ class IdeService:
             chat_title = f'Spar: {spec.title}'
             if len(chat_title) > 64:
                 chat_title = chat_title[:63].rstrip() + '…'
-            chat = self.create_discover_chat(title=chat_title)
-            self.select_panel('discover')
-            self.discover.set_focus_area('chat')
+            chat = self.create_chat(title=chat_title)
+            self.select_panel('chat')
+            self.chat.set_focus_area('chat')
             prompt_lines = [
                 f'Let us stress-test this **{tension.kind_label}** tension raised on spec **{spec.title}**.',
                 '',
@@ -4756,10 +4752,10 @@ class IdeService:
                     ),
                 ]
             )
-            self.send_discover_message(
+            self.send_chat_message(
                 '\n'.join(prompt_lines), chat_id=chat.id, include_pending_attachments=False
             )
-        self.show_notice('Opened tension in Discover to spar…')
+        self.show_notice('Opened tension in Chat to spar…')
         return chat
 
     def inspect_spec_question(
@@ -5009,31 +5005,29 @@ class IdeService:
             self.show_notice(f'Guidance sent: {cleaned[:54]}')
         return cleaned
 
-    def create_discover_chat(self, title: str = 'New Chat') -> DiscoverChat:
-        chat = self.discover.create_chat(title=title)
+    def create_chat(self, title: str = 'New Chat') -> Chat:
+        chat = self.chat.create_chat(title=title)
         self._save_state()
         self.emit(FeedbackEvent.CREATE)
         return chat
 
-    def select_discover_chat(self, chat_id: str) -> DiscoverChat:
+    def select_chat(self, chat_id: str) -> Chat:
         with self.navigation_transaction():
-            chat = self.discover.select_chat(chat_id)
+            chat = self.chat.select_chat(chat_id)
             self._save_state()
             self.emit(FeedbackEvent.NAVIGATE)
             return chat
 
-    def step_discover_chat(self, delta: int) -> DiscoverChat | None:
-        chats = self.discover.library.visible_chats(
-            include_archived=self.workspace.show_archived_chats
-        )
+    def step_chat(self, delta: int) -> Chat | None:
+        chats = self.chat.library.visible_chats(include_archived=self.workspace.show_archived_chats)
         if not chats:
             return None
-        current = self.discover.library.selected_chat
+        current = self.chat.library.selected_chat
         index = next((i for i, item in enumerate(chats) if current and item.id == current.id), 0)
         next_index = (index + delta) % len(chats)
-        return self.select_discover_chat(chats[next_index].id)
+        return self.select_chat(chats[next_index].id)
 
-    def send_discover_message(
+    def send_chat_message(
         self,
         text: str,
         *,
@@ -5041,17 +5035,17 @@ class IdeService:
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
         include_pending_attachments: bool = True,
-    ) -> DiscoverChat | None:
+    ) -> Chat | None:
         staged_images = (
-            self.discover.library.clear_pending_images() if include_pending_attachments else ()
+            self.chat.library.clear_pending_images() if include_pending_attachments else ()
         )
         staged_files = (
-            self.discover.library.clear_pending_files() if include_pending_attachments else ()
+            self.chat.library.clear_pending_files() if include_pending_attachments else ()
         )
         merged_images = tuple(dict.fromkeys((*staged_images, *image_paths)))
         merged_files = tuple(dict.fromkeys((*staged_files, *file_paths)))
-        context, ide_snapshot = build_discover_ide_snapshot(self)
-        sent = self.discover.send_message(
+        context, ide_snapshot = build_chat_ide_snapshot(self)
+        sent = self.chat.send_message(
             text,
             context,
             self.project.root,
@@ -5063,35 +5057,35 @@ class IdeService:
         )
         if sent is None:
             for path in staged_images:
-                self.discover.library.add_pending_image(path)
+                self.chat.library.add_pending_image(path)
             for path in staged_files:
-                self.discover.library.add_pending_file(path)
+                self.chat.library.add_pending_file(path)
             return None
         self._save_state()
         self.emit(FeedbackEvent.CREATE)
-        return self.discover.library.selected_chat
+        return self.chat.library.selected_chat
 
-    def create_spec_from_discover(self, chat_id: str | None = None) -> Specification | None:
+    def create_spec_from_chat(self, chat_id: str | None = None) -> Specification | None:
         chat = (
-            self.discover.library.find_chat(chat_id)
+            self.chat.library.find_chat(chat_id)
             if chat_id is not None
-            else self.discover.library.selected_chat
+            else self.chat.library.selected_chat
         )
         if chat is None:
             return None
         summary = chat.messages[-1].content.strip() if chat.messages else chat.title
         end_state = summary[:280].strip() or chat.title
         spec = self.create_spec(end_state)
-        self.select_panel('spec')
+        self.select_panel('build')
         return spec
 
-    def create_plan_from_discover(
+    def create_plan_from_chat(
         self, chat_id: str | None = None, spec_id: str | None = None
     ) -> Plan | None:
         chat = (
-            self.discover.library.find_chat(chat_id)
+            self.chat.library.find_chat(chat_id)
             if chat_id is not None
-            else self.discover.library.selected_chat
+            else self.chat.library.selected_chat
         )
         spec = (
             self.planning.library.find_spec(spec_id)
@@ -5099,7 +5093,7 @@ class IdeService:
             else self.planning.library.selected_spec
         )
         if chat is None or spec is None:
-            self.show_notice('Select a Spec first to create a Plan from Discover')
+            self.show_notice('Select a Spec first to create a Plan from Chat')
             return None
         planned_state = (
             chat.messages[-1].content.strip()[:280]
@@ -5108,7 +5102,7 @@ class IdeService:
         )
         plan = self.create_plan(chat.title[:60], planned_state, spec_id=spec.id)
         self.workspace.spec_plans_expanded = True
-        self.select_panel('spec')
+        self.select_panel('build')
         self.set_spec_focus_area('detail')
         return plan
 
@@ -5159,18 +5153,18 @@ class IdeService:
             return matches[0]
         return None
 
-    def _resolve_chat_reference(self, raw_ref: str) -> DiscoverChat | None:
+    def _resolve_chat_reference(self, raw_ref: str) -> Chat | None:
         cleaned = unquote(raw_ref).strip()
         if not cleaned:
             return None
-        for chat in self.discover.library.chats:
+        for chat in self.chat.library.chats:
             if chat.id == cleaned:
                 return chat
         lowered = cleaned.casefold()
-        for chat in self.discover.library.chats:
+        for chat in self.chat.library.chats:
             if chat.title.casefold() == lowered:
                 return chat
-        for chat in self.discover.library.chats:
+        for chat in self.chat.library.chats:
             if lowered in chat.title.casefold():
                 return chat
         return None
@@ -5268,7 +5262,7 @@ class IdeService:
             )
         return None
 
-    def _sanitize_discover_links(self, raw_links: Sequence[IdeLink]) -> tuple[IdeLink, ...]:
+    def _sanitize_chat_links(self, raw_links: Sequence[IdeLink]) -> tuple[IdeLink, ...]:
         valid_links: list[IdeLink] = []
         for link in raw_links:
             canonical = self._canonicalize_ide_link(link)
@@ -5332,10 +5326,10 @@ class IdeService:
                     self.show_notice(f'Chat not found: {link.target}')
                     self.emit(FeedbackEvent.ERROR)
                     return False
-                self.select_discover_chat(chat.id)
+                self.select_chat(chat.id)
                 if chat.archived:
                     self.workspace.show_archived_chats = True
-                self.select_panel('discover')
+                self.select_panel('chat')
                 return True
             if link.kind == 'spec':
                 spec = resolve_spec_reference(self, link.target) if link.target.strip() else None
@@ -5345,7 +5339,7 @@ class IdeService:
                     return False
                 self.planning.select_spec(spec.id)
                 self._reveal_archived_ancestors(spec=spec)
-                self.select_panel('spec')
+                self.select_panel('build')
                 return True
             if link.kind == 'plan':
                 located_plan = (
@@ -5359,7 +5353,7 @@ class IdeService:
                 self._reveal_archived_ancestors(spec=spec, plan=plan)
                 self.planning.select_plan(plan.id)
                 self.workspace.spec_plans_expanded = True
-                self.select_panel('spec')
+                self.select_panel('build')
                 self.set_spec_focus_area('detail')
                 return True
             if link.kind == 'task':
@@ -5372,7 +5366,7 @@ class IdeService:
                 self._reveal_archived_ancestors(spec=spec, plan=plan, task=task)
                 self.planning.select_task(task.id)
                 self.workspace.spec_plans_expanded = True
-                self.select_panel('spec')
+                self.select_panel('build')
                 self.set_spec_focus_area('detail')
                 return True
             if link.kind == 'deviation':
@@ -5383,7 +5377,7 @@ class IdeService:
                     return False
                 spec, _plan, _task, deviation_id = located_dev
                 self._reveal_archived_ancestors(spec=spec)
-                self.select_panel('spec')
+                self.select_panel('build')
                 return self.inspect_deviation(deviation_id) is not None
             if link.kind == 'setting':
                 resolved = self._resolve_setting_reference(link.target)
@@ -5410,7 +5404,7 @@ class IdeService:
             self.workspace.is_animating
             or self.workspace_service.is_stats_animating
             or self.settings.is_animating
-            or self.discover.library.is_animating
+            or self.chat.library.is_animating
         ):
             return True
         if self.workspace.system_dropdown_open and self.workspace.agent_metrics.is_animating:
@@ -5447,9 +5441,9 @@ class IdeService:
             or selected_spec.has_approval_countdown
         ):
             return True
-        selected_chat = self.discover.library.selected_chat
+        selected_chat = self.chat.library.selected_chat
         return bool(
-            self.workspace.active_panel == 'discover'
+            self.workspace.active_panel == 'chat'
             and selected_chat is not None
             and selected_chat.running
         )
@@ -5466,7 +5460,7 @@ class IdeService:
             candidates.append(GIT_STATUS_POLL_WAKE_SECONDS)
         if self._read_worker is not None and self._read_worker.pending:
             candidates.append(GIT_STATUS_POLL_WAKE_SECONDS)
-        if self.discover.is_running or self.discover.library.running_chat_count > 0:
+        if self.chat.is_running or self.chat.library.running_chat_count > 0:
             candidates.append(0.25)
         if self._state_dirty:
             candidates.append(max(0.0, self._save_debounce_remaining))
@@ -5674,12 +5668,12 @@ class IdeService:
             self.explorer.refresh_tree()
             self.explorer_refresh_git_changes()
 
-        discover_completed = self.discover.poll(active_panel=self.workspace.active_panel)
-        if discover_completed:
+        chat_completed = self.chat.poll(active_panel=self.workspace.active_panel)
+        if chat_completed:
             created_specs = 0
             created_plans = 0
             applied_actions = 0
-            for outcome in discover_completed:
+            for outcome in chat_completed:
                 if self._usage_monitor is None:
                     self.workspace_service.record_agent_usage(turns=1)
                 else:
@@ -5712,7 +5706,7 @@ class IdeService:
                         if not new_spec.criteria:
                             self.planning.add_criterion(f'Achieve: {new_spec.title}', new_spec.id)
                         if not new_spec.zero_state_ready:
-                            new_spec.complete_zero_state(['Scoped from Discover conversation'])
+                            new_spec.complete_zero_state(['Scoped from Chat conversation'])
                     target_spec = new_spec
                     self.workspace.spec_list_scroll = 0
                     created_specs += 1
@@ -5743,20 +5737,18 @@ class IdeService:
                             IdeLink(label=new_plan.name, kind='plan', target=new_plan.id)
                         )
                 if outcome.actions:
-                    action_count, action_links = apply_discover_workspace_actions(
-                        self, outcome.actions
-                    )
+                    action_count, action_links = apply_chat_workspace_actions(self, outcome.actions)
                     applied_actions += action_count
                     extra_links.extend(action_links)
                 with suppress(DandyUsageError):
-                    replied_chat = self.discover.library.find_chat(outcome.chat_id)
+                    replied_chat = self.chat.library.find_chat(outcome.chat_id)
                     existing_links = (
                         replied_chat.messages[-1].links
                         if replied_chat.messages and replied_chat.messages[-1].role == 'assistant'
                         else ()
                     )
-                    sanitized_links = self._sanitize_discover_links((*existing_links, *extra_links))
-                    self.discover.set_last_assistant_links(outcome.chat_id, sanitized_links)
+                    sanitized_links = self._sanitize_chat_links((*existing_links, *extra_links))
+                    self.chat.set_last_assistant_links(outcome.chat_id, sanitized_links)
             if created_specs or created_plans or applied_actions:
                 parts: list[str] = []
                 if created_specs:
@@ -5765,17 +5757,17 @@ class IdeService:
                     parts.append(f'{created_plans} plan(s)')
                 if applied_actions:
                     parts.append(f'{applied_actions} IDE action(s)')
-                self.show_notice(f'Discover applied {", ".join(parts)}')
+                self.show_notice(f'Chat applied {", ".join(parts)}')
             self._save_state()
             state_saved = True
             self.emit(FeedbackEvent.COMPLETE)
-            for outcome in discover_completed:
+            for outcome in chat_completed:
                 if outcome.success:
-                    chat_label = outcome.chat_title or 'Discover'
+                    chat_label = outcome.chat_title or 'Chat'
                     self.notify(
                         Notification(
-                            kind=NotificationKind.DISCOVER_REPLY,
-                            title=f'Discover Reply · {chat_label}',
+                            kind=NotificationKind.CHAT_REPLY,
+                            title=f'Chat Reply · {chat_label}',
                             body=outcome.reply_preview or 'Assistant finished replying',
                         )
                     )
@@ -5783,13 +5775,13 @@ class IdeService:
                     self.notify(
                         Notification(
                             kind=NotificationKind.ERROR,
-                            title='Discover Error',
-                            body=outcome.reply_preview or 'Discover request failed',
+                            title='Chat Error',
+                            body=outcome.reply_preview or 'Chat request failed',
                             urgency=NotificationUrgency.CRITICAL,
                         )
                     )
 
-        if self.discover.poll_titles():
+        if self.chat.poll_titles():
             self._save_state()
             state_saved = True
 
@@ -5810,10 +5802,10 @@ class IdeService:
             if self._save_debounce_remaining <= 0.0:
                 self._flush_state()
 
-        active_workers = self.planning.active_worker_count + self.discover.active_worker_count
+        active_workers = self.planning.active_worker_count + self.chat.active_worker_count
         self.workspace_service.tick(dt, active_workers=active_workers)
         self._tick_pending_inspector_advances(dt)
-        self.discover.tick(dt, animated=self.settings.animations)
+        self.chat.tick(dt, animated=self.settings.animations)
         self.explorer.tick(dt, animated=self.settings.animations)
         self.palette.tick(dt, animated=self.settings.animations)
         self.console.tick(dt, animated=self.settings.animations)
@@ -5900,13 +5892,13 @@ class IdeService:
                     else None
                 ),
             },
-            'discover': {
-                'chat_count': len(self.discover.library.chats),
-                'active_chat_count': len(self.discover.library.active_chats),
-                'archived_chat_count': self.discover.library.archived_chat_count,
-                'selected_chat_id': self.discover.library.selected_chat_id,
-                'running_chat_count': self.discover.library.running_chat_count,
-                'unread_chat_count': self.discover.library.unread_chat_count,
+            'chat': {
+                'chat_count': len(self.chat.library.chats),
+                'active_chat_count': len(self.chat.library.active_chats),
+                'archived_chat_count': self.chat.library.archived_chat_count,
+                'selected_chat_id': self.chat.library.selected_chat_id,
+                'running_chat_count': self.chat.library.running_chat_count,
+                'unread_chat_count': self.chat.library.unread_chat_count,
             },
             'planning': {
                 'spec_count': len(self.planning.library.specifications),
@@ -6018,11 +6010,11 @@ class IdeService:
                 project_data = data
         if project_data:
             self.planning.library = SpecificationLibrary.from_dict(project_data)
-            self._reconcile_archive_selection('spec')
-            raw_discover = project_data.get('discover')
-            if isinstance(raw_discover, dict):
-                self.discover.library = DiscoverLibrary.from_dict(raw_discover)
-                self.discover.library.reconcile_selection(
+            self._reconcile_archive_selection('build')
+            raw_chat = project_data.get('chat')
+            if isinstance(raw_chat, dict):
+                self.chat.library = ChatLibrary.from_dict(raw_chat)
+                self.chat.library.reconcile_selection(
                     include_archived=self.workspace.show_archived_chats
                 )
             tree_width = project_data.get('tree_width')
@@ -6044,8 +6036,6 @@ class IdeService:
             if isinstance(raw_agent_metrics, dict):
                 self.workspace.agent_metrics = AgentMetrics.from_dict(raw_agent_metrics)
             saved_panel = project_data.get('active_panel')
-            if saved_panel == 'plan':
-                saved_panel = 'spec'
             if isinstance(saved_panel, str) and saved_panel in PANEL_IDS:
                 self.workspace_service.select_panel(saved_panel)
             saved_diff_split = project_data.get('diff_side_by_side')
@@ -6096,7 +6086,7 @@ class IdeService:
         if self._state_repository is None:
             return
         entry = self.planning.library.to_dict()
-        entry['discover'] = self.discover.library.to_dict()
+        entry['chat'] = self.chat.library.to_dict()
         entry['tree_width'] = self.explorer.explorer.tree_width
         entry['console_height'] = self.console.console.expanded_height
         entry['terminal_height'] = self.terminal.drawer.expanded_height

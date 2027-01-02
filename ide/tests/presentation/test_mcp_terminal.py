@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from mcp import Client
 
-from dandy_ide.application.discover.workspace_bridge import build_discover_ide_snapshot
+from dandy_ide.application.chat.workspace_bridge import build_chat_ide_snapshot
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.theme import DEFAULT_THEME
 from dandy_ide.infrastructure.connection_monitor import DefaultConnectionMonitor
@@ -68,7 +68,7 @@ async def test_mcp_and_discover_can_always_read_terminal_even_in_read_only_mode(
             assert 'pytest: 12 passed' in tabs[0]['panes'][0]['output']
 
         # Always readable via Discover snapshot & ReadTerminalTool
-        _summary, discover_snapshot = build_discover_ide_snapshot(ide)
+        _summary, discover_snapshot = build_chat_ide_snapshot(ide)
         tools = build_ide_inspection_tools(discover_snapshot)
         read_terminal_cls = next(cls for cls in tools if cls.name == 'read_terminal')
         rendered = read_terminal_cls().handle()

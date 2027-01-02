@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pygame
 
-from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.chat.links import IdeLink
 from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.planning import Specification, SpecificationLibrary, WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
@@ -14,7 +14,7 @@ from dandy_ide.infrastructure.workspace_renderer.geometry import (
     SelectableLineHit,
     hovered_vertical_row_index,
 )
-from dandy_ide.infrastructure.workspace_renderer.layout.spec import wrap_criterion_text
+from dandy_ide.infrastructure.workspace_renderer.layout.build import wrap_criterion_text
 from dandy_ide.infrastructure.workspace_renderer.markdown.markdown import (
     MeasuredMarkdown,
     draw_markdown,
@@ -39,8 +39,8 @@ from dandy_ide.infrastructure.workspace_renderer.planning.timing_ui import (
     draw_timing_section,
     format_timing_pill_label,
 )
-from dandy_ide.infrastructure.workspace_renderer.spec.crucible_ui import draw_tension_banner
-from dandy_ide.infrastructure.workspace_renderer.spec.execution_ui import (
+from dandy_ide.infrastructure.workspace_renderer.build.crucible_ui import draw_tension_banner
+from dandy_ide.infrastructure.workspace_renderer.build.execution_ui import (
     MeasuredPlansSection,
     draw_deviation_banner,
     draw_plans_section,
@@ -648,7 +648,7 @@ def _draw_discovery_context_section(
                 src_label,
                 solid=False,
                 hovered=src_hovered,
-                icon_name='panels/discover',
+                icon_name='panels/chat',
             )
         else:
             draw_ghost_button(
@@ -657,7 +657,7 @@ def _draw_discovery_context_section(
                 '',
                 color=theme.icon_active if src_hovered else theme.icon,
                 hovered=src_hovered,
-                icon_name='panels/discover',
+                icon_name='panels/chat',
             )
     if ctx_active:
         painter.wrapped_field(

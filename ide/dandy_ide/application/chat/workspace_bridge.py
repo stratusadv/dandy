@@ -4,10 +4,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from dandy_ide.domain.agent import DiscoverWorkspaceAction
+    from dandy_ide.domain.agent import ChatWorkspaceAction
     from dandy_ide.application.ide_service import IdeService
 
-from dandy_ide.domain.discover import IdeLink
+from dandy_ide.domain.chat import IdeLink
 from dandy_ide.domain.exceptions import DandyExternalError, DandyUsageError
 from dandy_ide.domain.explorer import EXPLORE_MODE_CHANGES, EXPLORE_MODE_HISTORY
 from dandy_ide.domain.palette import discover_just_recipes
@@ -54,7 +54,7 @@ def _relative_or_raw(path: str | None, root: str) -> str | None:
         return path
 
 
-# Dynamic seam: serialized IDE state snapshots are JSON-compatible dicts passed to Discover tools.
+# Dynamic seam: serialized IDE state snapshots are JSON-compatible dicts passed to Chat tools.
 
 
 def _serialize_plan(
@@ -166,7 +166,7 @@ def _serialize_spec(
     }
 
 
-def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
+def build_chat_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
     """Build a compact prompt header plus a thread-safe full IDE state snapshot."""
     library = ide.planning.library
     selected_spec = library.selected_spec
@@ -174,7 +174,7 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
     selected_spec_id = selected_spec.id if selected_spec is not None else None
     selected_plan_id = selected_plan.id if selected_plan is not None else None
 
-    # measured: cap archived specs in the Discover snapshot (keeping all active specs + selected
+    # measured: cap archived specs in the Chat snapshot (keeping all active specs + selected
     # spec + most recent archived specs) to prevent O(all historical plans/tasks) stalls per turn.
     active_specs = library.active_specs
     archived_specs = library.archived_specs
@@ -239,8 +239,9 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
             commit_parts.append(
                 'Files:\n'
                 + '\n'.join(
-                    f'  {f.status_code} {f.path} (+{f.additions}/-{f.deletions})'
-                    for f in git_changes.active_commit_files[:40]
+                    f'  {commit_file.status_code} {commit_file.path} '
+                    f'(+{commit_file.additions}/-{commit_file.deletions})'
+                    for commit_file in git_changes.active_commit_files[:40]
                 )
             )
         combined_commit = '\n\n'.join(commit_parts)
@@ -287,9 +288,9 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
         for entry in ide.console.console.entries[-MAX_CONSOLE_SNAPSHOT_ENTRIES:]
     ]
 
-    selected_chat_id = ide.discover.library.selected_chat_id
-    all_chats = list(ide.discover.library.active_chats) + [
-        c for c in ide.discover.library.chats if c.archived
+    selected_chat_id = ide.chat.library.selected_chat_id
+    all_chats = list(ide.chat.library.active_chats) + [
+        chat_item for chat_item in ide.chat.library.chats if chat_item.archived
     ]
     serialized_chats: list[dict[str, Any]] = []
     for chat in all_chats[:MAX_CHAT_SNAPSHOT_COUNT]:
@@ -376,7 +377,7 @@ def build_discover_ide_snapshot(ide: IdeService) -> tuple[str, dict[str, Any]]:
             'active_task': active_task_info,
             'queued_task_count': ide.planning.queued_task_count,
             'active_worker_count': (
-                ide.planning.active_worker_count + ide.discover.active_worker_count
+                ide.planning.active_worker_count + ide.chat.active_worker_count
             ),
             'resumable_plan_id': ide.planning.resumable_plan_id or '',
             'selected_spec_id': selected_spec_id or '',
@@ -480,10 +481,10 @@ def resolve_plan_reference(ide: IdeService, raw_ref: str) -> tuple[Specification
     return None
 
 
-def apply_discover_workspace_actions(
-    ide: IdeService, actions: tuple[DiscoverWorkspaceAction, ...]
+def apply_chat_workspace_actions(
+    ide: IdeService, actions: tuple[ChatWorkspaceAction, ...]
 ) -> tuple[int, list[IdeLink]]:
-    """Apply queued Discover workspace intents safely on the main IDE thread."""
+    """Apply queued Chat workspace intents safely on the main IDE thread."""
     applied = 0
     links: list[IdeLink] = []
 
@@ -532,16 +533,16 @@ def apply_discover_workspace_actions(
                 if located is None:
                     continue
                 _spec, plan = located
-                op = (item.operation or 'update').strip().lower()
+                operation = (item.operation or 'update').strip().lower()
                 did_change = False
-                if op == 'promote':
+                if operation == 'promote':
                     did_change = bool(ide.promote_plan(plan.id))
-                elif op == 'demote':
+                elif operation == 'demote':
                     did_change = bool(ide.demote_plan(plan.id))
-                elif op == 'archive':
+                elif operation == 'archive':
                     ide.set_plan_archived(True, plan.id)
                     did_change = True
-                elif op == 'unarchive':
+                elif operation == 'unarchive':
                     ide.set_plan_archived(False, plan.id)
                     did_change = True
                 else:
@@ -730,7 +731,7 @@ def apply_discover_workspace_actions(
                         spec, plan = located
                         ide.select_plan(plan.id, spec_id=spec.id)
                         ide.workspace.spec_plans_expanded = True
-                        ide.select_panel('spec')
+                        ide.select_panel('build')
                         ide.set_spec_focus_area('detail')
                         applied += 1
                         links.append(IdeLink(label=plan.name, kind='plan', target=plan.id))
@@ -738,13 +739,9 @@ def apply_discover_workspace_actions(
                     spec = resolve_spec_reference(ide, item.spec_id)
                     if spec is not None:
                         ide.select_spec(spec.id)
-                        ide.select_panel('spec')
+                        ide.select_panel('build')
                         applied += 1
                         links.append(IdeLink(label=spec.title, kind='spec', target=spec.id))
-                elif panel == 'plan':
-                    ide.workspace.spec_plans_expanded = True
-                    ide.select_panel('spec')
-                    applied += 1
                 elif panel in PANEL_IDS:
                     ide.select_panel(panel)
                     applied += 1

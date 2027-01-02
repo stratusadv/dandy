@@ -370,12 +370,12 @@ def _collect_process_entries(service: Any, *, include_thread_stacks: bool) -> li
         )
 
     bot_runner = getattr(planning, '_bot', None) or getattr(
-        getattr(service, 'discover', None), '_bot', None
+        getattr(service, 'chat', None), '_bot', None
     )
     if bot_runner is not None:
         bot_futures = dict(getattr(bot_runner, '_futures', {}) or {})
         active_agents = getattr(bot_runner, '_active_agents', set()) or set()
-        browser_sessions = dict(getattr(bot_runner, '_discover_browser_sessions', {}) or {})
+        browser_sessions = dict(getattr(bot_runner, '_chat_browser_sessions', {}) or {})
         in_flight = [
             f'{job_id[:8]} ({kind})'
             for job_id, (kind, future) in bot_futures.items()

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 import inspect
 from typing import Any
 
-from dandy_ide.domain.agent import DiscoverWorkspaceAction, GeneratedPlanDraft, GeneratedSpecDraft
+from dandy_ide.domain.agent import ChatWorkspaceAction, GeneratedPlanDraft, GeneratedSpecDraft
 from dandy_ide.domain.console import (
     AgentConsole,
     ConsoleEntry,
@@ -10,10 +10,10 @@ from dandy_ide.domain.console import (
     console_entry_from_beat,
     current_timestamp,
 )
-from dandy_ide.domain.discover import (
-    DiscoverChat,
-    DiscoverLibrary,
-    DiscoverMessage,
+from dandy_ide.domain.chat import (
+    Chat,
+    ChatLibrary,
+    ChatMessage,
     IdeLink,
     deduplicate_ide_links,
     parse_ide_links,
@@ -23,25 +23,25 @@ from dandy_ide.domain.repositories import BotRunner
 
 
 @dataclass(frozen=True)
-class DiscoverReplyOutcome:
+class ChatReplyOutcome:
     chat_id: str
     specs: tuple[GeneratedSpecDraft, ...] = ()
     plans: tuple[GeneratedPlanDraft, ...] = ()
-    actions: tuple[DiscoverWorkspaceAction, ...] = ()
+    actions: tuple[ChatWorkspaceAction, ...] = ()
     success: bool = True
     chat_title: str = ''
     reply_preview: str = ''
 
 
-class DiscoverService:
+class ChatService:
     def __init__(
         self,
         bot_runner: BotRunner,
-        library: DiscoverLibrary | None = None,
+        library: ChatLibrary | None = None,
         console: AgentConsole | None = None,
     ) -> None:
         self._bot = bot_runner
-        self.library = library if library is not None else DiscoverLibrary()
+        self.library = library if library is not None else ChatLibrary()
         self._console = console
         self._pending_jobs: dict[str, str] = {}
         self._pending_title_jobs: dict[str, str] = {}
@@ -60,12 +60,12 @@ class DiscoverService:
     def reset(self) -> None:
         self._pending_jobs.clear()
         self._pending_title_jobs.clear()
-        self.library = DiscoverLibrary()
+        self.library = ChatLibrary()
 
-    def create_chat(self, title: str = 'New Chat') -> DiscoverChat:
+    def create_chat(self, title: str = 'New Chat') -> Chat:
         return self.library.create_chat(title=title)
 
-    def select_chat(self, chat_id: str) -> DiscoverChat:
+    def select_chat(self, chat_id: str) -> Chat:
         return self.library.select_chat(chat_id)
 
     def set_search(self, query: str) -> None:
@@ -102,7 +102,7 @@ class DiscoverService:
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
         challenge_level: str = 'balanced',
-    ) -> DiscoverMessage | None:
+    ) -> ChatMessage | None:
         cleaned = text.strip()
         cleaned_images = tuple(path.strip() for path in image_paths if path.strip())
         cleaned_files = tuple(path.strip() for path in file_paths if path.strip())
@@ -136,12 +136,12 @@ class DiscoverService:
             extra_kwargs['image_paths'] = cleaned_images
         if cleaned_files:
             extra_kwargs['file_paths'] = cleaned_files
-        sig = inspect.signature(self._bot.start_discover_reply)
+        sig = inspect.signature(self._bot.start_chat_reply)
         if 'challenge_level' in sig.parameters or any(
             param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
         ):
             extra_kwargs['challenge_level'] = challenge_level
-        job_id = self._bot.start_discover_reply(
+        job_id = self._bot.start_chat_reply(
             prompt_text,
             history,
             context,
@@ -167,7 +167,7 @@ class DiscoverService:
                 ConsoleEntry(
                     timestamp=current_timestamp(),
                     kind=ConsoleEntryKind.BOT,
-                    source='Discover',
+                    source='Chat',
                     message=f"Chat '{chat.title}': {preview}",
                 )
             )
@@ -183,7 +183,7 @@ class DiscoverService:
         last = chat.messages[-1]
         if last.role != 'assistant':
             return
-        chat.messages[-1] = DiscoverMessage(
+        chat.messages[-1] = ChatMessage(
             role=last.role,
             content=last.content,
             timestamp=last.timestamp,
@@ -203,15 +203,15 @@ class DiscoverService:
         if last.role != 'assistant':
             return
         merged = deduplicate_ide_links((*last.links, *extra_links))
-        chat.messages[-1] = DiscoverMessage(
+        chat.messages[-1] = ChatMessage(
             role=last.role, content=last.content, timestamp=last.timestamp, links=merged
         )
 
-    def poll(self, *, active_panel: str) -> list[DiscoverReplyOutcome]:
+    def poll(self, *, active_panel: str) -> list[ChatReplyOutcome]:
         if self._console is not None:
-            for beat in self._bot.drain_activity(channel='discover'):
-                self._console.append(console_entry_from_beat(beat, session_key='discover'))
-        completed: list[DiscoverReplyOutcome] = []
+            for beat in self._bot.drain_activity(channel='chat'):
+                self._console.append(console_entry_from_beat(beat, session_key='chat'))
+        completed: list[ChatReplyOutcome] = []
         for job_id, chat_id in list(self._pending_jobs.items()):
             result = self._bot.poll(job_id)
             if result is None:
@@ -230,7 +230,7 @@ class DiscoverService:
                     else (result.error or 'No reply available.')
                 )
             )
-            is_viewing = active_panel == 'discover' and self.library.selected_chat_id == chat.id
+            is_viewing = active_panel == 'chat' and self.library.selected_chat_id == chat.id
             chat.add_assistant_message(
                 reply, links=parse_ide_links(reply), mark_unread=not is_viewing
             )
@@ -238,7 +238,7 @@ class DiscoverService:
                 self._start_title_job(chat, reply)
             reply_first_line = (reply.strip().splitlines() or ['Reply ready'])[0]
             completed.append(
-                DiscoverReplyOutcome(
+                ChatReplyOutcome(
                     chat_id=chat.id,
                     specs=result.specs if result.success else (),
                     plans=result.plans if result.success else (),
@@ -253,7 +253,7 @@ class DiscoverService:
                     ConsoleEntry(
                         timestamp=current_timestamp(),
                         kind=(ConsoleEntryKind.BOT if result.success else ConsoleEntryKind.ERROR),
-                        source='Discover',
+                        source='Chat',
                         message=(
                             f"Replied in '{chat.title}'"
                             if result.success
@@ -263,7 +263,7 @@ class DiscoverService:
                 )
         return completed
 
-    def _start_title_job(self, chat: DiscoverChat, assistant_reply: str) -> None:
+    def _start_title_job(self, chat: Chat, assistant_reply: str) -> None:
         latest_user = next(
             (message.content for message in reversed(chat.messages[:-1]) if message.role == 'user'),
             '',
@@ -274,7 +274,7 @@ class DiscoverService:
             if existing_chat_id == chat.id:
                 del self._pending_title_jobs[existing_job_id]
         try:
-            job_id = self._bot.start_discover_title(latest_user, assistant_reply, chat.title)
+            job_id = self._bot.start_chat_title(latest_user, assistant_reply, chat.title)
         except Exception:
             # Declared best-effort boundary (verified-live): chat title summarization must never disrupt replies.
             return

@@ -135,13 +135,13 @@ from dandy_ide.presentation.input_routing import (
     ToggleFullScreen,
     ToggleMaximizeWindow,
     UndoField,
+    build,
+    chat,
     code_editor,
     commands,
-    discover,
     explorer,
     overlays,
     page_step_for_capacity,
-    spec,
     terminal,
     text_entry,
     top_bar,
@@ -154,16 +154,16 @@ _PANEL_BY_FIELD: dict[str, str] = {
     'explore_find': 'explore',
     'explore_goto_line': 'explore',
     'git_commit_message': 'explore',
-    'discover_search': 'discover',
-    'discover_input': 'discover',
-    'spec_search': 'spec',
-    'spec_end_state': 'spec',
-    'spec_new_name': 'spec',
-    'spec_edit_name': 'spec',
-    'spec_edit_end_state': 'spec',
-    'spec_edit_context': 'spec',
-    'spec_criterion': 'spec',
-    'spec_steer': 'spec',
+    'chat_search': 'chat',
+    'chat_input': 'chat',
+    'spec_search': 'build',
+    'spec_end_state': 'build',
+    'spec_new_name': 'build',
+    'spec_edit_name': 'build',
+    'spec_edit_end_state': 'build',
+    'spec_edit_context': 'build',
+    'spec_criterion': 'build',
+    'spec_steer': 'build',
 }
 
 _REDRAW_EVENT_NAMES: tuple[str, ...] = (
@@ -291,15 +291,13 @@ class WorkspaceApp:
             self._last_spec_list_key: tuple[str | None, int | None, str | None] | None = (
                 self._spec_list_focus_key()
             )
-            self._last_discover_chat_key: tuple[str | None, int | None] | None = (
-                self._discover_chat_focus_key()
-            )
+            self._last_chat_key: tuple[str | None, int | None] | None = self._chat_focus_key()
             self.creating_spec: bool = False
             self.service.set_window_focused(bool(pygame.key.get_focused()))
             self._spec_draft_name: str = ''
             self._spec_draft_end_state: str = ''
-            self._discover_drafts: dict[str | None, str] = {}
-            self._last_discover_draft_key: str | None = self._discover_draft_key()
+            self._chat_drafts: dict[str | None, str] = {}
+            self._last_chat_draft_key: str | None = self._chat_draft_key()
             self._last_project_root: str = self.service.project.root
             self._last_workspace_reset_count: int = self.service.workspace.reset_count
             self._dragging_splitter: bool = False
@@ -533,26 +531,26 @@ class WorkspaceApp:
             'active_effects': tuple(active_effects),
         }
 
-    def _discover_draft_key(self) -> str | None:
-        selected_chat = self.service.discover.library.selected_chat
+    def _chat_draft_key(self) -> str | None:
+        selected_chat = self.service.chat.library.selected_chat
         return selected_chat.id if selected_chat is not None else None
 
-    def _current_discover_draft(self) -> str:
-        return self._discover_drafts.get(self._discover_draft_key(), '')
+    def _current_chat_draft(self) -> str:
+        return self._chat_drafts.get(self._chat_draft_key(), '')
 
-    def _set_current_discover_draft(self, draft_text: str) -> None:
-        draft_key = self._discover_draft_key()
+    def _set_current_chat_draft(self, draft_text: str) -> None:
+        draft_key = self._chat_draft_key()
         if draft_text:
-            self._discover_drafts[draft_key] = draft_text
+            self._chat_drafts[draft_key] = draft_text
         else:
-            self._discover_drafts.pop(draft_key, None)
+            self._chat_drafts.pop(draft_key, None)
 
-    def _clear_current_discover_draft(self, *, extra_key: str | None = None) -> None:
-        self._discover_drafts.pop(self._discover_draft_key(), None)
+    def _clear_current_chat_draft(self, *, extra_key: str | None = None) -> None:
+        self._chat_drafts.pop(self._chat_draft_key(), None)
         if extra_key is not None:
-            self._discover_drafts.pop(extra_key, None)
+            self._chat_drafts.pop(extra_key, None)
         else:
-            self._discover_drafts.pop(None, None)
+            self._chat_drafts.pop(None, None)
 
     def _clear_spec_create_draft(self) -> None:
         self.creating_spec = False
@@ -561,7 +559,7 @@ class WorkspaceApp:
         self.service.clear_spec_pending_images()
 
     def _clear_all_drafts(self) -> None:
-        self._discover_drafts.clear()
+        self._chat_drafts.clear()
         self._clear_spec_create_draft()
 
     def _blur_field(self) -> None:
@@ -742,19 +740,21 @@ class WorkspaceApp:
                 else:
                     notice = 'Copied file to clipboard'
                 return self._copy_payload(text, notice)
-        elif panel == 'discover':
-            chat = service.discover.library.selected_chat
-            if chat is not None and chat.messages:
+        elif panel == 'chat':
+            chat_item = service.chat.library.selected_chat
+            if chat_item is not None and chat_item.messages:
                 assistant_messages = [
-                    msg for msg in chat.messages if msg.role == 'assistant' and msg.content
+                    msg for msg in chat_item.messages if msg.role == 'assistant' and msg.content
                 ]
-                chosen = assistant_messages[-1] if assistant_messages else chat.messages[-1]
+                chosen = assistant_messages[-1] if assistant_messages else chat_item.messages[-1]
                 if chosen.content:
                     return self._copy_payload(chosen.content, 'Copied message to clipboard')
-        elif panel == 'spec':
-            spec = service.planning.library.selected_spec
-            if spec is not None and (spec.end_state or spec.title):
-                return self._copy_payload(spec.end_state or spec.title, 'Copied spec to clipboard')
+        elif panel == 'build':
+            spec_item = service.planning.library.selected_spec
+            if spec_item is not None and (spec_item.end_state or spec_item.title):
+                return self._copy_payload(
+                    spec_item.end_state or spec_item.title, 'Copied spec to clipboard'
+                )
         return False
 
     def _viewport_lines(self, surface: str) -> tuple[str, ...]:
@@ -777,13 +777,19 @@ class WorkspaceApp:
             return workspace.inspected_question_id
         if surface == 'tension_inspector':
             return workspace.inspected_tension_id
-        if surface == 'discover':
-            chat = self.service.discover.library.selected_chat
-            return chat.id if (workspace.active_panel == 'discover' and chat is not None) else None
+        if surface == 'chat':
+            chat_item = self.service.chat.library.selected_chat
+            return (
+                chat_item.id
+                if (workspace.active_panel == 'chat' and chat_item is not None)
+                else None
+            )
         if surface == 'spec':
             spec_obj = self.service.planning.library.selected_spec
             return (
-                spec_obj.id if (workspace.active_panel == 'spec' and spec_obj is not None) else None
+                spec_obj.id
+                if (workspace.active_panel == 'build' and spec_obj is not None)
+                else None
             )
         if surface == 'explore_markdown':
             explorer_state = self.service.explorer.explorer
@@ -828,8 +834,10 @@ class WorkspaceApp:
             and self.service.explorer.explorer.is_reading_markdown
         ):
             preferred_surface = 'explore_markdown'
-        elif workspace.active_panel in ('discover', 'spec'):
-            preferred_surface = workspace.active_panel
+        elif workspace.active_panel == 'chat':
+            preferred_surface = 'chat'
+        elif workspace.active_panel == 'build':
+            preferred_surface = 'spec'
         if preferred_surface is None:
             return False
         document = documents.get(preferred_surface)
@@ -998,8 +1006,8 @@ class WorkspaceApp:
         speed_factor = max(0.35, min(3.5, abs(overshoot) / 28.0))
         direction = 1.0 if overshoot > 0 else -1.0
         step = direction * speed_factor * max(0.016, elapsed) * 10.0
-        if scroll_target == 'discover_messages':
-            self._scroll_active_view('discover_chat', delta_steps=step)
+        if scroll_target == 'chat_messages':
+            self._scroll_active_view('chat_messages', delta_steps=step)
         elif scroll_target == 'explore_markdown':
             self._scroll_active_view('explore_viewer', delta_steps=step)
         elif scroll_target == 'spec_detail':
@@ -1157,10 +1165,10 @@ class WorkspaceApp:
             self.service.workspace.tension_counter_draft = self.buffer
             changes.branch_dropdown_scroll = 0
             changes.branch_dropdown_selected_index = 0
-        elif self.active_field == 'discover_input':
-            self._set_current_discover_draft(self.buffer)
-        elif self.active_field == 'discover_search':
-            self.service.discover.set_search(self.buffer)
+        elif self.active_field == 'chat_input':
+            self._set_current_chat_draft(self.buffer)
+        elif self.active_field == 'chat_search':
+            self.service.chat.set_search(self.buffer)
         elif self.active_field == 'spec_search':
             self.service.set_spec_search(self.buffer)
         elif self.active_field == 'spec_end_state':
@@ -1194,7 +1202,7 @@ class WorkspaceApp:
             self._last_workspace_reset_count = self.service.workspace.reset_count
             self._clear_all_drafts()
         active_panel = self.service.workspace.active_panel
-        entered_discover = active_panel == 'discover' and self._last_active_panel != 'discover'
+        entered_chat = active_panel == 'chat' and self._last_active_panel != 'chat'
         self._last_active_panel = active_panel
         if self.active_field is not None:
             owner_panel = _PANEL_BY_FIELD.get(self.active_field)
@@ -1261,15 +1269,15 @@ class WorkspaceApp:
                 )
             ):
                 self._blur_field()
-        current_discover_draft_key = self._discover_draft_key()
+        current_chat_draft_key = self._chat_draft_key()
         if (
-            self.active_field == 'discover_input'
-            and current_discover_draft_key != self._last_discover_draft_key
+            self.active_field == 'chat_input'
+            and current_chat_draft_key != self._last_chat_draft_key
         ):
-            self.buffer = self._discover_drafts.get(current_discover_draft_key, '')
+            self.buffer = self._chat_drafts.get(current_chat_draft_key, '')
             self.cursor = len(self.buffer)
             self.selection_anchor = None
-        self._last_discover_draft_key = current_discover_draft_key
+        self._last_chat_draft_key = current_chat_draft_key
         if self.active_field == 'git_commit_message':
             external_commit_msg = self.service.explorer.explorer.git_changes.commit_message
             if external_commit_msg != self.buffer:
@@ -1282,8 +1290,8 @@ class WorkspaceApp:
                 self.buffer = external_tension_draft
                 self.cursor = len(self.buffer)
                 self.selection_anchor = None
-        if entered_discover and self.active_field is None:
-            self.service.discover.set_focus_area('sidebar')
+        if entered_chat and self.active_field is None:
+            self.service.chat.set_focus_area('sidebar')
         current_question_id = self.service.workspace.inspected_question_id
         if current_question_id != self._last_inspected_question_id:
             self._last_inspected_question_id = current_question_id
@@ -1357,7 +1365,7 @@ class WorkspaceApp:
         return max(1, viewport_width // character_width)
 
     def _spec_list_focus_key(self) -> tuple[str | None, int | None, str | None] | None:
-        if self.service.workspace.active_panel != 'spec':
+        if self.service.workspace.active_panel != 'build':
             return None
         selected_spec = self.service.planning.library.selected_spec
         if selected_spec is None:
@@ -1375,19 +1383,19 @@ class WorkspaceApp:
         )
         return (selected_spec.id, spec_index, active_spec_editor)
 
-    def _discover_chat_focus_key(self) -> tuple[str | None, int | None] | None:
-        if self.service.workspace.active_panel != 'discover':
+    def _chat_focus_key(self) -> tuple[str | None, int | None] | None:
+        if self.service.workspace.active_panel != 'chat':
             return None
-        chat = self.service.discover.library.selected_chat
-        if chat is None:
+        chat_item = self.service.chat.library.selected_chat
+        if chat_item is None:
             return (None, None)
-        visible_chats = self.service.discover.library.visible_chats(
+        visible_chats = self.service.chat.library.visible_chats(
             include_archived=self.service.workspace.show_archived_chats
         )
         chat_index = next(
-            (index for index, item in enumerate(visible_chats) if item.id == chat.id), None
+            (index for index, item in enumerate(visible_chats) if item.id == chat_item.id), None
         )
-        return (chat.id, chat_index)
+        return (chat_item.id, chat_index)
 
     def _scroll_span_into_view(
         self,
@@ -1418,13 +1426,11 @@ class WorkspaceApp:
 
     def _ensure_selected_items_visible(self) -> None:
         spec_list_key = self._spec_list_focus_key()
-        discover_chat_key = self._discover_chat_focus_key()
+        chat_key = self._chat_focus_key()
 
         need_spec_list = spec_list_key is not None and spec_list_key != self._last_spec_list_key
-        need_discover_list = (
-            discover_chat_key is not None and discover_chat_key != self._last_discover_chat_key
-        )
-        if not (need_spec_list or need_discover_list):
+        need_chat_list = chat_key is not None and chat_key != self._last_chat_key
+        if not (need_spec_list or need_chat_list):
             return
 
         rects = layout(
@@ -1440,7 +1446,7 @@ class WorkspaceApp:
             self._last_spec_list_key = spec_list_key
             spec_index = spec_list_key[1]
             active_spec_editor = spec_list_key[2]
-            spec_widgets = rects['widgets'].get('spec', {})
+            spec_widgets = rects['widgets'].get('build', {})
             list_total = int(spec_widgets.get('list_total', 0))
             list_capacity = int(spec_widgets.get('list_capacity', 0))
             if spec_index is not None and list_capacity > 0 and list_total > list_capacity:
@@ -1470,11 +1476,11 @@ class WorkspaceApp:
                     scroll_to=self.service.scroll_spec_detail_to,
                 )
 
-        if need_discover_list and discover_chat_key is not None:
-            self._last_discover_chat_key = discover_chat_key
-            chat_index = discover_chat_key[1]
-            discover_widgets = rects['widgets'].get('discover', {})
-            list_area = discover_widgets.get('list_area')
+        if need_chat_list and chat_key is not None:
+            self._last_chat_key = chat_key
+            chat_index = chat_key[1]
+            chat_widgets = rects['widgets'].get('chat', {})
+            list_area = chat_widgets.get('list_area')
             if chat_index is not None and list_area is not None:
                 painter = self.renderer.painter
                 row_step = max(1, painter.scaled_pixels(EXPLORE_ROW_HEIGHT + EXPLORE_ROW_GAP))
@@ -1482,16 +1488,16 @@ class WorkspaceApp:
                     1, (list_area.height + painter.scaled_pixels(EXPLORE_ROW_GAP)) // row_step
                 )
                 total = len(
-                    self.service.discover.library.visible_chats(
+                    self.service.chat.library.visible_chats(
                         include_archived=self.service.workspace.show_archived_chats
                     )
                 )
                 max_scroll = max(0, total - capacity)
-                current = self.service.discover.library.sidebar_scroll
+                current = self.service.chat.library.sidebar_scroll
                 if chat_index < current:
-                    self.service.discover.library.sidebar_scroll = max(0, chat_index)
+                    self.service.chat.library.sidebar_scroll = max(0, chat_index)
                 elif chat_index >= current + capacity:
-                    self.service.discover.library.sidebar_scroll = min(
+                    self.service.chat.library.sidebar_scroll = min(
                         max_scroll, chat_index - capacity + 1
                     )
 
@@ -1507,30 +1513,30 @@ class WorkspaceApp:
         animated = self.service.settings.animations
         step_px = painter.scaled_pixels(48) * self.service.settings.scroll_speed_multiplier
 
-        if target == 'discover_chat':
-            chat = self.service.discover.library.selected_chat
-            if chat is None:
+        if target == 'chat_messages':
+            chat_item = self.service.chat.library.selected_chat
+            if chat_item is None:
                 return
-            discover_widgets = (
-                self._last_layout['widgets'].get('discover', {})
+            chat_widgets = (
+                self._last_layout['widgets'].get('chat', {})
                 if self._last_layout is not None
                 else {}
             )
-            max_scroll = float(discover_widgets.get('messages_max_scroll', 0))
-            messages_area = discover_widgets.get('messages_area')
+            max_scroll = float(chat_widgets.get('messages_max_scroll', 0))
+            messages_area = chat_widgets.get('messages_area')
             page_px = (
                 max(float(step_px), messages_area.height * PAGE_SCROLL_VIEWPORT_FRACTION)
                 if messages_area is not None
                 else float(step_px * 6)
             )
             if edge == 'top':
-                chat.jump_to_scroll(0.0, max_scroll=max_scroll)
+                chat_item.jump_to_scroll(0.0, max_scroll=max_scroll)
             elif edge == 'bottom':
-                chat.jump_to_scroll(max_scroll, max_scroll=max_scroll)
+                chat_item.jump_to_scroll(max_scroll, max_scroll=max_scroll)
             else:
                 delta_px = delta_steps * step_px + page_delta * page_px
                 if delta_px != 0.0:
-                    chat.scroll_by(delta_px, max_scroll=max_scroll, animated=animated)
+                    chat_item.scroll_by(delta_px, max_scroll=max_scroll, animated=animated)
             return
 
         rects = layout(
@@ -1655,7 +1661,7 @@ class WorkspaceApp:
             return
 
         if target == 'spec_detail':
-            panel_widgets = rects['widgets'].get('spec', {})
+            panel_widgets = rects['widgets'].get('build', {})
             scroll_by = self.service.scroll_spec_detail
             scroll_to = self.service.scroll_spec_detail_to
         else:
@@ -1689,7 +1695,7 @@ class WorkspaceApp:
             active_field=self.active_field,
         )
         if self._last_layout is not None:
-            self._carry_discover_hit_targets(rects)
+            self._carry_hit_targets(rects)
         panel_widgets = rects['widgets']['explore']
         if 'code_area' not in panel_widgets:
             return
@@ -1698,10 +1704,10 @@ class WorkspaceApp:
             0.0, animated=self.service.settings.animations, visible_columns=visible_columns
         )
 
-    def _carry_discover_hit_targets(self, rects: SceneLayout) -> None:
+    def _carry_hit_targets(self, rects: SceneLayout) -> None:
         if self._last_layout is None:
             return
-        for panel_id in ('explore', 'discover', 'spec'):
+        for panel_id in ('explore', 'chat', 'build'):
             if panel_id not in rects['widgets']:
                 continue
             last_panel = self._last_layout['widgets'].get(panel_id, {})
@@ -1753,7 +1759,7 @@ class WorkspaceApp:
             creating_spec=self.creating_spec,
             active_field=self.active_field,
         )
-        self._carry_discover_hit_targets(rects)
+        self._carry_hit_targets(rects)
         panel_widgets = rects['widgets']['explore']
         if 'h_scrollbar' not in panel_widgets or 'code_area' not in panel_widgets:
             return
@@ -1981,7 +1987,7 @@ class WorkspaceApp:
         if (
             global_command == 'escape'
             and self.creating_spec
-            and self.service.workspace.active_panel == 'spec'
+            and self.service.workspace.active_panel == 'build'
             and not self.service.keymap_open
             and not self.service.workspace.project_dropdown_open
             and not self.service.workspace.branch_dropdown_open
@@ -2001,10 +2007,10 @@ class WorkspaceApp:
             active_field=self.active_field,
             painter=self.renderer.painter,
             buffer=self.buffer,
-            discover_draft=self._current_discover_draft(),
+            chat_draft=self._current_chat_draft(),
         )
         if self._last_layout is not None:
-            self._carry_discover_hit_targets(rects)
+            self._carry_hit_targets(rects)
             rects['text_viewports'] = dict(self._last_layout.get('text_viewports', {}))
             allowed = allowed_scrollbar_targets(rects)
             scrollbar_hit = hit_test_scrollbar(
@@ -2065,12 +2071,10 @@ class WorkspaceApp:
                         return ActivateField(
                             'explore_search', self.service.explorer.explorer.active_search_query
                         )
-                    if panel_id == 'discover':
-                        self.service.discover.set_focus_area('sidebar')
-                        return ActivateField(
-                            'discover_search', self.service.discover.library.search_query
-                        )
-                    if panel_id == 'spec':
+                    if panel_id == 'chat':
+                        self.service.chat.set_focus_area('sidebar')
+                        return ActivateField('chat_search', self.service.chat.library.search_query)
+                    if panel_id == 'build':
                         self.service.set_spec_focus_area('list')
                         return ActivateField(
                             'spec_search', self.service.planning.library.search_query
@@ -2107,21 +2111,21 @@ class WorkspaceApp:
                     self.service.explorer_toggle_history()
                     return HandledClick()
                 if (
-                    panel_id in ('discover', 'spec')
+                    panel_id in ('chat', 'build')
                     and 'toggle_archived' in panel_widgets
                     and panel_widgets['toggle_archived'].collidepoint(position)
                 ):
                     self.service.toggle_show_archived(panel_id)
                     return HandledClick()
                 if (
-                    panel_id == 'discover'
+                    panel_id == 'chat'
                     and 'new_chat' in panel_widgets
                     and panel_widgets['new_chat'].collidepoint(position)
                 ):
-                    self.service.create_discover_chat()
-                    return ActivateField('discover_input', '')
+                    self.service.create_chat()
+                    return ActivateField('chat_input', '')
                 if (
-                    panel_id == 'spec'
+                    panel_id == 'build'
                     and 'new_spec' in panel_widgets
                     and panel_widgets['new_spec'].collidepoint(position)
                 ):
@@ -2142,10 +2146,10 @@ class WorkspaceApp:
                 panel_widgets = rects['widgets'][panel_id]
                 if panel_id == 'explore':
                     return explorer.handle_click(position, panel_widgets, self.service)
-                if panel_id == 'discover':
-                    return discover.handle_click(position, panel_widgets, self.service)
-                if panel_id == 'spec':
-                    return spec.handle_click(position, panel_widgets, self.service)
+                if panel_id == 'chat':
+                    return chat.handle_click(position, panel_widgets, self.service)
+                if panel_id == 'build':
+                    return build.handle_click(position, panel_widgets, self.service)
         return None
 
     def _wheel_scroll_pixels(self) -> float:
@@ -2181,9 +2185,9 @@ class WorkspaceApp:
             active_field=self.active_field,
             painter=self.renderer.painter,
             buffer=self.buffer,
-            discover_draft=self._current_discover_draft(),
+            chat_draft=self._current_chat_draft(),
         )
-        self._carry_discover_hit_targets(rects)
+        self._carry_hit_targets(rects)
         painter = self.renderer.painter
         animated = self.service.settings.animations
         speed_mult = self.service.settings.scroll_speed_multiplier
@@ -2379,17 +2383,17 @@ class WorkspaceApp:
                             -delta_y * EXPLORE_WHEEL_LINES_PER_NOTCH * speed_mult, animated=animated
                         )
                 return
-        if self.service.workspace.active_panel == 'discover' and delta_y != 0:
-            discover_widgets = rects['widgets']['discover']
-            selected_chat = self.service.discover.library.selected_chat
-            messages_area = discover_widgets.get('messages_area')
+        if self.service.workspace.active_panel == 'chat' and delta_y != 0:
+            chat_widgets = rects['widgets']['chat']
+            selected_chat = self.service.chat.library.selected_chat
+            messages_area = chat_widgets.get('messages_area')
             if (
                 selected_chat is not None
                 and messages_area is not None
                 and messages_area.collidepoint(mouse_pos)
             ):
                 max_scroll = float(
-                    self._last_layout['widgets'].get('discover', {}).get('messages_max_scroll', 0)
+                    self._last_layout['widgets'].get('chat', {}).get('messages_max_scroll', 0)
                     if self._last_layout is not None
                     else 0
                 )
@@ -2397,8 +2401,8 @@ class WorkspaceApp:
                     -delta_y * base_px, max_scroll=max_scroll, animated=animated
                 )
                 return
-        if delta_y != 0 and self.service.workspace.active_panel != 'spec':
-            side_widgets = rects['widgets'].get('spec', {})
+        if delta_y != 0 and self.service.workspace.active_panel != 'build':
+            side_widgets = rects['widgets'].get('build', {})
             side_area = side_widgets.get('list_area')
             side_total = int(side_widgets.get('list_total', 0))
             side_cap = int(side_widgets.get('list_capacity', 0))
@@ -2416,8 +2420,8 @@ class WorkspaceApp:
                     animated=animated,
                 )
                 return
-        if self.service.workspace.active_panel == 'spec' and delta_y != 0:
-            spec_widgets = rects['widgets']['spec']
+        if self.service.workspace.active_panel == 'build' and delta_y != 0:
+            spec_widgets = rects['widgets']['build']
             spec_list_pane = spec_widgets.get('list_pane')
             if spec_list_pane is not None and spec_list_pane.collidepoint(mouse_pos):
                 total = int(spec_widgets.get('list_total', 0))
@@ -2531,7 +2535,7 @@ class WorkspaceApp:
                         if link_rect.collidepoint(self._mouse_pos):
                             desired = 'hand'
                             break
-            elif self.service.workspace.active_panel in ('explore', 'discover', 'spec'):
+            elif self.service.workspace.active_panel in ('explore', 'chat', 'build'):
                 active_panel_id = self.service.workspace.active_panel
                 panel_hit_widgets = resolved_rects['widgets'].get(active_panel_id, {})
                 if (
@@ -2564,7 +2568,7 @@ class WorkspaceApp:
                         if expand_rect.collidepoint(self._mouse_pos):
                             desired = 'hand'
                             break
-                if desired == 'arrow' and active_panel_id == 'spec':
+                if desired == 'arrow' and active_panel_id == 'build':
                     for _dev_id, dev_rect in panel_hit_widgets.get('plan_deviation_buttons', ()):
                         if dev_rect.collidepoint(self._mouse_pos):
                             desired = 'hand'
@@ -2692,16 +2696,16 @@ class WorkspaceApp:
                     )
                 return True
             case ActivateField(field=field_name, initial=initial):
-                current_discover_key = self._discover_draft_key()
-                discover_chat_switched = (
-                    field_name == 'discover_input'
-                    and self.active_field == 'discover_input'
-                    and current_discover_key != self._last_discover_draft_key
+                current_chat_key = self._chat_draft_key()
+                chat_switched = (
+                    field_name == 'chat_input'
+                    and self.active_field == 'chat_input'
+                    and current_chat_key != self._last_chat_draft_key
                 )
-                if field_name != self.active_field or discover_chat_switched:
+                if field_name != self.active_field or chat_switched:
                     self.active_field = field_name
-                    if field_name == 'discover_input' and not initial:
-                        self.buffer = self._current_discover_draft()
+                    if field_name == 'chat_input' and not initial:
+                        self.buffer = self._current_chat_draft()
                     elif field_name == 'spec_end_state' and not initial:
                         self.buffer = self._spec_draft_end_state
                     elif field_name == 'spec_new_name' and not initial:
@@ -2713,13 +2717,13 @@ class WorkspaceApp:
                     self._field_undo.clear()
                     self._field_redo.clear()
                     self._field_selection_drag = None
-                    if field_name == 'discover_input':
-                        self._last_discover_draft_key = current_discover_key
+                    if field_name == 'chat_input':
+                        self._last_chat_draft_key = current_chat_key
                 self._ui_text_selection = None
                 self._ui_selection_drag = None
                 return True
             case ClearField(cancel_create=cancel_create):
-                leaving_discover_input = self.active_field == 'discover_input'
+                leaving_chat_input = self.active_field == 'chat_input'
                 leaving_find = self.active_field == 'explore_find'
                 leaving_goto = self.active_field == 'explore_goto_line'
                 leaving_repo_search = self.active_field == 'repo_search_query'
@@ -2732,8 +2736,8 @@ class WorkspaceApp:
                 self._blur_field()
                 if leaving_spec_create:
                     self._clear_spec_create_draft()
-                if leaving_discover_input:
-                    self.service.discover.set_focus_area('sidebar')
+                if leaving_chat_input:
+                    self.service.chat.set_focus_area('sidebar')
                 if leaving_find and self.service.explorer.explorer.in_file_search.open:
                     self.service.explorer_close_find()
                 if leaving_goto and self.service.explorer.explorer.goto_line.open:
@@ -2905,10 +2909,10 @@ class WorkspaceApp:
                 raw_clip = self._clipboard.get_text()
                 if (
                     raw_clip.strip()
-                    and self.active_field == 'discover_input'
+                    and self.active_field == 'chat_input'
                     and is_large_paste(raw_clip)
                 ):
-                    self.service.attach_discover_pasted_text(raw_clip)
+                    self.service.attach_chat_pasted_text(raw_clip)
                     return True
                 if (
                     raw_clip.strip()
@@ -2930,13 +2934,13 @@ class WorkspaceApp:
                         self.service.show_notice(
                             f'Pasted text capped at {text_entry.SINGLE_LINE_PASTE_MAX_CHARS:,} chars'
                         )
-                elif self.active_field in ('discover_input', 'spec_end_state', 'spec_new_name'):
+                elif self.active_field in ('chat_input', 'spec_end_state', 'spec_new_name'):
                     image_getter = getattr(self._clipboard, 'get_image_bytes', None)
                     image_payload = image_getter() if callable(image_getter) else None
                     if image_payload is not None:
                         image_bytes, ext = image_payload
-                        if self.active_field == 'discover_input':
-                            self.service.attach_discover_image_bytes(image_bytes, extension=ext)
+                        if self.active_field == 'chat_input':
+                            self.service.attach_chat_image_bytes(image_bytes, extension=ext)
                         else:
                             self.service.attach_spec_image_bytes(image_bytes, extension=ext)
                 return True
@@ -2960,7 +2964,7 @@ class WorkspaceApp:
                 if self.active_field is not None:
                     was_search = self.active_field in ('explore_search', 'explore_find')
                     keep_focus_after_commit = self.active_field in (
-                        'discover_input',
+                        'chat_input',
                         'spec_criterion',
                         'spec_steer',
                         'question_answer',
@@ -2969,10 +2973,8 @@ class WorkspaceApp:
                         'explore_new_file',
                         'explore_rename',
                     )
-                    committing_discover = self.active_field == 'discover_input'
-                    discover_draft_key_before = (
-                        self._discover_draft_key() if committing_discover else None
-                    )
+                    committing_chat = self.active_field == 'chat_input'
+                    chat_draft_key_before = self._chat_draft_key() if committing_chat else None
                     try:
                         clear_spec = text_entry.commit_field_value(
                             self.active_field,
@@ -2988,9 +2990,9 @@ class WorkspaceApp:
                         and self.service.explorer.explorer.file_action_mode is not None
                     ):
                         return True
-                    if committing_discover:
-                        self._clear_current_discover_draft(extra_key=discover_draft_key_before)
-                        self._last_discover_draft_key = self._discover_draft_key()
+                    if committing_chat:
+                        self._clear_current_chat_draft(extra_key=chat_draft_key_before)
+                        self._last_chat_draft_key = self._chat_draft_key()
                     if clear_spec:
                         self.creating_spec = False
                         self._spec_draft_name = ''
@@ -3003,20 +3005,20 @@ class WorkspaceApp:
                         pass
                     elif not was_search or self.service.explorer.explorer.focus_area == 'viewer':
                         self._blur_field()
-                elif self.service.workspace.active_panel == 'discover' and (
-                    self._current_discover_draft().strip()
-                    or self.service.discover.library.pending_images
-                    or self.service.discover.library.pending_files
+                elif self.service.workspace.active_panel == 'chat' and (
+                    self._current_chat_draft().strip()
+                    or self.service.chat.library.pending_images
+                    or self.service.chat.library.pending_files
                 ):
-                    discover_draft_key_before = self._discover_draft_key()
-                    sent_chat = self.service.send_discover_message(self._current_discover_draft())
+                    chat_draft_key_before = self._chat_draft_key()
+                    sent_chat = self.service.send_chat_message(self._current_chat_draft())
                     if sent_chat is not None:
-                        self._clear_current_discover_draft(extra_key=discover_draft_key_before)
-                        self._last_discover_draft_key = self._discover_draft_key()
+                        self._clear_current_chat_draft(extra_key=chat_draft_key_before)
+                        self._last_chat_draft_key = self._chat_draft_key()
                 elif (
                     self.creating_spec
                     or (
-                        self.service.workspace.active_panel == 'spec'
+                        self.service.workspace.active_panel == 'build'
                         and self.service.planning.library.selected_spec is None
                         and self.service.planning.library.archived_spec_count == 0
                     )
@@ -3542,7 +3544,7 @@ class WorkspaceApp:
         frame_started = time.perf_counter()
         wake_event = self._wake_detector.check()
         active_workers = (
-            self.service.planning.active_worker_count + self.service.discover.active_worker_count
+            self.service.planning.active_worker_count + self.service.chat.active_worker_count
         )
         if wake_event is not None and (
             wake_event.interrupted_connections > 0 or active_workers > 0
@@ -3610,7 +3612,7 @@ class WorkspaceApp:
                 dragging_console_splitter=self._dragging_console_splitter,
                 spec_draft_name=self._spec_draft_name,
                 spec_draft_end_state=self._spec_draft_end_state,
-                discover_draft=self._current_discover_draft(),
+                chat_draft=self._current_chat_draft(),
                 selection=text_entry.selection_range(
                     self.buffer, self.selection_anchor, self.cursor
                 ),
@@ -3917,19 +3919,19 @@ class WorkspaceApp:
         if not picked_paths:
             return
         for raw_path in picked_paths:
-            if target == 'discover':
-                self.service.attach_discover_dropped_file(raw_path)
+            if target == 'chat':
+                self.service.attach_chat_dropped_file(raw_path)
             elif target == 'spec':
                 self.service.attach_spec_dropped_file(raw_path)
         self._needs_redraw = True
 
     def _handle_dropped_file(self, dropped_path: str) -> None:
         active_panel = self.service.workspace.active_panel
-        if active_panel == 'discover':
-            self.service.attach_discover_dropped_file(dropped_path)
+        if active_panel == 'chat':
+            self.service.attach_chat_dropped_file(dropped_path)
             self._needs_redraw = True
             return
-        if active_panel == 'spec':
+        if active_panel == 'build':
             library = self.service.planning.library
             showing_new_spec = self.creating_spec or (
                 library.selected_spec is None and library.archived_spec_count == 0

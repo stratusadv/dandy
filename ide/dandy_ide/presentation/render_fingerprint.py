@@ -176,7 +176,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
                 round(workspace.agent_metrics.turns_per_second, 2),
                 round(workspace.agent_metrics.input_tokens_per_second, 1),
                 round(workspace.agent_metrics.output_tokens_per_second, 1),
-                service.planning.active_worker_count + service.discover.active_worker_count,
+                service.planning.active_worker_count + service.chat.active_worker_count,
             )
             if workspace.system_dropdown_open
             else None
@@ -190,11 +190,11 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         tuple((ep.provider, ep.status, ep.detail) for ep in connection.endpoints),
         explorer_state.selected_file,
         (
-            service.discover.library.selected_chat_id,
-            len(service.discover.library.chats),
-            service.discover.library.search_query,
-            service.discover.library.focus_area,
-            service.discover.library.running_chat_count,
+            service.chat.library.selected_chat_id,
+            len(service.chat.library.chats),
+            service.chat.library.search_query,
+            service.chat.library.focus_area,
+            service.chat.library.running_chat_count,
             (
                 (
                     round(workspace.pulse_clock, 4)
@@ -202,28 +202,28 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
                     else int(workspace.pulse_clock * max(60, app.fps))
                 )
                 if (
-                    workspace.active_panel == 'discover'
-                    and service.discover.library.selected_chat is not None
-                    and service.discover.library.selected_chat.running
+                    workspace.active_panel == 'chat'
+                    and service.chat.library.selected_chat is not None
+                    and service.chat.library.selected_chat.running
                 )
                 else None
             ),
             workspace.show_archived_chats,
             tuple(
                 (chat.title, chat.has_new_output, chat.running)
-                for chat in service.discover.library.active_chats[:20]
+                for chat in service.chat.library.active_chats[:20]
             ),
             (
                 (
-                    len(service.discover.library.selected_chat.messages),
-                    round(service.discover.library.selected_chat.scroll_offset, 1),
-                    service.discover.library.selected_chat.follow_tail,
+                    len(service.chat.library.selected_chat.messages),
+                    round(service.chat.library.selected_chat.scroll_offset, 1),
+                    service.chat.library.selected_chat.follow_tail,
                 )
-                if service.discover.library.selected_chat is not None
+                if service.chat.library.selected_chat is not None
                 else None
             ),
-            tuple(sorted(service.discover.library.diagram_source_keys)),
-            service.discover.library.sidebar_scroll,
+            tuple(sorted(service.chat.library.diagram_source_keys)),
+            service.chat.library.sidebar_scroll,
         ),
         (
             (
@@ -384,8 +384,8 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         workspace.spec_create_mode,
         tuple(workspace.pending_spec_images),
         tuple(workspace.pending_spec_files),
-        tuple(service.discover.library.pending_images),
-        tuple(service.discover.library.pending_files),
+        tuple(service.chat.library.pending_images),
+        tuple(service.chat.library.pending_files),
         (
             len(library.specifications),
             library.archived_spec_count,
@@ -583,7 +583,7 @@ def compute_render_fingerprint(app: WorkspaceApp) -> tuple[object, ...]:
         app.creating_spec,
         app._spec_draft_name,
         app._spec_draft_end_state,
-        app._current_discover_draft(),
+        app._current_chat_draft(),
         app._mouse_pos,
         app._dragging_splitter,
         app._dragging_console_splitter,

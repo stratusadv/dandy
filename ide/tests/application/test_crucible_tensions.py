@@ -7,7 +7,7 @@ from mcp.client import Client
 import pygame
 import pytest
 
-from dandy_ide.application.discover.workspace_bridge import build_discover_ide_snapshot
+from dandy_ide.application.chat.workspace_bridge import build_chat_ide_snapshot
 from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.agent import BotJobKind, BotResult, GeneratedTensionDraft
 from dandy_ide.domain.explorer import FileNode
@@ -18,9 +18,7 @@ from dandy_ide.domain.planning import (
 )
 from dandy_ide.domain.settings import WorkspaceSettings
 from dandy_ide.domain.workspace import SystemStats
-from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import (
-    discover_guidelines_prompt,
-)
+from dandy_ide.infrastructure.intelligence.prompts.chat_prompts import chat_guidelines_prompt
 from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.infrastructure.sqlite_state import SqliteStateRepository
 from dandy_ide.presentation.mcp_server import build_server
@@ -121,7 +119,7 @@ class _CrucibleFakeBotRunner(NoopBotRunner):
         )
         return job_id
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,
         history: list[tuple[str, str]],
@@ -144,7 +142,7 @@ class _CrucibleFakeBotRunner(NoopBotRunner):
             }
         )
         self.results[job_id] = BotResult(
-            success=True, kind=BotJobKind.DISCOVER, reply='Let us examine that assumption directly.'
+            success=True, kind=BotJobKind.CHAT, reply='Let us examine that assumption directly.'
         )
         return job_id
 
@@ -189,9 +187,9 @@ def test_challenge_level_setting_is_segmented_and_modulates_discover_prompt() ->
     assert settings.challenge_level == 'balanced'
     assert settings.is_segmented_choice('intelligence.challenge_level') is True
 
-    off_text = discover_guidelines_prompt(challenge_level='off').to_str()
-    balanced_text = discover_guidelines_prompt(challenge_level='balanced').to_str()
-    relentless_text = discover_guidelines_prompt(challenge_level='relentless').to_str()
+    off_text = chat_guidelines_prompt(challenge_level='off').to_str()
+    balanced_text = chat_guidelines_prompt(challenge_level='balanced').to_str()
+    relentless_text = chat_guidelines_prompt(challenge_level='relentless').to_str()
 
     assert 'Challenge Level' not in off_text
     assert 'Challenge Level (Balanced)' in balanced_text
@@ -259,14 +257,14 @@ def test_adopt_counter_spar_and_sqlite_persistence(tmp_path: Path) -> None:
     assert 'Single-writer WorkspaceLock' in countered.counter_reason
 
     # Snapshot exposes challenge_level cleanly
-    _summary, snapshot = build_discover_ide_snapshot(ide)
+    _summary, snapshot = build_chat_ide_snapshot(ide)
     assert snapshot['workspace']['challenge_level'] == 'balanced'
 
     # Spar opens Discover chat pre-seeded with tension and passes challenge_level
     ide.settings.challenge_level = 'relentless'
     chat = ide.spar_spec_tension(t2.id)
     assert chat is not None
-    assert ide.workspace.active_panel == 'discover'
+    assert ide.workspace.active_panel == 'chat'
     assert bot.discover_calls[-1]['challenge_level'] == 'relentless'
     assert 'multi-window concurrent writes' in bot.discover_calls[-1]['message']
 
@@ -289,14 +287,14 @@ def test_gui_tension_banner_inspector_and_settings_intelligence(tmp_path: Path) 
     spec = ide.create_spec('Add read cache proxy', name='Cache Proxy', mode='full')
     ide.tick(0.05)
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
 
     app = WorkspaceApp(fps=0, service=ide)
     try:
         app.run_frame(0.02)
         rects = app._last_layout
         assert rects is not None
-        spec_w = rects['widgets']['spec']
+        spec_w = rects['widgets']['build']
         assert 'tension_banner' in spec_w
         assert 'tension_action' in spec_w
 
@@ -424,7 +422,7 @@ def test_live_bot_extractor_and_discover_mid_session_sync(
     from dandy_ide.infrastructure.intelligence.bootstrap import ensure_dandy_environment
     from dandy_ide.infrastructure.intelligence.bot.extractors import extract_bot_result
     from dandy_ide.infrastructure.intelligence.bot.runner import DandyBotRunner
-    from dandy_ide.infrastructure.intelligence.bots.discover_bot import IdeDiscoverBot
+    from dandy_ide.infrastructure.intelligence.bots.chat_bot import IdeChatBot
     from dandy_ide.infrastructure.intelligence.bots.planning_bots import SpecTensionsBot
     from dandy_ide.infrastructure.intelligence.intel.planning import (
         SpecTensionsIntel,
@@ -488,9 +486,9 @@ def test_live_bot_extractor_and_discover_mid_session_sync(
     assert extracted.tensions[1].kind == 'blind_spot'
     assert extracted.tensions[2].kind == 'alien_angle'
 
-    # 2. Verify IdeDiscoverBot builds different system prompts per challenge_level and mid-session sync updates history[0]
-    bot_balanced = IdeDiscoverBot(challenge_level='balanced', project_base_path=tmp_path)
-    bot_relentless = IdeDiscoverBot(challenge_level='relentless', project_base_path=tmp_path)
+    # 2. Verify IdeChatBot builds different system prompts per challenge_level and mid-session sync updates history[0]
+    bot_balanced = IdeChatBot(challenge_level='balanced', project_base_path=tmp_path)
+    bot_relentless = IdeChatBot(challenge_level='relentless', project_base_path=tmp_path)
     prompt_balanced = bot_balanced.llm.build_system_prompt()
     prompt_relentless = bot_relentless.llm.build_system_prompt()
     assert 'Challenge Level (Balanced)' in prompt_balanced
@@ -509,10 +507,10 @@ def test_live_bot_extractor_and_discover_mid_session_sync(
             )
 
     same_agent = _FakeAgent(bot_balanced, prompt_balanced)
-    assert DandyBotRunner._sync_discover_system_prompt(same_agent) is False
+    assert DandyBotRunner._sync_chat_system_prompt(same_agent) is False
 
     changed_agent = _FakeAgent(bot_relentless, prompt_balanced)
-    assert DandyBotRunner._sync_discover_system_prompt(changed_agent) is True
+    assert DandyBotRunner._sync_chat_system_prompt(changed_agent) is True
     assert changed_agent.history.messages[0].content[0].text == prompt_relentless
 
     # 3. Adopting criteria on an empty-criteria spec transitions it to REVIEWING; proposal-less tension raises cleanly

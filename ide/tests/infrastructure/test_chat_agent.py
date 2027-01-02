@@ -8,7 +8,7 @@ from dandy.application.agent.intelligence.tools.browser import (
 from dandy.application.agent.intelligence.tools.browser.browser_tool import BrowserTool
 from dandy.application.agent.intelligence.tools.browser.session import BrowserSession
 from dandy_ide.domain.agent import GeneratedPlanDraft, GeneratedSpecDraft
-from dandy_ide.infrastructure.intelligence.agents import IdeDiscoverAgent
+from dandy_ide.infrastructure.intelligence.agents import IdeChatAgent
 from dandy_ide.infrastructure.intelligence.bot.runner import DandyBotRunner, extract_bot_result
 from dandy_ide.infrastructure.intelligence.tools.scope import (
     build_read_only_tools,
@@ -43,10 +43,10 @@ EXPECTED_READ_ONLY_TOOL_NAMES = {
     'create_plan',
 }
 
-EXPECTED_DISCOVER_TOOL_NAMES = EXPECTED_READ_ONLY_TOOL_NAMES | {'browser'}
+EXPECTED_CHAT_TOOL_NAMES = EXPECTED_READ_ONLY_TOOL_NAMES | {'browser'}
 
 
-def test_discover_tools_are_strictly_read_only_plus_draft_tools(tmp_path: Path) -> None:
+def test_chat_tools_are_strictly_read_only_plus_draft_tools(tmp_path: Path) -> None:
     spec_sink: list[GeneratedSpecDraft] = []
     plan_sink: list[GeneratedPlanDraft] = []
 
@@ -117,14 +117,14 @@ def test_workspace_draft_tools_validate_and_record_spec_and_plan_drafts() -> Non
     ]
 
 
-def test_ide_discover_agent_constructs_with_read_only_and_browser_tools(tmp_path: Path) -> None:
+def test_ide_chat_agent_constructs_with_read_only_and_browser_tools(tmp_path: Path) -> None:
     spec_sink: list[GeneratedSpecDraft] = []
     plan_sink: list[GeneratedPlanDraft] = []
 
-    agent = IdeDiscoverAgent(tmp_path, spec_sink=spec_sink, plan_sink=plan_sink)
+    agent = IdeChatAgent(tmp_path, spec_sink=spec_sink, plan_sink=plan_sink)
     registered_tools = getattr(agent, 'tools', ())
     registered_names = {getattr(tool, 'name', '') for tool in registered_tools}
-    assert EXPECTED_DISCOVER_TOOL_NAMES.issubset(registered_names)
+    assert EXPECTED_CHAT_TOOL_NAMES.issubset(registered_names)
     assert registered_names.isdisjoint(FORBIDDEN_PROJECT_MUTATING_TOOL_NAMES)
 
     browser_tool = next(tool for tool in registered_tools if isinstance(tool, BrowserTool))
@@ -142,10 +142,10 @@ def test_ide_discover_agent_constructs_with_read_only_and_browser_tools(tmp_path
     assert 'basic, targeted read-only research' in str(bot.task).lower()
 
 
-def test_ide_discover_agent_close_isolates_browser_session_from_global_resources(
+def test_ide_chat_agent_close_isolates_browser_session_from_global_resources(
     tmp_path: Path,
 ) -> None:
-    standalone_agent = IdeDiscoverAgent(tmp_path, spec_sink=[], plan_sink=[])
+    standalone_agent = IdeChatAgent(tmp_path, spec_sink=[], plan_sink=[])
     standalone_browser = next(
         tool for tool in getattr(standalone_agent, 'tools', ()) if isinstance(tool, BrowserTool)
     )
@@ -162,7 +162,7 @@ def test_ide_discover_agent_close_isolates_browser_session_from_global_resources
     kill_jobs.assert_not_called()
 
     shared_session = BrowserSession()
-    runner_managed_agent = IdeDiscoverAgent(
+    runner_managed_agent = IdeChatAgent(
         tmp_path, spec_sink=[], plan_sink=[], browser_session=shared_session
     )
     managed_browser = next(
@@ -176,11 +176,11 @@ def test_ide_discover_agent_close_isolates_browser_session_from_global_resources
     shared_close.assert_not_called()
 
 
-def test_dandy_bot_runner_reuses_and_closes_per_chat_discover_browser_sessions() -> None:
+def test_dandy_bot_runner_reuses_and_closes_per_chat_browser_sessions() -> None:
     runner = DandyBotRunner()
-    chat_a_first = runner._acquire_discover_browser_session('ide-discover-chat-a')
-    chat_a_second = runner._acquire_discover_browser_session('ide-discover-chat-a')
-    chat_b = runner._acquire_discover_browser_session('ide-discover-chat-b')
+    chat_a_first = runner._acquire_chat_browser_session('ide-chat-a')
+    chat_a_second = runner._acquire_chat_browser_session('ide-chat-a')
+    chat_b = runner._acquire_chat_browser_session('ide-chat-b')
 
     assert chat_a_first is chat_a_second
     assert chat_a_first is not chat_b
@@ -196,14 +196,47 @@ def test_dandy_bot_runner_reuses_and_closes_per_chat_discover_browser_sessions()
     close_b.assert_called_once()
 
 
-def test_ide_discover_agent_executes_browser_tool_call_in_turn(tmp_path: Path) -> None:
+def test_run_chat_turn_persists_and_reloads_chat_session(tmp_path: Path) -> None:
+    from dandy.application.agent.session_store import SessionStore
+    from dandy.infrastructure.http.intel import HttpResponseIntel
+
+    seed_agent = IdeChatAgent(tmp_path, spec_sink=[], plan_sink=[])
+    seed_agent.history.add_message(role='user', text='Earlier chat question')
+    seed_agent.history.add_message(role='assistant', text='Earlier chat answer')
+    store = SessionStore.for_project(tmp_path)
+    store.save('chat-thread-1', seed_agent.save_session())
+    seed_agent.close()
+
+    runner = DandyBotRunner()
+    response = HttpResponseIntel(
+        status_code=200,
+        json_data={'choices': [{'message': {'content': 'Continued from chat session.'}}]},
+    )
+    try:
+        with mock.patch(
+            'dandy.infrastructure.http.connector.HttpConnector.request_to_response',
+            return_value=response,
+        ):
+            output, _specs, _plans, _actions = runner._run_chat_turn(
+                tmp_path, 'Follow up question', history=[], context='', session_name='chat-thread-1'
+            )
+        assert getattr(output, 'text', '') == 'Continued from chat session.'
+        saved = store.load('chat-thread-1')
+        transcript = ' '.join(str(msg.content) for msg in saved.messages)
+        assert 'Earlier chat question' in transcript
+        assert 'Continued from chat session.' in transcript
+    finally:
+        runner.close()
+
+
+def test_ide_chat_agent_executes_browser_tool_call_in_turn(tmp_path: Path) -> None:
     import json
 
     from dandy.infrastructure.http.intel import HttpResponseIntel
     from dandy.shared.context import project_context_scope
 
     fake_session = SimpleNamespace(is_running=False, close=mock.Mock(), touch=mock.Mock())
-    agent = IdeDiscoverAgent(
+    agent = IdeChatAgent(
         tmp_path,
         spec_sink=[],
         plan_sink=[],
@@ -271,11 +304,11 @@ def test_ide_discover_agent_executes_browser_tool_call_in_turn(tmp_path: Path) -
     fake_session.close.assert_not_called()
 
 
-def test_dandy_bot_runner_extracts_agentic_discover_tuple_and_drains_beats() -> None:
+def test_dandy_bot_runner_extracts_agentic_chat_tuple_and_drains_beats() -> None:
     spec_draft = GeneratedSpecDraft('Ship caching', ('Cache hit rate > 90%',))
     plan_draft = GeneratedPlanDraft('LRU Cache', 'Bounded cache', ('Add LRU store',))
     result = extract_bot_result(
-        'discover',
+        'chat',
         (
             SimpleNamespace(text='Checked [main.py](ide://file/main.py#L10).'),
             (spec_draft,),
@@ -283,7 +316,7 @@ def test_dandy_bot_runner_extracts_agentic_discover_tuple_and_drains_beats() -> 
         ),
     )
     assert result.success is True
-    assert result.kind == 'discover'
+    assert result.kind == 'chat'
     assert 'main.py' in result.reply
     assert result.specs == (spec_draft,)
     assert result.plans == (plan_draft,)
@@ -296,18 +329,18 @@ def test_dandy_bot_runner_extracts_agentic_discover_tuple_and_drains_beats() -> 
     assert beats[0].description == 'main.py'
 
     title_result = extract_bot_result(
-        'discover_title',
+        'chat_title',
         SimpleNamespace(title='  "Review webhook deduplication strategy and retry backoff."  '),
     )
     assert title_result.success is True
-    assert title_result.kind == 'discover_title'
+    assert title_result.kind == 'chat_title'
     assert title_result.reply == 'Review webhook deduplication strategy and retry backoff'
 
 
-def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions(
+def test_chat_ide_inspection_and_action_tools_review_state_and_queue_actions(
     tmp_path: Path,
 ) -> None:
-    from dandy_ide.domain.agent import DiscoverWorkspaceAction
+    from dandy_ide.domain.agent import ChatWorkspaceAction
     from dandy_ide.infrastructure.intelligence.tools.ide.tools import (
         build_ide_action_tools,
         build_ide_inspection_tools,
@@ -325,7 +358,7 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
             'changed_files': [{'path': 'auth.py', 'status': 'M', 'scope': 'unstaged'}],
         },
         'workspace': {
-            'active_panel': 'discover',
+            'active_panel': 'chat',
             'open_file': 'auth.py',
             'explorer_mode': 'files',
             'agent_running': True,
@@ -457,7 +490,7 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
     assert 'Keep backwards compat' in plan_out
     assert 'Used sha256 instead of blake2b' in plan_out
 
-    action_sink: list[DiscoverWorkspaceAction] = []
+    action_sink: list[ChatWorkspaceAction] = []
     update_spec_cls, manage_plan_cls, trigger_action_cls, _run_just_cls = build_ide_action_tools(
         action_sink, snapshot
     )
@@ -478,7 +511,7 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
     assert action_sink[1].steer_note == 'Add migration test'
     assert action_sink[2].action == 'answer_question'
 
-    agent = IdeDiscoverAgent(
+    agent = IdeChatAgent(
         tmp_path, spec_sink=[], plan_sink=[], action_sink=action_sink, ide_snapshot=snapshot
     )
     registered_names = {getattr(tool, 'name', '') for tool in getattr(agent, 'tools', ())}
@@ -499,26 +532,26 @@ def test_discover_ide_inspection_and_action_tools_review_state_and_queue_actions
     assert registered_names.isdisjoint(FORBIDDEN_PROJECT_MUTATING_TOOL_NAMES)
 
     extracted = extract_bot_result(
-        'discover', (SimpleNamespace(text='Done.'), (), (), tuple(action_sink))
+        'chat', (SimpleNamespace(text='Done.'), (), (), tuple(action_sink))
     )
     assert extracted.success is True
     assert len(extracted.actions) == 3
 
 
-def test_discover_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navigate(
+def test_chat_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navigate(
     tmp_path: Path,
 ) -> None:
-    from dandy_ide.application.discover.workspace_bridge import (
-        apply_discover_workspace_actions,
-        build_discover_ide_snapshot,
+    from dandy_ide.application.chat.workspace_bridge import (
+        apply_chat_workspace_actions,
+        build_chat_ide_snapshot,
     )
     from dandy_ide.application.ide_service import IdeService
-    from dandy_ide.domain.agent import DiscoverWorkspaceAction
+    from dandy_ide.domain.agent import ChatWorkspaceAction
     from dandy_ide.domain.workspace import SystemStats
     from dandy_ide.infrastructure.diagnostics.sink import get_diagnostic_sink
     from dandy_ide.infrastructure.file.repository import FileDocumentRepository
     from dandy_ide.infrastructure.file.tree import DiskFileTreeRepository
-    from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import DISCOVER_GUIDELINES
+    from dandy_ide.infrastructure.intelligence.prompts.chat_prompts import CHAT_GUIDELINES
     from dandy_ide.infrastructure.intelligence.tools.ide.tools import (
         build_ide_action_tools,
         build_ide_inspection_tools,
@@ -526,7 +559,7 @@ def test_discover_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navi
     from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
     from dandy_ide.infrastructure.terminal import NoopPtySpawner
 
-    joined_guidelines = '\n'.join(DISCOVER_GUIDELINES)
+    joined_guidelines = '\n'.join(CHAT_GUIDELINES)
     for expected_tool in (
         'read_terminal',
         'inspect_editor_context',
@@ -569,10 +602,10 @@ def test_discover_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navi
         dev = ide.record_deviation('Used sha256 fallback', task_id=task.id)
 
         # 2. Seed two Discover chats with searchable history
-        chat_one = ide.discover.create_chat('Auth Design Chat')
+        chat_one = ide.chat.create_chat('Auth Design Chat')
         chat_one.add_user_message('Should we use rotating refresh tokens?')
         chat_one.add_assistant_message('Yes, store hashed token families in Postgres.')
-        chat_two = ide.discover.create_chat('UI Polish Chat')
+        chat_two = ide.chat.create_chat('UI Polish Chat')
         chat_two.add_user_message('Make buttons crisp')
 
         # 3. Open file in Quick Edit with unsaved modification
@@ -593,7 +626,7 @@ def test_discover_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navi
             level='ERROR', source='TestDiag', message='Simulated probe failure', category='error'
         )
 
-        _summary, snapshot = build_discover_ide_snapshot(ide)
+        _summary, snapshot = build_chat_ide_snapshot(ide)
         tools_by_name = {
             cls.name: cls
             for cls in build_ide_inspection_tools(
@@ -656,11 +689,11 @@ def test_discover_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navi
         assert 'LIVE_AFTER_SNAPSHOT' not in live_tab2
 
         # Expanded navigate actions queue and execute cleanly
-        action_sink: list[DiscoverWorkspaceAction] = []
+        action_sink: list[ChatWorkspaceAction] = []
         _upd, _mgr, trigger_cls, _run_just = build_ide_action_tools(action_sink, snapshot)
         assert 'Queued' in trigger_cls().handle(action='navigate', target_view='terminal')
         assert 'Queued' in trigger_cls().handle(action='navigate', target_view='changes')
-        assert 'Queued' in trigger_cls().handle(action='navigate', panel='spec')
+        assert 'Queued' in trigger_cls().handle(action='navigate', panel='build')
         assert 'Queued' in trigger_cls().handle(action='navigate', chat_id=chat_one.id)
         assert 'Queued' in trigger_cls().handle(action='navigate', deviation_id=dev.id)
         assert 'Queued' in trigger_cls().handle(action='navigate', setting_key='appearance.theme')
@@ -668,7 +701,7 @@ def test_discover_enhanced_tools_editor_chats_diagnostics_live_terminal_and_navi
         assert 'Error' in trigger_cls().handle(action='navigate', panel='nonexistent')
 
         ide.terminal.collapse(animated=False)
-        applied, links = apply_discover_workspace_actions(ide, tuple(action_sink))
+        applied, links = apply_chat_workspace_actions(ide, tuple(action_sink))
         assert applied == 6
         assert ide.terminal.is_open is True
         assert ide.settings.open is True

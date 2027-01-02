@@ -21,7 +21,7 @@ from dandy_ide.infrastructure.workspace_renderer.markdown.measure import (
 )
 
 if TYPE_CHECKING:
-    from dandy_ide.domain.discover.links import IdeLink
+    from dandy_ide.domain.chat.links import IdeLink
     from dandy_ide.domain.explorer import Explorer
     from dandy_ide.infrastructure.workspace_renderer.geometry import PanelWidgets
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter

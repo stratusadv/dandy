@@ -122,10 +122,10 @@ def focus_scrollbar_target(target: str, service: IdeService) -> None:
         service.explorer.explorer.focus_area = 'viewer'
     elif target in ('explore_tree', 'explore_changes_list', 'explore_history_list'):
         service.explorer.explorer.focus_area = 'tree'
-    elif target == 'discover_messages':
-        service.discover.set_focus_area('chat')
-    elif target == 'discover_list':
-        service.discover.set_focus_area('sidebar')
+    elif target == 'chat_messages':
+        service.chat.set_focus_area('chat')
+    elif target == 'chat_list':
+        service.chat.set_focus_area('sidebar')
     elif target == 'spec_detail':
         service.set_spec_focus_area('detail')
     elif target == 'spec_list':
@@ -167,11 +167,11 @@ def apply_scrollbar_drag(
     if target == 'branch_dropdown':
         service.explorer.explorer.git_changes.branch_dropdown_scroll = int_value
         return
-    if target == 'discover_list':
-        service.discover.library.sidebar_scroll = int_value
+    if target == 'chat_list':
+        service.chat.library.sidebar_scroll = int_value
         return
-    if target == 'discover_messages':
-        selected_chat = service.discover.library.selected_chat
+    if target == 'chat_messages':
+        selected_chat = service.chat.library.selected_chat
         if selected_chat is not None:
             selected_chat.jump_to_scroll(value, max_scroll=drag.max_scroll)
         return

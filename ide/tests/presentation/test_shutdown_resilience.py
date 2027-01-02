@@ -186,7 +186,7 @@ def test_sqlite_state_repository_close_checkpoints_wal_idempotently(tmp_path: Pa
     db_path = tmp_path / '.dandy' / 'ide' / 'workspace.db'
     repo = SqliteStateRepository(db_path)
     repo.save(
-        {'last_project': str(tmp_path), 'projects': {str(tmp_path): {'active_panel': 'spec'}}}
+        {'last_project': str(tmp_path), 'projects': {str(tmp_path): {'active_panel': 'build'}}}
     )
     assert db_path.is_file()
 

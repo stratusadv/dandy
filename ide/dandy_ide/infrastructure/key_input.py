@@ -42,7 +42,7 @@ def event_key_name(key: int) -> str:
 
 
 def chord_of(event: pygame.event.Event) -> KeyChord | None:
-    if event.key in MODIFIER_ONLY_KEYS:
+    if event.key in MODIFIER_ONLY_KEYS or (event.mod & pygame.KMOD_META):
         return None
     key = event_key_name(event.key)
     if not key:

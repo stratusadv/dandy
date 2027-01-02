@@ -327,11 +327,11 @@ NOTIFICATIONS_GROUP = {
             'title': 'Deviation & Attention',
             'notification_kind': 'deviation',
         },
-        'discover_reply': {
+        'chat_reply': {
             'type': 'boolean',
             'default': True,
-            'title': 'Discover Replies',
-            'notification_kind': 'discover_reply',
+            'title': 'Chat Replies',
+            'notification_kind': 'chat_reply',
         },
         'error': {
             'type': 'boolean',

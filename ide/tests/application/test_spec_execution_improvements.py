@@ -33,7 +33,7 @@ from dandy_ide.infrastructure.noop_runners import NoopAgentRunner, NoopBotRunner
 from dandy_ide.infrastructure.sqlite_state import SqliteStateRepository
 from dandy_ide.infrastructure.system.stats import ProcStatsRepository
 from dandy_ide.infrastructure.workspace_renderer.layout.layout import layout
-from dandy_ide.presentation.input_routing.spec import handle_click as handle_spec_click
+from dandy_ide.presentation.input_routing.build import handle_click as handle_spec_click
 
 
 class _RecordingAgent:
@@ -455,10 +455,10 @@ def test_spec_and_plan_ui_toggles_completion_summary_and_timing_sections(tmp_pat
         )
 
         service.select_spec(spec.id)
-        service.select_panel('spec')
+        service.select_panel('build')
         service.tick(1.0)
         scene = layout((1280, 800), service)
-        spec_w = scene['widgets']['spec']
+        spec_w = scene['widgets']['build']
         assert 'completion_summary_header' in spec_w
         assert 'completion_summary_box' in spec_w
         assert 'duration_pill' not in spec_w
@@ -468,27 +468,27 @@ def test_spec_and_plan_ui_toggles_completion_summary_and_timing_sections(tmp_pat
         # Completion Summary is a standard non-collapsible section; clicking its header keeps it visible.
         handle_spec_click(spec_w['completion_summary_header'].center, spec_w, service)
         scene_after = layout((1280, 800), service)
-        assert 'completion_summary_box' in scene_after['widgets']['spec']
+        assert 'completion_summary_box' in scene_after['widgets']['build']
 
         # Click TIMING header in Spec panel to expand.
-        timing_hdr = scene_after['widgets']['spec']['timing_header']
-        handle_spec_click(timing_hdr.center, scene_after['widgets']['spec'], service)
+        timing_hdr = scene_after['widgets']['build']['timing_header']
+        handle_spec_click(timing_hdr.center, scene_after['widgets']['build'], service)
         assert service.workspace.spec_timing_expanded is True
         scene_expanded = layout((1280, 800), service)
-        assert 'timing_box' in scene_expanded['widgets']['spec']
+        assert 'timing_box' in scene_expanded['widgets']['build']
 
         # Toggle PLANS & TASKS dropdown directly above TIMING in Spec panel.
-        assert 'plans_header' in scene_expanded['widgets']['spec']
-        assert 'plans_box' not in scene_expanded['widgets']['spec']
-        plans_hdr = scene_expanded['widgets']['spec']['plans_header']
-        assert plans_hdr.bottom < scene_expanded['widgets']['spec']['timing_header'].top
-        handle_spec_click(plans_hdr.center, scene_expanded['widgets']['spec'], service)
+        assert 'plans_header' in scene_expanded['widgets']['build']
+        assert 'plans_box' not in scene_expanded['widgets']['build']
+        plans_hdr = scene_expanded['widgets']['build']['plans_header']
+        assert plans_hdr.bottom < scene_expanded['widgets']['build']['timing_header'].top
+        handle_spec_click(plans_hdr.center, scene_expanded['widgets']['build'], service)
         assert service.workspace.spec_plans_expanded is True
         scene_plans_open = layout((1280, 800), service)
-        assert 'plans_box' in scene_plans_open['widgets']['spec']
+        assert 'plans_box' in scene_plans_open['widgets']['build']
         assert (
-            scene_plans_open['widgets']['spec']['plans_box'].bottom
-            < scene_plans_open['widgets']['spec']['timing_header'].top
+            scene_plans_open['widgets']['build']['plans_box'].bottom
+            < scene_plans_open['widgets']['build']['timing_header'].top
         )
     finally:
         pygame.quit()

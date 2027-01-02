@@ -22,8 +22,8 @@ def service(chords=None):
 
 def test_defaults_answer_without_a_file():
     keymap_service, file = service()
-    assert keymap_service.command_for(parse_chord('3'), GLOBAL_SCOPE) == 'panel_spec'
-    assert keymap_service.command_for(parse_chord('s'), GLOBAL_SCOPE) == 'panel_spec'
+    assert keymap_service.command_for(parse_chord('3'), GLOBAL_SCOPE) == 'panel_build'
+    assert keymap_service.command_for(parse_chord('b'), GLOBAL_SCOPE) == 'panel_build'
     assert keymap_service.command_for(parse_chord('ctrl+p'), GLOBAL_SCOPE) == 'command_palette'
     assert keymap_service.command_for(parse_chord('backspace'), FIELD_SCOPE) == 'field_backspace'
     assert file.saves == []
@@ -57,10 +57,10 @@ def test_add_and_remove_alternate_binding_persists():
 
 def test_capture_can_be_cancelled_or_toggled_off():
     keymap_service, file = service()
-    keymap_service.begin_capture('panel_spec')
-    keymap_service.begin_capture('panel_spec')
+    keymap_service.begin_capture('panel_build')
+    keymap_service.begin_capture('panel_build')
     assert keymap_service.capturing is None
-    keymap_service.begin_capture('panel_spec')
+    keymap_service.begin_capture('panel_build')
     keymap_service.cancel_capture()
     assert keymap_service.apply_capture(parse_chord('k')) is False
     assert keymap_service.command_for(parse_chord('k'), GLOBAL_SCOPE) is None
@@ -71,17 +71,17 @@ def test_capture_ignores_unknown_commands_and_empty_chords():
     keymap_service, file = service()
     keymap_service.begin_capture('panel_nonsense')
     assert keymap_service.capturing is None
-    keymap_service.begin_capture('panel_spec')
+    keymap_service.begin_capture('panel_build')
     assert keymap_service.apply_capture(None) is False
-    assert keymap_service.chord_display('panel_spec') == '3, s'
-    assert keymap_service.primary_hint('panel_spec') == '3'
+    assert keymap_service.chord_display('panel_build') == '3, b'
+    assert keymap_service.primary_hint('panel_build') == '3'
     assert file.saves == []
 
 
 def test_reset_restores_the_shipped_defaults():
-    keymap_service, file = service({'panel_spec': 'ctrl+t', 'keybindings': ''})
+    keymap_service, file = service({'panel_build': 'ctrl+t', 'keybindings': ''})
     keymap_service.reset()
-    assert keymap_service.chord_display('panel_spec') == '3, s'
+    assert keymap_service.chord_display('panel_build') == '3, b'
     assert keymap_service.chord_display('keybindings') == 'ctrl+k'
     assert keymap_service.chord_display('field_cancel') == 'escape'
     assert keymap_service.scope('field_cancel') == FIELD_SCOPE

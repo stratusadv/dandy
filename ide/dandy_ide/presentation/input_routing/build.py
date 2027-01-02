@@ -31,9 +31,9 @@ def handle_click(
             spec_id, _row_rect = compact_rows[hit_compact]
             with service.navigation_transaction():
                 service.select_spec(spec_id)
-                service.select_panel('spec')
+                service.select_panel('build')
             return ClearField(cancel_create='spec')
-        service.select_panel('spec')
+        service.select_panel('build')
         return HandledClick()
 
     if view_state == PanelViewState.INFO:
@@ -43,13 +43,13 @@ def handle_click(
             spec_id, _card_rect = cards[hit_card]
             with service.navigation_transaction():
                 service.select_spec(spec_id)
-                service.select_panel('spec')
+                service.select_panel('build')
             return ClearField(cancel_create='spec')
-        service.select_panel('spec')
+        service.select_panel('build')
         return HandledClick()
 
     if 'toggle_archived' in widgets and widgets['toggle_archived'].collidepoint(position):
-        service.toggle_show_archived('spec')
+        service.toggle_show_archived('build')
         return HandledClick()
 
     if 'new_spec' in widgets and widgets['new_spec'].collidepoint(position):
@@ -222,7 +222,7 @@ def handle_click(
         if in_viewport:
             for diagram_key, toggle_rect in widgets.get('diagram_toggle_buttons', []):
                 if toggle_rect.collidepoint(position):
-                    service.discover.toggle_diagram_source(diagram_key)
+                    service.chat.toggle_diagram_source(diagram_key)
                     return HandledClick()
 
             for link, link_rect in widgets.get('link_buttons', []):

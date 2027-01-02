@@ -35,7 +35,7 @@ def _kind_color(painter: Painter, entry: ConsoleEntry) -> tuple[int, int, int]:
     if entry.kind == ConsoleEntryKind.SHELL:
         return theme.color('status_errored') if entry.is_dangerous else theme.warning
     if entry.kind == ConsoleEntryKind.WRITE:
-        return theme.panel('spec')
+        return theme.panel('build')
     if entry.kind == ConsoleEntryKind.TOOL:
         return theme.panel('explore')
     if entry.kind == ConsoleEntryKind.NARRATION:
@@ -60,7 +60,7 @@ def draw(
     rect = widgets['rect']
     header = widgets['header']
     expanded = widgets['expanded']
-    active_workers = ide.planning.active_worker_count + ide.discover.active_worker_count
+    active_workers = ide.planning.active_worker_count + ide.chat.active_worker_count
     breath = 0.5 + 0.5 * math.sin(ide.workspace.pulse_clock * 2.4)
 
     pygame.draw.rect(painter.surface, theme.surface, header)

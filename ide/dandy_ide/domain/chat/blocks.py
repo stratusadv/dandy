@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 
 from dandy_ide.domain.diagram import FlowchartDiagram, parse_mermaid
-from dandy_ide.domain.discover.chat import DiscoverChat
+from dandy_ide.domain.chat.chat import Chat
 from dandy_ide.domain.highlight import DEFAULT_LANGUAGE
 from dandy_ide.domain.markdown import CodeBlock, MarkdownBlock, QuoteBlock, parse_markdown
 from dandy_ide.domain.workspace import InspectableBlock
@@ -39,7 +39,7 @@ def _collect_code_blocks(blocks: Sequence[MarkdownBlock], output: list[Inspectab
             _collect_code_blocks(block.blocks, output)
 
 
-def extract_chat_blocks(chat: DiscoverChat | None) -> tuple[InspectableBlock, ...]:
+def extract_chat_blocks(chat: Chat | None) -> tuple[InspectableBlock, ...]:
     if chat is None:
         return ()
     collected: list[InspectableBlock] = []

@@ -15,7 +15,7 @@ from dandy_ide.domain.diagram.models import (
     SequenceParticipant,
     SequenceSection,
 )
-from dandy_ide.domain.discover.links import IdeLink, find_file_line_references
+from dandy_ide.domain.chat.links import IdeLink, find_file_line_references
 
 _HEADER_PATTERN = re.compile(r'^sequenceDiagram\b', re.IGNORECASE)
 _PARTICIPANT_PATTERN = re.compile(

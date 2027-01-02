@@ -91,7 +91,7 @@ class FakeBotRunner(StubBotRunner):
         self._jobs[job_id] = BotResult(success=True, kind='plan_tasks', tasks=('Generated task',))
         return job_id
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,
         history: list[tuple[str, str]],
@@ -101,8 +101,8 @@ class FakeBotRunner(StubBotRunner):
         chat_id: str | None = None,
         ide_snapshot: dict[str, object] | None = None,
     ) -> str:
-        job_id = f'discover-{len(self._jobs) + 1}'
-        self._jobs[job_id] = BotResult(success=True, kind='discover', reply=f'Answer to: {message}')
+        job_id = f'chat-{len(self._jobs) + 1}'
+        self._jobs[job_id] = BotResult(success=True, kind='chat', reply=f'Answer to: {message}')
         return job_id
 
     def poll(self, job_id: str) -> BotResult | None:
@@ -158,12 +158,12 @@ def test_panel_hotkeys_and_command_palette(workspace_app: WorkspaceApp) -> None:
 
     _post_key(pygame.K_2, '2')
     assert workspace_app.run_frame(0.016) is True
-    assert workspace_app.service.workspace.active_panel == 'discover'
+    assert workspace_app.service.workspace.active_panel == 'chat'
     assert workspace_app.active_field is None
 
     _post_key(pygame.K_3, '3')
     assert workspace_app.run_frame(0.016) is True
-    assert workspace_app.service.workspace.active_panel == 'spec'
+    assert workspace_app.service.workspace.active_panel == 'build'
 
     _post_key(pygame.K_p, 'p', mod=pygame.KMOD_CTRL)
     assert workspace_app.run_frame(0.016) is True
@@ -189,36 +189,36 @@ def test_hands_first_keyboard_flow_across_panels(workspace_app: WorkspaceApp) ->
 
     _post_key(pygame.K_RIGHTBRACKET, ']')
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == 'discover'
-    assert workspace_app.service.discover.library.focus_area == 'sidebar'
+    assert workspace_app.service.workspace.active_panel == 'chat'
+    assert workspace_app.service.chat.library.focus_area == 'sidebar'
     assert workspace_app.active_field is None
 
     workspace_app.run_frame(1.5)
     assert workspace_app.active_field is None
-    assert workspace_app.service.discover.library.focus_area == 'sidebar'
+    assert workspace_app.service.chat.library.focus_area == 'sidebar'
 
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.discover.library.focus_area == 'chat'
-    assert workspace_app.active_field == 'discover_input'
+    assert workspace_app.service.chat.library.focus_area == 'chat'
+    assert workspace_app.active_field == 'chat_input'
 
     _post_text('Quick question')
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
-    chat = workspace_app.service.discover.library.selected_chat
+    chat = workspace_app.service.chat.library.selected_chat
     assert chat is not None
     assert chat.messages[0].content == 'Quick question'
-    assert workspace_app.active_field == 'discover_input'
+    assert workspace_app.active_field == 'chat_input'
     assert workspace_app.buffer == ''
 
     _post_key(pygame.K_ESCAPE)
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field is None
-    assert workspace_app.service.discover.library.focus_area == 'sidebar'
+    assert workspace_app.service.chat.library.focus_area == 'sidebar'
 
     _post_key(pygame.K_RIGHTBRACKET, ']')
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == 'spec'
+    assert workspace_app.service.workspace.active_panel == 'build'
 
     _post_key(pygame.K_n, 'n')
     workspace_app.run_frame(0.016)
@@ -229,7 +229,7 @@ def test_hands_first_keyboard_flow_across_panels(workspace_app: WorkspaceApp) ->
     workspace_app.run_frame(0.016)
     assert len(workspace_app.service.planning.library.specifications) == 1
 
-    _post_key(pygame.K_c, 'c')
+    _post_key(pygame.K_a, 'a')
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == 'spec_criterion'
     _post_text('Tests pass')
@@ -296,17 +296,17 @@ def test_spec_text_field_blurs_on_outside_click_and_restores_hotkeys(
 ) -> None:
     _post_key(pygame.K_3, '3')
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == 'spec'
+    assert workspace_app.service.workspace.active_panel == 'build'
 
     rects = layout(workspace_app.screen.get_size(), workspace_app.service)
-    end_state_center = rects['widgets']['spec']['end_state_field'].center
+    end_state_center = rects['widgets']['build']['end_state_field'].center
     _post_click(end_state_center)
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == 'spec_end_state'
 
     _post_text('Spec 123')
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == 'spec'
+    assert workspace_app.service.workspace.active_panel == 'build'
     assert workspace_app.buffer == 'Spec 123'
 
     _post_click(end_state_center)
@@ -322,16 +322,16 @@ def test_spec_text_field_blurs_on_outside_click_and_restores_hotkeys(
 
     _post_key(pygame.K_2, '2')
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == 'discover'
+    assert workspace_app.service.workspace.active_panel == 'chat'
     assert workspace_app.active_field is None
 
     _post_key(pygame.K_3, '3')
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == 'spec'
+    assert workspace_app.service.workspace.active_panel == 'build'
 
     _post_key(pygame.K_4, '4')
     workspace_app.run_frame(0.016)
-    assert workspace_app.service.workspace.active_panel == 'spec'
+    assert workspace_app.service.workspace.active_panel == 'build'
 
 
 def test_spec_submit_button_commits_and_background_click_blurs_criterion(
@@ -341,23 +341,23 @@ def test_spec_submit_button_commits_and_background_click_blurs_criterion(
     workspace_app.run_frame(0.016)
 
     rects = layout(workspace_app.screen.get_size(), workspace_app.service)
-    _post_click(rects['widgets']['spec']['end_state_field'].center)
+    _post_click(rects['widgets']['build']['end_state_field'].center)
     workspace_app.run_frame(0.016)
     _post_text('Ship v2')
     workspace_app.run_frame(0.016)
 
-    _post_click(rects['widgets']['spec']['submit_spec'].center)
+    _post_click(rects['widgets']['build']['submit_spec'].center)
     workspace_app.run_frame(0.016)
     workspace_app.run_frame(0.016)
     assert len(workspace_app.service.planning.library.specifications) == 1
     assert workspace_app.active_field is None
 
     rects = layout(workspace_app.screen.get_size(), workspace_app.service)
-    _post_click(rects['widgets']['spec']['criterion_field'].center)
+    _post_click(rects['widgets']['build']['criterion_field'].center)
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == 'spec_criterion'
 
-    spec_panel_rect = rects['panels']['spec']
+    spec_panel_rect = rects['panels']['build']
     background_point = (spec_panel_rect.right - 8, spec_panel_rect.bottom - 8)
     _post_click(background_point)
     workspace_app.run_frame(0.016)
@@ -369,14 +369,14 @@ def test_spec_submit_button_commits_and_background_click_blurs_criterion(
 
 
 def test_programmatic_panel_switch_clears_stale_field_focus(workspace_app: WorkspaceApp) -> None:
-    workspace_app.service.select_panel('spec')
+    workspace_app.service.select_panel('build')
     workspace_app.run_frame(0.016)
     rects = layout(workspace_app.screen.get_size(), workspace_app.service)
-    _post_click(rects['widgets']['spec']['end_state_field'].center)
+    _post_click(rects['widgets']['build']['end_state_field'].center)
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == 'spec_end_state'
 
-    workspace_app.service.select_panel('discover')
+    workspace_app.service.select_panel('chat')
     _post_key(pygame.K_1, '1')
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field is None
@@ -396,7 +396,7 @@ def test_clicking_generating_spec_preview_card_returns_to_spec_panel(tmp_path: P
     service.settings.animations = False
     app = WorkspaceApp(size=(1280, 800), fps=0, service=service)
     try:
-        service.select_panel('spec')
+        service.select_panel('build')
         spec = service.create_spec('Build realtime preview')
         assert spec.zero_state_working
         app.run_frame(0.016)
@@ -405,16 +405,16 @@ def test_clicking_generating_spec_preview_card_returns_to_spec_panel(tmp_path: P
         _post_click(rects['headers']['explore'].center)
         app.run_frame(0.016)
         assert service.workspace.active_panel == 'explore'
-        assert service.workspace.view_state('spec') == PanelViewState.COMPACT
+        assert service.workspace.view_state('build') == PanelViewState.COMPACT
 
         rects = layout(app.screen.get_size(), app.service)
-        spec_rows = rects['widgets']['spec']['compact_rows']
+        spec_rows = rects['widgets']['build']['compact_rows']
         assert len(spec_rows) == 1
         _post_click(spec_rows[0][1].center)
         app.run_frame(0.016)
 
-        assert service.workspace.active_panel == 'spec'
-        assert service.workspace.view_state('spec') == PanelViewState.FULL
+        assert service.workspace.active_panel == 'build'
+        assert service.workspace.view_state('build') == PanelViewState.FULL
         assert service.planning.library.selected_spec is spec
         assert app.creating_spec is False
     finally:
@@ -423,31 +423,31 @@ def test_clicking_generating_spec_preview_card_returns_to_spec_panel(tmp_path: P
 
 def test_clicking_info_cards_opens_spec_and_discover_panels(workspace_app: WorkspaceApp) -> None:
     service = workspace_app.service
-    chat = service.create_discover_chat('Design thread')
+    chat = service.create_chat('Design thread')
     spec = service.create_spec('End state')
     workspace_app.run_frame(0.016)
     service.add_criterion('Criterion passes', spec.id)
 
-    service.select_panel('discover')
+    service.select_panel('chat')
     workspace_app.run_frame(0.016)
-    assert service.workspace.view_state('spec') == PanelViewState.INFO
+    assert service.workspace.view_state('build') == PanelViewState.INFO
 
     rects = layout(workspace_app.screen.get_size(), service)
-    spec_cards = rects['widgets']['spec']['cards']
+    spec_cards = rects['widgets']['build']['cards']
     assert len(spec_cards) == 1
     _post_click(spec_cards[0][1].center)
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
     assert service.planning.library.selected_spec is spec
-    assert service.workspace.view_state('discover') == PanelViewState.INFO
+    assert service.workspace.view_state('chat') == PanelViewState.INFO
 
     rects = layout(workspace_app.screen.get_size(), service)
-    chat_rows = rects['widgets']['discover']['chat_rows']
+    chat_rows = rects['widgets']['chat']['chat_rows']
     assert len(chat_rows) >= 1
     _post_click(chat_rows[0][1].center)
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'discover'
-    assert service.discover.library.selected_chat is chat
+    assert service.workspace.active_panel == 'chat'
+    assert service.chat.library.selected_chat is chat
 
 
 def test_clicking_existing_spec_card_or_pressing_escape_exits_create_form(
@@ -455,7 +455,7 @@ def test_clicking_existing_spec_card_or_pressing_escape_exits_create_form(
 ) -> None:
     service = workspace_app.service
     spec = service.create_spec('Existing spec')
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
 
     _post_key(pygame.K_n, 'n')
@@ -465,7 +465,7 @@ def test_clicking_existing_spec_card_or_pressing_escape_exits_create_form(
     rects = layout(
         workspace_app.screen.get_size(), service, creating_spec=workspace_app.creating_spec
     )
-    spec_cards = rects['widgets']['spec']['cards']
+    spec_cards = rects['widgets']['build']['cards']
     assert len(spec_cards) == 1
     _post_click(spec_cards[0][1].center)
     workspace_app.run_frame(0.016)
@@ -477,7 +477,7 @@ def test_clicking_existing_spec_card_or_pressing_escape_exits_create_form(
     assert workspace_app.creating_spec is True
     assert workspace_app.active_field == 'spec_end_state'
 
-    spec_panel_rect = rects['panels']['spec']
+    spec_panel_rect = rects['panels']['build']
     _post_click((spec_panel_rect.right - 8, spec_panel_rect.bottom - 8))
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field is None
@@ -774,11 +774,11 @@ def test_deviation_inspector_click_scroll_step_acknowledge_and_escape(
     )
     dev_one = service.record_deviation(long_text, task_id=task.id)
     dev_two = service.record_deviation('Second deviation note', task_id=task.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
 
     rects = layout(workspace_app.screen.get_size(), service)
-    spec_widgets = rects['widgets']['spec']
+    spec_widgets = rects['widgets']['build']
     dev_banner = spec_widgets['deviation_banner']
     assert dev_banner is not None
     _post_click((dev_banner.left + 24, dev_banner.centery))
@@ -903,7 +903,7 @@ def test_alt_enter_and_ctrl_alt_enter_toggle_maximize_and_fullscreen_cleanly(
 def test_window_shortcuts_work_in_fields_palette_and_os_window_events(
     workspace_app: WorkspaceApp,
 ) -> None:
-    workspace_app.service.select_panel('spec')
+    workspace_app.service.select_panel('build')
     _post_key(pygame.K_n, 'n')
     workspace_app.run_frame(0.016)
     _post_text('ALT+ENTER SPEC')
@@ -946,7 +946,7 @@ def test_window_shortcuts_work_in_fields_palette_and_os_window_events(
 def test_held_keys_repeat_characters_cursor_and_deletions_in_text_editors(
     workspace_app: WorkspaceApp,
 ) -> None:
-    workspace_app.service.select_panel('spec')
+    workspace_app.service.select_panel('build')
     _post_key(pygame.K_n, 'n')
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == 'spec_end_state'
@@ -1065,7 +1065,7 @@ def test_command_palette_supports_cursor_movement_and_held_repeat_editing(
 def test_held_non_repeating_keys_cannot_quit_or_bounce_and_textinput_deduplicates(
     workspace_app: WorkspaceApp,
 ) -> None:
-    workspace_app.service.select_panel('spec')
+    workspace_app.service.select_panel('build')
     _post_key(pygame.K_n, 'n')
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == 'spec_end_state'
@@ -1133,7 +1133,7 @@ def test_compact_explore_lists_recent_files_scrolls_and_opens_clicked_file(tmp_p
 
     app = WorkspaceApp(size=(1024, 640), fps=0, service=service)
     try:
-        app.service.select_panel('spec')
+        app.service.select_panel('build')
         app.service.tick(1.0)
         app.run_frame(0.016)
 
@@ -1171,27 +1171,27 @@ def test_compact_explore_changes_footer_opens_changes_mode(workspace_app: Worksp
     workspace_app.service.explorer.explorer.git_changes.set_changes(
         (GitChangeItem(path='main.py', status_code='M', scope='unstaged'),), is_git_repo=True
     )
-    workspace_app.service.select_panel('spec')
+    workspace_app.service.select_panel('build')
     workspace_app.service.tick(1.0)
     workspace_app.run_frame(0.016)
 
     rects = layout(workspace_app.screen.get_size(), workspace_app.service)
     footer_rect = rects['widgets']['explore']['compact_changes_footer']
     assert footer_rect is not None
-    spec_footer = rects['footers']['spec']
+    spec_footer = rects['footers']['build']
     assert footer_rect.top == spec_footer.top
     assert footer_rect.height == spec_footer.height
 
     _post_click(footer_rect.center)
     workspace_app.run_frame(0.016)
 
-    assert workspace_app.service.workspace.active_panel == 'spec'
+    assert workspace_app.service.workspace.active_panel == 'build'
     assert workspace_app.service.explorer.explorer.is_changes_mode is True
 
     _post_click(footer_rect.center)
     workspace_app.run_frame(0.016)
 
-    assert workspace_app.service.workspace.active_panel == 'spec'
+    assert workspace_app.service.workspace.active_panel == 'build'
     assert workspace_app.service.explorer.explorer.is_changes_mode is False
 
 
@@ -1204,7 +1204,7 @@ def test_m_hotkey_cycles_spec_status(workspace_app: WorkspaceApp) -> None:
     service.tick(0.1)
     assert spec.status == WorkStatus.REVIEWING
 
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
     _post_key(pygame.K_m, 'm')
     workspace_app.run_frame(0.016)
@@ -1226,7 +1226,7 @@ def test_archive_workflow_hotkeys_and_buttons_in_spec(workspace_app: WorkspaceAp
     service.set_task_status(WorkStatus.HALTED, task.id)
     deviation = service.record_deviation('Keep me intact', task_id=task.id)
 
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
     _post_key(pygame.K_y, 'y')
     workspace_app.run_frame(0.016)
@@ -1275,12 +1275,12 @@ def test_spec_plans_dropdown_shows_deviation_badges_and_opens_inspector(
     dev_b = service.record_deviation(
         'Skipped optional cache migration on task B', task_id=task_b.id
     )
-    service.select_panel('spec')
+    service.select_panel('build')
     service.workspace.spec_plans_expanded = True
     workspace_app.run_frame(0.016)
 
     assert workspace_app._last_layout is not None
-    spec_widgets = workspace_app._last_layout['widgets']['spec']
+    spec_widgets = workspace_app._last_layout['widgets']['build']
     assert spec_widgets['deviation_banner'] is not None
     badge_map = dict(spec_widgets['plan_deviation_buttons'])
     assert dev_a.id in badge_map
@@ -1333,7 +1333,7 @@ def test_compact_explore_shows_recent_changes_in_changes_mode_scrolls_and_opens_
 
     app = WorkspaceApp(size=(1024, 640), fps=0, service=service)
     try:
-        app.service.select_panel('spec')
+        app.service.select_panel('build')
         app.service.tick(1.0)
         app.run_frame(0.016)
 
@@ -1389,7 +1389,7 @@ def test_spec_end_state_and_zero_state_scroll_with_mouse_wheel_and_reset_on_swit
     first_spec = service.create_spec(long_end_state)
     second_spec = service.create_spec('Second concise spec')
     service.select_spec(first_spec.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.tick(1.0)
     first_spec.complete_zero_state(
         [
@@ -1400,7 +1400,7 @@ def test_spec_end_state_and_zero_state_scroll_with_mouse_wheel_and_reset_on_swit
     service.planning._zero_state_jobs.clear()
     workspace_app.run_frame(0.016)
 
-    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['spec']
+    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['build']
     detail_viewport = spec_widgets['detail_viewport']
 
     pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=detail_viewport.center))
@@ -1423,7 +1423,7 @@ def test_spec_end_state_and_zero_state_scroll_with_mouse_wheel_and_reset_on_swit
 
 
 def test_clicking_discover_chat_link_chips_navigates_ide(workspace_app: WorkspaceApp) -> None:
-    from dandy_ide.domain.discover import parse_ide_links
+    from dandy_ide.domain.chat import parse_ide_links
 
     service = workspace_app.service
     linked_file = Path(service.project.root) / 'linked.py'
@@ -1439,7 +1439,7 @@ def test_clicking_discover_chat_link_chips_navigates_ide(workspace_app: Workspac
     task = service.create_task('Task from link click test', plan.id)
     deviation = service.record_deviation('Deviation from link click test', task.id)
 
-    chat = service.create_discover_chat('Clickable Links')
+    chat = service.create_chat('Clickable Links')
     reply = (
         f'See [linked.py](ide://file/linked.py#L25), '
         f'[Changes](ide://changes), '
@@ -1450,13 +1450,13 @@ def test_clicking_discover_chat_link_chips_navigates_ide(workspace_app: Workspac
     )
     chat.add_user_message('Show links')
     chat.add_assistant_message(reply, links=parse_ide_links(reply), mark_unread=False)
-    service.select_discover_chat(chat.id)
+    service.select_chat(chat.id)
 
     def _chip_center(kind: str) -> tuple[int, int]:
-        service.select_panel('discover')
+        service.select_panel('chat')
         workspace_app.run_frame(0.016)
         assert workspace_app._last_layout is not None
-        chips = workspace_app._last_layout['widgets']['discover']['link_buttons']
+        chips = workspace_app._last_layout['widgets']['chat']['link_buttons']
         for link, chip_rect in chips:
             if link.kind == kind:
                 return chip_rect.center
@@ -1475,12 +1475,12 @@ def test_clicking_discover_chat_link_chips_navigates_ide(workspace_app: Workspac
 
     _post_click(_chip_center('spec'))
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
     assert service.planning.library.selected_spec is spec
 
     _post_click(_chip_center('plan'))
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
     assert service.workspace.spec_plans_expanded is True
     assert service.planning.library.selected_plan is plan
 
@@ -1501,19 +1501,19 @@ def test_discover_chat_auto_scrolls_to_newest_message_and_respects_manual_scroll
     workspace_app: WorkspaceApp,
 ) -> None:
     service = workspace_app.service
-    chat = service.create_discover_chat('Long Conversation')
+    chat = service.create_chat('Long Conversation')
     for turn_index in range(10):
         chat.add_user_message(f'Question {turn_index}: explain subsystem {turn_index}')
         chat.add_assistant_message(
             f'Detailed architectural explanation for turn {turn_index} covering modules and data flow.',
             mark_unread=False,
         )
-    service.select_discover_chat(chat.id)
-    service.select_panel('discover')
+    service.select_chat(chat.id)
+    service.select_panel('chat')
     workspace_app.run_frame(0.016)
 
     assert workspace_app._last_layout is not None
-    discover_widgets = workspace_app._last_layout['widgets']['discover']
+    discover_widgets = workspace_app._last_layout['widgets']['chat']
     initial_max_scroll = discover_widgets['messages_max_scroll']
     assert initial_max_scroll > 0
     assert chat.follow_tail is True
@@ -1533,9 +1533,9 @@ def test_discover_chat_auto_scrolls_to_newest_message_and_respects_manual_scroll
     workspace_app.run_frame(0.016)
     assert chat.scroll_offset == scrolled_up_offset
 
-    service.send_discover_message('Latest follow-up question', chat_id=chat.id)
+    service.send_chat_message('Latest follow-up question', chat_id=chat.id)
     workspace_app.run_frame(0.016)
-    new_max_scroll = workspace_app._last_layout['widgets']['discover']['messages_max_scroll']
+    new_max_scroll = workspace_app._last_layout['widgets']['chat']['messages_max_scroll']
     assert chat.follow_tail is True
     assert new_max_scroll > initial_max_scroll
     assert chat.scroll_offset == float(new_max_scroll)
@@ -1545,28 +1545,28 @@ def test_clicking_compact_discover_chat_opens_chat_and_focuses_input(
     workspace_app: WorkspaceApp,
 ) -> None:
     service = workspace_app.service
-    first_chat = service.create_discover_chat('First Topic')
-    second_chat = service.create_discover_chat('Second Topic')
+    first_chat = service.create_chat('First Topic')
+    second_chat = service.create_chat('Second Topic')
     service.select_panel('explore')
     workspace_app.run_frame(1.0)
 
     assert workspace_app._last_layout is not None
-    compact_rows = workspace_app._last_layout['widgets']['discover']['chat_rows']
+    compact_rows = workspace_app._last_layout['widgets']['chat']['chat_rows']
     target_row = next(row_rect for chat_id, row_rect in compact_rows if chat_id == first_chat.id)
     _post_click(target_row.center)
     workspace_app.run_frame(0.016)
 
-    assert service.workspace.active_panel == 'discover'
-    assert service.discover.library.selected_chat is first_chat
-    assert service.discover.library.focus_area == 'chat'
-    assert workspace_app.active_field == 'discover_input'
+    assert service.workspace.active_panel == 'chat'
+    assert service.chat.library.selected_chat is first_chat
+    assert service.chat.library.focus_area == 'chat'
+    assert workspace_app.active_field == 'chat_input'
     assert second_chat.id != first_chat.id
 
 
 def test_clicking_inline_markdown_ide_link_navigates_to_file_and_line(
     workspace_app: WorkspaceApp,
 ) -> None:
-    from dandy_ide.domain.discover import parse_ide_links
+    from dandy_ide.domain.chat import parse_ide_links
 
     service = workspace_app.service
     target_file = Path(service.project.root) / 'inline_target.py'
@@ -1575,18 +1575,18 @@ def test_clicking_inline_markdown_ide_link_navigates_to_file_and_line(
     )
     service.explorer.refresh()
 
-    chat = service.create_discover_chat('Inline Markdown Link')
+    chat = service.create_chat('Inline Markdown Link')
     reply = 'Check **definition** in [`inline_target.py`](ide://file/inline_target.py#L14) now.'
     chat.add_user_message('Where is it?')
     chat.add_assistant_message(reply, links=parse_ide_links(reply), mark_unread=False)
-    service.select_discover_chat(chat.id)
-    service.select_panel('discover')
+    service.select_chat(chat.id)
+    service.select_panel('chat')
     workspace_app.run_frame(0.016)
 
     assert workspace_app._last_layout is not None
     file_rects = [
         rect
-        for link, rect in workspace_app._last_layout['widgets']['discover']['link_buttons']
+        for link, rect in workspace_app._last_layout['widgets']['chat']['link_buttons']
         if link.kind == 'file' and link.line == 14
     ]
     assert len(file_rects) >= 2
@@ -1603,7 +1603,7 @@ def test_spec_inline_edit_name_end_state_regenerate_remake_and_shift_enter(
     workspace_app: WorkspaceApp,
 ) -> None:
     service = workspace_app.service
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
 
     _post_key(pygame.K_n, unicode='n')
@@ -1641,7 +1641,7 @@ def test_spec_inline_edit_name_end_state_regenerate_remake_and_shift_enter(
     workspace_app.run_frame(0.016)
     assert spec.name == 'Multi Spec v2'
 
-    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['spec']
+    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['build']
     assert 'remake_btn' in spec_widgets
     assert 'regenerate_zero_state' in spec_widgets
     _post_click(spec_widgets['end_state_box'].center)
@@ -1661,7 +1661,7 @@ def test_spec_inline_edit_name_end_state_regenerate_remake_and_shift_enter(
 
     spec.complete_zero_state(['Old fact'])
     workspace_app.run_frame(0.016)
-    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['spec']
+    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['build']
     _post_click(spec_widgets['regenerate_zero_state'].center)
     workspace_app.run_frame(0.016)
     assert any(
@@ -1671,7 +1671,7 @@ def test_spec_inline_edit_name_end_state_regenerate_remake_and_shift_enter(
     assert spec.zero_state != ['Old fact']
     assert spec.zero_state_ready is True
 
-    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['spec']
+    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['build']
     _post_click(spec_widgets['remake_btn'].center)
     workspace_app.run_frame(0.016)
     assert service.planning.library.specifications == []
@@ -1689,7 +1689,7 @@ def test_spec_inline_edit_name_end_state_regenerate_remake_and_shift_enter(
     service.create_plan('Plan One', 'Done', spec_id=recreated.id)
     workspace_app.run_frame(0.016)
     assert recreated.can_revise is False
-    locked_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['spec']
+    locked_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['build']
     assert 'remake_btn' not in locked_widgets
     assert 'regenerate_zero_state' not in locked_widgets
 
@@ -1749,7 +1749,7 @@ def test_render_fingerprint_redraws_when_non_selected_plan_or_task_halts(
     task_two = service.create_task('Task Two', plan_one.id)
     service.select_plan(plan_one.id)
     service.select_task(task_one.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.workspace.spec_plans_expanded = True
     service.tick(6.0)
     workspace_app.run_frame(0.016)
@@ -2043,18 +2043,18 @@ def test_unified_smooth_wheel_scroll_speed_across_panels_and_setting(
     service = workspace_app.service
     expected_px = code_line_height(workspace_app.renderer.painter) * 3.5
 
-    chat = service.create_discover_chat('Smooth scroll chat')
+    chat = service.create_chat('Smooth scroll chat')
     for idx in range(12):
         chat.add_user_message(f'Question {idx}: explain scroll consistency.')
         chat.add_assistant_message(
             f'Detailed reply {idx} verifying unified wheel scrolling speed and easing.',
             mark_unread=False,
         )
-    service.select_discover_chat(chat.id)
-    service.select_panel('discover')
+    service.select_chat(chat.id)
+    service.select_panel('chat')
     workspace_app.run_frame(0.016)
     assert workspace_app._last_layout is not None
-    discover_area = workspace_app._last_layout['widgets']['discover']['messages_area']
+    discover_area = workspace_app._last_layout['widgets']['chat']['messages_area']
     start_offset = chat.scroll_offset
     assert start_offset > expected_px * 2
 
@@ -2085,9 +2085,9 @@ def test_unified_smooth_wheel_scroll_speed_across_panels_and_setting(
             f'Criterion {idx + 1}: smooth mouse-wheel scrolling at unified speed.', spec.id
         )
     service.select_spec(spec.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
-    detail_viewport = layout(workspace_app.screen.get_size(), service)['widgets']['spec'][
+    detail_viewport = layout(workspace_app.screen.get_size(), service)['widgets']['build'][
         'detail_viewport'
     ]
 
@@ -2298,13 +2298,13 @@ def test_project_title_dropdown_reset_workspace_confirmation_flow(
 ) -> None:
     service = workspace_app.service
     spec = service.create_spec('Spec to clear on reset')
-    service.create_discover_chat('Chat to clear on reset')
-    service.select_panel('spec')
+    service.create_chat('Chat to clear on reset')
+    service.select_panel('build')
     service.tick(1.0)
     workspace_app.run_frame(0.016)
 
     assert len(service.planning.library.specifications) == 1
-    assert len(service.discover.library.chats) == 1
+    assert len(service.chat.library.chats) == 1
 
     rects = layout(workspace_app.screen.get_size(), service)
     _post_click(rects['project_button'].center)
@@ -2355,7 +2355,7 @@ def test_project_title_dropdown_reset_workspace_confirmation_flow(
     assert service.workspace.project_reset_confirming is False
     assert service.workspace.active_panel == 'explore'
     assert service.planning.library.specifications == []
-    assert service.discover.library.chats == []
+    assert service.chat.library.chats == []
     assert service.notice == 'Workspace reset'
 
 
@@ -2373,7 +2373,7 @@ def test_spec_approve_cancel_countdown_steer_and_plans_dropdown(
     service.create_task('First task', plan_id=plan.id)
     service.create_task('Second task', plan_id=plan.id)
 
-    service.select_panel('spec')
+    service.select_panel('build')
     service.set_spec_focus_area('detail')
     service.tick(1.0)
     workspace_app.run_frame(0.016)
@@ -2498,7 +2498,7 @@ def test_spec_panel_shift_d_and_q_open_deviation_inspector_and_v_does_not(
     plan = service.create_plan('Hotkeys', 'Deviations in Spec', spec_id=spec.id)
     task = service.create_task('Record deviations', plan_id=plan.id)
     recorded = service.record_deviation('Shifted binding into Spec panel', task_id=task.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
 
     _post_key(pygame.K_v, 'v')
@@ -2667,7 +2667,7 @@ def test_clicking_side_panel_footer_focuses_that_panel(workspace_app: WorkspaceA
     service.select_panel('explore')
     workspace_app.run_frame(0.016)
 
-    for target_panel in ('discover', 'spec'):
+    for target_panel in ('chat', 'build'):
         service.select_panel('explore')
         service.tick(1.0)
         workspace_app.run_frame(0.016)
@@ -2698,7 +2698,7 @@ def test_agent_console_halt_and_resume_button_restarts_plan(workspace_app: Works
 
     spec = service.create_spec('Tighten sidebar spacing', mode='quick')
     plan = spec.plans[0]
-    service.select_panel('spec')
+    service.select_panel('build')
     service.run_plan(plan.id)
     workspace_app.run_frame(0.016)
 
@@ -2764,7 +2764,7 @@ def test_command_palette_category_chips_scroll_and_task_focus(workspace_app: Wor
     _post_key(pygame.K_RETURN)
     workspace_app.run_frame(0.016)
     assert service.palette.palette.open is False
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
     assert service.workspace.spec_plans_expanded is True
 
 
@@ -2847,32 +2847,26 @@ def test_panel_letter_hotkeys_switch_panels_and_ignore_modifiers_fields_and_over
     service.explorer.explorer.focus_area = 'tree'
     workspace_app.run_frame(0.016)
 
-    _post_key(pygame.K_d, 'd')
+    _post_key(pygame.K_c, 'c')
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'discover'
+    assert service.workspace.active_panel == 'chat'
     assert workspace_app.active_field is None
 
-    _post_key(pygame.K_s, 's')
+    _post_key(pygame.K_b, 'b')
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
-
-    _post_key(pygame.K_p, 'p')
-    workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
 
     _post_key(pygame.K_e, 'e')
     workspace_app.run_frame(0.016)
     assert service.workspace.active_panel == 'explore'
 
-    for key, expected in ((pygame.K_2, 'discover'), (pygame.K_3, 'spec'), (pygame.K_1, 'explore')):
+    for key, expected in ((pygame.K_2, 'chat'), (pygame.K_3, 'build'), (pygame.K_1, 'explore')):
         _post_key(key)
         workspace_app.run_frame(0.016)
         assert service.workspace.active_panel == expected
 
     for mod in (pygame.KMOD_SHIFT, pygame.KMOD_CTRL, pygame.KMOD_ALT, pygame.KMOD_META):
-        for key, char in ((pygame.K_d, 'd'), (pygame.K_s, 's'), (pygame.K_p, 'p')):
-            if mod == pygame.KMOD_CTRL and key == pygame.K_p:
-                continue
+        for key, char in ((pygame.K_c, 'c'), (pygame.K_b, 'b')):
             _post_key(key, char, mod=mod)
             workspace_app.run_frame(0.016)
             assert service.workspace.active_panel == 'explore', f'switched on {mod=}, {char=}'
@@ -2887,10 +2881,10 @@ def test_panel_letter_hotkeys_switch_panels_and_ignore_modifiers_fields_and_over
     _post_key(pygame.K_SLASH, '/')
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == 'explore_search'
-    for key, ch in ((pygame.K_e, 'e'), (pygame.K_d, 'd'), (pygame.K_s, 's'), (pygame.K_p, 'p')):
+    for key, ch in ((pygame.K_e, 'e'), (pygame.K_c, 'c'), (pygame.K_b, 'b'), (pygame.K_p, 'p')):
         _post_key(key, ch)
     workspace_app.run_frame(0.016)
-    assert workspace_app.buffer == 'edsp'
+    assert workspace_app.buffer == 'ecbp'
     assert service.workspace.active_panel == 'explore'
     _post_key(pygame.K_ESCAPE)
     workspace_app.run_frame(0.016)
@@ -2904,15 +2898,62 @@ def test_panel_letter_hotkeys_switch_panels_and_ignore_modifiers_fields_and_over
     assert service.workspace.active_panel == 'explore'
 
 
+def test_chat_and_build_hotkey_scoping_across_git_changes_history_and_spec_actions(
+    workspace_app: WorkspaceApp,
+) -> None:
+    service = workspace_app.service
+    service.select_panel('explore')
+    service.explorer_set_mode('changes')
+    service.explorer.explorer.focus_area = 'tree'
+    workspace_app.run_frame(0.016)
+
+    _post_key(pygame.K_c, 'c')
+    workspace_app.run_frame(0.016)
+    assert service.workspace.active_panel == 'explore'
+    assert workspace_app.active_field == 'git_commit_message'
+    _post_key(pygame.K_ESCAPE)
+    workspace_app.run_frame(0.016)
+    assert workspace_app.active_field is None
+
+    service.explorer_set_mode('history')
+    service.explorer.explorer.focus_area = 'tree'
+    workspace_app.run_frame(0.016)
+    _post_key(pygame.K_c, 'c')
+    workspace_app.run_frame(0.016)
+    assert service.workspace.active_panel == 'chat'
+
+    spec = service.create_spec('Verify hotkey scoping', name='Hotkey Scope Spec')
+    spec.complete_zero_state(['Ready'])
+    service.select_panel('build')
+    service.set_spec_focus_area('list')
+    workspace_app.run_frame(0.016)
+
+    _post_key(pygame.K_a, 'a')
+    workspace_app.run_frame(0.016)
+    assert service.workspace.active_panel == 'build'
+    assert workspace_app.active_field == 'spec_criterion'
+    _post_key(pygame.K_ESCAPE)
+    workspace_app.run_frame(0.016)
+    assert workspace_app.active_field is None
+
+    _post_key(pygame.K_c, 'c')
+    workspace_app.run_frame(0.016)
+    assert service.workspace.active_panel == 'chat'
+
+    _post_key(pygame.K_p, 'p')
+    workspace_app.run_frame(0.016)
+    assert service.workspace.active_panel == 'build'
+
+
 def test_g_toggles_explore_changes_and_shift_g_runs_generate_actions(
     workspace_app: WorkspaceApp,
 ) -> None:
     service = workspace_app.service
     workspace_app.run_frame(0.016)
 
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
     _post_key(pygame.K_g, 'g')
     workspace_app.run_frame(0.016)
     assert service.workspace.active_panel == 'explore'
@@ -2945,12 +2986,12 @@ def test_g_toggles_explore_changes_and_shift_g_runs_generate_actions(
     service.tick(0.1)
     # Completing a spec awaits explicit approval (or Shift+G) before generating plans.
     assert len(spec.plans) == 0
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
     _post_key(pygame.K_g, 'G', mod=pygame.KMOD_SHIFT)
     workspace_app.run_frame(0.016)
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
     assert service.explorer.explorer.mode == 'files'
     assert len(spec.plans) == 1
 
@@ -2970,7 +3011,7 @@ def test_spec_question_inspector_keyboard_and_click_flow(workspace_app: Workspac
         context='Balance freshness and battery.',
         options=('Every 30 seconds', 'Manual only'),
     )
-    service.select_panel('spec')
+    service.select_panel('build')
     workspace_app.run_frame(0.016)
 
     _post_key(pygame.K_q, 'q')
@@ -3002,7 +3043,7 @@ def test_spec_question_inspector_keyboard_and_click_flow(workspace_app: Workspac
     assert workspace_app.active_field is None
 
     rects = layout(workspace_app.screen.get_size(), service)
-    banner_rect = rects['widgets']['spec']['question_banner']
+    banner_rect = rects['widgets']['build']['question_banner']
     _post_click(banner_rect.center)
     workspace_app.run_frame(0.016)
     assert service.workspace.inspected_question_id == q1.id
@@ -3154,7 +3195,7 @@ def test_workspace_app_spec_discovery_context_edit_and_open_source_chat(tmp_path
         agent_runner=FakeAgentRunner(),
         bot_runner=FakeBotRunner(),
     )
-    chat = service.create_discover_chat('Architecture discussion')
+    chat = service.create_chat('Architecture discussion')
     spec = service.planning.create_spec(
         'Use Code Font in console output',
         str(tmp_path),
@@ -3164,14 +3205,14 @@ def test_workspace_app_spec_discovery_context_edit_and_open_source_chat(tmp_path
         source_chat_id=chat.id,
     )
     service.select_spec(spec.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.tick(1.0)
 
     app = WorkspaceApp(size=(1280, 800), fps=0, service=service)
     try:
         app.run_frame(0.016)
         rects = layout(app.screen.get_size(), service)
-        spec_widgets = rects['widgets']['spec']
+        spec_widgets = rects['widgets']['build']
         assert 'context_box' in spec_widgets
         assert 'source_chat_btn' in spec_widgets
 
@@ -3190,11 +3231,11 @@ def test_workspace_app_spec_discovery_context_edit_and_open_source_chat(tmp_path
         assert spec.context == 'Updated fix: also scale row height in layout_console.py.'
 
         rects = layout(app.screen.get_size(), service)
-        _post_click(rects['widgets']['spec']['source_chat_btn'].center)
+        _post_click(rects['widgets']['build']['source_chat_btn'].center)
         app.run_frame(0.016)
-        assert service.workspace.active_panel == 'discover'
-        assert service.discover.library.selected_chat is not None
-        assert service.discover.library.selected_chat.id == chat.id
+        assert service.workspace.active_panel == 'chat'
+        assert service.chat.library.selected_chat is not None
+        assert service.chat.library.selected_chat.id == chat.id
     finally:
         app.presenter.release()
         pygame.quit()
@@ -3214,7 +3255,7 @@ def test_spec_panel_reorders_specs_via_ctrl_arrows_and_row_buttons(
     first_open = service.create_spec('Lower priority spec', name='Lower Spec')
     second_open = service.create_spec('Higher priority spec', name='Higher Spec')
 
-    service.select_panel('spec')
+    service.select_panel('build')
     service.select_spec(first_open.id)
     workspace_app.run_frame(0.016)
 
@@ -3245,7 +3286,7 @@ def test_spec_panel_reorders_specs_via_ctrl_arrows_and_row_buttons(
         first_open.id,
     ]
 
-    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['spec']
+    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['build']
     first_row = next(row for row in spec_widgets['spec_rows'] if row[0] == first_open.id)
     _post_click(first_row[2].center)
     workspace_app.run_frame(0.016)
@@ -3254,7 +3295,7 @@ def test_spec_panel_reorders_specs_via_ctrl_arrows_and_row_buttons(
         second_open.id,
     ]
 
-    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['spec']
+    spec_widgets = layout(workspace_app.screen.get_size(), service)['widgets']['build']
     done_row = next(row for row in spec_widgets['spec_rows'] if row[0] == done_spec.id)
     _post_click(done_row[3].center)
     workspace_app.run_frame(0.016)
@@ -3281,12 +3322,12 @@ def test_alt_left_right_switches_panels_while_ctrl_left_right_does_not(
     workspace_app.run_frame(0.016)
     assert service.workspace.active_panel == 'explore'
 
-    for expected in ('discover', 'spec'):
+    for expected in ('chat', 'build'):
         _post_key(pygame.K_RIGHT, mod=pygame.KMOD_ALT)
         workspace_app.run_frame(0.016)
         assert service.workspace.active_panel == expected
 
-    for expected in ('discover', 'explore'):
+    for expected in ('chat', 'explore'):
         _post_key(pygame.K_LEFT, mod=pygame.KMOD_ALT)
         workspace_app.run_frame(0.016)
         assert service.workspace.active_panel == expected
@@ -3298,35 +3339,35 @@ def test_back_hotkey_jumps_to_previous_panel_and_item_and_yields_to_typing(
     service = workspace_app.service
     spec_a = service.create_spec('Alpha Spec', 'Alpha end state')
     spec_b = service.create_spec('Beta Spec', 'Beta end state')
-    chat = service.create_discover_chat('Design Chat')
+    chat = service.create_chat('Design Chat')
 
-    service.select_panel('spec')
+    service.select_panel('build')
     service.select_spec(spec_a.id)
     service.select_spec(spec_b.id)
-    service.select_panel('discover')
-    service.select_discover_chat(chat.id)
+    service.select_panel('chat')
+    service.select_chat(chat.id)
     workspace_app.run_frame(0.016)
 
-    assert service.workspace.active_panel == 'discover'
-    assert service.discover.library.selected_chat is chat
+    assert service.workspace.active_panel == 'chat'
+    assert service.chat.library.selected_chat is chat
 
-    _post_key(pygame.K_b, unicode='b')
+    _post_key(pygame.K_p, unicode='p')
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
     assert service.planning.library.selected_spec_id == spec_b.id
 
-    _post_key(pygame.K_b, unicode='b')
+    _post_key(pygame.K_p, unicode='p')
     workspace_app.run_frame(0.016)
-    assert service.workspace.active_panel == 'spec'
+    assert service.workspace.active_panel == 'build'
     assert service.planning.library.selected_spec_id == spec_a.id
 
-    _post_key(pygame.K_c, unicode='c')
+    _post_key(pygame.K_a, unicode='a')
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field == 'spec_criterion'
-    _post_key(pygame.K_b, unicode='b')
+    _post_key(pygame.K_p, unicode='p')
     workspace_app.run_frame(0.016)
-    assert workspace_app.buffer == 'b'
-    assert service.workspace.active_panel == 'spec'
+    assert workspace_app.buffer == 'p'
+    assert service.workspace.active_panel == 'build'
     assert service.planning.library.selected_spec_id == spec_a.id
 
 
@@ -3335,21 +3376,21 @@ def test_discover_chat_keyboard_scrolling_and_composer_page_keys(
 ) -> None:
     service = workspace_app.service
     service.settings.set('animations', False)
-    chat = service.create_discover_chat('Long Scrollable Chat')
+    chat = service.create_chat('Long Scrollable Chat')
     for index in range(18):
         chat.add_user_message(f'Question {index + 1}: explain module {index + 1} in detail.')
         chat.add_assistant_message(
             f'Answer {index + 1}:\n' + '\n'.join(f'- Detail line {j}' for j in range(1, 5))
         )
 
-    service.select_panel('discover')
-    service.discover.set_focus_area('sidebar')
+    service.select_panel('chat')
+    service.chat.set_focus_area('sidebar')
     workspace_app.run_frame(0.016)
     assert chat.follow_tail is True
 
     _post_key(pygame.K_RIGHT)
     workspace_app.run_frame(0.016)
-    assert service.discover.library.focus_area == 'chat'
+    assert service.chat.library.focus_area == 'chat'
 
     _post_key(pygame.K_UP)
     workspace_app.run_frame(0.016)
@@ -3370,17 +3411,17 @@ def test_discover_chat_keyboard_scrolling_and_composer_page_keys(
 
     _post_key(pygame.K_i, 'i')
     workspace_app.run_frame(0.016)
-    assert workspace_app.active_field == 'discover_input'
+    assert workspace_app.active_field == 'chat_input'
 
     _post_key(pygame.K_PAGEUP)
     workspace_app.run_frame(0.016)
-    assert workspace_app.active_field == 'discover_input'
+    assert workspace_app.active_field == 'chat_input'
     assert chat.follow_tail is False
 
     _post_key(pygame.K_ESCAPE)
     workspace_app.run_frame(0.016)
     assert workspace_app.active_field is None
-    assert service.discover.library.focus_area == 'sidebar'
+    assert service.chat.library.focus_area == 'sidebar'
 
 
 def test_spec_unified_detail_keyboard_scrolling_and_context_at_bottom(
@@ -3388,7 +3429,7 @@ def test_spec_unified_detail_keyboard_scrolling_and_context_at_bottom(
 ) -> None:
     service = workspace_app.service
     service.settings.set('animations', False)
-    chat = service.create_discover_chat('Context Source')
+    chat = service.create_chat('Context Source')
     spec = service.planning.create_spec(
         '\n'.join(f'End state requirement line #{i}' for i in range(1, 14)),
         service.project.root,
@@ -3402,12 +3443,12 @@ def test_spec_unified_detail_keyboard_scrolling_and_context_at_bottom(
         service.add_criterion(f'Criterion #{index + 1} verified automatically', spec.id)
 
     service.select_spec(spec.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.set_spec_focus_area('list')
     workspace_app.run_frame(0.016)
 
     rects = layout(workspace_app.screen.get_size(), service, painter=workspace_app.renderer.painter)
-    spec_widgets = rects['widgets']['spec']
+    spec_widgets = rects['widgets']['build']
     assert spec_widgets['end_state_box'].bottom < spec_widgets['zero_state_box'].top
     assert spec_widgets['zero_state_box'].bottom < spec_widgets['criteria_box'].top
     assert spec_widgets['criteria_box'].bottom < spec_widgets['context_box'].top
@@ -3536,10 +3577,10 @@ def test_page_scroll_scales_to_sixty_percent_of_visible_viewport(
     )
     spec.complete_zero_state([f'Fact #{i}' for i in range(1, 30)])
     service.select_spec(spec.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.set_spec_focus_area('detail')
     workspace_app.run_frame(0.016)
-    spec_capacity = int(workspace_app._last_layout['widgets']['spec']['detail_capacity'])
+    spec_capacity = int(workspace_app._last_layout['widgets']['build']['detail_capacity'])
     expected_spec_jump = round(spec_capacity * PAGE_SCROLL_VIEWPORT_FRACTION)
     _post_key(pygame.K_PAGEDOWN)
     workspace_app.run_frame(0.016)
@@ -3575,32 +3616,32 @@ def test_discover_and_new_spec_image_upload_picker_drop_and_paste(tmp_path) -> N
     app = WorkspaceApp(fps=0, service=service, clipboard=clipboard, file_picker=picker)
     try:
         # 1. Discover: click attach button -> picker stages image -> DROPFILE stages second -> remove first.
-        service.select_panel('discover')
+        service.select_panel('chat')
         app.run_frame(0.016)
-        discover_widgets = app._last_layout['widgets']['discover']
+        discover_widgets = app._last_layout['widgets']['chat']
         _post_click(discover_widgets['attach_image'].center)
         app.run_frame(0.016)
-        assert len(service.discover.library.pending_images) == 1
+        assert len(service.chat.library.pending_images) == 1
 
         pygame.event.post(pygame.event.Event(pygame.DROPFILE, file=str(dropped_img)))
         app.run_frame(0.016)
-        assert len(service.discover.library.pending_images) == 2
+        assert len(service.chat.library.pending_images) == 2
 
-        remove_buttons = app._last_layout['widgets']['discover']['remove_pending_image_buttons']
+        remove_buttons = app._last_layout['widgets']['chat']['remove_pending_image_buttons']
         assert len(remove_buttons) == 2
         _post_click(remove_buttons[0][1].center)
         app.run_frame(0.016)
-        assert len(service.discover.library.pending_images) == 1
+        assert len(service.chat.library.pending_images) == 1
 
         # 2. New Spec: click attach button -> Ctrl+V paste image -> submit creates Spec with both images.
-        service.select_panel('spec')
+        service.select_panel('build')
         app.creating_spec = True
         app.active_field = 'spec_end_state'
         app.buffer = 'Implement visual polish'
         app._spec_draft_end_state = app.buffer
         app.run_frame(0.016)
 
-        spec_widgets = app._last_layout['widgets']['spec']
+        spec_widgets = app._last_layout['widgets']['build']
         _post_click(spec_widgets['attach_spec_image'].center)
         app.run_frame(0.016)
         assert len(service.workspace.pending_spec_images) == 1
@@ -3619,12 +3660,12 @@ def test_discover_and_new_spec_image_upload_picker_drop_and_paste(tmp_path) -> N
         surf = pygame.Surface((160, 100), pygame.SRCALPHA)
         surf.fill((80, 140, 220, 255))
         pygame.image.save(surf, str(big_img))
-        service.select_panel('discover')
-        staged_preview = service.attach_discover_image(str(big_img))
+        service.select_panel('chat')
+        staged_preview = service.attach_chat_image(str(big_img))
         assert staged_preview is not None
-        service.send_discover_message('Check this screenshot')
+        service.send_chat_message('Check this screenshot')
         app.run_frame(0.016)
-        link_buttons = app._last_layout['widgets']['discover']['link_buttons']
+        link_buttons = app._last_layout['widgets']['chat']['link_buttons']
         preview_entry = next(
             (rect for link, rect in link_buttons if link.target == staged_preview), None
         )
@@ -3665,20 +3706,20 @@ def test_large_paste_auto_attaches_and_single_line_fields_cap_pasted_text(tmp_pa
     app = WorkspaceApp(fps=0, service=service, clipboard=clipboard, file_picker=picker)
     try:
         # 0. Discover paperclip button opens file picker and stages non-image text files.
-        service.select_panel('discover')
+        service.select_panel('chat')
         app.run_frame(0.016)
-        discover_widgets = app._last_layout['widgets']['discover']
+        discover_widgets = app._last_layout['widgets']['chat']
         _post_click(discover_widgets['attach_image'].center)
         app.run_frame(0.016)
-        assert len(service.discover.library.pending_files) == 1
-        assert service.discover.library.pending_files[0].endswith('__notes.md')
-        service.discover.library.clear_pending_files()
+        assert len(service.chat.library.pending_files) == 1
+        assert service.chat.library.pending_files[0].endswith('__notes.md')
+        service.chat.library.clear_pending_files()
 
         # 0b. New Spec Attach Files button also opens file picker and stages non-image text files.
-        service.select_panel('spec')
+        service.select_panel('build')
         app.creating_spec = True
         app.run_frame(0.016)
-        spec_widgets = app._last_layout['widgets']['spec']
+        spec_widgets = app._last_layout['widgets']['build']
         _post_click(spec_widgets['attach_spec_image'].center)
         app.run_frame(0.016)
         assert len(service.workspace.pending_spec_files) == 1
@@ -3688,8 +3729,8 @@ def test_large_paste_auto_attaches_and_single_line_fields_cap_pasted_text(tmp_pa
         app.creating_spec = False
 
         # 1. Discover: Ctrl+V large paste auto-attaches file chip without bloating input buffer.
-        service.select_panel('discover')
-        app.active_field = 'discover_input'
+        service.select_panel('chat')
+        app.active_field = 'chat_input'
         app.buffer = ''
         app.cursor = 0
         app.run_frame(0.016)
@@ -3697,31 +3738,31 @@ def test_large_paste_auto_attaches_and_single_line_fields_cap_pasted_text(tmp_pa
         _post_key(pygame.K_v, mod=pygame.KMOD_CTRL)
         app.run_frame(0.016)
         assert app.buffer == ''
-        assert len(service.discover.library.pending_files) == 1
-        pasted_rel = service.discover.library.pending_files[0]
+        assert len(service.chat.library.pending_files) == 1
+        pasted_rel = service.chat.library.pending_files[0]
         assert pasted_rel.endswith('_80lines.txt')
 
         # Drop a text log file -> stages second file chip, then remove the second via its × button.
         pygame.event.post(pygame.event.Event(pygame.DROPFILE, file=str(dropped_log)))
         app.run_frame(0.016)
-        assert len(service.discover.library.pending_files) == 2
+        assert len(service.chat.library.pending_files) == 2
 
-        remove_file_btns = app._last_layout['widgets']['discover']['remove_pending_file_buttons']
+        remove_file_btns = app._last_layout['widgets']['chat']['remove_pending_file_buttons']
         assert len(remove_file_btns) == 2
         _post_click(remove_file_btns[1][1].center)
         app.run_frame(0.016)
-        assert service.discover.library.pending_files == [pasted_rel]
+        assert service.chat.library.pending_files == [pasted_rel]
 
         # Send with empty text (clicking Send) -> sends attached file and renders clickable file chip in bubble.
-        discover_widgets = app._last_layout['widgets']['discover']
+        discover_widgets = app._last_layout['widgets']['chat']
         _post_click(discover_widgets['send'].center)
         app.run_frame(0.016)
-        assert service.discover.library.pending_files == []
-        selected_chat = service.discover.library.selected_chat
+        assert service.chat.library.pending_files == []
+        selected_chat = service.chat.library.selected_chat
         assert selected_chat is not None
         assert selected_chat.messages[-1].file_paths == (pasted_rel,)
 
-        link_buttons = app._last_layout['widgets']['discover']['link_buttons']
+        link_buttons = app._last_layout['widgets']['chat']['link_buttons']
         file_chip = next((rect for link, rect in link_buttons if link.target == pasted_rel), None)
         assert file_chip is not None
         _post_click(file_chip.center)
@@ -3729,7 +3770,7 @@ def test_large_paste_auto_attaches_and_single_line_fields_cap_pasted_text(tmp_pa
         assert service.workspace.active_panel == 'explore'
 
         # 2. New Spec: Ctrl+V large paste auto-attaches to spec without bloating end-state box.
-        service.select_panel('spec')
+        service.select_panel('build')
         app.creating_spec = True
         app.active_field = 'spec_end_state'
         app.buffer = 'Fix crash shown in pasted log'
@@ -3746,22 +3787,22 @@ def test_large_paste_auto_attaches_and_single_line_fields_cap_pasted_text(tmp_pa
         app.run_frame(0.016)
         assert len(service.workspace.pending_spec_files) == 2
 
-        spec_rm_btns = app._last_layout['widgets']['spec']['remove_spec_file_buttons']
+        spec_rm_btns = app._last_layout['widgets']['build']['remove_spec_file_buttons']
         assert len(spec_rm_btns) == 2
         _post_click(spec_rm_btns[1][1].center)
         app.run_frame(0.016)
         assert len(service.workspace.pending_spec_files) == 1
 
-        spec_widgets = app._last_layout['widgets']['spec']
+        spec_widgets = app._last_layout['widgets']['build']
         _post_click(spec_widgets['submit_spec'].center)
         app.run_frame(0.016)
         assert service.workspace.pending_spec_files == []
         assert len(service.planning.library.specifications[0].file_paths) == 1
 
-        # 3. Single-line utility field (discover_search): huge paste is cleanly capped.
+        # 3. Single-line utility field (chat_search): huge paste is cleanly capped.
         clipboard.set_text('z' * 10_000)
-        service.select_panel('discover')
-        app.active_field = 'discover_search'
+        service.select_panel('chat')
+        app.active_field = 'chat_search'
         app.buffer = ''
         app.cursor = 0
         app.run_frame(0.016)
@@ -3839,7 +3880,7 @@ def test_deviation_inspector_plan_fix_button_and_shift_p_hotkey(tmp_path) -> Non
     plan = service.create_plan('Envelope Tuning', 'Zero click pops', spec_id=spec.id)
     task = service.create_task('Adjust attack ramp', plan_id=plan.id)
     dev = service.record_deviation('Used linear ramp instead of cosine ramp', task_id=task.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.inspect_deviation(dev.id)
 
     app = WorkspaceApp(fps=0, service=service)
@@ -3887,8 +3928,8 @@ def test_deviation_inspector_explain_button_and_e_hotkey(tmp_path) -> None:
     second_deviation = service.record_deviation(
         'Clamped gain ceiling at 0.9 instead of 1.0', task_id=task.id
     )
-    service.discover.library.add_pending_file('.dandy/attachments/user_note.txt')
-    service.select_panel('spec')
+    service.chat.library.add_pending_file('.dandy/attachments/user_note.txt')
+    service.select_panel('build')
     service.inspect_deviation(first_deviation.id)
 
     app = WorkspaceApp(fps=0, service=service)
@@ -3901,21 +3942,21 @@ def test_deviation_inspector_explain_button_and_e_hotkey(tmp_path) -> None:
         _post_click(inspector['explain'].center)
         app.run_frame(0.016)
         assert service.workspace.inspected_deviation_id is None
-        assert service.workspace.active_panel == 'discover'
-        first_chat = service.discover.library.selected_chat
+        assert service.workspace.active_panel == 'chat'
+        first_chat = service.chat.library.selected_chat
         assert first_chat is not None
         assert len(first_chat.messages) >= 1
         assert first_deviation.summary in first_chat.messages[0].content
-        assert service.discover.library.pending_files == ['.dandy/attachments/user_note.txt']
+        assert service.chat.library.pending_files == ['.dandy/attachments/user_note.txt']
 
-        service.select_panel('spec')
+        service.select_panel('build')
         service.inspect_deviation(second_deviation.id)
         app.run_frame(0.016)
         _post_key(pygame.K_e, unicode='e')
         app.run_frame(0.016)
         assert service.workspace.inspected_deviation_id is None
-        assert service.workspace.active_panel == 'discover'
-        second_chat = service.discover.library.selected_chat
+        assert service.workspace.active_panel == 'chat'
+        second_chat = service.chat.library.selected_chat
         assert second_chat is not None
         assert second_chat.id != first_chat.id
         assert second_deviation.summary in second_chat.messages[0].content
@@ -3941,24 +3982,24 @@ def test_drafts_and_attachments_preserved_across_panel_switches(tmp_path) -> Non
     app = WorkspaceApp(fps=0, service=service)
     try:
         # 1. Discover draft text + pending attachment survive switching panels and Escape.
-        service.select_panel('discover')
-        service.create_discover_chat('Draft Chat')
+        service.select_panel('chat')
+        service.create_chat('Draft Chat')
         app.run_frame(0.016)
-        discover_input = app._last_layout['widgets']['discover']['input']
-        _post_click(discover_input.center)
+        chat_input = app._last_layout['widgets']['chat']['input']
+        _post_click(chat_input.center)
         app.run_frame(0.016)
-        assert app.active_field == 'discover_input'
+        assert app.active_field == 'chat_input'
         for ch in 'Keep this draft':
             _post_key(ord(ch.lower()) if ch.isalpha() else pygame.K_SPACE, unicode=ch)
         app.run_frame(0.016)
-        service.discover.library.add_pending_file('.dandy/attachments/draft_log.txt')
+        service.chat.library.add_pending_file('.dandy/attachments/draft_log.txt')
 
         service.select_panel('explore')
         app.run_frame(0.016)
         assert app.active_field is None
 
         # 2. Spec creation draft + pending attachments survive switching to Discover/Plan and back.
-        service.select_panel('spec')
+        service.select_panel('build')
         app.run_frame(0.016)
         _post_key(pygame.K_n, unicode='n')
         app.run_frame(0.016)
@@ -3976,23 +4017,23 @@ def test_drafts_and_attachments_preserved_across_panel_switches(tmp_path) -> Non
         app.run_frame(0.016)
 
         # Switch back to Discover -> verify Discover draft & attachment intact, and clicking input restores it.
-        service.select_panel('discover')
+        service.select_panel('chat')
         app.run_frame(0.016)
-        assert app._current_discover_draft() == 'Keep this draft'
-        assert service.discover.library.pending_files == ['.dandy/attachments/draft_log.txt']
-        discover_input = app._last_layout['widgets']['discover']['input']
-        _post_click(discover_input.center)
+        assert app._current_chat_draft() == 'Keep this draft'
+        assert service.chat.library.pending_files == ['.dandy/attachments/draft_log.txt']
+        chat_input = app._last_layout['widgets']['chat']['input']
+        _post_click(chat_input.center)
         app.run_frame(0.016)
-        assert app.active_field == 'discover_input'
+        assert app.active_field == 'chat_input'
         assert app.buffer == 'Keep this draft'
-        # Pressing Escape blurs discover_input without discarding draft or Spec draft.
+        # Pressing Escape blurs chat_input without discarding draft or Spec draft.
         _post_key(pygame.K_ESCAPE)
         app.run_frame(0.016)
         assert app.active_field is None
-        assert app._current_discover_draft() == 'Keep this draft'
+        assert app._current_chat_draft() == 'Keep this draft'
 
         # Switch back to Spec -> creating_spec, text drafts, and attachments are all intact.
-        service.select_panel('spec')
+        service.select_panel('build')
         app.run_frame(0.016)
         assert app.creating_spec is True
         assert app._spec_draft_end_state == 'Draft end state'
@@ -4004,7 +4045,7 @@ def test_drafts_and_attachments_preserved_across_panel_switches(tmp_path) -> Non
         _post_key(pygame.K_ESCAPE)
         app.run_frame(0.016)
         assert app.creating_spec is False
-        assert app._current_discover_draft() == 'Keep this draft'
+        assert app._current_chat_draft() == 'Keep this draft'
     finally:
         app.close()
         pygame.quit()

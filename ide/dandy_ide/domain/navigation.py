@@ -13,7 +13,7 @@ class NavigationLocation:
     commit_sha: str | None = None
     viewer_line: int = 0
     chat_id: str | None = None
-    discover_focus_area: str = 'list'
+    chat_focus_area: str = 'list'
     spec_id: str | None = None
     spec_focus_area: str = 'list'
 
@@ -25,10 +25,10 @@ class NavigationLocation:
             if self.explore_mode == 'history':
                 return ('explore', 'history', self.commit_sha)
             return ('explore', 'files', self.file_path)
-        if self.panel == 'discover':
-            return ('discover', self.chat_id)
-        if self.panel == 'spec':
-            return ('spec', self.spec_id)
+        if self.panel == 'chat':
+            return ('chat', self.chat_id)
+        if self.panel == 'build':
+            return ('build', self.spec_id)
         return (self.panel,)
 
     def same_target(self, other: 'NavigationLocation') -> bool:

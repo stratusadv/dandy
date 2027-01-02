@@ -119,7 +119,7 @@ class ExploreWidgets(TypedDict, total=False):
     h_scrollbar: pygame.Rect
 
 
-class DiscoverWidgets(TypedDict, total=False):
+class ChatWidgets(TypedDict, total=False):
     view_state: PanelViewState
     compact_area: pygame.Rect
     new_chat: pygame.Rect
@@ -264,7 +264,7 @@ class SpecWidgets(TypedDict, total=False):
     add_criterion: pygame.Rect
 
 
-PanelWidgets = ExploreWidgets | DiscoverWidgets | SpecWidgets
+PanelWidgets = ExploreWidgets | ChatWidgets | SpecWidgets
 
 
 @dataclass(frozen=True)

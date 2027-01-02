@@ -655,7 +655,7 @@ class TerminalService:
         if pane is not None and match is not None:
             pane.scroll_to_absolute_line(match.absolute_line)
 
-    # Dynamic seam: JSON-serializable snapshot payload consumed by Discover tools and MCP responses.
+    # Dynamic seam: JSON-serializable snapshot payload consumed by Chat tools and MCP responses.
     def snapshot_for_agent(
         self, *, max_lines: int = 120, tab_id: str | None = None, pane_id: str | None = None
     ) -> dict[str, Any]:

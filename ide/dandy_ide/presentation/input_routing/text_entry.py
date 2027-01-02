@@ -435,7 +435,7 @@ _MULTILINE_FIELDS: frozenset[str] = frozenset(
         'spec_edit_end_state',
         'spec_edit_context',
         'spec_steer',
-        'discover_input',
+        'chat_input',
         'question_answer',
         'git_commit_message',
     }
@@ -601,11 +601,11 @@ def handle_field_key(
             return ScrollActiveView('tension_inspector', page_delta=-1.0)
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
             return ScrollActiveView('tension_inspector', page_delta=1.0)
-    if active_field == 'discover_input':
+    if active_field == 'chat_input':
         if event.key == pygame.K_PAGEUP and not ctrl and not alt:
-            return ScrollActiveView('discover_chat', page_delta=-1.0)
+            return ScrollActiveView('chat_messages', page_delta=-1.0)
         if event.key == pygame.K_PAGEDOWN and not ctrl and not alt:
-            return ScrollActiveView('discover_chat', page_delta=1.0)
+            return ScrollActiveView('chat_messages', page_delta=1.0)
     if active_field == 'repo_search_query':
         if event.key == pygame.K_DOWN and not ctrl and not alt:
             service.move_repo_search(1)
@@ -636,12 +636,12 @@ def handle_field_key(
                 service.explorer.move_selection(-1)
                 service.emit(FeedbackEvent.NAVIGATE)
             return HandledClick()
-    if active_field == 'discover_search':
+    if active_field == 'chat_search':
         if event.key == pygame.K_DOWN:
-            service.step_discover_chat(1)
+            service.step_chat(1)
             return HandledClick()
         if event.key == pygame.K_UP:
-            service.step_discover_chat(-1)
+            service.step_chat(-1)
             return HandledClick()
     if active_field == 'spec_search':
         if event.key == pygame.K_DOWN:
@@ -700,19 +700,15 @@ def commit_field_value(
     if field_name == 'explore_rename':
         service.explorer_commit_rename_entry(buffer)
         return False
-    if field_name == 'discover_search':
-        service.discover.set_search(buffer)
+    if field_name == 'chat_search':
+        service.chat.set_search(buffer)
         return False
     if field_name == 'spec_search':
         service.set_spec_search(buffer)
         return False
-    if field_name == 'discover_input':
-        if (
-            text
-            or service.discover.library.pending_images
-            or service.discover.library.pending_files
-        ):
-            service.send_discover_message(text)
+    if field_name == 'chat_input':
+        if text or service.chat.library.pending_images or service.chat.library.pending_files:
+            service.send_chat_message(text)
         return False
     if field_name == 'spec_steer':
         if text:

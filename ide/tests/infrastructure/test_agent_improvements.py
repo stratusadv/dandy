@@ -361,7 +361,7 @@ def test_coding_churn_guard_nudges_without_hard_stopping() -> None:
 def test_quick_and_full_spec_prompts_encode_batching_and_scope_discipline() -> None:
     from dandy_ide.application.planning.task_prompt import build_task_prompt
     from dandy_ide.domain.planning.specification import Specification
-    from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import DISCOVER_GUIDELINES
+    from dandy_ide.infrastructure.intelligence.prompts.chat_prompts import CHAT_GUIDELINES
     from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
         plans_and_tasks_prompt,
     )
@@ -383,7 +383,7 @@ def test_quick_and_full_spec_prompts_encode_batching_and_scope_discipline() -> N
     assert 'docs-only tasks' in full_prompt
     assert 'micro-edits' in full_prompt
 
-    assert any('never list slow or unrelated' in rule for rule in DISCOVER_GUIDELINES)
+    assert any('never list slow or unrelated' in rule for rule in CHAT_GUIDELINES)
     rendered_plan_prompt = plans_and_tasks_prompt(
         snapshot='repo',
         end_state='Shrink AGENTS.md',

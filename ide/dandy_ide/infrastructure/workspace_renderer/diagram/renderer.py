@@ -13,7 +13,7 @@ from dandy_ide.domain.diagram import (
     ParsedDiagram,
     layout_diagram,
 )
-from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.chat.links import IdeLink
 from dandy_ide.domain.highlight import Token
 from dandy_ide.infrastructure.workspace_renderer.code_view import (
     code_block_header_height,
@@ -217,7 +217,7 @@ def _node_colors(
             theme.border_strong, accent, 0.56
         )
     if node.shape == 'stadium':
-        accent = theme.color('panel_discover')
+        accent = theme.color('panel_chat')
         return _blend_rgb(theme.surface, accent, 0.14), _blend_rgb(
             theme.border_strong, accent, 0.58
         )
@@ -493,7 +493,7 @@ def _render_sequence_surface(painter: Painter, laid_out: LaidOutSequence) -> pyg
 
     block_fill = _blend_rgb(theme.background, theme.surface, 0.65)
     block_border = theme.border_strong
-    tag_fill = _blend_rgb(theme.surface, theme.color('panel_discover'), 0.22)
+    tag_fill = _blend_rgb(theme.surface, theme.color('panel_chat'), 0.22)
     for laid_block in laid_out.blocks:
         brect = pygame.Rect(
             round(laid_block.rect.x * ss),
@@ -551,7 +551,7 @@ def _render_sequence_surface(painter: Painter, laid_out: LaidOutSequence) -> pyg
         pygame.draw.rect(vector_surface, act_fill, arect, border_radius=2 * ss)
         pygame.draw.rect(vector_surface, act_border, arect, width=max(1, ss), border_radius=2 * ss)
 
-    actor_color = theme.color('panel_discover')
+    actor_color = theme.color('panel_chat')
     for lifeline in laid_out.lifelines:
         box_fill = (
             _blend_rgb(theme.surface, theme.accent, 0.14)
@@ -644,7 +644,7 @@ def _render_sequence_surface(painter: Painter, laid_out: LaidOutSequence) -> pyg
     label_font = painter.small_font
     bold_font = painter.small_bold_font
     for laid_block in laid_out.blocks:
-        tag_glyph = painter.glyphs(bold_font, laid_block.block.kind, theme.color('panel_discover'))
+        tag_glyph = painter.glyphs(bold_font, laid_block.block.kind, theme.color('panel_chat'))
         composed.blit(
             tag_glyph,
             (
@@ -902,7 +902,7 @@ def draw_diagram_block(
             max(10, right_edge - header_rect.left - painter.scaled_pixels(12)),
             header_rect.height,
         )
-        painter.clipped(badge_text, badge_rect, theme.color('panel_discover'), small=True, pad=0)
+        painter.clipped(badge_text, badge_rect, theme.color('panel_chat'), small=True, pad=0)
 
     body_top = header_rect.bottom + 1
     body_height = max(0, rect.bottom - 1 - body_top)

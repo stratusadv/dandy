@@ -9,7 +9,7 @@ from dandy_ide.domain.diagram.models import (
     FlowSubgraph,
     NodeShape,
 )
-from dandy_ide.domain.discover.links import IdeLink, find_file_line_references, parse_ide_link
+from dandy_ide.domain.chat.links import IdeLink, find_file_line_references, parse_ide_link
 
 _HEADER_PATTERN = re.compile(r'^(?:flowchart|graph)\s+(TD|TB|LR|RL|BT)\b', re.IGNORECASE)
 _SUBGRAPH_PATTERN = re.compile(r'^subgraph\s+(.+?)\s*$', re.IGNORECASE)

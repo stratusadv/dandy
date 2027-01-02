@@ -54,10 +54,11 @@ def test_default_keymap_covers_the_whole_registry_with_no_same_scope_collisions(
     assert keymap.categories() == list(CATEGORIES)
     assert keymap.chord_text('panel_explore') == '1'
     assert keymap.chords_text('panel_explore') == ('1', 'e')
-    assert keymap.chord_text('panel_discover') == '2'
-    assert keymap.chords_text('panel_discover') == ('2', 'd')
-    assert keymap.chord_text('panel_spec') == '3'
-    assert keymap.chords_text('panel_spec') == ('3', 's')
+    assert keymap.chord_text('panel_chat') == '2'
+    assert keymap.chords_text('panel_chat') == ('2', 'c')
+    assert keymap.chord_text('panel_build') == '3'
+    assert keymap.chords_text('panel_build') == ('3', 'b')
+    assert keymap.chord_text('navigate_back') == 'p'
     assert keymap.chord_text('command_palette') == 'ctrl+p'
     assert keymap.chord_text('command_palette_commands') == 'ctrl+shift+p'
     assert keymap.chord_text('keybindings') == 'ctrl+k'
@@ -82,30 +83,32 @@ def test_default_keymap_covers_the_whole_registry_with_no_same_scope_collisions(
 
 
 def test_override_wins_and_unknown_entries_are_ignored():
-    keymap = Keymap.from_mapping({'panel_spec': 'ctrl+t', 'panel_nonsense': 'ctrl+x', 'bogus': '+'})
-    assert keymap.chord_text('panel_spec') == 'ctrl+t'
+    keymap = Keymap.from_mapping(
+        {'panel_build': 'ctrl+t', 'panel_nonsense': 'ctrl+x', 'bogus': '+'}
+    )
+    assert keymap.chord_text('panel_build') == 'ctrl+t'
     assert keymap.chord_text('panel_explore') == '1'
     assert keymap.bindings().keys() == set(COMMANDS)
 
 
 def test_multi_key_mapping_loads_and_matches_all_chords():
-    keymap = Keymap.from_mapping({'panel_spec': ['alt+3', 'f3'], 'panel_explore': []})
-    assert keymap.chords_text('panel_spec') == ('alt+3', 'f3')
-    assert keymap.chord_text('panel_spec') == 'alt+3'
-    assert keymap.display('panel_spec') == 'alt+3, f3'
-    assert keymap.primary_hint('panel_spec') == 'Alt+3'
-    assert keymap.command_for(parse_chord('alt+3'), GLOBAL_SCOPE) == 'panel_spec'
-    assert keymap.command_for(parse_chord('f3'), GLOBAL_SCOPE) == 'panel_spec'
+    keymap = Keymap.from_mapping({'panel_build': ['alt+3', 'f3'], 'panel_explore': []})
+    assert keymap.chords_text('panel_build') == ('alt+3', 'f3')
+    assert keymap.chord_text('panel_build') == 'alt+3'
+    assert keymap.display('panel_build') == 'alt+3, f3'
+    assert keymap.primary_hint('panel_build') == 'Alt+3'
+    assert keymap.command_for(parse_chord('alt+3'), GLOBAL_SCOPE) == 'panel_build'
+    assert keymap.command_for(parse_chord('f3'), GLOBAL_SCOPE) == 'panel_build'
     assert keymap.chords_for('panel_explore') == ()
     assert keymap.display('panel_explore') == 'unbound'
 
 
 def test_unparseable_chord_keeps_the_default_but_an_empty_one_unbinds():
-    keymap = Keymap.from_mapping({'panel_spec': 'ctrl+', 'panel_explore': ''})
-    assert keymap.chord_text('panel_spec') == '3'
+    keymap = Keymap.from_mapping({'panel_build': 'ctrl+', 'panel_explore': ''})
+    assert keymap.chord_text('panel_build') == '3'
     assert keymap.chord_text('panel_explore') == ''
     assert keymap.display('panel_explore') == 'unbound'
-    assert keymap.command_for(KeyChord(key='3'), GLOBAL_SCOPE) == 'panel_spec'
+    assert keymap.command_for(KeyChord(key='3'), GLOBAL_SCOPE) == 'panel_build'
 
 
 def test_command_for_only_answers_in_its_own_scope():
@@ -121,12 +124,20 @@ def test_rebind_steals_only_the_conflicting_chord_from_same_scope():
     keymap = Keymap()
     assert keymap.rebind('panel_explore', KeyChord(key='3')) is True
     assert keymap.chord_text('panel_explore') == '3'
-    assert keymap.chords_text('panel_spec') == ('s',)
+    assert keymap.chords_text('panel_build') == ('b',)
     assert keymap.command_for(KeyChord(key='3'), GLOBAL_SCOPE) == 'panel_explore'
-    assert keymap.command_for(KeyChord(key='s'), GLOBAL_SCOPE) == 'panel_spec'
+    assert keymap.command_for(KeyChord(key='b'), GLOBAL_SCOPE) == 'panel_build'
 
-    assert keymap.rebind('panel_explore', KeyChord(key='s')) is True
-    assert keymap.chord_text('panel_spec') == ''
+    assert keymap.rebind('panel_explore', KeyChord(key='b')) is True
+    assert keymap.chord_text('panel_build') == ''
+
+
+def test_partial_override_steals_colliding_chord_from_default_sibling():
+    keymap = Keymap.from_mapping({'panel_explore': 'c'})
+    assert keymap.chords_text('panel_explore') == ('c',)
+    assert keymap.chords_text('panel_chat') == ('2',)
+    assert keymap.command_for(KeyChord(key='c'), GLOBAL_SCOPE) == 'panel_explore'
+    assert keymap.command_for(KeyChord(key='2'), GLOBAL_SCOPE) == 'panel_chat'
 
 
 def test_add_remove_and_unbind_multiple_chords():
@@ -170,7 +181,7 @@ def test_hints_reflect_top_keymap_and_update_on_rebind():
     assert format_hint_chord(parse_chord('ctrl+shift+f')) == 'Ctrl+Shift+F'
     assert format_hint_chord(parse_chord('alt+return')) == 'Alt+Enter'
     assert hint_key(keymap, 'panel_explore') == '1'
-    assert hint_group(keymap, ('panel_explore', 'panel_discover', 'panel_spec'), 'panels') == (
+    assert hint_group(keymap, ('panel_explore', 'panel_chat', 'panel_build'), 'panels') == (
         '1/2/3 panels'
     )
     assert hint_group(keymap, ('promote_plan', 'demote_plan'), 'move') == 'Ctrl+↑↓ move'
@@ -180,8 +191,8 @@ def test_hints_reflect_top_keymap_and_update_on_rebind():
     ) == ('Ctrl+S save · Esc done')
 
     keymap.rebind('panel_explore', parse_chord('e'))
-    keymap.rebind('panel_discover', parse_chord('d'))
-    keymap.rebind('panel_spec', parse_chord('s'))
-    assert hint_group(keymap, ('panel_explore', 'panel_discover', 'panel_spec'), 'panels') == (
+    keymap.rebind('panel_chat', parse_chord('d'))
+    keymap.rebind('panel_build', parse_chord('s'))
+    assert hint_group(keymap, ('panel_explore', 'panel_chat', 'panel_build'), 'panels') == (
         'e/d/s panels'
     )

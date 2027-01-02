@@ -94,7 +94,7 @@ def draw(
     rect = widgets['rect']
     header = widgets['header']
     expanded = widgets['expanded']
-    active_workers = ide.planning.active_worker_count + ide.discover.active_worker_count
+    active_workers = ide.planning.active_worker_count + ide.chat.active_worker_count
 
     header_bg = theme.panel_header_focused_bg if terminal_svc.is_focused else theme.surface
     pygame.draw.rect(painter.surface, header_bg, header)

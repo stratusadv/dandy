@@ -1,7 +1,7 @@
 """Normalized relational <-> workspace JSON codec with incremental diff-aware writes.
 
-Each entity (specification, plan, task, deviation, question, discover chat,
-discover message, agent metric, project preference) lives in its own relational
+Each entity (specification, plan, task, deviation, question, chat,
+chat message, agent metric, project preference) lives in its own relational
 row so:
 - unchanged rows are skipped on save (incremental writes instead of rewriting
   the entire workspace document);
@@ -20,9 +20,7 @@ if TYPE_CHECKING:
     from dandy_ide.domain.serialization import JsonObject
     import sqlite3
 
-_STRUCTURAL_PROJECT_KEYS: frozenset[str] = frozenset(
-    {'specifications', 'discover', 'agent_metrics'}
-)
+_STRUCTURAL_PROJECT_KEYS: frozenset[str] = frozenset({'specifications', 'chat', 'agent_metrics'})
 _STRUCTURAL_SPEC_KEYS: frozenset[str] = frozenset({'plans', 'questions'})
 _STRUCTURAL_PLAN_KEYS: frozenset[str] = frozenset({'tasks'})
 _STRUCTURAL_TASK_KEYS: frozenset[str] = frozenset({'deviations'})
@@ -104,22 +102,22 @@ def _sync_keyed_table(
         table_cache[table] = dict(desired_rows)
 
 
-def _sync_discover_messages(
+def _sync_chat_messages(
     connection: sqlite3.Connection,
     project_key: str,
     desired_rows: dict[tuple[str, int], tuple[object, ...]],
     *,
     table_cache: dict[str, dict[object, tuple[object, ...]]] | None = None,
 ) -> None:
-    """Incrementally upsert changed discover messages and delete removed ones."""
-    cached_existing = table_cache.get('discover_messages') if table_cache is not None else None
+    """Incrementally upsert changed chat messages and delete removed ones."""
+    cached_existing = table_cache.get('chat_messages') if table_cache is not None else None
     if cached_existing is not None:
         existing: dict[object, tuple[object, ...]] = cached_existing
     else:
         existing = {}
         cursor = connection.execute(
             'SELECT project_key, chat_id, position, role, content, payload_json '
-            'FROM discover_messages WHERE project_key = ?;',
+            'FROM chat_messages WHERE project_key = ?;',
             (project_key,),
         )
         for row in cursor.fetchall():
@@ -129,7 +127,7 @@ def _sync_discover_messages(
     removed = [key for key in existing if key not in desired_rows]
     if removed:
         connection.executemany(
-            'DELETE FROM discover_messages WHERE project_key = ? AND chat_id = ? AND position = ?;',
+            'DELETE FROM chat_messages WHERE project_key = ? AND chat_id = ? AND position = ?;',
             [
                 (project_key, str(key[0]), int(key[1]))
                 for key in removed
@@ -142,7 +140,7 @@ def _sync_discover_messages(
     ]
     if changed:
         connection.executemany(
-            'INSERT INTO discover_messages '
+            'INSERT INTO chat_messages '
             '(project_key, chat_id, position, role, content, payload_json) '
             'VALUES (?, ?, ?, ?, ?, ?) '
             'ON CONFLICT(project_key, chat_id, position) DO UPDATE SET '
@@ -151,7 +149,7 @@ def _sync_discover_messages(
             changed,
         )
     if table_cache is not None:
-        table_cache['discover_messages'] = dict(desired_rows)
+        table_cache['chat_messages'] = dict(desired_rows)
 
 
 def write_project_state(
@@ -228,12 +226,12 @@ def write_workspace_state(
             for row in connection.execute(
                 'SELECT DISTINCT project_key FROM project_meta '
                 'UNION SELECT DISTINCT project_key FROM specifications '
-                'UNION SELECT DISTINCT project_key FROM discover_chats '
+                'UNION SELECT DISTINCT project_key FROM chats '
                 'UNION SELECT DISTINCT project_key FROM agent_metrics;'
             )
         }
         for stale_project in existing_projects - set(project_map):
-            for table in ('project_meta', 'specifications', 'discover_chats', 'agent_metrics'):
+            for table in ('project_meta', 'specifications', 'chats', 'agent_metrics'):
                 connection.execute(f'DELETE FROM {table} WHERE project_key = ?;', (stale_project,))
             if project_table_caches is not None:
                 project_table_caches.pop(stale_project, None)
@@ -265,12 +263,12 @@ def _write_single_project(
         if key not in _STRUCTURAL_PROJECT_KEYS:
             meta_rows[key] = (project_key, key, _encode(value))
 
-    raw_discover = entry.get('discover')
-    discover_dict = raw_discover if isinstance(raw_discover, dict) else {}
-    for discover_key, discover_value in discover_dict.items():
-        if discover_key != 'chats':
-            meta_key = f'discover.{discover_key}'
-            meta_rows[meta_key] = (project_key, meta_key, _encode(discover_value))
+    raw_chat = entry.get('chat')
+    chat_dict = raw_chat if isinstance(raw_chat, dict) else {}
+    for chat_key, chat_value in chat_dict.items():
+        if chat_key != 'chats':
+            meta_key = f'chat.{chat_key}'
+            meta_rows[meta_key] = (project_key, meta_key, _encode(chat_value))
 
     _sync_keyed_table(
         connection,
@@ -423,7 +421,7 @@ def _write_single_project(
 
     chat_rows: dict[str, tuple[object, ...]] = {}
     message_rows: dict[tuple[str, int], tuple[object, ...]] = {}
-    raw_chats = discover_dict.get('chats')
+    raw_chats = chat_dict.get('chats')
     for chat_pos, chat in enumerate(raw_chats if isinstance(raw_chats, list) else []):
         if not isinstance(chat, dict):
             continue
@@ -454,14 +452,14 @@ def _write_single_project(
 
     _sync_keyed_table(
         connection,
-        'discover_chats',
+        'chats',
         ('project_key', 'id', 'position', 'title', 'archived', 'updated_at', 'payload_json'),
         project_key,
         'id',
         chat_rows,
         table_cache=table_cache,
     )
-    _sync_discover_messages(connection, project_key, message_rows, table_cache=table_cache)
+    _sync_chat_messages(connection, project_key, message_rows, table_cache=table_cache)
 
     metric_rows: dict[str, tuple[object, ...]] = {}
     raw_metrics = entry.get('agent_metrics')
@@ -501,7 +499,7 @@ def read_workspace_state(
             for row in connection.execute(
                 'SELECT DISTINCT project_key FROM project_meta '
                 'UNION SELECT DISTINCT project_key FROM specifications '
-                'UNION SELECT DISTINCT project_key FROM discover_chats '
+                'UNION SELECT DISTINCT project_key FROM chats '
                 'UNION SELECT DISTINCT project_key FROM agent_metrics;'
             )
         }
@@ -604,11 +602,11 @@ def read_specifications(
 def read_chat_messages(
     connection: sqlite3.Connection, project_key: str, chat_id: str
 ) -> list[JsonObject]:
-    """Lazily load all messages for a single discover chat in order."""
+    """Lazily load all messages for a single chat in order."""
     return [
         _decode(str(row['payload_json']))
         for row in connection.execute(
-            'SELECT payload_json FROM discover_messages '
+            'SELECT payload_json FROM chat_messages '
             'WHERE project_key = ? AND chat_id = ? ORDER BY position ASC;',
             (project_key, chat_id),
         )
@@ -619,15 +617,15 @@ def _read_single_project(
     connection: sqlite3.Connection, project_key: str, *, include_archived: bool = True
 ) -> JsonObject:
     entry: JsonObject = {}
-    discover_meta: JsonObject = {}
+    chat_meta: JsonObject = {}
 
     for row in connection.execute(
         'SELECT key, value_json FROM project_meta WHERE project_key = ?;', (project_key,)
     ):
         key = str(row['key'])
         value = _decode(str(row['value_json']))
-        if key.startswith('discover.'):
-            discover_meta[key[len('discover.') :]] = value
+        if key.startswith('chat.'):
+            chat_meta[key[len('chat.') :]] = value
         else:
             entry[key] = value
 
@@ -640,15 +638,14 @@ def _read_single_project(
     if not include_archived:
         chat_where += ' AND archived = 0'
     chat_rows = connection.execute(
-        f'SELECT id, payload_json FROM discover_chats {chat_where} ORDER BY position ASC;',
-        chat_params,
+        f'SELECT id, payload_json FROM chats {chat_where} ORDER BY position ASC;', chat_params
     ).fetchall()
 
     messages_by_chat: dict[str, list[JsonObject]] = {}
     if chat_rows:
         chat_ids = {str(row['id']) for row in chat_rows}
         for row in connection.execute(
-            'SELECT chat_id, payload_json FROM discover_messages '
+            'SELECT chat_id, payload_json FROM chat_messages '
             'WHERE project_key = ? ORDER BY position ASC;',
             (project_key,),
         ):
@@ -663,9 +660,9 @@ def _read_single_project(
         chat_dict['messages'] = messages_by_chat.get(chat_id, [])
         chats.append(chat_dict)
 
-    if chats or discover_meta:
-        discover_entry: JsonObject = {'chats': chats, **discover_meta}
-        entry['discover'] = discover_entry
+    if chats or chat_meta:
+        chat_entry: JsonObject = {'chats': chats, **chat_meta}
+        entry['chat'] = chat_entry
 
     metrics: dict[str, int] = {
         str(row['metric_key']): int(row['metric_value'])

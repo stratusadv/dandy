@@ -318,9 +318,9 @@ class PlanningService:
         summary_parts: list[str] = []
         if stamps:
             file_list = ', '.join(rel for rel, _, _ in stamps)
-            summary_parts.append(f'Pre-mapped files from Discover chat: {file_list}')
+            summary_parts.append(f'Pre-mapped files from Chat: {file_list}')
         else:
-            summary_parts.append('Pre-mapped test targets from Discover chat.')
+            summary_parts.append('Pre-mapped test targets from Chat.')
         return TaskBrief(
             summary='\n'.join(summary_parts),
             file_stamps=tuple(stamps),
@@ -950,7 +950,9 @@ class PlanningService:
             raise InvalidSpecificationUsageError(error_message)
         existing_tension = spec.find_tension(tension_id)
         if not existing_tension.has_proposal:
-            error_message = 'This tension has no proposed revision to adopt — use Spar in Discover or Hold Ground'
+            error_message = (
+                'This tension has no proposed revision to adopt — use Spar in Chat or Hold Ground'
+            )
             raise InvalidSpecificationUsageError(error_message)
         tension = spec.adopt_tension(tension_id)
         self._mark_spec_ready_for_approval(spec)

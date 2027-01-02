@@ -83,7 +83,7 @@ class _FakeBot:
     def poll(self, job_id: str) -> BotResult | None:
         return None
 
-    def drain_activity(self, channel: str = 'discover'):
+    def drain_activity(self, channel: str = 'chat'):
         return []
 
     def close(self, wait_timeout: float = 2.0) -> None:
@@ -352,3 +352,167 @@ def test_debug_inspector_global_hotkey_override_and_interactions(
     finally:
         app.close()
         pygame.quit()
+
+
+def test_debug_inspector_preserves_selected_item_across_live_updates(tmp_path: Path) -> None:
+    from dandy_ide.domain.diagnostics.models import (
+        DEBUG_TAB_CONSOLE,
+        DEBUG_TAB_FLIGHT,
+        DebugSnapshot,
+        FlightEventItem,
+        FramePerfSnapshot,
+        ProcessEntry,
+    )
+    from dandy_ide.domain.diagnostics.state import DebugInspectorState
+
+    sink = DiagnosticSink(maxlen=50)
+    sink.record(
+        level='ERROR', source='WorkerA', message='first error', detail='trace A', category='error'
+    )
+    sink.record(
+        level='WARNING',
+        source='WorkerB',
+        message='second warning',
+        detail='trace B',
+        category='pylog',
+    )
+    sink.record(
+        level='ERROR', source='WorkerC', message='third error', detail='trace C', category='error'
+    )
+    service = _make_service(tmp_path, sink=sink)
+    service.console.log(ConsoleEntryKind.TOOL, 'ReadTool', 'read alpha.py')
+    service.console.log(ConsoleEntryKind.TOOL, 'WriteTool', 'write beta.py')
+
+    state = service.diagnostics.open()
+    service.diagnostics.select_tab(DEBUG_TAB_LOGS)
+    rows = state.filtered_rows()
+    target_idx = next(idx for idx, row in enumerate(rows) if 'second warning' in row.subtitle)
+    service.diagnostics.select_row(target_idx)
+    state.clamp_scrolls(500.0, 500.0, row_step=30.0)
+    state.scroll_detail(45.0)
+    initial_scroll = state.list_scroll
+
+    # New log entries arrive (including duplicate text) and prepend at the top.
+    sink.record(
+        level='ERROR', source='WorkerD', message='fourth error', detail='trace D', category='error'
+    )
+    sink.record(
+        level='WARNING',
+        source='WorkerB',
+        message='second warning',
+        detail='trace B2',
+        category='pylog',
+    )
+    service.diagnostics.refresh()
+
+    selected = state.selected_row()
+    assert selected is not None
+    assert 'second warning' in selected.subtitle
+    assert 'trace B' in selected.detail
+    assert 'trace B2' not in selected.detail
+    assert state.selected_index == target_idx + 2
+    assert state.detail_scroll == 45.0
+    assert state.list_scroll == initial_scroll + 60.0
+
+    # Agent Console tab also follows the originally selected row when new entries arrive.
+    service.diagnostics.select_tab(DEBUG_TAB_CONSOLE)
+    console_rows = state.filtered_rows()
+    alpha_idx = next(idx for idx, row in enumerate(console_rows) if 'read alpha.py' in row.subtitle)
+    service.diagnostics.select_row(alpha_idx)
+    service.console.log(ConsoleEntryKind.TOOL, 'ShellTool', 'pytest -q')
+    service.console.log(ConsoleEntryKind.TOOL, 'ReadTool', 'read gamma.py')
+    service.diagnostics.refresh()
+    console_selected = state.selected_row()
+    assert console_selected is not None
+    assert 'read alpha.py' in console_selected.subtitle
+    assert state.selected_index == alpha_idx + 2
+
+    # Processes & LLM Flight tabs stay anchored to their identity across prepends and reorders.
+    def _make_snapshot(
+        processes: tuple[ProcessEntry, ...], flights: tuple[FlightEventItem, ...]
+    ) -> DebugSnapshot:
+        return DebugSnapshot(
+            captured_at='2027-01-01 12:00:00',
+            ide_version='3.0.0',
+            python_version='3.13',
+            platform_label='Linux',
+            project_root=str(tmp_path),
+            error_count=0,
+            active_worker_count=1,
+            flight_event_count=len(flights),
+            flight_error_count=0,
+            thread_count=2,
+            overview_rows=(),
+            log_records=(),
+            process_entries=processes,
+            flight_items=flights,
+            state_rows=(),
+            workspace_items=(),
+            frame_perf=FramePerfSnapshot(),
+        )
+
+    manual = DebugInspectorState(active_tab=DEBUG_TAB_PROCESSES)
+    manual.set_snapshot(
+        _make_snapshot(
+            (
+                ProcessEntry('worker', 'GitWorker', 'idle', 'ok', 'git details'),
+                ProcessEntry('worker', 'AgentWorker', 'running', 'step 1', 'agent step 1'),
+            ),
+            (),
+        )
+    )
+    manual.select_row(1)
+    manual.set_snapshot(
+        _make_snapshot(
+            (
+                ProcessEntry('worker', 'NewWorker', 'running', 'boot', 'new details'),
+                ProcessEntry('worker', 'GitWorker', 'idle', 'ok', 'git details'),
+                ProcessEntry('worker', 'AgentWorker', 'running', 'step 2', 'agent step 2'),
+            ),
+            (),
+        )
+    )
+    proc_selected = manual.selected_row()
+    assert proc_selected is not None
+    assert proc_selected.title == 'AgentWorker'
+    assert proc_selected.detail == 'agent step 2'
+    assert manual.selected_index == 2
+
+    manual.select_tab(DEBUG_TAB_FLIGHT)
+    manual.set_snapshot(
+        _make_snapshot(
+            (),
+            (
+                FlightEventItem('evt-2', 'response', 'Bot', 'call', 0.2, 50, 'second', 'detail 2'),
+                FlightEventItem('evt-1', 'request', 'Bot', 'call', 0.1, 20, 'first', 'detail 1'),
+            ),
+        )
+    )
+    manual.select_row(1)
+    manual.set_snapshot(
+        _make_snapshot(
+            (),
+            (
+                FlightEventItem('evt-3', 'result', 'Bot', 'call', 0.3, 80, 'third', 'detail 3'),
+                FlightEventItem('evt-2', 'response', 'Bot', 'call', 0.2, 50, 'second', 'detail 2'),
+                FlightEventItem('evt-1', 'request', 'Bot', 'call', 0.1, 20, 'first', 'detail 1'),
+            ),
+        )
+    )
+    flight_selected = manual.selected_row()
+    assert flight_selected is not None
+    assert flight_selected.detail == 'detail 1'
+    assert manual.selected_index == 2
+
+    # When the selected row is evicted/cleared, selection clamps cleanly and resets detail scroll.
+    manual.clamp_scrolls(200.0, 200.0, row_step=30.0)
+    manual.scroll_detail(80.0)
+    manual.set_snapshot(
+        _make_snapshot(
+            (), (FlightEventItem('evt-9', 'result', 'Bot', 'call', 0.1, 10, 'fresh', 'detail 9'),)
+        )
+    )
+    assert manual.selected_index == 0
+    assert manual.detail_scroll == 0.0
+    assert manual.selected_row() is not None
+    assert manual.selected_row().detail == 'detail 9'

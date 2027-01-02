@@ -98,6 +98,27 @@ def _severity_for_flight(item: FlightEventItem) -> str:
     return 'normal'
 
 
+def _assign_stable_keys(rows: list[DebugRowView], *, newest_first: bool) -> list[DebugRowView]:
+    if not rows:
+        return rows
+    counts: dict[str, int] = {}
+    ordered_indices = range(len(rows) - 1, -1, -1) if newest_first else range(len(rows))
+    keyed: list[DebugRowView | None] = [None] * len(rows)
+    for index in ordered_indices:
+        row = rows[index]
+        occurrence = counts.get(row.key, 0)
+        counts[row.key] = occurrence + 1
+        keyed[index] = DebugRowView(
+            badge=row.badge,
+            title=row.title,
+            subtitle=row.subtitle,
+            detail=row.detail,
+            severity=row.severity,
+            key=f'{row.key}#{occurrence}',
+        )
+    return [row for row in keyed if row is not None]
+
+
 @dataclass
 class DebugInspectorState:
     active_tab: str = DEBUG_TAB_OVERVIEW
@@ -112,10 +133,12 @@ class DebugInspectorState:
     )
     search_query: str = ''
     selected_index: int = 0
+    selected_row_key: str | None = None
     list_scroll: float = 0.0
     detail_scroll: float = 0.0
     max_list_scroll: float = 0.0
     max_detail_scroll: float = 0.0
+    _list_row_step: float = 0.0
     paused: bool = False
     live_debug_logging: bool = False
     include_thread_stacks: bool = False
@@ -137,8 +160,12 @@ class DebugInspectorState:
             return False
         self.active_tab = tab_id
         self.selected_index = 0
+        self.selected_row_key = None
         self.list_scroll = 0.0
         self.detail_scroll = 0.0
+        rows = self.filtered_rows()
+        if rows:
+            self.selected_row_key = rows[0].key
         self.version += 1
         return True
 
@@ -155,8 +182,12 @@ class DebugInspectorState:
             return False
         self.sub_filters[self.active_tab] = filter_key
         self.selected_index = 0
+        self.selected_row_key = None
         self.list_scroll = 0.0
         self.detail_scroll = 0.0
+        rows = self.filtered_rows()
+        if rows:
+            self.selected_row_key = rows[0].key
         self.version += 1
         return True
 
@@ -165,18 +196,47 @@ class DebugInspectorState:
             return
         self.search_query = query
         self.selected_index = 0
+        self.selected_row_key = None
         self.list_scroll = 0.0
         self.detail_scroll = 0.0
+        rows = self.filtered_rows()
+        if rows:
+            self.selected_row_key = rows[0].key
         self.version += 1
 
     def set_snapshot(self, snapshot: DebugSnapshot) -> None:
+        previous_index = self.selected_index
+        if self.selected_row_key is None and self.snapshot is not None:
+            previous_rows = self.filtered_rows()
+            if previous_rows:
+                clamped_prev = max(0, min(previous_index, len(previous_rows) - 1))
+                self.selected_row_key = previous_rows[clamped_prev].key
+
         self.snapshot = snapshot
         self.refresh_elapsed = 0.0
         rows = self.filtered_rows()
         if not rows:
             self.selected_index = 0
+            self.selected_row_key = None
+            self.detail_scroll = 0.0
+        elif self.selected_row_key is not None:
+            match_index = next(
+                (idx for idx, row in enumerate(rows) if row.key == self.selected_row_key), None
+            )
+            if match_index is not None:
+                index_delta = match_index - previous_index
+                self.selected_index = match_index
+                if index_delta != 0 and self._list_row_step > 0.0:
+                    self.list_scroll = max(
+                        0.0, self.list_scroll + index_delta * self._list_row_step
+                    )
+            else:
+                self.selected_index = max(0, min(self.selected_index, len(rows) - 1))
+                self.selected_row_key = rows[self.selected_index].key
+                self.detail_scroll = 0.0
         else:
-            self.selected_index = max(0, min(self.selected_index, len(rows) - 1))
+            self.selected_index = 0
+            self.selected_row_key = rows[0].key
         self.version += 1
 
     def set_notice(self, message: str, *, ttl: float = 4.0) -> None:
@@ -194,10 +254,14 @@ class DebugInspectorState:
         rows = self.filtered_rows()
         if not rows:
             self.selected_index = 0
+            self.selected_row_key = None
             return
         clamped = max(0, min(index, len(rows) - 1))
-        if clamped != self.selected_index:
-            self.selected_index = clamped
+        new_key = rows[clamped].key
+        changed = clamped != self.selected_index or new_key != self.selected_row_key
+        self.selected_index = clamped
+        self.selected_row_key = new_key
+        if changed:
             self.detail_scroll = 0.0
             self.version += 1
 
@@ -216,9 +280,13 @@ class DebugInspectorState:
             self.detail_scroll = updated
             self.version += 1
 
-    def clamp_scrolls(self, max_list_scroll: float, max_detail_scroll: float) -> None:
+    def clamp_scrolls(
+        self, max_list_scroll: float, max_detail_scroll: float, *, row_step: float = 0.0
+    ) -> None:
         self.max_list_scroll = max(0.0, max_list_scroll)
         self.max_detail_scroll = max(0.0, max_detail_scroll)
+        if row_step > 0.0:
+            self._list_row_step = row_step
         self.list_scroll = max(0.0, min(self.max_list_scroll, self.list_scroll))
         self.detail_scroll = max(0.0, min(self.max_detail_scroll, self.detail_scroll))
 
@@ -244,6 +312,7 @@ class DebugInspectorState:
         active_filter = self.active_filter()
         rows: list[DebugRowView] = []
 
+        newest_first = False
         if self.active_tab == DEBUG_TAB_OVERVIEW:
             rows = [
                 DebugRowView(
@@ -252,10 +321,12 @@ class DebugInspectorState:
                     subtitle=row.value,
                     detail=row.detail or f'{row.section} · {row.label}\n{row.value}',
                     severity=row.severity,
+                    key=f'overview:{row.section}:{row.label}',
                 )
                 for row in snap.overview_rows
             ]
         elif self.active_tab == DEBUG_TAB_LOGS:
+            newest_first = True
             for record in snap.log_records:
                 if active_filter not in ('all', record.category):
                     continue
@@ -269,9 +340,14 @@ class DebugInspectorState:
                         subtitle=record.message,
                         detail=full_detail,
                         severity=_severity_for_log_level(record.level),
+                        key=(
+                            f'log:{record.category}:{record.timestamp}:{record.level}:'
+                            f'{record.source}:{record.message}'
+                        ),
                     )
                 )
         elif self.active_tab == DEBUG_TAB_CONSOLE:
+            newest_first = True
             for item in snap.console_items:
                 if not _console_item_matches_filter(item, active_filter):
                     continue
@@ -285,6 +361,10 @@ class DebugInspectorState:
                         subtitle=item.message,
                         detail=full_detail,
                         severity=_severity_for_console(item),
+                        key=(
+                            f'console:{item.timestamp}:{item.kind}:{item.source}:'
+                            f'{item.message}:{item.task_id or ""}'
+                        ),
                     )
                 )
         elif self.active_tab == DEBUG_TAB_PROCESSES:
@@ -303,9 +383,11 @@ class DebugInspectorState:
                         subtitle=entry.summary,
                         detail=entry.detail or f'{entry.name} ({entry.status})\n{entry.summary}',
                         severity=severity,
+                        key=f'process:{entry.category}:{entry.name}',
                     )
                 )
         elif self.active_tab == DEBUG_TAB_FLIGHT:
+            newest_first = True
             for item in snap.flight_items:
                 if not _flight_matches_filter(item, active_filter):
                     continue
@@ -318,6 +400,7 @@ class DebugInspectorState:
                         subtitle=f'{timing}{tokens} · {item.summary}',
                         detail=item.detail or item.summary,
                         severity=_severity_for_flight(item),
+                        key=f'flight:{item.event_id}:{item.event_type}:{int(item.is_dump)}',
                     )
                 )
         elif self.active_tab == DEBUG_TAB_STATE:
@@ -328,6 +411,7 @@ class DebugInspectorState:
                     subtitle=row.value,
                     detail=row.detail or f'{row.section} · {row.label}\n{row.value}',
                     severity=row.severity,
+                    key=f'state:{row.section}:{row.label}',
                 )
                 for row in snap.state_rows
             ]
@@ -342,9 +426,11 @@ class DebugInspectorState:
                         subtitle=ws_item.summary,
                         detail=ws_item.detail or f'{ws_item.title}\n{ws_item.summary}',
                         severity='normal',
+                        key=f'workspace:{ws_item.category}:{ws_item.badge}:{ws_item.title}',
                     )
                 )
 
+        rows = _assign_stable_keys(rows, newest_first=newest_first)
         lowered_query = self.search_query.strip().lower()
         if lowered_query:
             rows = [row for row in rows if _matches_query(row, lowered_query)]

@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import re
 
-from dandy_ide.domain.discover import DiscoverLibrary
+from dandy_ide.domain.chat import ChatLibrary
 from dandy_ide.domain.explorer import Explorer
 from dandy_ide.domain.keymap import GLOBAL_SCOPE, Keymap
 from dandy_ide.domain.palette import (
@@ -75,7 +75,7 @@ class PaletteService:
         settings: WorkspaceSettings,
         keymap: Keymap,
         project_root: str,
-        discover: DiscoverLibrary | None = None,
+        chat: ChatLibrary | None = None,
         recent_projects: tuple[str, ...] = (),
         *,
         active_panel: str = '',
@@ -89,35 +89,37 @@ class PaletteService:
         selected_task = library.selected_task
         selected_task_id = selected_task.id if selected_task is not None else None
 
-        if discover is not None:
-            selected_chat_id = discover.selected_chat_id
-            for chat in discover.active_chats + discover.archived_chats:
-                prefix = 'Archived · ' if chat.archived else ''
+        if chat is not None:
+            selected_chat_id = chat.selected_chat_id
+            for thread in chat.active_chats + chat.archived_chats:
+                prefix = 'Archived · ' if thread.archived else ''
                 status = (
                     'Running'
-                    if chat.running
-                    else ('New output' if chat.has_new_output else f'{len(chat.messages)} msg(s)')
+                    if thread.running
+                    else (
+                        'New output' if thread.has_new_output else f'{len(thread.messages)} msg(s)'
+                    )
                 )
-                item_id = f'chat:{chat.id}'
+                item_id = f'chat:{thread.id}'
                 priority = self.history.bonus(item_id)
-                if chat.archived:
+                if thread.archived:
                     priority += _ARCHIVED_PENALTY
                 else:
-                    if chat.running:
+                    if thread.running:
                         priority += 50
-                    elif chat.has_new_output:
+                    elif thread.has_new_output:
                         priority += 40
-                    if chat.id == selected_chat_id:
+                    if thread.id == selected_chat_id:
                         priority += 35
-                    if active_panel == 'discover':
+                    if active_panel == 'chat':
                         priority += 20
                 items.append(
                     PaletteItem(
                         id=item_id,
                         category=PaletteCategory.CHAT,
-                        title=chat.title,
+                        title=thread.title,
                         subtitle=f'{prefix}{status}',
-                        target_id=chat.id,
+                        target_id=thread.id,
                         priority=priority,
                     )
                 )
@@ -135,7 +137,7 @@ class PaletteService:
                     spec_priority += 35
                 elif spec.status == WorkStatus.COMPLETE:
                     spec_priority += _COMPLETED_PENALTY
-                if active_panel == 'spec':
+                if active_panel == 'build':
                     spec_priority += 20
             items.append(
                 PaletteItem(
@@ -171,7 +173,7 @@ class PaletteService:
                         plan_priority += 35
                     elif plan.status == WorkStatus.COMPLETE:
                         plan_priority += _COMPLETED_PENALTY
-                    if active_panel == 'spec':
+                    if active_panel == 'build':
                         plan_priority += 10
                 items.append(
                     PaletteItem(

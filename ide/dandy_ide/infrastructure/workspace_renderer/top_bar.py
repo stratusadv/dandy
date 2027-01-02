@@ -229,7 +229,7 @@ def draw(
     )
 
     pressure_color = theme.pressure_color(ide.stats.pressure)
-    is_busy = (ide.planning.active_worker_count + ide.discover.active_worker_count) > 0
+    is_busy = (ide.planning.active_worker_count + ide.chat.active_worker_count) > 0
     _draw_icon_button(painter, spinner_rect, active=ide.workspace.system_dropdown_open)
     draw_spinner_icon(
         painter,
@@ -1090,7 +1090,7 @@ def draw_connection_dropdown(
                 ),
             ),
             (
-                'DEFAULT MODEL (Fast / Discover / Quick)',
+                'DEFAULT MODEL (Fast / Chat / Quick)',
                 'llm_default_model',
                 widgets['default_model_input'],
                 ws.llm_draft_default_model,
@@ -1600,7 +1600,7 @@ def draw_system_dropdown(painter: Painter, widgets: SystemDropdownWidgets, ide: 
     cursor_y += divider_gap
 
     agent_header_height = painter.scaled_pixels(20)
-    active_workers = ide.planning.active_worker_count + ide.discover.active_worker_count
+    active_workers = ide.planning.active_worker_count + ide.chat.active_worker_count
     agent_status = f'{active_workers} active' if active_workers > 0 else 'Idle'
     cursor_y = _draw_key_value_row(
         painter,

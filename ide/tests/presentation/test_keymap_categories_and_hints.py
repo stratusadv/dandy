@@ -65,8 +65,8 @@ def test_panel_hints_show_top_keymap_and_follow_rebinds(tmp_path: Path) -> None:
         assert 'F2 rename' in explore_hint
 
         service.keymap.keymap.rebind('panel_explore', parse_chord('e'))
-        service.keymap.keymap.rebind('panel_discover', parse_chord('d'))
-        service.keymap.keymap.rebind('panel_spec', parse_chord('s'))
+        service.keymap.keymap.rebind('panel_chat', parse_chord('d'))
+        service.keymap.keymap.rebind('panel_build', parse_chord('s'))
         service.keymap.keymap.add_binding('panel_explore', parse_chord('1'))
         service.keymap.keymap.rebind('explore_new_file', parse_chord('alt+n'))
 
@@ -99,7 +99,7 @@ def test_git_split_diff_and_markdown_shortcuts_are_not_shadowed(tmp_path: Path) 
         # Primary key '3' still switches to Spec panel even from Changes mode.
         _post_key(pygame.K_3, '3')
         app.run_frame(0.016)
-        assert service.workspace.active_panel == 'spec'
+        assert service.workspace.active_panel == 'build'
 
         # In Markdown Quick Edit, Ctrl+` wraps inline code and Ctrl+K inserts a link
         # without toggling Terminal or Keybindings.

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dandy_ide.domain.agent import ActivityBeat
 from dandy_ide.domain.console import ConsoleEntry, ConsoleEntryKind
-from dandy_ide.domain.discover import parse_ide_links
+from dandy_ide.domain.chat import parse_ide_links
 from dandy_ide.domain.palette import PaletteCategory
 from dandy_ide.domain.planning import TaskBrief, WorkStatus
 from dandy_ide.domain.text import UiTextPoint, UiTextSelection
@@ -58,14 +58,14 @@ def _s04_explore_unreadable(root: Path) -> RenderContext:
 
 def _s05_spec_empty(root: Path) -> RenderContext:
     ide = _make_ide(root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
 
 def _s06_spec_new_form(root: Path) -> RenderContext:
     ide = _make_ide(root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(
         ide=ide,
@@ -83,7 +83,7 @@ def _s07_spec_discovering(root: Path) -> RenderContext:
     ide.add_criterion('Zero mouse friction across all four panels', spec.id)
     ide.add_criterion('Reading view displays crisp indent guides', spec.id)
     spec.begin_zero_state()
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(0.55)
     return RenderContext(ide=ide)
 
@@ -91,7 +91,7 @@ def _s07_spec_discovering(root: Path) -> RenderContext:
 def _s08_spec_populated(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -101,7 +101,7 @@ def _s09_plan_locked(root: Path) -> RenderContext:
     spec = ide.create_spec('Incomplete spec without completed zero state yet.')
     spec.begin_zero_state()
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -110,7 +110,7 @@ def _s10_plan_new_form(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(
         ide=ide,
@@ -124,7 +124,7 @@ def _s11_plan_populated(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -132,7 +132,7 @@ def _s11_plan_populated(root: Path) -> RenderContext:
 def _s12_task_locked(root: Path) -> RenderContext:
     ide = _make_ide(root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -142,7 +142,7 @@ def _s13_task_live_running(root: Path) -> RenderContext:
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.select_task(t4_id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(0.45)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'live-run')
     ide.planning.activity.append(
@@ -158,7 +158,7 @@ def _s14_task_completed(root: Path) -> RenderContext:
     _spec_id, _plan_id, t3_id, _t4_id = _seed_rich_workspace(ide, root)
     ide.select_task(t3_id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -167,7 +167,7 @@ def _s15_palette_empty_query(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.open_command_palette()
     ide.tick(0.25)
@@ -178,7 +178,7 @@ def _s16_palette_filtered_matches(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.open_command_palette()
     ide.palette_set_query('plan')
@@ -201,7 +201,7 @@ def _s18_palette_impact_pulse(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.open_command_palette()
     ide.palette_set_query('plan')
@@ -261,7 +261,7 @@ def _s26_light_palette_overlay(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.open_command_palette()
     ide.palette_set_query('plan')
@@ -274,7 +274,7 @@ def _s27_crt_effect(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -283,7 +283,7 @@ def _s28_hidpi_150_scale(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark', ui_scale=1.5)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -293,7 +293,7 @@ def _s29_compact_viewport(root: Path) -> RenderContext:
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.select_task(t4_id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(0.6)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'compact-run')
     ide.planning.activity.append(
@@ -311,7 +311,7 @@ def _s30_task_errored(root: Path) -> RenderContext:
     assert task is not None
     task.output = 'AssertionError: expected pulse intensity > 0.0 after tick(0.05)'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -320,7 +320,7 @@ def _s37_settings_app_controls(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.toggle_settings()
     ide.settings.open_group('app_controls')
     ide.tick(1.0)
@@ -331,7 +331,7 @@ def _s38_settings_app_controls_repeat_off(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.toggle_settings()
     ide.settings.open_group('app_controls')
     ide.settings.toggle('key_repeat')
@@ -344,7 +344,7 @@ def _s55_text_editor_mid_cursor_wrapped(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     text = (
         'All text editors support held-key repeat for characters, Backspace, Delete, '
@@ -359,7 +359,7 @@ def _s56_text_editor_scrolled_field_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     long_instructions = (
         'Verify held-key repeat across single-line fields, command palette queries, '
@@ -491,7 +491,7 @@ def _s33_console_live_stream(root: Path) -> RenderContext:
     ide = _make_ide(root)
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.workspace.select('spec', animate=False)
+    ide.workspace.select('build', animate=False)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-live-demo')
     ide.planning._task_queue = [(spec_id, plan_id, t4_id)]
     _seed_console_entries(ide, plan_id, t4_id)
@@ -505,7 +505,7 @@ def _s34_console_filtered_deviations(root: Path) -> RenderContext:
     _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     _seed_console_entries(ide, plan_id, t4_id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.console.expand(animated=False)
     ide.set_agent_console_filter('deviations')
     ide.tick(1.0)
@@ -526,7 +526,7 @@ def _s36_console_compact_viewport(root: Path) -> RenderContext:
     ide = _make_ide(root)
     spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.workspace.select('spec', animate=False)
+    ide.workspace.select('build', animate=False)
     ide.planning._active_task = (spec_id, plan_id, t4_id, 'run-compact')
     _seed_console_entries(ide, plan_id, t4_id)
     ide.console.expand(animated=False)
@@ -744,7 +744,7 @@ def _s47_deviation_inspector_long_text(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     task = ide.planning.library.selected_task
     assert task is not None
     long_dev = ide.record_deviation(_LONG_DEVIATION_TEXT, task_id=task.id)
@@ -761,7 +761,7 @@ def _s48_deviation_inspector_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     task = ide.planning.library.selected_task
     assert task is not None
     long_dev = ide.record_deviation(_LONG_DEVIATION_TEXT, task_id=task.id)
@@ -796,7 +796,7 @@ def _s49_panel_vertical_alignment_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_multi_spec_alignment_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -804,7 +804,7 @@ def _s49_panel_vertical_alignment_light(root: Path) -> RenderContext:
 def _s50_panel_vertical_alignment_spec_compact(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_multi_spec_alignment_workspace(ide, root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -919,7 +919,7 @@ def _s68_explore_compact_recent_changes(root: Path) -> RenderContext:
     )
     ide.explorer.explorer.git_changes.set_changes(changes, is_git_repo=True)
     ide.explorer.explorer.git_changes.select_key(changes[1].key)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     rects = layout((1440, 900), ide)
     recent_rows = rects['widgets']['explore'].get('compact_recent_rows', [])
@@ -934,7 +934,7 @@ def _s69_explore_compact_recent_changes_empty_light(root: Path) -> RenderContext
     _seed_rich_workspace(ide, root)
     ide.explorer.explorer.set_mode(EXPLORE_MODE_CHANGES)
     ide.explorer.explorer.git_changes.set_changes((), is_git_repo=True)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -943,7 +943,7 @@ def _s57_explore_compact_recent_files(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
     _seed_recent_files(ide, root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     rects = layout((1440, 900), ide)
     recent_rows = rects['widgets']['explore'].get('compact_recent_rows', [])
@@ -956,7 +956,7 @@ def _s58_explore_compact_recent_scrolled_light(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     _seed_recent_files(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     initial_rects = layout((1024, 640), ide)
     capacity = initial_rects['widgets']['explore'].get('compact_recent_capacity')
@@ -972,7 +972,7 @@ def _s59_explore_compact_recent_empty(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.explorer.explorer.set_recent_files(())
     ide.explorer.explorer._viewer.reset()
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -989,9 +989,9 @@ def _s60_spec_archived_inline(root: Path) -> RenderContext:
     )
     ide.set_spec_status(WorkStatus.COMPLETE, archived_spec.id)
     ide.set_spec_archived(True, archived_spec.id)
-    ide.set_show_archived('spec', True)
+    ide.set_show_archived('build', True)
     ide.select_spec(archived_spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.planning._zero_state_jobs.clear()
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1009,7 +1009,7 @@ def _s61_spec_all_archived_hidden(root: Path) -> RenderContext:
     ide.set_spec_status(WorkStatus.REVIEWING, second_spec.id)
     ide.set_spec_archived(True, first_id)
     ide.set_spec_archived(True, second_spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.planning._zero_state_jobs.clear()
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1024,10 +1024,10 @@ def _s62_plan_archived_inline_light(root: Path) -> RenderContext:
     assert spec is not None
     first_plan = spec.plans[0]
     ide.set_plan_archived(True, first_plan.id)
-    ide.set_show_archived('spec', True)
+    ide.set_show_archived('build', True)
     ide.select_plan(first_plan.id, spec_id=spec_id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -1038,10 +1038,10 @@ def _s63_task_archived_inline(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _spec_id, _plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     ide.set_task_archived(True, t4_id)
-    ide.set_show_archived('spec', True)
+    ide.set_show_archived('build', True)
     ide.select_task(t4_id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -1056,7 +1056,7 @@ def _s64_plan_toolbar_compact(root: Path) -> RenderContext:
     ide.set_plan_archived(True, spec.plans[0].id)
     ide.select_plan(p2_id, spec_id=spec_id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -1105,7 +1105,7 @@ def _s66_system_pressure_dropdown_high_active(root: Path) -> RenderContext:
         total_turns=143, total_input_tokens=1_168_400, total_output_tokens=270_400
     )
     ide.workspace.agent_metrics.record(turns=5, input_tokens=8_960, output_tokens=2_240, snap=True)
-    ide.send_discover_message('Audit hot render paths')
+    ide.send_chat_message('Audit hot render paths')
     ide.notice = ''
     ide._notice_remaining = 0.0
     return RenderContext(ide=ide)
@@ -1162,7 +1162,7 @@ def _s70_spec_scrollable_overflow(root: Path, *, theme_mode: str = 'dark') -> Re
     )
     ide.add_criterion('End State box scrolls cleanly when text overflows', spec.id)
     ide.add_criterion('Zero State box scrolls cleanly when facts overflow', spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.scroll_spec_detail(140)
     ide.notice = ''
@@ -1182,11 +1182,11 @@ def _s72_discover_full_with_links(root: Path) -> RenderContext:
     plan = ide.create_plan('Webhook Dedupe', 'Persist event IDs', spec.id)
     ide.create_task('Add idempotency table', plan.id)
 
-    chat_running = ide.create_discover_chat('Investigate retries')
+    chat_running = ide.create_chat('Investigate retries')
     chat_running.add_user_message('How does retry backoff behave under load?')
     chat_running.running = True
 
-    chat_unread = ide.create_discover_chat('Auth token lifecycle')
+    chat_unread = ide.create_chat('Auth token lifecycle')
     chat_unread.add_user_message('Where are refresh tokens rotated?')
     chat_unread.add_assistant_message(
         'Token rotation happens in [auth.py](ide://file/app/auth.py#L12).',
@@ -1194,7 +1194,7 @@ def _s72_discover_full_with_links(root: Path) -> RenderContext:
         mark_unread=True,
     )
 
-    chat_active = ide.create_discover_chat('Webhook Architecture')
+    chat_active = ide.create_chat('Webhook Architecture')
     chat_active.add_user_message('Walk me through the webhook handler and related plans.')
     reply_text = (
         'The webhook entry point lives in [main.py](ide://file/app/main.py#L4) '
@@ -1206,27 +1206,27 @@ def _s72_discover_full_with_links(root: Path) -> RenderContext:
     chat_active.add_assistant_message(
         reply_text, links=parse_ide_links(reply_text), mark_unread=False
     )
-    ide.select_discover_chat(chat_active.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat_active.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
     return RenderContext(
-        ide=ide, active_field='discover_input', buffer='Should we also cap retry attempts at 5?'
+        ide=ide, active_field='chat_input', buffer='Should we also cap retry attempts at 5?'
     )
 
 
 def _s73_discover_compact_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
-    c1 = ide.create_discover_chat('Startup profiling')
+    c1 = ide.create_chat('Startup profiling')
     c1.add_user_message('Why does cold boot take 400ms?')
     c1.add_assistant_message('Font rasterization dominates startup.', mark_unread=False)
 
-    c2 = ide.create_discover_chat('Schema migration notes')
+    c2 = ide.create_chat('Schema migration notes')
     c2.add_user_message('Check backwards compatibility for settings.')
     c2.add_assistant_message('All new fields default cleanly.', mark_unread=True)
 
-    c3 = ide.create_discover_chat('Live GPU diagnostics')
+    c3 = ide.create_chat('Live GPU diagnostics')
     c3.add_user_message('Inspect OpenGL context fallback.')
     c3.running = True
 
@@ -1262,7 +1262,7 @@ def _s74_plan_unified_countdown_steering(root: Path) -> RenderContext:
     plan.add_steering_note('Keep row heights aligned with Spec INFO cards')
 
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     plan.approval_countdown = 3.4
     ide.notice = ''
@@ -1288,7 +1288,7 @@ def _s75_spec_criteria_validated_compact(root: Path) -> RenderContext:
     t1 = ide.create_task('Implement domain & services', p1.id)
     t1.status = WorkStatus.COMPLETE
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1297,7 +1297,7 @@ def _s75_spec_criteria_validated_compact(root: Path) -> RenderContext:
 
 def _s76_discover_long_chat_auto_scrolled(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
-    chat = ide.create_discover_chat('Deep Performance Audit')
+    chat = ide.create_chat('Deep Performance Audit')
     for turn_index in range(1, 9):
         chat.add_user_message(f'Turn {turn_index}: How does module {turn_index} handle state?')
         chat.add_assistant_message(
@@ -1313,8 +1313,8 @@ def _s76_discover_long_chat_auto_scrolled(root: Path) -> RenderContext:
         ),
         mark_unread=False,
     )
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1323,7 +1323,7 @@ def _s76_discover_long_chat_auto_scrolled(root: Path) -> RenderContext:
 
 def _s77_discover_markdown_code(root: Path, *, theme_mode: str = 'dark') -> RenderContext:
     ide = _make_ide(root, theme_mode=theme_mode)
-    chat = ide.create_discover_chat('Renderer Architecture Walkthrough')
+    chat = ide.create_chat('Renderer Architecture Walkthrough')
     chat.add_user_message(
         'How does `code_view.py` share highlighting between **Explore** and *Discover*?'
     )
@@ -1349,8 +1349,8 @@ def _s77_discover_markdown_code(root: Path, *, theme_mode: str = 'dark') -> Rend
     )
     chat.follow_tail = False
     chat.scroll_offset = 0.0
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1367,7 +1367,7 @@ def _s78_discover_markdown_code_light(root: Path) -> RenderContext:
 
 def _s79_discover_markdown_tables_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
-    chat = ide.create_discover_chat('Layer & Language Matrix')
+    chat = ide.create_chat('Layer & Language Matrix')
     chat.add_user_message(
         'Summarize the supported fence aliases and verify table wrapping:\n\n'
         '```bash\n'
@@ -1396,8 +1396,8 @@ def _s79_discover_markdown_tables_compact(root: Path) -> RenderContext:
     chat.add_assistant_message(reply_text, links=parse_ide_links(reply_text), mark_unread=False)
     chat.follow_tail = False
     chat.scroll_offset = 120.0
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1406,15 +1406,15 @@ def _s79_discover_markdown_tables_compact(root: Path) -> RenderContext:
 
 def _s80_discover_compact_breathing_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
-    c1 = ide.create_discover_chat('Idle architecture notes')
+    c1 = ide.create_chat('Idle architecture notes')
     c1.add_user_message('Summarize DDD layers.')
     c1.add_assistant_message('Domain and application stay pure Python.', mark_unread=False)
 
-    c2 = ide.create_discover_chat('Unread review findings')
+    c2 = ide.create_chat('Unread review findings')
     c2.add_user_message('Check test coverage gaps.')
     c2.add_assistant_message('Added performance tests.', mark_unread=True)
 
-    c3 = ide.create_discover_chat('Active GPU shader audit')
+    c3 = ide.create_chat('Active GPU shader audit')
     c3.add_user_message('Inspect zero-copy texture upload.')
     c3.running = True
 
@@ -1443,7 +1443,7 @@ def _s81_spec_pre_plan_editable(root: Path) -> RenderContext:
     ide.add_criterion('Users can edit spec name and end state before generating plans', spec.id)
     ide.add_criterion('Regenerate refreshes zero state facts and spec name cleanly', spec.id)
     ide.planning._zero_state_jobs.clear()
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1474,7 +1474,7 @@ def _s83_spec_editing_name_light_compact(root: Path) -> RenderContext:
     )
     ide.add_criterion('Toolbar fits cleanly on 1024x640 viewports', spec.id)
     ide.planning._zero_state_jobs.clear()
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1491,7 +1491,7 @@ def _s84_spec_remake_prefilled(root: Path) -> RenderContext:
         'can be fixed immediately before generating plans.'
     )
     draft_name = 'Pre-Plan Spec Revision'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.notice = 'Remaking spec — revise end state or press Esc to discard'
     ide._notice_remaining = 3.5
@@ -1508,11 +1508,11 @@ def _s84_spec_remake_prefilled(root: Path) -> RenderContext:
 
 def _s85_discover_full_thinking_animation(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
-    chat = ide.create_discover_chat('Trace GPU Texture Upload')
+    chat = ide.create_chat('Trace GPU Texture Upload')
     chat.add_user_message('Walk me through how the OpenGL presenter avoids RGB copies.')
     chat.running = True
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 1.05
     ide.notice = ''
@@ -1601,7 +1601,7 @@ def _s87_settings_scrollable_overflow(root: Path) -> RenderContext:
     ide.workspace_service.settings = WorkspaceSettings(
         schema=rich_schema, detected_theme_mode='dark'
     )
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.toggle_settings()
     ide.settings.scroll_by(92)
     ide.tick(1.0)
@@ -1612,7 +1612,7 @@ def _s88_settings_compact_viewport(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.toggle_settings()
     ide.select_setting('app_controls')
     ide.tick(1.0)
@@ -1657,11 +1657,11 @@ def _s91_typography_custom_code_font(root: Path) -> RenderContext:
 
 def _s92_discover_full_thinking_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
-    chat = ide.create_discover_chat('Trace GPU Texture Upload')
+    chat = ide.create_chat('Trace GPU Texture Upload')
     chat.add_user_message('Walk me through how the OpenGL presenter avoids RGB copies.')
     chat.running = True
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 0.95
     ide.notice = ''
@@ -1741,7 +1741,7 @@ def _s95_explore_compact_changes_footer_hover(root: Path) -> RenderContext:
         for index in range(130)
     )
     ide.explorer.explorer.git_changes.set_changes(changes, is_git_repo=True)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     rects = layout((1440, 900), ide)
     footer_rect = rects['widgets']['explore'].get('compact_changes_footer')
@@ -1777,7 +1777,7 @@ def _s98_project_dropdown_confirm_light_compact(root: Path) -> RenderContext:
 
 def _s99_discover_chat_populated(root: Path) -> RenderContext:
     ide = _make_ide(root)
-    chat = ide.create_discover_chat('Renderer deep dive')
+    chat = ide.create_chat('Renderer deep dive')
     chat.add_user_message('Explain how the Discover panel renders markdown, with an example.')
     chat.add_assistant_message(
         '## Parsing pipeline\n\n'
@@ -1814,8 +1814,8 @@ def _s99_discover_chat_populated(root: Path) -> RenderContext:
         'inside the bubble instead of overflowing the panel.',
         mark_unread=False,
     )
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -1909,7 +1909,7 @@ def _s101_plan_tasks_focused_output(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     plan = ide.planning.library.selected_plan
     if plan is not None and plan.active_tasks:
         first_task = plan.active_tasks[0]
@@ -1927,7 +1927,7 @@ def _s102_plan_steering_notes_queued(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.steer_plan('Keep secondary header buttons neutral ghost style')
     ide.steer_plan('Prefer ui/warning SVG over ASCII [!]')
     ide.workspace.spec_steering_open = True
@@ -1940,7 +1940,7 @@ def _s102_plan_steering_notes_queued(root: Path) -> RenderContext:
 def _s103_spec_detail_focused_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -1950,7 +1950,7 @@ def _s104_deviation_inspector_slide_transition(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     task = ide.planning.library.selected_task
     assert task is not None
     first_dev = ide.record_deviation(
@@ -1970,7 +1970,7 @@ def _s104_deviation_inspector_slide_transition(root: Path) -> RenderContext:
 def _s105_spec_new_mode_toggle_dark(root: Path) -> RenderContext:
     ide = _make_ide(root)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_create_mode('quick')
     ide.tick(1.0)
     return RenderContext(
@@ -1992,7 +1992,7 @@ def _s106_spec_quick_approved_dark(root: Path) -> RenderContext:
     )
     quick.classification_reason = 'Single-file styling tweak with clear outcome.'
     quick.plans[0].approval_countdown = 3.6
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(0.2)
     return RenderContext(ide=ide)
 
@@ -2007,7 +2007,7 @@ def _s107_spec_quick_approved_light_compact(root: Path) -> RenderContext:
     )
     quick.classification_reason = 'Single-file styling tweak with clear outcome.'
     quick.plans[0].approval_countdown = 3.6
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(0.2)
     return RenderContext(ide=ide)
 
@@ -2022,7 +2022,7 @@ def _s108_spec_classifying_dark(root: Path) -> RenderContext:
     )
     spec.zero_state_working = False
     spec.classifying = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(0.35)
     return RenderContext(ide=ide)
 
@@ -2146,7 +2146,7 @@ def _s114_palette_category_filtered_scrolled(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.open_command_palette()
     ide.palette_set_category(PaletteCategory.COMMAND)
     for _ in range(11):
@@ -2158,7 +2158,7 @@ def _s114_palette_category_filtered_scrolled(root: Path) -> RenderContext:
 def _s115_palette_compact_viewport(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.open_command_palette()
     ide.palette_set_category(PaletteCategory.FILE)
     ide.palette_move(4, visible_rows=8)
@@ -2169,7 +2169,7 @@ def _s115_palette_compact_viewport(root: Path) -> RenderContext:
 def _s116_side_panel_footers_active_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    chat = ide.create_discover_chat('Explore layout metrics')
+    chat = ide.create_chat('Explore layout metrics')
     chat.running = True
     spec = ide.planning.library.selected_spec
     assert spec is not None
@@ -2185,7 +2185,7 @@ def _s116_side_panel_footers_active_dark(root: Path) -> RenderContext:
 def _s117_side_panel_footers_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    chat = ide.create_discover_chat('Review git workflow')
+    chat = ide.create_chat('Review git workflow')
     chat.has_new_output = True
     spec = ide.planning.library.selected_spec
     assert spec is not None
@@ -2200,14 +2200,14 @@ def _s118_side_panel_footers_aligned_strip_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     _seed_full_git_state(ide)
-    ide.create_discover_chat('Investigate theme roles')
-    ide.create_discover_chat('Plan release checklist')
+    ide.create_chat('Investigate theme roles')
+    ide.create_chat('Plan release checklist')
     spec = ide.planning.library.selected_spec
     assert spec is not None
     if spec.criteria:
         spec.completed_criteria = [spec.criteria[0]]
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2223,7 +2223,7 @@ def _s119_agent_console_halted_resume_dark(root: Path) -> RenderContext:
     ide.halt_agent()
     ide.toggle_agent_console(open_state=True)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2238,14 +2238,14 @@ def _s120_agent_console_halted_resume_light_compact(root: Path) -> RenderContext
     ide.run_plan(plan.id)
     ide.halt_agent()
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
 
 def _s121_spec_new_form_friendly_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide, active_field='spec_end_state', buffer='', creating_spec=True)
 
@@ -2305,7 +2305,7 @@ def _seed_spec_with_questions(ide: IdeService) -> None:
 def _s122_spec_questions_banner_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_spec_with_questions(ide)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2313,7 +2313,7 @@ def _s122_spec_questions_banner_dark(root: Path) -> RenderContext:
 def _s123_question_inspector_unanswered_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_spec_with_questions(ide)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.inspect_spec_question()
     ide.tick(1.0)
     ide.notice = ''
@@ -2326,7 +2326,7 @@ def _s124_question_inspector_answered_light_compact(root: Path) -> RenderContext
     _seed_spec_with_questions(ide)
     spec = ide.planning.library.selected_spec
     assert spec is not None
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.inspect_spec_question(question_id=spec.questions[0].id)
     ide.tick(1.0)
     ide.notice = ''
@@ -2426,7 +2426,7 @@ def _s131_plan_checkpoint_rollback_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     spec = ide.planning.library.selected_spec
     plan = ide.planning.library.selected_plan
     if spec is not None and plan is not None:
@@ -2502,8 +2502,8 @@ def _s135_explore_hidden_and_gitignored_light(root: Path) -> RenderContext:
 def _s136_discover_clickable_file_line_links_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('discover')
-    chat = ide.discover.library.create_chat('Clickable File Line References')
+    ide.select_panel('chat')
+    chat = ide.chat.library.create_chat('Clickable File Line References')
     chat.add_user_message('Where is the file tree built and where are audio voices synthesized?')
     chat.add_assistant_message(
         'The file tree walker lives in `dandy_ide/infrastructure/file_tree.py:28-49` '
@@ -2546,7 +2546,7 @@ def _s137_plan_attention_deviations_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_plan_attention_deviations(ide)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2555,7 +2555,7 @@ def _s138_plan_attention_deviations_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_plan_attention_deviations(ide)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2563,13 +2563,13 @@ def _s138_plan_attention_deviations_light_compact(root: Path) -> RenderContext:
 def _s139_discover_chat_focus_border_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('discover')
-    chat = ide.discover.library.create_chat('Renderer Architecture Review')
+    ide.select_panel('chat')
+    chat = ide.chat.library.create_chat('Renderer Architecture Review')
     chat.add_user_message('How are focused headers rendered across the four panels?')
     chat.add_assistant_message(
         'All four panels share `draw_detail_header` using `theme.accent` for the focused rail.'
     )
-    ide.discover.set_focus_area('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2577,7 +2577,7 @@ def _s139_discover_chat_focus_border_dark(root: Path) -> RenderContext:
 def _s140_question_inspector_slide_transition(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_spec_with_questions(ide)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.inspect_spec_question()
     ide.tick(1.0)
     context = ide.inspected_question_context()
@@ -2610,8 +2610,8 @@ def _s142_typography_ibm_plex_pairing_light(root: Path) -> RenderContext:
     ide.settings.code_font = 'IBM Plex Mono'
     ide.settings.interface_font_size = 13
     ide.settings.code_font_size = 14
-    ide.select_panel('discover')
-    chat = ide.discover.library.create_chat('Typography Pairing Showcase')
+    ide.select_panel('chat')
+    chat = ide.chat.library.create_chat('Typography Pairing Showcase')
     chat.add_user_message('Compare IBM Plex Sans chat prose with IBM Plex Mono code blocks.')
     chat.add_assistant_message(
         '### Crisp Pairing\n\n'
@@ -2648,7 +2648,7 @@ def _s145_plan_pit_crew_active_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     plan = ide.planning.library.selected_plan
     assert plan is not None
     tasks = plan.active_tasks
@@ -2673,7 +2673,7 @@ def _s146_plan_sentinel_verifying_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     plan = ide.planning.library.selected_plan
     assert plan is not None
     for task in plan.active_tasks:
@@ -2687,7 +2687,7 @@ def _s146_plan_sentinel_verifying_light_compact(root: Path) -> RenderContext:
 def _s147_spec_quick_discovery_context_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    chat = ide.discover.library.create_chat('Diagnose console font regression')
+    chat = ide.chat.library.create_chat('Diagnose console font regression')
     chat.add_user_message('Why did the agent console switch off the monospace font?')
     chat.add_assistant_message(
         'Found it in `console.py` — `_draw_body` was passing `small=True` instead of `font=painter.code_font`.'
@@ -2712,7 +2712,7 @@ def _s147_spec_quick_discovery_context_dark(root: Path) -> RenderContext:
         ),
     )
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -2721,7 +2721,7 @@ def _s147_spec_quick_discovery_context_dark(root: Path) -> RenderContext:
 def _s148_spec_full_discovery_context_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    chat = ide.discover.library.create_chat('Design per-monitor DPI scaling')
+    chat = ide.chat.library.create_chat('Design per-monitor DPI scaling')
     chat.add_user_message('How should Auto UI scale update when dragging across monitors?')
     chat.add_assistant_message(
         'Match window center against kscreen-doctor outputs on WINDOWDISPLAYCHANGED and debounced WINDOWMOVED.'
@@ -2748,7 +2748,7 @@ def _s148_spec_full_discovery_context_light_compact(root: Path) -> RenderContext
     )
     ide.add_criterion('Ctrl+= / Ctrl+- / Ctrl+0 step scale and reset to Auto', spec.id)
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -2762,7 +2762,7 @@ def _s149_spec_validating_light(root: Path) -> RenderContext:
     spec.mark_criterion_complete(0, True)
     spec.validating_criteria = True
     spec.status = WorkStatus.IN_PROGRESS
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 1.1
@@ -2829,7 +2829,7 @@ def _seed_spec_priority_queue(root: Path, *, theme_mode: str = 'dark') -> IdeSer
 
 def _s150_spec_priority_and_completed_divider_dark(root: Path) -> RenderContext:
     ide = _seed_spec_priority_queue(root, theme_mode='dark')
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('list')
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -2847,7 +2847,7 @@ def _s151_spec_completed_divider_light_compact(root: Path) -> RenderContext:
     ide.create_task('Insert new specs at index 0', plan.id)
     ide.create_task('Add COMPLETED divider in INFO and FULL views', plan.id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -2882,7 +2882,7 @@ def _s152_spec_revalidate_criteria_dark(root: Path) -> RenderContext:
 
     spec.status = WorkStatus.ATTENTION
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -2935,7 +2935,7 @@ def _seed_plan_wrapped_tasks(root: Path, *, theme_mode: str = 'dark') -> RenderC
     ide.select_plan(plan.id, spec_id=spec.id)
     ide.select_task(t2.id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -2981,7 +2981,7 @@ def _seed_spec_wrapped_criteria(root: Path, *, theme_mode: str = 'dark') -> Rend
     spec.mark_criterion_complete(1, True)
 
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3000,7 +3000,7 @@ def _s156_spec_wrapped_criteria_light_compact(root: Path) -> RenderContext:
 def _s157_question_inspector_typing_multiline_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_spec_with_questions(ide)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.inspect_spec_question()
     ide.tick(1.0)
     ide.notice = ''
@@ -3019,7 +3019,7 @@ def _s158_spec_followup_question_check_dark(root: Path) -> RenderContext:
             q.answer_with('1')
     spec.asking_questions = True
     spec.status = WorkStatus.PLANNING
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3029,12 +3029,12 @@ def _s158_spec_followup_question_check_dark(root: Path) -> RenderContext:
 
 def _s159_discover_thinking_extended_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
-    chat = ide.create_discover_chat('Trace GPU Texture Upload')
+    chat = ide.create_chat('Trace GPU Texture Upload')
     chat.add_user_message('Walk me through how the OpenGL presenter avoids RGB copies.')
     chat.running = True
     chat.thinking_elapsed = 45.0
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 2.4
     ide.notice = ''
@@ -3044,12 +3044,12 @@ def _s159_discover_thinking_extended_dark(root: Path) -> RenderContext:
 
 def _s160_discover_thinking_extended_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
-    chat = ide.create_discover_chat('Trace GPU Texture Upload')
+    chat = ide.create_chat('Trace GPU Texture Upload')
     chat.add_user_message('Walk me through how the OpenGL presenter avoids RGB copies.')
     chat.running = True
     chat.thinking_elapsed = 80.0
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 3.1
     ide.notice = ''
@@ -3095,7 +3095,7 @@ def _s163_settings_effects_rain_normal_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.rain_effect = 'normal'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.toggle_settings()
     ide.select_setting('effects')
     ide.tick(1.0)
@@ -3108,7 +3108,7 @@ def _s164_rain_effect_storm_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.rain_effect = 'storm'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3132,7 +3132,7 @@ def _s166_settings_effects_menu_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.tube_tv = 'subtle'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.toggle_settings()
     ide.select_setting('effects')
     ide.tick(1.0)
@@ -3146,7 +3146,7 @@ def _s167_tube_tv_vintage_dark(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.settings.tube_tv = 'vintage'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -3158,7 +3158,7 @@ def _s168_desk_moths_flock_dark(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.settings.desk_moths = 'flock'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3182,7 +3182,7 @@ def _s170_blueprint_classic_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.blueprint = 'classic'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3207,7 +3207,7 @@ def _s172_koi_pond_lively_dark(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.settings.koi_pond = 'lively'
     ide.settings.caustics = 'gentle'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3217,7 +3217,7 @@ def _s172_koi_pond_lively_dark(root: Path) -> RenderContext:
 
 def _s173_rain_effect_discover_bubbles_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
-    chat = ide.create_discover_chat('Inspect Rain Shader Ledges')
+    chat = ide.create_chat('Inspect Rain Shader Ledges')
     chat.add_user_message(
         'Could we also add splashes for the rain right on the top of user requests in the Discover chat?'
     )
@@ -3231,8 +3231,8 @@ def _s173_rain_effect_discover_bubbles_dark(root: Path) -> RenderContext:
     chat.add_assistant_message(
         'Both bubbles catch falling streaks independently, and scrolling updates their ledges live.'
     )
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.settings.rain_effect = 'storm'
     ide.tick(1.0)
     ide.notice = ''
@@ -3348,8 +3348,8 @@ def _s176_universal_copy_console_selection_dark(root: Path) -> RenderContext:
 def _s177_universal_copy_discover_code_blocks_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('discover')
-    chat = ide.discover.library.create_chat('Universal Copy Architecture')
+    ide.select_panel('chat')
+    chat = ide.chat.library.create_chat('Universal Copy Architecture')
     chat.add_user_message('Show the TextSelection helper for extracting multi-line ranges.')
     chat.add_assistant_message(
         'Here is the pure-domain extraction helper used by Explore and Console:\n\n'
@@ -3361,8 +3361,8 @@ def _s177_universal_copy_discover_code_blocks_dark(root: Path) -> RenderContext:
         '```\n\n'
         'Click the copy button on the code block header or chat header to copy immediately.'
     )
-    ide.select_discover_chat(chat.id)
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -3373,7 +3373,7 @@ def _s178_universal_copy_spec_plan_headers_light_compact(root: Path) -> RenderCo
     spec = ide.planning.library.selected_spec
     assert spec is not None
     spec.context = 'Discovered shared CopyTarget registry pattern matching ScrollbarHandle.'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -3383,7 +3383,7 @@ def _s179_universal_copy_deviation_modal_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_plan_attention_deviations(ide)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.inspect_deviation()
     ide.tick(1.0)
     return RenderContext(ide=ide)
@@ -3405,7 +3405,7 @@ def _s181_retro_neon_cyberpunk_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.retro_neon = 'cyberpunk'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3477,7 +3477,7 @@ def _s186_spec_generating_plans_dark(root: Path) -> RenderContext:
     ide.add_criterion('Plan panel displays live drafting spinner and shimmer bar', spec.id)
     spec.generating_plans = True
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 1.25
     ide.notice = ''
@@ -3501,7 +3501,7 @@ def _s187_spec_generating_plans_light(root: Path) -> RenderContext:
     ide.add_criterion('Plan panel displays live drafting spinner and shimmer bar', spec.id)
     spec.generating_plans = True
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 2.1
     ide.notice = ''
@@ -3520,7 +3520,7 @@ def _s188_plan_full_generating_plans_dark(root: Path) -> RenderContext:
     spec.generating_plans = True
     ide.select_spec(spec.id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 1.6
     ide.notice = ''
@@ -3532,7 +3532,7 @@ def _s192_deviation_inspector_acknowledged_unack_dark(root: Path) -> RenderConte
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     plan = ide.planning.library.selected_plan
     assert plan is not None
     task = plan.active_tasks[1]
@@ -3590,7 +3590,7 @@ def _s195_settings_sounds_muted_dark(root: Path) -> RenderContext:
 def _s206_settings_notifications_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.settings.set('notifications.discover_reply', False)
+    ide.settings.set('notifications.chat_reply', False)
     ide.toggle_settings()
     ide.select_setting('notifications')
     ide.tick(1.0)
@@ -3606,7 +3606,7 @@ def _s206_settings_notifications_dark(root: Path) -> RenderContext:
 def _s207_settings_notifications_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.settings.set('notifications.discover_reply', False)
+    ide.settings.set('notifications.chat_reply', False)
     ide.toggle_settings()
     ide.select_setting('notifications')
     ide.tick(1.0)
@@ -3626,7 +3626,7 @@ def _s208_synapse_pulse_dark(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.settings.synapse = 'pulse'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     bolts = (
         SynapseBolt(
@@ -3645,7 +3645,7 @@ def _s209_synapse_circuit_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     ide.settings.synapse = 'circuit'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     bolts = (
         SynapseBolt(
@@ -3665,7 +3665,7 @@ def _s210_synapse_surge_rose_pine(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.settings.synapse = 'surge'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     bolts = (
         SynapseBolt(
@@ -3804,11 +3804,11 @@ def _s197_spec_scrollbar_hovered_dark(root: Path) -> RenderContext:
             f'Scrollable criterion {index + 1}: confirm active scrollbar matches Explore and Discover accent.',
             spec.id,
         )
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     rects = layout((1440, 900), ide)
-    detail_viewport = rects['widgets']['spec']['detail_viewport']
+    detail_viewport = rects['widgets']['build']['detail_viewport']
     return RenderContext(ide=ide, mouse_pos=detail_viewport.center)
 
 
@@ -3823,11 +3823,11 @@ def _s198_plan_scrollbar_hovered_light(root: Path) -> RenderContext:
             plan_id=plan.id,
         )
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     rects = layout((1440, 900), ide)
-    detail_viewport = rects['widgets']['spec']['detail_viewport']
+    detail_viewport = rects['widgets']['build']['detail_viewport']
     return RenderContext(ide=ide, mouse_pos=detail_viewport.center)
 
 
@@ -3937,7 +3937,7 @@ def _s189_spec_empty_criteria_suggest_dark(root: Path) -> RenderContext:
         ]
     )
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3959,7 +3959,7 @@ def _s190_spec_suggesting_criteria_dark(root: Path) -> RenderContext:
     )
     spec.suggesting_criteria = True
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.workspace.pulse_clock = 1.4
@@ -3981,7 +3981,7 @@ def _s191_spec_empty_criteria_suggest_light_compact(root: Path) -> RenderContext
         ]
     )
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -3991,14 +3991,14 @@ def _s191_spec_empty_criteria_suggest_light_compact(root: Path) -> RenderContext
 
 def _s205_discover_empty_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
-    ide.select_panel('discover')
+    ide.select_panel('chat')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
 
 def _s213_spec_unified_scroll_context_bottom_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
-    chat = ide.create_discover_chat('Unified Scroll Architecture')
+    chat = ide.create_chat('Unified Scroll Architecture')
     spec = ide.planning.create_spec(
         'Spec detail renders End State, Zero State, Completion Criteria, and optional Discovery Context as one continuous scrollable document.',
         str(root),
@@ -4022,7 +4022,7 @@ def _s213_spec_unified_scroll_context_bottom_dark(root: Path) -> RenderContext:
         spec.id,
     )
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -4032,7 +4032,7 @@ def _s213_spec_unified_scroll_context_bottom_dark(root: Path) -> RenderContext:
 
 def _s214_spec_unified_scroll_context_bottom_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
-    chat = ide.create_discover_chat('Unified Scroll Notes')
+    chat = ide.create_chat('Unified Scroll Notes')
     spec = ide.planning.create_spec(
         'Spec detail renders as one continuous scrollable document with Discovery Context anchored at the bottom.',
         str(root),
@@ -4050,7 +4050,7 @@ def _s214_spec_unified_scroll_context_bottom_light(root: Path) -> RenderContext:
     for index in range(1, 7):
         ide.add_criterion(f'Completion criterion #{index}: verified via automated test.', spec.id)
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.scroll_spec_detail(240)
@@ -4080,7 +4080,7 @@ def _s215_plan_unified_scroll_detail_dark(root: Path) -> RenderContext:
         )
     ide.select_plan(plan.id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.scroll_spec_detail(110)
@@ -4115,10 +4115,10 @@ _DISCOVER_SEQUENCE_REPLY = (
     'sequenceDiagram\n'
     '    autonumber\n'
     '    actor User as Developer\n'
-    '    participant UI as Discover Panel\n'
-    '    participant Agent as IdeDiscoverAgent\n'
+    '    participant UI as Chat Panel\n'
+    '    participant Agent as IdeChatAgent\n'
     '    User->>+UI: Ask architecture question\n'
-    '    UI->>+Agent: start_discover_reply()\n'
+    '    UI->>+Agent: start_chat_reply()\n'
     '    Agent->>Agent: Batch read-only tools\n'
     '    Note over UI,Agent: Strictly read-only project access\n'
     '    alt Cached file context\n'
@@ -4137,7 +4137,7 @@ _DISCOVER_FLOWCHART_LR_LIGHT_REPLY = (
     '    MD([Markdown Fence]) --> Parse[Mermaid Parser]\n'
     '    Parse --> Layout[Sugiyama Layout]\n'
     '    Layout --> Render[Cached Surface]\n'
-    '    Render --> Paint([Discover Panel])\n'
+    '    Render --> Paint([Chat Panel])\n'
     '```\n\n'
     'Unsupported Mermaid types gracefully fall back to source blocks:\n\n'
     '```mermaid\n'
@@ -4150,12 +4150,12 @@ _DISCOVER_FLOWCHART_LR_LIGHT_REPLY = (
 def _s216_discover_flowchart_diagram_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    chat = ide.discover.create_chat('LLM Connector Data & Retry Flow')
+    chat = ide.chat.create_chat('LLM Connector Data & Retry Flow')
     chat.add_user_message('Can you draw the data flow and retry loop for LlmConnector?')
     chat.add_assistant_message(_DISCOVER_FLOWCHART_TD_REPLY, mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -4163,12 +4163,12 @@ def _s216_discover_flowchart_diagram_dark(root: Path) -> RenderContext:
 def _s217_discover_sequence_diagram_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    chat = ide.discover.create_chat('Discover Turn Sequence Trace')
+    chat = ide.chat.create_chat('Discover Turn Sequence Trace')
     chat.add_user_message('Show a sequence diagram of how a Discover turn executes.')
     chat.add_assistant_message(_DISCOVER_SEQUENCE_REPLY, mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -4176,12 +4176,12 @@ def _s217_discover_sequence_diagram_dark(root: Path) -> RenderContext:
 def _s218_discover_flowchart_lr_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    chat = ide.discover.create_chat('Diagram Pipeline & Fallback')
+    chat = ide.chat.create_chat('Diagram Pipeline & Fallback')
     chat.add_user_message('How does diagram rendering flow left-to-right?')
     chat.add_assistant_message(_DISCOVER_FLOWCHART_LR_LIGHT_REPLY, mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -4196,19 +4196,19 @@ def _s219_discover_diagram_source_toggle_dark(root: Path) -> RenderContext:
         '    MD([Markdown Fence]) --> Parse[Mermaid Parser]\n'
         '    Parse --> Layout[Sugiyama Layout]\n'
         '    Layout --> Render[Cached Surface]\n'
-        '    Render --> Paint([Discover Panel])'
+        '    Render --> Paint([Chat Panel])'
     )
-    chat = ide.discover.create_chat('Inspect Diagram Source Mode')
+    chat = ide.chat.create_chat('Inspect Diagram Source Mode')
     chat.add_user_message('Show the flowchart toggled to raw Mermaid source.')
     chat.add_assistant_message(
         f'Click **Diagram** in the card header to return to the visual view:\n\n'
         f'```mermaid\n{mermaid_body}\n```',
         mark_unread=False,
     )
-    ide.discover.toggle_diagram_source(diagram_source_key(mermaid_body))
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.chat.toggle_diagram_source(diagram_source_key(mermaid_body))
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -4216,12 +4216,12 @@ def _s219_discover_diagram_source_toggle_dark(root: Path) -> RenderContext:
 def _s220_discover_diagram_modal_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    chat = ide.discover.create_chat('LLM Connector Data & Retry Flow')
+    chat = ide.chat.create_chat('LLM Connector Data & Retry Flow')
     chat.add_user_message('Can you draw the data flow and retry loop for LlmConnector?')
     chat.add_assistant_message(_DISCOVER_FLOWCHART_TD_REPLY, mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     flowchart_source = (
         'flowchart TD\n'
@@ -4244,21 +4244,21 @@ def _s220_discover_diagram_modal_dark(root: Path) -> RenderContext:
 def _s221_discover_diagram_modal_light_zoomed(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    chat = ide.discover.create_chat('Discover Turn Sequence Trace')
+    chat = ide.chat.create_chat('Discover Turn Sequence Trace')
     chat.add_user_message('Show a sequence diagram of how a Discover turn executes.')
     chat.add_assistant_message(_DISCOVER_SEQUENCE_REPLY, mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     sequence_source = (
         'sequenceDiagram\n'
         '    autonumber\n'
         '    actor User as Developer\n'
-        '    participant UI as Discover Panel\n'
-        '    participant Agent as IdeDiscoverAgent\n'
+        '    participant UI as Chat Panel\n'
+        '    participant Agent as IdeChatAgent\n'
         '    User->>+UI: Ask architecture question\n'
-        '    UI->>+Agent: start_discover_reply()\n'
+        '    UI->>+Agent: start_chat_reply()\n'
         '    Agent->>Agent: Batch read-only tools\n'
         '    Note over UI,Agent: Strictly read-only project access\n'
         '    alt Cached file context\n'
@@ -4324,12 +4324,12 @@ def _s222_discover_architecture_subgraphs_modal_light(root: Path) -> RenderConte
         '    click Coding "ide://file/core/dandy/application/coding/coding_agent.py#L1"\n'
         '    click Bot "ide://file/core/dandy/application/bot/bot.py#L1"\n'
     )
-    chat = ide.discover.create_chat('Dandy Core DDD Layers')
+    chat = ide.chat.create_chat('Dandy Core DDD Layers')
     chat.add_user_message('Map out the DDD architecture of core/dandy/')
     chat.add_assistant_message(f'```mermaid\n{arch_source}\n```', mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     ide.open_diagram_inspector(arch_source, 'Flowchart · TD')
     return RenderContext(ide=ide)
@@ -4363,7 +4363,7 @@ def _s223_spec_markdown_rich_dark(root: Path) -> RenderContext:
     ide.add_criterion('Render **End State**, **Zero State**, and **Context** as Markdown', spec.id)
     ide.add_criterion('Clickable `file.py:line` references jump straight to Explore', spec.id)
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -4395,7 +4395,7 @@ def _s224_plan_markdown_rich_light(root: Path) -> RenderContext:
     )
     ide.select_plan(plan.id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -4419,12 +4419,12 @@ def _s225_discover_dense_labeled_flowchart_light(root: Path) -> RenderContext:
         '    Agent -->|"connector HTTP (GitHub, Jira..)"| Ext["3rd-party APIs"]\n'
         '    GW --> Vllm["vLLM upstream(s)"]\n'
     )
-    chat = ide.discover.create_chat('Dense Multi-Service Flow')
+    chat = ide.chat.create_chat('Dense Multi-Service Flow')
     chat.add_user_message('Map out the web-app, agent loop, postgres, gateway, and S3 flow.')
     chat.add_assistant_message(f'```mermaid\n{dense_source}\n```', mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     ide.open_diagram_inspector(dense_source, 'Flowchart · TD')
     return RenderContext(ide=ide)
@@ -4609,7 +4609,7 @@ def _build_plan_inline_task_deviations(root: Path, *, theme_mode: str) -> Render
     ide.select_plan(plan.id)
     ide.select_task(t3.id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -4625,18 +4625,18 @@ def _s236_plan_inline_task_deviations_light(root: Path) -> RenderContext:
 def _s237_discover_archived_divider_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    chat_active = ide.create_discover_chat('Architecture Notes')
+    chat_active = ide.create_chat('Architecture Notes')
     chat_active.add_user_message('How are list section dividers structured?')
     chat_active.add_assistant_message(
         'Discover, Spec, and Plan share `draw_list_section_divider` so Active, Completed, and Archived sections align cleanly.'
     )
-    chat_old_1 = ide.create_discover_chat('Legacy CLI Migration')
-    chat_old_2 = ide.create_discover_chat('Early Prototype Brainstorm')
-    ide.discover.library.set_chat_archived(chat_old_1.id, True)
-    ide.discover.library.set_chat_archived(chat_old_2.id, True)
-    ide.set_show_archived('discover', True)
-    ide.select_discover_chat(chat_active.id)
-    ide.select_panel('discover')
+    chat_old_1 = ide.create_chat('Legacy CLI Migration')
+    chat_old_2 = ide.create_chat('Early Prototype Brainstorm')
+    ide.chat.library.set_chat_archived(chat_old_1.id, True)
+    ide.chat.library.set_chat_archived(chat_old_2.id, True)
+    ide.set_show_archived('chat', True)
+    ide.select_chat(chat_active.id)
+    ide.select_panel('chat')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -4662,8 +4662,8 @@ def _s238_spec_complete_and_archived_dividers_dark(root: Path) -> RenderContext:
     archived_spec.complete_zero_state(['Legacy logs stored under .dandy/ide/.'])
     ide.set_spec_archived(True, archived_spec.id)
 
-    ide.set_show_archived('spec', True)
-    ide.select_panel('spec')
+    ide.set_show_archived('build', True)
+    ide.select_panel('build')
     ide.planning._zero_state_jobs.clear()
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -4678,9 +4678,9 @@ def _s239_plan_complete_and_archived_dividers_light(root: Path) -> RenderContext
     assert spec is not None
     archived_plan = ide.create_plan('Deprecated Prototype', 'Old approach retired', spec_id=spec_id)
     ide.set_plan_archived(True, archived_plan.id)
-    ide.set_show_archived('spec', True)
+    ide.set_show_archived('build', True)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -4694,7 +4694,7 @@ def _s240_header_filter_spec_active_dark(root: Path) -> RenderContext:
     ide.add_criterion('Latency stays below 5ms', other.id)
     other.complete_zero_state(['Audio lives in infrastructure/sound.py.'])
     ide.set_spec_search('Audio')
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.planning._zero_state_jobs.clear()
     ide.notice = ''
     ide._notice_remaining = 0.0
@@ -4707,7 +4707,7 @@ def _s241_header_filter_plan_active_light(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.set_spec_search('Tactile')
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(1.0)
@@ -4726,18 +4726,18 @@ def _s242_explore_tree_scrollbar_dark(root: Path) -> RenderContext:
 def _s243_discover_sidebar_scrollbar_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('discover')
+    ide.select_panel('chat')
     for idx in range(1, 51):
-        chat = ide.discover.create_chat(f'Design Review {idx:02d}')
+        chat = ide.chat.create_chat(f'Design Review {idx:02d}')
         if idx == 42:
             chat.add_user_message('How do panel scrollbars work across Explore and Discover?')
             chat.add_assistant_message(
                 'Every scrollable list registers a draggable vertical scrollbar handle with `Painter.register_scrollbar`.',
                 mark_unread=False,
             )
-            ide.select_discover_chat(chat.id)
+            ide.select_chat(chat.id)
     ide.workspace.show_archived_chats = True
-    ide.discover.library.sidebar_scroll = 6
+    ide.chat.library.sidebar_scroll = 6
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -5193,7 +5193,7 @@ def _s257_connection_dropdown_models_sans_dark(root: Path) -> RenderContext:
 def _s258_discover_image_attachments_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    chat = ide.create_discover_chat('UI Layout Mockup Review')
+    chat = ide.create_chat('UI Layout Mockup Review')
     chat.add_user_message(
         'Compare our current composer spacing against this reference screenshot.',
         image_paths=('dandy_ide/assets/logos/dandy_icon_white_256.png',),
@@ -5204,19 +5204,19 @@ def _s258_discover_image_attachments_dark(root: Path) -> RenderContext:
         'with [layout_discover.py](ide://file/dandy_ide/infrastructure/workspace_renderer/layout_discover.py#L120).'
     )
     chat.add_assistant_message(reply, links=parse_ide_links(reply), mark_unread=False, now=101.0)
-    ide.discover.library.add_pending_image('.dandy/attachments/20261228T010510__dark_hover.png')
-    ide.discover.library.add_pending_image('.dandy/attachments/20261228T010512__light_mode.png')
-    ide.select_panel('discover')
+    ide.chat.library.add_pending_image('.dandy/attachments/20261228T010510__dark_hover.png')
+    ide.chat.library.add_pending_image('.dandy/attachments/20261228T010512__light_mode.png')
+    ide.select_panel('chat')
     ide.tick(1.0)
     return RenderContext(
-        ide=ide, active_field='discover_input', buffer='Check contrast on both hover states too.'
+        ide=ide, active_field='chat_input', buffer='Check contrast on both hover states too.'
     )
 
 
 def _s262_discover_image_preview_bubble_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    chat = ide.create_discover_chat('Icon Variant Comparison')
+    chat = ide.create_chat('Icon Variant Comparison')
     chat.add_user_message(
         'Can we compare both icon assets side by side?',
         image_paths=(
@@ -5232,7 +5232,7 @@ def _s262_discover_image_preview_bubble_light(root: Path) -> RenderContext:
         now=101.0,
     )
     chat.add_user_message('', image_paths=('dandy_ide/assets/logos/dandy_icon_256.png',), now=102.0)
-    ide.select_panel('discover')
+    ide.select_panel('chat')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -5242,7 +5242,7 @@ def _s259_new_spec_image_attachments_light(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.workspace.add_pending_spec_image('.dandy/attachments/20261228T010601__wireframe.png')
     ide.workspace.add_pending_spec_image('.dandy/attachments/20261228T010605__error_state.png')
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(
         ide=ide,
@@ -5271,7 +5271,7 @@ def _s260_spec_detail_attached_images_dark(root: Path) -> RenderContext:
     spec.complete_zero_state(['top_bar.py renders all dropdown rows with SVG icons'])
     ide.add_criterion('Chevrons and checkmarks render cleanly across all fonts', spec.id)
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -5300,7 +5300,7 @@ def _s261_explore_docker_and_just_highlighting_dark(root: Path) -> RenderContext
 def _s263_discover_pasted_text_file_attachments_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    chat = ide.create_discover_chat('Crash Traceback Analysis')
+    chat = ide.create_chat('Crash Traceback Analysis')
     chat.add_user_message(
         'Can you diagnose why the worker stalled after reconnect?',
         file_paths=(
@@ -5314,12 +5314,12 @@ def _s263_discover_pasted_text_file_attachments_dark(root: Path) -> RenderContex
         '[agent_runner.py](ide://file/dandy_ide/infrastructure/intelligence/agent_runner.py#L220).'
     )
     chat.add_assistant_message(reply, links=parse_ide_links(reply), mark_unread=False, now=101.0)
-    ide.discover.library.add_pending_image('.dandy/attachments/20261228T081010__flamegraph.png')
-    ide.discover.library.add_pending_file('.dandy/attachments/20261228T081012__pasted_64lines.txt')
-    ide.select_panel('discover')
+    ide.chat.library.add_pending_image('.dandy/attachments/20261228T081010__flamegraph.png')
+    ide.chat.library.add_pending_file('.dandy/attachments/20261228T081012__pasted_64lines.txt')
+    ide.select_panel('chat')
     ide.tick(1.0)
     return RenderContext(
-        ide=ide, active_field='discover_input', buffer='Also check the shutdown timeout path.'
+        ide=ide, active_field='chat_input', buffer='Also check the shutdown timeout path.'
     )
 
 
@@ -5330,7 +5330,7 @@ def _s264_new_spec_mixed_file_and_image_attachments_light(root: Path) -> RenderC
     ide.workspace.add_pending_spec_file(
         '.dandy/attachments/20261228T081103__spec_paste_95lines.txt'
     )
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(
         ide=ide,
@@ -5348,7 +5348,7 @@ def _s265_deviation_inspector_plan_fix_planning_dark(root: Path) -> RenderContex
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     spec = ide.planning.library.selected_spec
     plan = ide.planning.library.selected_plan
     assert spec is not None
@@ -5374,8 +5374,8 @@ def _s270_palette_path_and_line_jump_dark(root: Path) -> RenderContext:
 def _build_emoji_and_selection_discover(root: Path, *, theme_mode: str) -> RenderContext:
     ide = _make_ide(root, theme_mode=theme_mode)
     _seed_rich_workspace(ide, root)
-    ide.select_panel('discover')
-    chat = ide.discover.library.create_chat('Emoji & Selection 🚀')
+    ide.select_panel('chat')
+    chat = ide.chat.library.create_chat('Emoji & Selection 🚀')
     chat.add_user_message(
         'Can we ship color SVG emoji 🚀 with flags 🇺🇸, skin tones 👍🏽, and family 👨\u200d👩\u200d👧\u200d👦 plus drag-to-select?'
     )
@@ -5391,11 +5391,11 @@ def _build_emoji_and_selection_discover(root: Path, *, theme_mode: str) -> Rende
         '| Emoji SVG zip | ✅ Verified |\n'
         '| Drag selection | ✨ Active |\n'
     )
-    ide.select_discover_chat(chat.id)
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     selection = UiTextSelection(
-        surface='discover',
+        surface='chat',
         scope_id=chat.id,
         anchor=UiTextPoint('msg:0', 12),
         focus=UiTextPoint('msg:1', 120),
@@ -5422,7 +5422,7 @@ def _s268_emoji_and_selection_spec_dark(root: Path) -> RenderContext:
         '❤️ UI chrome glyphs (↑ ↓ ✓ · ×) stay crisp monochrome text',
     ]
     spec.context = 'Confirmed dedicated `text_selection` theme role across all 5 palettes.'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     selection = UiTextSelection(
@@ -5445,7 +5445,7 @@ def _s269_emoji_and_selection_plan_light(root: Path) -> RenderContext:
     spec = ide.planning.library.selected_spec
     assert spec is not None
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     selection = UiTextSelection(
@@ -5460,33 +5460,33 @@ def _s269_emoji_and_selection_plan_light(root: Path) -> RenderContext:
 def _s271_discover_multiline_input_3lines_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('discover')
-    chat = ide.discover.library.create_chat('Multiline Composer')
+    ide.select_panel('chat')
+    chat = ide.chat.library.create_chat('Multiline Composer')
     chat.add_user_message('Can we make the Discover chat composer expand as I type?')
     chat.add_assistant_message(
         'Yes — press `Shift+Enter` for a new line or keep typing to wrap up to 4 visible lines.'
     )
-    ide.select_discover_chat(chat.id)
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     draft = (
         'First line of my follow-up prompt 🚀\n'
         'Second line with extra context on layout geometry\n'
         'Third line asking about scrollbar behavior'
     )
-    return RenderContext(ide=ide, active_field='discover_input', buffer=draft, cursor=len(draft))
+    return RenderContext(ide=ide, active_field='chat_input', buffer=draft, cursor=len(draft))
 
 
 def _s272_discover_multiline_input_capped_4lines_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('discover')
-    chat = ide.discover.library.create_chat('Capped 4-Line Composer')
+    ide.select_panel('chat')
+    chat = ide.chat.library.create_chat('Capped 4-Line Composer')
     chat.add_user_message('Show a 6-line draft capped at 4 visible lines.')
     chat.add_assistant_message('Once the draft exceeds 4 lines, the composer scrolls cleanly.')
-    ide.select_discover_chat(chat.id)
-    ide.discover.library.pending_files = ['.dandy/attachments/pasted_stacktrace.txt']
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.chat.library.pending_files = ['.dandy/attachments/pasted_stacktrace.txt']
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     draft = (
         'Line 1: check Discover layout\n'
@@ -5496,7 +5496,7 @@ def _s272_discover_multiline_input_capped_4lines_light(root: Path) -> RenderCont
         'Line 5: show scrollbar when overflowing\n'
         'Line 6: caret stays visible on the active line ✅'
     )
-    return RenderContext(ide=ide, active_field='discover_input', buffer=draft, cursor=len(draft))
+    return RenderContext(ide=ide, active_field='chat_input', buffer=draft, cursor=len(draft))
 
 
 def _s273_terminal_climate_frozen_dark(root: Path) -> RenderContext:
@@ -5504,7 +5504,7 @@ def _s273_terminal_climate_frozen_dark(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.settings.terminal_climate = 'normal'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide, terminal_climate_temperature=-0.96)
 
@@ -5527,7 +5527,7 @@ def _s275_terminal_climate_warming_igniting_dark(root: Path) -> RenderContext:
     _seed_console_entries(ide, plan_id, t4_id)
     ide.settings.terminal_climate = 'normal'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide, terminal_climate_temperature=0.38)
 
@@ -5539,7 +5539,7 @@ def _s276_terminal_climate_rising_blaze_dark(root: Path) -> RenderContext:
     _seed_console_entries(ide, plan_id, t4_id)
     ide.settings.terminal_climate = 'intense'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide, terminal_climate_temperature=0.96)
 
@@ -5551,7 +5551,7 @@ def _s277_terminal_climate_blaze_expanded_light(root: Path) -> RenderContext:
     _seed_console_entries(ide, plan_id, t4_id)
     _seed_terminal_output(ide)
     ide.settings.terminal_climate = 'normal'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide, terminal_climate_temperature=0.86)
 
@@ -5640,7 +5640,7 @@ def _s278_spec_completion_summary_dark(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     _seed_completed_spec_with_summary_and_timing(ide)
     ide.workspace.spec_timing_expanded = False
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -5651,7 +5651,7 @@ def _s279_spec_timing_expanded_light(root: Path) -> RenderContext:
     _seed_completed_spec_with_summary_and_timing(ide)
     ide.workspace.spec_timing_expanded = True
     ide.workspace.spec_detail_scroll = 520
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -5663,7 +5663,7 @@ def _s280_plan_timing_drawer_dark(root: Path) -> RenderContext:
     ide.workspace.spec_timing_expanded = True
     ide.workspace.spec_detail_scroll = 260
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     return RenderContext(ide=ide)
 
@@ -5679,7 +5679,7 @@ def _s281_data_goblin_hoarder_digging_dark(root: Path) -> RenderContext:
     _seed_rich_workspace(ide, root)
     ide.settings.data_goblin = 'hoarder'
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     snapshot = DataGoblinSnapshot(
         goblins=(
@@ -5729,7 +5729,7 @@ def _s282_data_goblin_swarm_light(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
     ide.settings.data_goblin = 'swarm'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     snapshot = simulate_data_goblin_preview(
         level='swarm',
@@ -5953,7 +5953,7 @@ def _seed_debug_inspector_snapshot(ide: IdeService, root: Path) -> None:
                 title='Workspace State JSON (Redacted)',
                 badge='JSON',
                 summary='1284 chars · 3 specs · 2 chats',
-                detail='{\n  "project_root": "/workspace/demo",\n  "active_panel": "plan",\n  "specs": [\n    {"id": "spec-debug", "status": "planning"}\n  ]\n}',
+                detail='{\n  "project_root": "/workspace/demo",\n  "active_panel": "build",\n  "specs": [\n    {"id": "spec-debug", "status": "planning"}\n  ]\n}',
             ),
         ),
         frame_perf=FramePerfSnapshot(
@@ -5981,7 +5981,7 @@ def _s283_debug_inspector_overview_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     _seed_debug_inspector_snapshot(ide, root)
     return RenderContext(ide=ide)
@@ -5990,7 +5990,7 @@ def _s283_debug_inspector_overview_dark(root: Path) -> RenderContext:
 def _s284_debug_inspector_logs_light_compact(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='light')
     _seed_rich_workspace(ide, root)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     _seed_debug_inspector_snapshot(ide, root)
     assert ide.workspace.debug_inspector is not None
@@ -6100,7 +6100,7 @@ def _s289_terminal_collapsed_running_agent_dark(root: Path) -> RenderContext:
     ide.terminal.select_tab(ide.terminal.tabs[0].tab_id)
     ide.terminal.collapse(animated=False)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(0.5)
     return RenderContext(ide=ide)
 
@@ -6110,7 +6110,7 @@ def _s290_debug_inspector_agent_console_dark(root: Path) -> RenderContext:
     _spec_id, plan_id, _t3_id, t4_id = _seed_rich_workspace(ide, root)
     _seed_console_entries(ide, plan_id, t4_id)
     ide.workspace.spec_plans_expanded = True
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(0.5)
     _seed_debug_inspector_snapshot(ide, root)
     assert ide.workspace.debug_inspector is not None
@@ -6139,12 +6139,12 @@ def _s291_discover_flowchart_bypass_lanes_light(root: Path) -> RenderContext:
         '    Room --> Goblins[Goblin agents]\n'
         '    Decree -->|assign hat / advise| Goblins'
     )
-    chat = ide.discover.create_chat('Goblin Tower Loop')
+    chat = ide.chat.create_chat('Goblin Tower Loop')
     chat.add_user_message('Show the goblin tower loop diagram.')
     chat.add_assistant_message(f'```mermaid\n{bypass_source}\n```', mark_unread=False)
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
-    ide.discover.set_focus_area('chat')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
+    ide.chat.set_focus_area('chat')
     ide.tick(1.0)
     ide.open_diagram_inspector(bypass_source, 'Flowchart · TD')
     ide.zoom_diagram_inspector(-0.45)
@@ -6175,7 +6175,7 @@ def _s292_spec_ready_approve_dark(root: Path) -> RenderContext:
     )
     spec.status = WorkStatus.REVIEWING
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -6242,7 +6242,7 @@ def _seed_spec_dropdown_execution(
     ide.select_spec(spec.id)
     ide.workspace.spec_plans_expanded = expanded
     ide.workspace.spec_timing_expanded = False
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -6322,7 +6322,7 @@ def _seed_spec_with_tensions(ide: IdeService) -> str:
         ),
     )
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(1.0)
     ide.notice = ''
@@ -6362,7 +6362,7 @@ def _s301_autumn_breeze_squall_dark(root: Path) -> RenderContext:
     ide = _make_ide(root, theme_mode='dark')
     _seed_rich_workspace(ide, root)
     ide.settings.autumn_breeze = 'squall'
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('detail')
     ide.tick(2.4)
     ide.notice = ''
@@ -7359,7 +7359,7 @@ SCENARIOS: tuple[VisualScenario, ...] = (
     ),
     VisualScenario(
         '197_spec_scrollbar_hovered_dark',
-        'Dark theme Spec FULL with hovered criteria scrollbar using unified theme.accent instead of orange panel_spec',
+        'Dark theme Build FULL with hovered criteria scrollbar using unified theme.accent instead of orange panel_build',
         _s197_spec_scrollbar_hovered_dark,
     ),
     VisualScenario(

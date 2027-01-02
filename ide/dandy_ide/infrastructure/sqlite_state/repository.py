@@ -113,7 +113,7 @@ class SqliteStateRepository:
             return read_specifications(connection, project_key, archived=True)
 
     def load_chat_messages(self, project_key: str, chat_id: str) -> list[JsonObject]:
-        """Lazily fetch messages for one discover chat without loading all chats."""
+        """Lazily fetch messages for one chat without loading all chats."""
         with self._lock:
             connection = self._ensure_connection(create=False)
             if connection is None:

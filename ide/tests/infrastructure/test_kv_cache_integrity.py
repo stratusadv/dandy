@@ -17,7 +17,7 @@ from dandy.shared.prompt_cache import prompt_cache_key
 from dandy_ide.infrastructure.intelligence.agent_runner import DandyAgentRunner
 from dandy_ide.infrastructure.intelligence.agents import (
     IdeCodingAgent,
-    IdeDiscoverAgent,
+    IdeChatAgent,
     IdeScoutAgent,
     IdeValidatorAgent,
 )
@@ -164,8 +164,8 @@ def _build_ide_agent(kind: str, root: Path) -> Any:
         return IdeCodingAgent(root, execution_mode=EXECUTION_MODE_FULL)
     if kind == 'coding_quick':
         return IdeCodingAgent(root, execution_mode=EXECUTION_MODE_QUICK)
-    if kind == 'discover':
-        return IdeDiscoverAgent(
+    if kind == 'chat':
+        return IdeChatAgent(
             root,
             spec_sink=[],
             plan_sink=[],
@@ -211,7 +211,7 @@ def _responses_for_agent(kind: str) -> list[HttpResponseIntel]:
             _tool_calls_response([('read_file', json.dumps({'path': 'app.py'}), 'call_4')]),
             _content_response('Confirmed VALUE = 2.'),
         ]
-    if kind == 'discover':
+    if kind == 'chat':
         return [
             _tool_calls_response(
                 [
@@ -219,9 +219,9 @@ def _responses_for_agent(kind: str) -> list[HttpResponseIntel]:
                     ('get_ide_status', json.dumps({}), 'call_2'),
                 ]
             ),
-            _content_response('Discovery turn 1 complete.'),
+            _content_response('Chat turn 1 complete.'),
             _tool_calls_response([('read_file', json.dumps({'path': 'app.py'}), 'call_3')]),
-            _content_response('Discovery turn 2 complete.'),
+            _content_response('Chat turn 2 complete.'),
         ]
     if kind == 'scout':
         return [
@@ -268,7 +268,7 @@ def _responses_for_agent(kind: str) -> list[HttpResponseIntel]:
     raise ValueError(f'Unknown agent kind: {kind}')
 
 
-IDE_AGENT_KINDS = ('coding_full', 'coding_quick', 'discover', 'scout', 'validator')
+IDE_AGENT_KINDS = ('coding_full', 'coding_quick', 'chat', 'scout', 'validator')
 
 
 @pytest.mark.parametrize('kind', IDE_AGENT_KINDS)

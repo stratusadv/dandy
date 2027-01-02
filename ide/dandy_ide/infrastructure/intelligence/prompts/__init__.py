@@ -12,13 +12,13 @@ from dandy_ide.infrastructure.intelligence.prompts.coding_prompts import (
     coding_task_prompt,
     ide_coding_guidelines_prompt,
 )
-from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import (
-    DISCOVER_GUIDELINES,
-    DISCOVER_ROLE,
-    DISCOVER_TASK,
-    discover_guidelines_prompt,
-    discover_title_prompt,
-    discover_turn_prompt,
+from dandy_ide.infrastructure.intelligence.prompts.chat_prompts import (
+    CHAT_GUIDELINES,
+    CHAT_ROLE,
+    CHAT_TASK,
+    chat_guidelines_prompt,
+    chat_title_prompt,
+    chat_turn_prompt,
 )
 from dandy_ide.infrastructure.intelligence.prompts.git_prompts import commit_message_prompt
 from dandy_ide.infrastructure.intelligence.prompts.planning_prompts import (
@@ -55,9 +55,9 @@ from dandy_ide.infrastructure.intelligence.prompts.zero_state_prompts import (
 __all__ = [
     'AGENT_ROLE',
     'AGENT_TASK',
-    'DISCOVER_GUIDELINES',
-    'DISCOVER_ROLE',
-    'DISCOVER_TASK',
+    'CHAT_GUIDELINES',
+    'CHAT_ROLE',
+    'CHAT_TASK',
     'EXECUTION_MODE_FULL',
     'EXECUTION_MODE_QUICK',
     'FULL_SPEC_GUIDELINES',
@@ -75,13 +75,13 @@ __all__ = [
     'ZERO_STATE_GUIDELINES',
     'ZERO_STATE_ROLE',
     'ZERO_STATE_TASK',
+    'chat_guidelines_prompt',
+    'chat_title_prompt',
+    'chat_turn_prompt',
     'classify_spec_prompt',
     'coding_task_prompt',
     'commit_message_prompt',
     'deviation_fix_plan_prompt',
-    'discover_guidelines_prompt',
-    'discover_title_prompt',
-    'discover_turn_prompt',
     'ide_coding_guidelines_prompt',
     'plan_tasks_prompt',
     'plans_and_tasks_prompt',

@@ -23,9 +23,9 @@ def test_navigation_location_same_target_respects_panel_and_mode():
 def test_navigation_history_records_dedupes_caps_and_pops():
     history = NavigationHistory(max_entries=3)
     a = NavigationLocation(panel='explore', file_path='/p/a.py')
-    b = NavigationLocation(panel='discover', chat_id='c-1')
-    c = NavigationLocation(panel='spec', spec_id='s-1')
-    d = NavigationLocation(panel='spec', spec_id='s-2')
+    b = NavigationLocation(panel='chat', chat_id='c-1')
+    c = NavigationLocation(panel='build', spec_id='s-1')
+    d = NavigationLocation(panel='build', spec_id='s-2')
     e = NavigationLocation(panel='explore', file_path='/p/b.py')
 
     assert history.can_go_back is False

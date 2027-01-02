@@ -24,7 +24,7 @@ class RenderContext:
     dragging_splitter: bool = False
     spec_draft_name: str = ''
     spec_draft_end_state: str = ''
-    discover_draft: str = ''
+    chat_draft: str = ''
     ui_selection: UiTextSelection | None = None
     synapse_bolts: tuple[SynapseBolt, ...] = ()
     terminal_climate_temperature: float | None = None

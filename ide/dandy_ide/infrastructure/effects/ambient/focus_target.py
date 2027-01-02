@@ -132,13 +132,13 @@ def _resolve_explore_focus_target(
     return None
 
 
-def _resolve_discover_focus_target(
+def _resolve_chat_focus_target(
     panel_widgets: Mapping[str, object], ide: IdeService, active_field: str | None
 ) -> tuple[float, float] | None:
-    library = ide.discover.library
-    if active_field == 'discover_input':
+    library = ide.chat.library
+    if active_field == 'chat_input':
         return _rect_center(panel_widgets.get('input'))
-    if active_field == 'discover_search':
+    if active_field == 'chat_search':
         return _rect_center(panel_widgets.get('search'))
     if library.focus_area == 'chat':
         user_bubbles = panel_widgets.get('user_message_rects')
@@ -160,7 +160,7 @@ def _resolve_discover_focus_target(
     return None
 
 
-def _resolve_spec_focus_target(
+def _resolve_build_focus_target(
     panel_widgets: Mapping[str, object], ide: IdeService, active_field: str | None
 ) -> tuple[float, float] | None:
     selected_spec = ide.planning.library.selected_spec
@@ -223,8 +223,8 @@ def resolve_ambient_focus_target(
     if isinstance(panel_widgets, Mapping):
         panel_resolvers = {
             'explore': _resolve_explore_focus_target,
-            'discover': _resolve_discover_focus_target,
-            'spec': _resolve_spec_focus_target,
+            'chat': _resolve_chat_focus_target,
+            'build': _resolve_build_focus_target,
         }
         resolver = panel_resolvers.get(active_panel)
         if resolver is not None:
@@ -272,22 +272,18 @@ def _semantic_focus_key(
         if explorer.focus_area == 'viewer':
             return ('explore', 'viewer', explorer.selected_file)
         return ('explore', 'tree', explorer.selected_path)
-    if active_panel == 'discover':
-        library = ide.discover.library
+    if active_panel == 'chat':
+        library = ide.chat.library
         if active_field:
-            return ('discover', 'field', active_field)
+            return ('chat', 'field', active_field)
         selected_chat = library.selected_chat
-        return (
-            'discover',
-            library.focus_area,
-            selected_chat.id if selected_chat is not None else None,
-        )
-    if active_panel == 'spec':
+        return ('chat', library.focus_area, selected_chat.id if selected_chat is not None else None)
+    if active_panel == 'build':
         if active_field:
-            return ('spec', 'field', active_field)
+            return ('build', 'field', active_field)
         selected_spec = ide.planning.library.selected_spec
         return (
-            'spec',
+            'build',
             ide.workspace.spec_focus_area,
             selected_spec.id if selected_spec is not None else None,
         )
@@ -335,8 +331,8 @@ def _project_into_settled_panel(
     is_panel_center = abs(point[0] - float(current_rect.centerx)) <= 1.5
     in_detail_pane = (
         (active_panel == 'explore' and ide.explorer.explorer.focus_area == 'viewer')
-        or (active_panel == 'discover' and ide.discover.library.focus_area == 'chat')
-        or (active_panel == 'spec' and ide.workspace.spec_focus_area == 'detail')
+        or (active_panel == 'chat' and ide.chat.library.focus_area == 'chat')
+        or (active_panel == 'build' and ide.workspace.spec_focus_area == 'detail')
     )
     if is_panel_center or in_detail_pane:
         ratio = max(0.0, min(1.0, relative_x / max(1.0, float(current_rect.width))))

@@ -104,7 +104,7 @@ class NoopBotRunner:
     ) -> str | None:
         return None
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,  # noqa: ARG002
         history: list[tuple[str, str]],  # noqa: ARG002
@@ -117,9 +117,9 @@ class NoopBotRunner:
         file_paths: tuple[str, ...] = (),  # noqa: ARG002
         challenge_level: str = 'balanced',  # noqa: ARG002
     ) -> str:
-        return f'{self._prefix}-discover'
+        return f'{self._prefix}-chat'
 
-    def start_discover_title(
+    def start_chat_title(
         self,
         user_message: str,  # noqa: ARG002
         assistant_reply: str,  # noqa: ARG002

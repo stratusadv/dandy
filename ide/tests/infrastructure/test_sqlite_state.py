@@ -4,7 +4,7 @@ import threading
 from pathlib import Path
 
 from dandy_ide.domain.agent import AgentMetrics
-from dandy_ide.domain.discover import DiscoverChat, DiscoverLibrary
+from dandy_ide.domain.chat import Chat, ChatLibrary
 from dandy_ide.domain.planning import (
     Deviation,
     Plan,
@@ -70,27 +70,27 @@ def _rich_workspace_payload(project_root: str) -> dict:
         specifications=[active_spec, archived_spec], selected_spec_id='spec-1'
     )
 
-    chat_active = DiscoverChat.create(title='Architecture', now=100.0)
+    chat_active = Chat.create(title='Architecture', now=100.0)
     chat_active.add_user_message('How should we store state?', now=101.0)
     chat_active.add_assistant_message('Use SQLite WAL mode.', now=102.0)
 
-    chat_archived = DiscoverChat.create(title='Old Chat', now=50.0)
+    chat_archived = Chat.create(title='Old Chat', now=50.0)
     chat_archived.archived = True
     chat_archived.add_user_message('Old question', now=51.0)
 
-    discover_lib = DiscoverLibrary(
+    chat_library = ChatLibrary(
         chats=[chat_active, chat_archived], selected_chat_id=chat_active.id, sidebar_width=240
     )
 
     metrics = AgentMetrics(total_turns=12, total_input_tokens=5000, total_output_tokens=1200)
 
     entry = spec_lib.to_dict()
-    entry['discover'] = discover_lib.to_dict()
+    entry['chat'] = chat_library.to_dict()
     entry['tree_width'] = 280
     entry['console_height'] = 190
     entry['recent_files'] = ['src/app.py', 'README.md']
     entry['agent_metrics'] = metrics.to_dict()
-    entry['active_panel'] = 'plan'
+    entry['active_panel'] = 'build'
     entry['explore_mode'] = 'changes'
     entry['console_open'] = True
 
@@ -123,7 +123,7 @@ def test_sqlite_state_lazy_loading_excludes_archived_and_fetches_on_demand(tmp_p
 
     active_only = repo.load(include_archived=False)
     active_specs = active_only['projects'][project_root]['specifications']
-    active_chats = active_only['projects'][project_root]['discover']['chats']
+    active_chats = active_only['projects'][project_root]['chat']['chats']
     assert [spec['id'] for spec in active_specs] == ['spec-1']
     assert len(active_chats) == 1
     assert active_chats[0]['title'] == 'Architecture'
@@ -262,3 +262,37 @@ def test_sqlite_state_save_project_isolates_siblings_and_invalidates_on_external
     finally:
         repo_a.close()
         repo_b.close()
+
+
+def test_sqlite_state_enforces_foreign_keys_and_cascades_chat_deletes(tmp_path: Path) -> None:
+    db_path = tmp_path / 'workspace.db'
+    project_root = str(tmp_path)
+    payload = _rich_workspace_payload(project_root)
+
+    repo = SqliteStateRepository(db_path)
+    try:
+        repo.save(payload)
+        loaded = repo.load_project(project_root)
+        assert loaded['active_panel'] == 'build'
+        chat_id = loaded['chat']['selected_chat_id']
+        assert len(loaded['chat']['chats']) == 2
+    finally:
+        repo.close()
+
+    verify_conn = sqlite3.connect(str(db_path))
+    try:
+        verify_conn.execute('PRAGMA foreign_keys = ON;')
+        assert verify_conn.execute('PRAGMA user_version;').fetchone()[0] == 1
+        assert verify_conn.execute('PRAGMA foreign_key_check;').fetchall() == []
+        verify_conn.execute(
+            'DELETE FROM chats WHERE project_key = ? AND id = ?;', (project_root, chat_id)
+        )
+        assert (
+            verify_conn.execute(
+                'SELECT COUNT(*) FROM chat_messages WHERE project_key = ? AND chat_id = ?;',
+                (project_root, chat_id),
+            ).fetchone()[0]
+            == 0
+        )
+    finally:
+        verify_conn.close()

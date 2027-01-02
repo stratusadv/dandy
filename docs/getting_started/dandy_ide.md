@@ -59,26 +59,26 @@ core (`DandyPaths` / `load_dandy_env`):
 You can also configure endpoints, models, skills, and MCP servers directly from
 the top bar's **LLM Connection** dropdown inside the IDE.
 
-## The four-panel workflow
+## The three-panel workflow
 
-Dandy IDE organizes software crafting into four sliding panels:
+Dandy IDE organizes software crafting into three sliding panels:
 
 1. **Explore** — lazy file tree with git status coloring, syntax-highlighted
    code viewer and inline Quick Edit, Changes staging/diff/commit workflow,
    Commit History viewer, and raster/SVG image preview.
-2. **Discover** — read-only agentic workspace chat (`IdeDiscoverAgent`) with
-   live workspace state inspection, clickable `ide://` deep-links, and tools
-   to draft specs, plans, and actions.
-3. **Spec** — specification authoring with **Auto | Quick | Full** AI triage,
-   Zero State reconnaissance, interactive clarifying Questions, Completion
-   Criteria, and tool-equipped post-completion Criteria Validation.
-4. **Plan** — ordered execution plans, Git checkpoint capture and 2-step
-   rollback, autonomous coding execution (`IdeCodingAgent`) with live Steering
+2. **Chat** — read-only agentic workspace chat (`IdeChatAgent`) with live
+   workspace state inspection, clickable `ide://` deep-links, and tools to
+   draft specs, plans, and actions.
+3. **Build** — specification authoring and autonomous delivery with
+   **Auto | Quick | Full** AI triage, Zero State reconnaissance, interactive
+   clarifying Questions, Crucible Tensions, Completion Criteria, post-completion
+   Criteria Validation, ordered execution Plans & Tasks, Git checkpoint capture
+   and 2-step rollback, autonomous coding (`IdeCodingAgent`) with live Steering
    and safe `Halt` / `Resume`, background Scout pre-briefing, and isolated
    Sentinel verification checks.
 
 ## Headless MCP server
 
 Run `dandy-ide mcp` to expose the IDE's workspace operations (Explorer, Git,
-Specs, Plans, Tasks, Discover, Deviations, Command Palette, Agent Console, and
+Specs, Plans, Tasks, Chats, Deviations, Command Palette, Agent Console, and
 headless screenshots) over stdio to external MCP clients.

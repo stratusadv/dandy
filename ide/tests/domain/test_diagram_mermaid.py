@@ -85,8 +85,8 @@ def test_parse_sequence_participants_messages_blocks_notes_and_activations():
     sequenceDiagram
         autonumber
         actor User as Developer
-        participant IDE as Discover Panel
-        participant Agent as IdeDiscoverAgent
+        participant IDE as Chat Panel
+        participant Agent as IdeChatAgent
         User->>+IDE: Ask for flow
         IDE->>+Agent: run_turn()
         Agent->>Agent: Inspect files
@@ -103,7 +103,7 @@ def test_parse_sequence_participants_messages_blocks_notes_and_activations():
     assert [p.id for p in diagram.participants] == ['User', 'IDE', 'Agent']
     assert diagram.participants[0].kind == 'actor'
     assert diagram.participants[0].label == 'Developer'
-    assert diagram.participants[1].label == 'Discover Panel'
+    assert diagram.participants[1].label == 'Chat Panel'
 
     messages = [event for event in diagram.events if isinstance(event, SequenceMessage)]
     notes = [event for event in diagram.events if isinstance(event, SequenceNote)]

@@ -132,13 +132,11 @@ def test_explore_viewer_vertical_and_horizontal_scrollbar_click_and_drag(tmp_pat
         pygame.quit()
 
 
-def test_discover_messages_and_console_scrollbars_drag_and_toggle_follow_tail(
-    tmp_path: Path,
-) -> None:
+def test_chat_messages_and_console_scrollbars_drag_and_toggle_follow_tail(tmp_path: Path) -> None:
     app = _make_app(tmp_path)
     try:
-        app.service.select_panel('discover')
-        chat = app.service.create_discover_chat('Long Architecture Thread')
+        app.service.select_panel('chat')
+        chat = app.service.create_chat('Long Architecture Thread')
         for index in range(18):
             chat.add_user_message(f'Question {index}: explain module {index} details.')
             chat.add_assistant_message(
@@ -149,13 +147,13 @@ def test_discover_messages_and_console_scrollbars_drag_and_toggle_follow_tail(
         assert chat.follow_tail is True
         assert chat.scroll_offset > 0.0
 
-        dbar = _find_scrollbar(app, 'discover_messages')
+        dbar = _find_scrollbar(app, 'chat_messages')
         _drag(app, dbar.thumb.center, (dbar.track.centerx, dbar.track.top))
         assert chat.scroll_offset == pytest.approx(0.0, abs=1.0)
         assert chat.follow_tail is False
 
         app.run_frame(0.016)
-        dbar = _find_scrollbar(app, 'discover_messages')
+        dbar = _find_scrollbar(app, 'chat_messages')
         _drag(app, dbar.thumb.center, (dbar.track.centerx, dbar.track.bottom))
         assert chat.follow_tail is True
 
@@ -196,7 +194,7 @@ def test_spec_plan_and_palette_scrollbars_support_click_to_drag(tmp_path: Path) 
         for index in range(25):
             app.service.create_task(f'Implement step #{index + 1}', plan.id)
 
-        app.service.select_panel('spec')
+        app.service.select_panel('build')
         app.service.workspace.spec_plans_expanded = True
         app.run_frame(1.0)
         detail_bar = _find_scrollbar(app, 'spec_detail')
@@ -284,14 +282,14 @@ def test_explore_tree_and_discover_sidebar_scrollbars_drag(tmp_path: Path) -> No
         assert len(rendered_rows) == explore_w['list_capacity']
         assert rendered_rows[-1][0] == visible_rows[-1][0].path
 
-        app.service.select_panel('discover')
+        app.service.select_panel('chat')
         for idx in range(40):
-            app.service.discover.create_chat(f'Architecture Topic {idx:02d}')
+            app.service.chat.create_chat(f'Architecture Topic {idx:02d}')
         app.service.workspace.show_archived_chats = True
         app.run_frame(1.0)
-        chats_bar = _find_scrollbar(app, 'discover_list')
+        chats_bar = _find_scrollbar(app, 'chat_list')
         _drag(app, chats_bar.thumb.center, (chats_bar.track.centerx, chats_bar.track.bottom))
-        assert app.service.discover.library.sidebar_scroll > 0
-        assert app.service.discover.library.focus_area == 'sidebar'
+        assert app.service.chat.library.sidebar_scroll > 0
+        assert app.service.chat.library.focus_area == 'sidebar'
     finally:
         pygame.quit()

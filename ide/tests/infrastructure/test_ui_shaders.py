@@ -59,9 +59,9 @@ def _make_ide(tmp_path) -> IdeService:
 
 def test_collect_workspace_shader_effects_is_empty_by_default(tmp_path) -> None:
     ide = _make_ide(tmp_path)
-    ide.create_discover_chat('Shader test')
+    ide.create_chat('Shader test')
 
-    for panel in ('explore', 'discover', 'spec'):
+    for panel in ('explore', 'chat', 'build'):
         ide.select_panel(panel)
         rects = layout((1280, 800), ide)
         assert collect_workspace_shader_effects(rects, ide) == ()
@@ -121,7 +121,7 @@ def test_flame_glsl_shader_compiles_with_expected_uniforms() -> None:
 
 def test_rain_effect_collects_ledges_and_renders_cpu_streaks_and_splashes(tmp_path) -> None:
     ide = _make_ide(tmp_path)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.settings.rain_effect = 'normal'
     rects = layout((1280, 800), ide)
 
@@ -163,17 +163,17 @@ def test_rain_effect_includes_discover_user_message_bubble_ledges(tmp_path) -> N
 
     pygame.font.init()
     ide = _make_ide(tmp_path)
-    chat = ide.create_discover_chat('Rain on chat bubbles')
+    chat = ide.create_chat('Rain on chat bubbles')
     chat.add_user_message('Can raindrops splash right off the top of my user messages?')
     chat.add_assistant_message('Yes — every visible user request bubble registers a rain ledge.')
     chat.add_user_message("Awesome, let's check multiple bubbles too!")
-    ide.select_discover_chat(chat.id)
-    ide.select_panel('discover')
+    ide.select_chat(chat.id)
+    ide.select_panel('chat')
     ide.settings.rain_effect = 'heavy'
 
     surface = pygame.Surface((1280, 800))
     rendered_rects = WorkspaceRenderer(surface).render(ide)
-    user_bubbles = rendered_rects['widgets']['discover']['user_message_rects']
+    user_bubbles = rendered_rects['widgets']['chat']['user_message_rects']
     assert len(user_bubbles) == 2
 
     effects = collect_workspace_shader_effects(rendered_rects, ide, time_seconds=2.4)
@@ -255,7 +255,7 @@ def test_new_creative_effects_render_on_cpu_and_collect_cleanly(tmp_path) -> Non
     from dandy_ide.infrastructure.effects.screen_effects import TubeTvCpuEffect, apply_blueprint_cpu
 
     ide = _make_ide(tmp_path)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.settings.desk_moths = 'flock'
     ide.settings.caustics = 'lagoon'
     ide.settings.koi_pond = 'lively'
@@ -297,7 +297,7 @@ def test_autumn_breeze_collects_cpu_renders_and_scissors_gpu_bounds(tmp_path) ->
     from dandy_ide.infrastructure.effects.ambient import autumn_breeze_bounds
 
     ide = _make_ide(tmp_path)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.settings.autumn_breeze = 'gust'
     rects = layout((1280, 800), ide)
 
@@ -348,7 +348,7 @@ def test_desk_moths_follow_keyboard_selected_list_items(tmp_path) -> None:
     task_1 = ide.create_task('Task 1', plan_id=plan.id)
     task_2 = ide.create_task('Task 2', plan_id=plan.id)
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.set_spec_focus_area('list')
     ide.select_spec(spec_b.id)
     rects_b = layout((1280, 800), ide)
@@ -603,18 +603,18 @@ def test_desk_moths_resolve_focus_targets_and_smooth_edge_orbits(tmp_path) -> No
         {'widgets': {'explore': {'search': search_rect}}}, ide, active_field='explore_search'
     ) == (float(search_rect.centerx), float(search_rect.centery))
 
-    ide.select_panel('spec')
+    ide.select_panel('build')
     assert resolve_moth_focus_target(
-        {'widgets': {'spec': {'criterion_field': criterion_rect}}},
+        {'widgets': {'build': {'criterion_field': criterion_rect}}},
         ide,
         active_field='spec_criterion',
     ) == (float(criterion_rect.centerx), float(criterion_rect.centery))
     assert resolve_moth_focus_target(
-        {'widgets': {'spec': {'steer_input': steer_input_rect}}}, ide, active_field='spec_steer'
+        {'widgets': {'build': {'steer_input': steer_input_rect}}}, ide, active_field='spec_steer'
     ) == (float(steer_input_rect.centerx), float(steer_input_rect.centery))
     ide.set_spec_focus_area('list')
     assert resolve_moth_focus_target(
-        {'widgets': {'spec': {'cards': [(spec_a.id, spec_a_rect), (spec_b.id, spec_b_rect)]}}}, ide
+        {'widgets': {'build': {'cards': [(spec_a.id, spec_a_rect), (spec_b.id, spec_b_rect)]}}}, ide
     ) == (float(spec_b_rect.centerx), float(spec_b_rect.centery))
 
     # Near the top-left corner, soft anchor padding prevents moths from flattening on x=edge.
@@ -805,7 +805,7 @@ def test_synapse_panel_slide_fires_single_bolt_to_settled_position_without_chasi
     assert tracker.step(pos0, now=1.0, level='pulse', focus_key=key0) == ()
 
     # Switch panel to Spec with slide animation active: frame 1 spawns ONE bolt to resting target.
-    ide.select_panel('spec')
+    ide.select_panel('build')
     assert ide.workspace.is_panel_transitioning is True
     rects_slide_1 = layout((1440, 900), ide)
     key1, pos1 = resolve_synapse_focus(rects_slide_1, ide)
@@ -1118,7 +1118,7 @@ def test_shared_focus_target_serves_desk_moths_synapse_and_data_goblin(tmp_path)
     ide = _make_ide(tmp_path)
     spec = ide.create_spec('Track shared focus target across effects', name='Shared Focus')
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     rects = layout((1280, 800), ide)
 

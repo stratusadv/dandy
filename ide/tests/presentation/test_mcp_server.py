@@ -92,7 +92,7 @@ class _FakeBotRunner(StubBotRunner):
         self._jobs[job_id] = BotResult(success=True, kind='plan_tasks', tasks=('Generated task',))
         return job_id
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,
         history: list[tuple[str, str]],
@@ -101,10 +101,13 @@ class _FakeBotRunner(StubBotRunner):
         *,
         chat_id: str | None = None,
         ide_snapshot: dict[str, object] | None = None,
+        image_paths: tuple[str, ...] = (),
+        file_paths: tuple[str, ...] = (),
+        challenge_level: str = 'balanced',
     ) -> str:
-        job_id = f'discover-{len(self._jobs) + 1}'
+        job_id = f'chat-{len(self._jobs) + 1}'
         self._jobs[job_id] = BotResult(
-            success=True, kind='discover', reply=f'Discover reply for: {message}'
+            success=True, kind='chat', reply=f'Chat reply for: {message}'
         )
         return job_id
 
@@ -287,7 +290,7 @@ async def test_mcp_archive_workflow_preserves_status_and_visibility(tmp_path) ->
             assert archived_task['status'] == 'halted'
 
             toggled = _data(
-                await client.call_tool('set_show_archived', {'panel': 'spec', 'visible': True})
+                await client.call_tool('set_show_archived', {'panel': 'build', 'visible': True})
             )
             assert toggled['visible'] is True
             assert toggled['state']['planning']['show_archived_specs'] is True
@@ -573,5 +576,41 @@ async def test_mcp_git_workflow_tools(tmp_path) -> None:
             )
             assert len(history) >= 2
             assert history[0]['subject'] == 'feat: update hello'
+    finally:
+        pygame.quit()
+
+
+async def test_mcp_chat_and_panel_switching_tools(tmp_path) -> None:
+    _init_git_repo(tmp_path)
+    server = _build_test_server(tmp_path)
+    try:
+        async with Client(server) as client:
+            for panel_id in ('chat', 'build', 'explore'):
+                state = _data(await client.call_tool('switch_panel', {'panel': panel_id}))
+                assert state['workspace']['active_panel'] == panel_id
+
+            created = _data(await client.call_tool('create_chat', {'title': 'Architecture'}))
+            chat_id = created['id']
+            assert created['title'] == 'Architecture'
+
+            sent = _data(
+                await client.call_tool(
+                    'send_chat_message', {'message': 'Check panel routing', 'chat_id': chat_id}
+                )
+            )
+            assert sent['id'] == chat_id
+            await client.call_tool('tick', {'dt': 0.25})
+
+            listed_payload = _data(await client.call_tool('list_chats', {}))
+            chats = (
+                listed_payload['result']
+                if isinstance(listed_payload, dict) and 'result' in listed_payload
+                else listed_payload
+            )
+            assert len(chats) == 1
+            assert chats[0]['id'] == chat_id
+            roles = [msg['role'] for msg in chats[0]['messages']]
+            assert roles == ['user', 'assistant']
+            assert 'Chat reply for: Check panel routing' in chats[0]['messages'][1]['content']
     finally:
         pygame.quit()

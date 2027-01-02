@@ -100,27 +100,27 @@ def test_spec_items_keep_identical_vertical_slots_across_panel_hops(
     metrics = metrics_for_scale(service.settings.ui_scale)
 
     layouts_by_active: dict[str, SceneLayout] = {}
-    for active_panel in ('explore', 'discover', 'spec'):
+    for active_panel in ('explore', 'chat', 'build'):
         service.select_panel(active_panel)
         service.tick(1.0)
         layouts_by_active[active_panel] = layout(viewport_size, service)
 
     from dandy_ide.infrastructure.workspace_renderer.layout.explore import PANEL_LIST_TOP_PADDING
 
-    expected_panel_top = layouts_by_active['spec']['panels']['spec'].top
+    expected_panel_top = layouts_by_active['build']['panels']['build'].top
     expected_origin_y = expected_panel_top + metrics.scaled_pixels(PANEL_LIST_TOP_PADDING)
     expected_step = metrics.card_height + metrics.card_gap
 
     def _vertical_slots(rects: list[pygame.Rect]) -> list[tuple[int, int]]:
         return [(rect.top, rect.height) for rect in rects]
 
-    spec_info_from_discover = _panel_item_rects(layouts_by_active['discover'], 'spec')
-    spec_full = _panel_item_rects(layouts_by_active['spec'], 'spec')
+    spec_info_from_discover = _panel_item_rects(layouts_by_active['chat'], 'build')
+    spec_full = _panel_item_rects(layouts_by_active['build'], 'build')
     assert len(spec_full) >= 2
     assert _vertical_slots(spec_full) == _vertical_slots(spec_info_from_discover)[: len(spec_full)]
 
     for active_panel, scene in layouts_by_active.items():
-        item_rects = _panel_item_rects(scene, 'spec')
+        item_rects = _panel_item_rects(scene, 'build')
         for item_index, item_rect in enumerate(item_rects):
             assert item_rect.top == expected_origin_y + item_index * expected_step, (
                 f'{active_panel=}, {item_index=}'
@@ -137,17 +137,17 @@ def test_panel_items_never_jitter_vertically_mid_animation(tmp_path: Path) -> No
 
     service.select_panel('explore')
     service.tick(1.0)
-    baseline_origin = layout(viewport_size, service)['panels']['spec'].top + metrics.scaled_pixels(
+    baseline_origin = layout(viewport_size, service)['panels']['build'].top + metrics.scaled_pixels(
         PANEL_LIST_TOP_PADDING
     )
     expected_step = metrics.card_height + metrics.card_gap
 
-    for next_panel in ('discover', 'spec', 'discover', 'explore'):
+    for next_panel in ('chat', 'build', 'chat', 'explore'):
         service.select_panel(next_panel)
         for delta_seconds in (0.01, 0.03, 0.06, 0.12, 0.25, 0.5):
             service.tick(delta_seconds)
             scene = layout(viewport_size, service)
-            for item_index, item_rect in enumerate(_panel_item_rects(scene, 'spec')):
+            for item_index, item_rect in enumerate(_panel_item_rects(scene, 'build')):
                 assert item_rect.top == baseline_origin + item_index * expected_step
                 assert item_rect.height == metrics.card_height
 
@@ -156,12 +156,12 @@ def test_spec_promote_button_and_plans_dropdown_remain_clickable(tmp_path: Path)
     service = _build_seeded_service(tmp_path)
     app = WorkspaceApp(size=(1440, 900), fps=0, service=service)
     try:
-        service.select_panel('spec')
+        service.select_panel('build')
         service.tick(1.0)
         app.run_frame(0.016)
 
         spec_scene = layout(app.screen.get_size(), service)
-        spec_rows = spec_scene['widgets']['spec']['spec_rows']
+        spec_rows = spec_scene['widgets']['build']['spec_rows']
         second_spec_id, _row_rect, promote_rect, _demote_rect = spec_rows[1]
         pygame.event.post(
             pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=promote_rect.center)
@@ -173,7 +173,7 @@ def test_spec_promote_button_and_plans_dropdown_remain_clickable(tmp_path: Path)
         service.select_spec(service.planning.library.visible_specs()[1].id)
         app.run_frame(0.016)
         updated_scene = layout(app.screen.get_size(), service)
-        plans_header = updated_scene['widgets']['spec'].get('plans_header')
+        plans_header = updated_scene['widgets']['build'].get('plans_header')
         assert plans_header is not None
         assert service.workspace.spec_plans_expanded is False
         pygame.event.post(
@@ -189,8 +189,8 @@ def test_rendered_accent_stripes_align_horizontally_across_adjacent_panels(tmp_p
     pygame.font.init()
     try:
         service = _build_seeded_service(tmp_path)
-        service.create_discover_chat('Adjacent chat')
-        service.select_panel('spec')
+        service.create_chat('Adjacent chat')
+        service.select_panel('build')
         service.tick(1.0)
 
         viewport_size = (1440, 900)
@@ -198,8 +198,8 @@ def test_rendered_accent_stripes_align_horizontally_across_adjacent_panels(tmp_p
         WorkspaceRenderer(surface).render(service)
         scene = layout(viewport_size, service)
 
-        chat_card = scene['widgets']['discover']['chat_rows'][0][1]
-        spec_card = _panel_item_rects(scene, 'spec')[0]
+        chat_card = scene['widgets']['chat']['chat_rows'][0][1]
+        spec_card = _panel_item_rects(scene, 'build')[0]
 
         assert chat_card.top == spec_card.top
         background_color = service.theme.surface
@@ -216,7 +216,7 @@ def test_spec_cards_use_consistent_selection_fill_across_scales(
     pygame.font.init()
     try:
         service = _build_seeded_service(tmp_path, ui_scale=ui_scale)
-        service.select_panel('spec')
+        service.select_panel('build')
         service.tick(1.0)
 
         viewport_size = (1920, 1200) if ui_scale > 1.0 else (1440, 900)
@@ -224,7 +224,7 @@ def test_spec_cards_use_consistent_selection_fill_across_scales(
         WorkspaceRenderer(surface).render(service)
         scene = layout(viewport_size, service)
 
-        spec_cards = _panel_item_rects(scene, 'spec')
+        spec_cards = _panel_item_rects(scene, 'build')
         theme = service.theme
 
         y0 = spec_cards[0].centery
@@ -242,10 +242,10 @@ def test_spec_detail_section_headers_share_even_spacing(tmp_path: Path) -> None:
     service = _build_seeded_service(tmp_path)
     pygame.font.init()
     try:
-        service.select_panel('spec')
+        service.select_panel('build')
         service.tick(1.0)
         scene = layout((1440, 900), service)
-        spec_w = scene['widgets']['spec']
+        spec_w = scene['widgets']['build']
 
         headers = (
             spec_w['end_state_header'],
@@ -281,7 +281,7 @@ def test_all_panel_lists_share_top_margin(tmp_path: Path, ui_scale: float) -> No
 
     service = _build_seeded_service(tmp_path, ui_scale=ui_scale)
     service.explorer.open_file(str(tmp_path / 'app.py'))
-    service.create_discover_chat('Check architecture')
+    service.create_chat('Check architecture')
     metrics = metrics_for_scale(service.settings.ui_scale)
     expected_margin = metrics.scaled_pixels(PANEL_LIST_TOP_PADDING)
 
@@ -290,36 +290,36 @@ def test_all_panel_lists_share_top_margin(tmp_path: Path, ui_scale: float) -> No
     explore_scene = layout((1440, 900), service)
     panel_top = explore_scene['panels']['explore'].top
     expected_top = panel_top + expected_margin
-    assert explore_scene['widgets']['discover']['chat_rows'][0][1].top == expected_top
-    assert explore_scene['widgets']['spec']['compact_rows'][0][1].top == expected_top
+    assert explore_scene['widgets']['chat']['chat_rows'][0][1].top == expected_top
+    assert explore_scene['widgets']['build']['compact_rows'][0][1].top == expected_top
 
-    service.select_panel('discover')
+    service.select_panel('chat')
     service.tick(1.0)
     discover_scene = layout((1440, 900), service)
     assert discover_scene['widgets']['explore']['compact_recent_rows'][0][1].top == expected_top
-    assert discover_scene['widgets']['discover']['chat_rows'][0][1].top == expected_top
-    assert discover_scene['widgets']['spec']['cards'][0][1].top == expected_top
+    assert discover_scene['widgets']['chat']['chat_rows'][0][1].top == expected_top
+    assert discover_scene['widgets']['build']['cards'][0][1].top == expected_top
 
-    service.select_panel('spec')
+    service.select_panel('build')
     service.tick(1.0)
     spec_scene = layout((1440, 900), service)
     assert spec_scene['widgets']['explore']['compact_recent_rows'][0][1].top == expected_top
-    assert spec_scene['widgets']['discover']['chat_rows'][0][1].top == expected_top
-    assert spec_scene['widgets']['spec']['cards'][0][1].top == expected_top
+    assert spec_scene['widgets']['chat']['chat_rows'][0][1].top == expected_top
+    assert spec_scene['widgets']['build']['cards'][0][1].top == expected_top
 
 
 @pytest.mark.parametrize('ui_scale', [1.0, 1.5])
 def test_all_panel_sub_headers_share_unified_height(tmp_path: Path, ui_scale: float) -> None:
     service = _build_seeded_service(tmp_path, ui_scale=ui_scale)
     service.explorer.open_file(str(tmp_path / 'app.py'))
-    service.create_discover_chat('Check architecture')
+    service.create_chat('Check architecture')
     metrics = metrics_for_scale(service.settings.ui_scale)
 
     headers: dict[str, pygame.Rect] = {}
     for panel_id, widget_key in (
         ('explore', 'viewer_header'),
-        ('discover', 'chat_header'),
-        ('spec', 'detail_header'),
+        ('chat', 'chat_header'),
+        ('build', 'detail_header'),
     ):
         service.select_panel(panel_id)
         service.tick(1.0)
@@ -339,7 +339,7 @@ def test_all_panel_left_lists_share_explore_compact_outer_padding(
 
     service = _build_seeded_service(tmp_path, ui_scale=ui_scale)
     service.explorer.open_file(str(tmp_path / 'app.py'))
-    service.create_discover_chat('Check architecture')
+    service.create_chat('Check architecture')
     metrics = metrics_for_scale(service.settings.ui_scale)
     expected_pad = metrics.scaled_pixels(PANEL_LIST_PADDING)
 
@@ -357,21 +357,21 @@ def test_all_panel_left_lists_share_explore_compact_outer_padding(
     assert tree_list.top - tree_pane.top == expected_pad
     assert tree_pane.bottom - tree_list.bottom == expected_pad
 
-    service.select_panel('discover')
+    service.select_panel('chat')
     service.tick(1.0)
     discover_scene = layout((1440, 900), service)
-    discover_header = discover_scene['headers']['discover']
-    sidebar_pane = discover_scene['widgets']['discover']['sidebar_pane']
-    discover_search = discover_scene['widgets']['discover']['search']
-    discover_list = discover_scene['widgets']['discover']['list_area']
-    assert discover_header.contains(discover_search)
-    assert discover_search.width == sidebar_pane.width
-    assert discover_list.left - sidebar_pane.left == expected_pad
-    assert sidebar_pane.right - discover_list.right == expected_pad
-    assert discover_list.top - sidebar_pane.top == expected_pad
-    assert sidebar_pane.bottom - discover_list.bottom == expected_pad
+    discover_header = discover_scene['headers']['chat']
+    sidebar_pane = discover_scene['widgets']['chat']['sidebar_pane']
+    chat_search = discover_scene['widgets']['chat']['search']
+    chat_list = discover_scene['widgets']['chat']['list_area']
+    assert discover_header.contains(chat_search)
+    assert chat_search.width == sidebar_pane.width
+    assert chat_list.left - sidebar_pane.left == expected_pad
+    assert sidebar_pane.right - chat_list.right == expected_pad
+    assert chat_list.top - sidebar_pane.top == expected_pad
+    assert sidebar_pane.bottom - chat_list.bottom == expected_pad
 
-    service.select_panel('spec')
+    service.select_panel('build')
     service.tick(1.0)
     spec_scene = layout((1440, 900), service)
     explore_compact_panel = spec_scene['panels']['explore']
@@ -380,8 +380,8 @@ def test_all_panel_left_lists_share_explore_compact_outer_padding(
     assert explore_compact_panel.right - explore_compact_area.right == expected_pad
     assert explore_compact_area.top - explore_compact_panel.top == expected_pad
 
-    spec_list_pane = spec_scene['widgets']['spec']['list_pane']
-    spec_list_area = spec_scene['widgets']['spec']['list_area']
+    spec_list_pane = spec_scene['widgets']['build']['list_pane']
+    spec_list_area = spec_scene['widgets']['build']['list_area']
     assert spec_list_area.left - spec_list_pane.left == expected_pad
     assert spec_list_pane.right - spec_list_area.right == expected_pad
     assert spec_list_area.top - spec_list_pane.top == expected_pad
@@ -390,12 +390,12 @@ def test_all_panel_left_lists_share_explore_compact_outer_padding(
 
 def test_spec_reorder_buttons_sit_in_meta_row_below_single_line_title(tmp_path: Path) -> None:
     service = _build_seeded_service(tmp_path)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.tick(1.0)
     scene = layout((1440, 900), service)
     metrics = metrics_for_scale(service.settings.ui_scale)
 
-    spec_rows = scene['widgets']['spec']['spec_rows']
+    spec_rows = scene['widgets']['build']['spec_rows']
     assert len(spec_rows) >= 2
     _spec_id, row_rect, promote_rect, demote_rect = spec_rows[1]
     title_bottom = row_rect.top + metrics.scaled_pixels(4) + metrics.scaled_pixels(17)

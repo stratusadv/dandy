@@ -85,12 +85,12 @@ def test_header_filter_inputs_align_with_lists_and_filter_spec_and_plan(tmp_path
         for sp in (s1, s2):
             sp.complete_zero_state(['Ready'])
             service.add_criterion('Done', sp.id)
-        service.select_panel('spec')
+        service.select_panel('build')
         service.tick(1.0)
         app.run_frame(0.016)
         rects = layout(app.screen.get_size(), service)
-        sh = rects['headers']['spec']
-        sw = rects['widgets']['spec']
+        sh = rects['headers']['build']
+        sw = rects['widgets']['build']
         assert sh.contains(sw['search'])
         assert sw['search'].width == sw['list_pane'].width
 

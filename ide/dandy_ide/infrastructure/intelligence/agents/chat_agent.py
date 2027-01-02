@@ -9,8 +9,8 @@ from dandy.application.agent.intelligence.tools.browser.browser_tool import Brow
 from dandy.application.agent.intelligence.tools.browser.session import BrowserSession
 from dandy.application.coding.coding_agent import CodingAgent
 from dandy.shared.settings.load import has_agent_llm_config
-from dandy_ide.domain.agent import DiscoverWorkspaceAction, GeneratedPlanDraft, GeneratedSpecDraft
-from dandy_ide.infrastructure.intelligence.bots.discover_bot import IdeDiscoverBot
+from dandy_ide.domain.agent import ChatWorkspaceAction, GeneratedPlanDraft, GeneratedSpecDraft
+from dandy_ide.infrastructure.intelligence.bots.chat_bot import IdeChatBot
 from dandy_ide.infrastructure.intelligence.tools.ide.tools import (
     build_ide_action_tools,
     build_ide_inspection_tools,
@@ -31,14 +31,14 @@ def _close_session_if_alive(session_ref: weakref.ReferenceType[BrowserSession]) 
             session.close()
 
 
-class IdeDiscoverAgent(CodingAgent):
+class IdeChatAgent(CodingAgent):
     def __init__(
         self,
         project_root: Path,
         *,
         spec_sink: list[GeneratedSpecDraft],
         plan_sink: list[GeneratedPlanDraft],
-        action_sink: list[DiscoverWorkspaceAction] | None = None,
+        action_sink: list[ChatWorkspaceAction] | None = None,
         # Dynamic seam: JSON-serializable IDE state snapshot passed to inspection tools.
         ide_snapshot: dict[str, Any] | None = None,
         terminal_reader: Callable[..., dict[str, Any]] | None = None,
@@ -55,7 +55,7 @@ class IdeDiscoverAgent(CodingAgent):
         else:
             self._browser_session = BrowserSession()
             atexit.register(_close_session_if_alive, weakref.ref(self._browser_session))
-        bot = IdeDiscoverBot(
+        bot = IdeChatBot(
             config_name=config_name,
             interactive=False,
             vision=vision_enabled,

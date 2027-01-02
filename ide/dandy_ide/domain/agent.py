@@ -365,7 +365,7 @@ class GeneratedPlanDraft:
 
 
 @dataclass(frozen=True)
-class DiscoverWorkspaceAction:
+class ChatWorkspaceAction:
     action: str
     spec_id: str = ''
     plan_id: str = ''
@@ -414,8 +414,8 @@ class BotJobKind(StrEnum):
     PLAN_TASKS = 'plan_tasks'
     DEVIATION_FIX_PLAN = 'deviation_fix_plan'
     VALIDATE_CRITERIA = 'validate_criteria'
-    DISCOVER = 'discover'
-    DISCOVER_TITLE = 'discover_title'
+    CHAT = 'chat'
+    CHAT_TITLE = 'chat_title'
     TASK_SCOUT = 'task_scout'
 
 
@@ -432,7 +432,7 @@ class BotResult:
     specs: tuple[GeneratedSpecDraft, ...] = ()
     plans: tuple[GeneratedPlanDraft, ...] = ()
     already_complete: bool = False
-    actions: tuple[DiscoverWorkspaceAction, ...] = ()
+    actions: tuple[ChatWorkspaceAction, ...] = ()
     tasks: tuple[str, ...] = ()
     validated_criteria: tuple[int, ...] = ()
     is_quick: bool | None = None

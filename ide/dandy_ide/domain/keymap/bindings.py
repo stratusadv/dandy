@@ -47,13 +47,35 @@ class Keymap:
                 self._chords[identifier] = _normalize_chord_sequence(supplied[identifier])
             else:
                 self._chords[identifier] = _parse_default_chords(spec.default_chords)
+        if supplied:
+            self._resolve_default_collisions(set(supplied))
+
+    def _resolve_default_collisions(self, explicit_commands: set[str]) -> None:
+        for identifier in explicit_commands:
+            if identifier not in COMMANDS:
+                continue
+            scope = COMMANDS[identifier].scope
+            claimed = self._chords.get(identifier, ())
+            if not claimed:
+                continue
+            for other in self.commands(scope):
+                if other == identifier or other in explicit_commands:
+                    continue
+                filtered = tuple(
+                    existing_chord
+                    for existing_chord in self._chords[other]
+                    if existing_chord not in claimed
+                )
+                if len(filtered) != len(self._chords[other]):
+                    self._chords[other] = filtered
 
     @classmethod
     def from_mapping(cls, chords: object) -> 'Keymap':
         supplied: dict[str, tuple[KeyChord, ...]] = {}
         if not isinstance(chords, dict):
             return cls(supplied)
-        for key, value in chords.items():
+        for raw_key, value in chords.items():
+            key = str(raw_key)
             if key not in COMMANDS:
                 continue
             # verified-live: a hand-edited keymap.json can hold "" / [] / null (a deliberate unbind)

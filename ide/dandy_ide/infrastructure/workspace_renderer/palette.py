@@ -25,7 +25,7 @@ from dandy_ide.infrastructure.workspace_renderer.widgets import (
 
 _CATEGORY_ICON: dict[PaletteCategory, str] = {
     PaletteCategory.FILE: 'files/file',
-    PaletteCategory.CHAT: 'panels/discover',
+    PaletteCategory.CHAT: 'panels/chat',
     PaletteCategory.SPEC: 'panels/spec',
     PaletteCategory.PLAN: 'panels/plan',
     PaletteCategory.TASK: 'ui/check',

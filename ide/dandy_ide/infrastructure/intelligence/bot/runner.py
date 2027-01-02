@@ -18,7 +18,7 @@ from dandy_ide.domain.agent import (
     ActivityBeat,
     BotJobKind,
     BotResult,
-    DiscoverWorkspaceAction,
+    ChatWorkspaceAction,
     GeneratedPlanDraft,
     GeneratedSpecDraft,
 )
@@ -67,7 +67,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         'parse_plans_and_tasks',
     ),
     'parse_tasks': ('dandy_ide.infrastructure.intelligence.bot.extractors', 'parse_tasks'),
-    'IdeDiscoverAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeDiscoverAgent'),
+    'IdeChatAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeChatAgent'),
     'IdeScoutAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeScoutAgent'),
     'IdeValidatorAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeValidatorAgent'),
     'IdeZeroStateAgent': ('dandy_ide.infrastructure.intelligence.agents', 'IdeZeroStateAgent'),
@@ -77,16 +77,13 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         'CriteriaSuggestionBot',
     ),
     'DeviationFixPlanBot': ('dandy_ide.infrastructure.intelligence.bots', 'DeviationFixPlanBot'),
-    'DiscoverTitleBot': ('dandy_ide.infrastructure.intelligence.bots', 'DiscoverTitleBot'),
+    'ChatTitleBot': ('dandy_ide.infrastructure.intelligence.bots', 'ChatTitleBot'),
     'PlansAndTasksBot': ('dandy_ide.infrastructure.intelligence.bots', 'PlansAndTasksBot'),
     'PlanTasksBot': ('dandy_ide.infrastructure.intelligence.bots', 'PlanTasksBot'),
     'SpecClassifierBot': ('dandy_ide.infrastructure.intelligence.bots', 'SpecClassifierBot'),
     'SpecQuestionsBot': ('dandy_ide.infrastructure.intelligence.bots', 'SpecQuestionsBot'),
     'SpecTensionsBot': ('dandy_ide.infrastructure.intelligence.bots', 'SpecTensionsBot'),
-    'discover_turn_prompt': (
-        'dandy_ide.infrastructure.intelligence.prompts',
-        'discover_turn_prompt',
-    ),
+    'chat_turn_prompt': ('dandy_ide.infrastructure.intelligence.prompts', 'chat_turn_prompt'),
     'scout_task_prompt': ('dandy_ide.infrastructure.intelligence.prompts', 'scout_task_prompt'),
     'validator_turn_prompt': (
         'dandy_ide.infrastructure.intelligence.prompts',
@@ -141,14 +138,14 @@ class DandyBotRunner:
         self._lock = threading.Lock()
         self._futures: dict[str, tuple[BotJobKind, AsyncFuture[object]]] = {}
         self._active_agents: set[object] = set()
-        self._discover_browser_sessions: dict[str, BrowserSession] = {}
+        self._chat_browser_sessions: dict[str, BrowserSession] = {}
         self._channel_activities: dict[str, queue.Queue] = {
-            'discover': queue.Queue(),
+            'chat': queue.Queue(),
             'validator': queue.Queue(),
             'scout': queue.Queue(),
             'zero_state': queue.Queue(),
         }
-        self._activity: queue.Queue = self._channel_activities['discover']
+        self._activity: queue.Queue = self._channel_activities['chat']
         self._scout_generation: int = 0
         self._shutdown_token: CancellationToken = CancellationToken()
         self._scout_token: CancellationToken = self._shutdown_token.child()
@@ -157,13 +154,13 @@ class DandyBotRunner:
     def set_terminal_reader(self, reader: Callable[..., dict[str, Any]] | None) -> None:
         self._terminal_reader = reader
 
-    def _acquire_discover_browser_session(self, session_name: str) -> BrowserSession:
+    def _acquire_chat_browser_session(self, session_name: str) -> BrowserSession:
         with self._lock:
-            existing = self._discover_browser_sessions.get(session_name)
+            existing = self._chat_browser_sessions.get(session_name)
             if existing is not None:
                 return existing
             created: BrowserSession = _lazy('BrowserSession')()
-            self._discover_browser_sessions[session_name] = created
+            self._chat_browser_sessions[session_name] = created
         atexit.register(_close_browser_session_if_alive, weakref.ref(created))
         return created
 
@@ -188,8 +185,8 @@ class DandyBotRunner:
             entries = list(self._futures.values())
             agents = list(self._active_agents)
             self._active_agents.clear()
-            browser_sessions = list(self._discover_browser_sessions.values())
-            self._discover_browser_sessions.clear()
+            browser_sessions = list(self._chat_browser_sessions.values())
+            self._chat_browser_sessions.clear()
         for _, future in entries:
             cancel_fn = getattr(future, 'cancel', None)
             if callable(cancel_fn):
@@ -198,10 +195,10 @@ class DandyBotRunner:
                     cancel_fn()
         for agent in agents:
             self._close_agent(agent)
-        for discover_session in browser_sessions:
+        for chat_session in browser_sessions:
             # Declared best-effort boundary (verified-live): browser teardown errors during shutdown must not block close.
             with contextlib.suppress(Exception):
-                discover_session.close()
+                chat_session.close()
         deadline = time.monotonic() + max(0.0, wait_timeout)
         while time.monotonic() < deadline:
             if not any(not future.done() for _, future in entries):
@@ -551,12 +548,10 @@ class DandyBotRunner:
             ),
         )
 
-    def start_discover_title(
-        self, user_message: str, assistant_reply: str, current_title: str
-    ) -> str:
-        bot = _lazy('DiscoverTitleBot')(config_name=self.config_name)
+    def start_chat_title(self, user_message: str, assistant_reply: str, current_title: str) -> str:
+        bot = _lazy('ChatTitleBot')(config_name=self.config_name)
         return self._submit_bot(
-            BotJobKind.DISCOVER_TITLE,
+            BotJobKind.CHAT_TITLE,
             lambda: bot.process(
                 user_message=user_message,
                 assistant_reply=assistant_reply,
@@ -564,7 +559,7 @@ class DandyBotRunner:
             ),
         )
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,
         history: list[tuple[str, str]],
@@ -579,12 +574,12 @@ class DandyBotRunner:
     ) -> str:
         ensure_dandy_environment()
         resolved_root = Path(project_root).resolve() if project_root else Path.cwd()
-        session_name = normalize_session_name(f'discover-{chat_id}') if chat_id else None
+        session_name = normalize_session_name(f'chat-{chat_id}') if chat_id else None
         job_id = uuid.uuid4().hex
         job_token = self._shutdown_token.child()
         with project_context_scope(resolved_root), cancellation_scope(job_token):
             future = dandy.process_to_future(
-                self._run_discover_turn,
+                self._run_chat_turn,
                 resolved_root,
                 message,
                 list(history[-10:]),
@@ -597,10 +592,10 @@ class DandyBotRunner:
                 challenge_level,
             )
         with self._lock:
-            self._futures[job_id] = (BotJobKind.DISCOVER, future)
+            self._futures[job_id] = (BotJobKind.CHAT, future)
         return job_id
 
-    def _run_discover_turn(
+    def _run_chat_turn(
         self,
         project_root: Path,
         message: str,
@@ -616,26 +611,24 @@ class DandyBotRunner:
         object,
         tuple[GeneratedSpecDraft, ...],
         tuple[GeneratedPlanDraft, ...],
-        tuple[DiscoverWorkspaceAction, ...],
+        tuple[ChatWorkspaceAction, ...],
     ]:
         spec_sink: list[GeneratedSpecDraft] = []
         plan_sink: list[GeneratedPlanDraft] = []
-        action_sink: list[DiscoverWorkspaceAction] = []
+        action_sink: list[ChatWorkspaceAction] = []
         token = job_token if job_token is not None else self._shutdown_token.child()
-        discover_browser_session = (
-            self._acquire_discover_browser_session(session_name)
-            if session_name is not None
-            else None
+        chat_browser_session = (
+            self._acquire_chat_browser_session(session_name) if session_name is not None else None
         )
         with project_context_scope(project_root), cancellation_scope(token):
-            agent = _lazy('IdeDiscoverAgent')(
+            agent = _lazy('IdeChatAgent')(
                 project_root,
                 spec_sink=spec_sink,
                 plan_sink=plan_sink,
                 action_sink=action_sink,
                 ide_snapshot=ide_snapshot,
                 terminal_reader=self._terminal_reader,
-                browser_session=discover_browser_session,
+                browser_session=chat_browser_session,
                 config_name=self.config_name,
                 challenge_level=challenge_level,
             )
@@ -653,7 +646,7 @@ class DandyBotRunner:
                     loaded_session = False
 
             if loaded_session:
-                self._sync_discover_system_prompt(agent)
+                self._sync_chat_system_prompt(agent)
 
             effective_message = message
             if image_paths:
@@ -662,7 +655,7 @@ class DandyBotRunner:
             if file_paths:
                 attached_file_lines = '\n'.join(f'- {path}' for path in file_paths)
                 effective_message = f'{effective_message}\n\nAttached Files:\n{attached_file_lines}'
-            prompt = _lazy('discover_turn_prompt')(
+            prompt = _lazy('chat_turn_prompt')(
                 message=effective_message,
                 context=context,
                 history=history,
@@ -677,7 +670,7 @@ class DandyBotRunner:
                 if callable(reload_agents_md):
                     reload_agents_md()
                 turn_kwargs: dict[str, object] = {
-                    'progress_callback': self._activity_queue('discover').put
+                    'progress_callback': self._activity_queue('chat').put
                 }
                 if attachments:
                     turn_kwargs['attachments'] = attachments
@@ -694,8 +687,8 @@ class DandyBotRunner:
         return (output, tuple(spec_sink), tuple(plan_sink), tuple(action_sink))
 
     @staticmethod
-    def _sync_discover_system_prompt(agent: Any) -> bool:
-        """Keep restored Discover sessions aligned with the current Challenge Level.
+    def _sync_chat_system_prompt(agent: Any) -> bool:
+        """Keep restored Chat sessions aligned with the current Challenge Level.
 
         Only replaces ``history.messages[0]`` when its text actually differs from
         the freshly built system prompt so provider KV-cache prefixes stay byte-exact

@@ -40,7 +40,7 @@ def test_defaults_from_schema():
         'notifications.plan_complete',
         'notifications.questions_ready',
         'notifications.deviation',
-        'notifications.discover_reply',
+        'notifications.chat_reply',
         'notifications.error',
         'effects.tube_tv',
         'effects.rain_effect',
@@ -372,7 +372,7 @@ def test_values_are_saved_in_the_schema_shape():
             'plan_complete': True,
             'questions_ready': True,
             'deviation': True,
-            'discover_reply': True,
+            'chat_reply': True,
             'error': True,
         },
         'effects': {
@@ -687,10 +687,9 @@ def test_notifications_group_settings_focus_gating_and_inactive_state() -> None:
         is True
     )
 
-    settings.toggle('notifications.discover_reply')
+    settings.toggle('notifications.chat_reply')
     assert (
-        settings.is_notification_enabled(NotificationKind.DISCOVER_REPLY, window_focused=False)
-        is False
+        settings.is_notification_enabled(NotificationKind.CHAT_REPLY, window_focused=False) is False
     )
     assert (
         settings.is_notification_enabled(NotificationKind.PLAN_COMPLETE, window_focused=False)

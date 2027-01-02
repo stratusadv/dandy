@@ -19,7 +19,7 @@ from dandy_ide.domain.exceptions import UnknownPanelUsageError
 if TYPE_CHECKING:
     from dandy_ide.domain.diagnostics.state import DebugInspectorState
 
-PANEL_IDS: tuple[str, ...] = ('explore', 'discover', 'spec')
+PANEL_IDS: tuple[str, ...] = ('explore', 'chat', 'build')
 
 INSPECTOR_ADVANCE_DELAY_SECONDS: float = 0.5
 
@@ -43,18 +43,18 @@ class PanelViewState(StrEnum):
 PANEL_RULES: dict[str, dict[str, PanelViewState]] = {
     'explore': {
         'explore': PanelViewState.FULL,
-        'discover': PanelViewState.COMPACT,
-        'spec': PanelViewState.COMPACT,
+        'chat': PanelViewState.COMPACT,
+        'build': PanelViewState.COMPACT,
     },
-    'discover': {
+    'chat': {
         'explore': PanelViewState.COMPACT,
-        'discover': PanelViewState.FULL,
-        'spec': PanelViewState.INFO,
+        'chat': PanelViewState.FULL,
+        'build': PanelViewState.INFO,
     },
-    'spec': {
+    'build': {
         'explore': PanelViewState.COMPACT,
-        'discover': PanelViewState.INFO,
-        'spec': PanelViewState.FULL,
+        'chat': PanelViewState.INFO,
+        'build': PanelViewState.FULL,
     },
 }
 
@@ -440,17 +440,17 @@ class Workspace:
         return items
 
     def shows_archived(self, panel_id: str) -> bool:
-        if panel_id == 'discover':
+        if panel_id == 'chat':
             return self.show_archived_chats
-        if panel_id == 'spec':
+        if panel_id == 'build':
             return self.show_archived_specs
         return False
 
     def set_show_archived(self, panel_id: str, visible: bool) -> bool:
-        if panel_id == 'discover':
+        if panel_id == 'chat':
             self.show_archived_chats = visible
             return self.show_archived_chats
-        if panel_id == 'spec':
+        if panel_id == 'build':
             self.show_archived_specs = visible
             return self.show_archived_specs
         error_message = f'panel does not support archives: {panel_id}'

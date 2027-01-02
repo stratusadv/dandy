@@ -109,7 +109,7 @@ def build_server(
     def ide_state() -> dict[str, Any]:
         return ide.snapshot()
 
-    @server.tool(description='Switch active panel: explore, discover, or spec.')
+    @server.tool(description='Switch active panel: explore, chat, or build.')
     def switch_panel(panel: str) -> dict[str, Any]:
         ide.select_panel(panel)
         return ide.snapshot()
@@ -416,7 +416,7 @@ def build_server(
         task = ide.set_task_archived(archived, task_id=task_id)
         return task.to_dict()
 
-    @server.tool(description='Show or hide archived items inline in the discover or spec panel.')
+    @server.tool(description='Show or hide archived items inline in the chat or build panel.')
     def set_show_archived(panel: str, visible: bool) -> dict[str, Any]:
         actual = ide.set_show_archived(panel, visible)
         return {'panel': panel, 'visible': actual, 'state': ide.snapshot()}
@@ -432,20 +432,20 @@ def build_server(
         cleaned = ide.steer_plan(note, plan_id=plan_id)
         return {'note': cleaned}
 
-    @server.tool(description='List Discover chats ordered by most recently updated.')
-    def list_discover_chats(include_archived: bool = False) -> list[dict[str, Any]]:
+    @server.tool(description='List chats ordered by most recently updated.')
+    def list_chats(include_archived: bool = False) -> list[dict[str, Any]]:
         return [
             chat.to_dict()
-            for chat in ide.discover.library.visible_chats(include_archived=include_archived)
+            for chat in ide.chat.library.visible_chats(include_archived=include_archived)
         ]
 
-    @server.tool(description='Create a new read-only Discover chat.')
-    def create_discover_chat(title: str = 'New Chat') -> dict[str, Any]:
-        return ide.create_discover_chat(title=title).to_dict()
+    @server.tool(description='Create a new read-only chat.')
+    def create_chat(title: str = 'New Chat') -> dict[str, Any]:
+        return ide.create_chat(title=title).to_dict()
 
-    @server.tool(description='Send a message in a read-only Discover chat.')
-    def send_discover_message(message: str, chat_id: str | None = None) -> dict[str, Any]:
-        chat = ide.send_discover_message(message, chat_id=chat_id)
+    @server.tool(description='Send a message in a read-only chat.')
+    def send_chat_message(message: str, chat_id: str | None = None) -> dict[str, Any]:
+        chat = ide.send_chat_message(message, chat_id=chat_id)
         return chat.to_dict() if chat is not None else {}
 
     @server.tool(

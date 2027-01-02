@@ -3,18 +3,18 @@ import uuid
 from dataclasses import dataclass, field
 
 from dandy_ide.domain.animation import SMOOTH_SCROLL_SPEED, smooth_approach
-from dandy_ide.domain.discover.links import IdeLink, deduplicate_ide_links, parse_ide_links
+from dandy_ide.domain.chat.links import IdeLink, deduplicate_ide_links, parse_ide_links
 from dandy_ide.domain.exceptions import EntityNotFoundUsageError
 from dandy_ide.domain.serialization import JsonObject
 
 AUTO_ARCHIVE_CHAT_LIMIT = 20
-DEFAULT_DISCOVER_SIDEBAR_WIDTH = 240
-MIN_DISCOVER_SIDEBAR_WIDTH = 150
-MAX_DISCOVER_SIDEBAR_WIDTH = 440
+DEFAULT_CHAT_SIDEBAR_WIDTH = 240
+MIN_CHAT_SIDEBAR_WIDTH = 150
+MAX_CHAT_SIDEBAR_WIDTH = 440
 
 
 @dataclass(frozen=True)
-class DiscoverMessage:
+class ChatMessage:
     role: str
     content: str
     timestamp: float = 0.0
@@ -36,7 +36,7 @@ class DiscoverMessage:
         return payload
 
     @classmethod
-    def from_dict(cls, data: JsonObject) -> 'DiscoverMessage':
+    def from_dict(cls, data: JsonObject) -> 'ChatMessage':
         role = str(data.get('role') or 'assistant')
         if role not in ('user', 'assistant'):
             role = 'assistant'
@@ -76,10 +76,10 @@ class DiscoverMessage:
 
 
 @dataclass
-class DiscoverChat:
+class Chat:
     id: str
     title: str = 'New Chat'
-    messages: list[DiscoverMessage] = field(default_factory=list)
+    messages: list[ChatMessage] = field(default_factory=list)
     updated_at: float = 0.0
     running: bool = False
     thinking_elapsed: float = 0.0
@@ -138,7 +138,7 @@ class DiscoverChat:
             self.scroll_offset = self.target_scroll_offset
 
     @classmethod
-    def create(cls, title: str = 'New Chat', *, now: float | None = None) -> 'DiscoverChat':
+    def create(cls, title: str = 'New Chat', *, now: float | None = None) -> 'Chat':
         timestamp = time.time() if now is None else now
         return cls(
             id=uuid.uuid4().hex[:12], title=title.strip() or 'New Chat', updated_at=timestamp
@@ -151,12 +151,12 @@ class DiscoverChat:
         image_paths: tuple[str, ...] = (),
         file_paths: tuple[str, ...] = (),
         now: float | None = None,
-    ) -> DiscoverMessage:
+    ) -> ChatMessage:
         cleaned = content.strip()
         cleaned_images = tuple(path.strip() for path in image_paths if path.strip())
         cleaned_files = tuple(path.strip() for path in file_paths if path.strip())
         timestamp = time.time() if now is None else now
-        message = DiscoverMessage(
+        message = ChatMessage(
             role='user',
             content=cleaned,
             timestamp=timestamp,
@@ -184,11 +184,11 @@ class DiscoverChat:
         links: tuple[IdeLink, ...] = (),
         mark_unread: bool = True,
         now: float | None = None,
-    ) -> DiscoverMessage:
+    ) -> ChatMessage:
         cleaned = content.strip()
         timestamp = time.time() if now is None else now
         resolved_links = links or parse_ide_links(cleaned)
-        message = DiscoverMessage(
+        message = ChatMessage(
             role='assistant', content=cleaned, timestamp=timestamp, links=resolved_links
         )
         self.messages.append(message)
@@ -226,10 +226,10 @@ class DiscoverChat:
         }
 
     @classmethod
-    def from_dict(cls, data: JsonObject) -> 'DiscoverChat':
+    def from_dict(cls, data: JsonObject) -> 'Chat':
         raw_messages = data.get('messages')
         messages = [
-            DiscoverMessage.from_dict(item)
+            ChatMessage.from_dict(item)
             for item in (raw_messages if isinstance(raw_messages, list) else [])
             if isinstance(item, dict)
         ]
@@ -246,15 +246,15 @@ class DiscoverChat:
         )
 
 
-class DiscoverLibrary:
+class ChatLibrary:
     def __init__(
         self,
-        chats: list[DiscoverChat] | None = None,
+        chats: list[Chat] | None = None,
         selected_chat_id: str | None = None,
-        sidebar_width: int = DEFAULT_DISCOVER_SIDEBAR_WIDTH,
+        sidebar_width: int = DEFAULT_CHAT_SIDEBAR_WIDTH,
         auto_archive_limit: int = AUTO_ARCHIVE_CHAT_LIMIT,
     ) -> None:
-        self.chats: list[DiscoverChat] = list(chats or [])
+        self.chats: list[Chat] = list(chats or [])
         self.selected_chat_id: str | None = selected_chat_id
         self.search_query: str = ''
         self.sidebar_width: int = self._clamp_width(sidebar_width)
@@ -274,7 +274,7 @@ class DiscoverLibrary:
 
     @staticmethod
     def _clamp_width(width: int) -> int:
-        return max(MIN_DISCOVER_SIDEBAR_WIDTH, min(int(width), MAX_DISCOVER_SIDEBAR_WIDTH))
+        return max(MIN_CHAT_SIDEBAR_WIDTH, min(int(width), MAX_CHAT_SIDEBAR_WIDTH))
 
     def set_sidebar_width(self, width: int) -> int:
         self.sidebar_width = self._clamp_width(width)
@@ -321,15 +321,15 @@ class DiscoverLibrary:
         self.pending_files.clear()
         return items
 
-    def _ordered(self, items: list[DiscoverChat]) -> list[DiscoverChat]:
+    def _ordered(self, items: list[Chat]) -> list[Chat]:
         return sorted(items, key=lambda chat: chat.updated_at, reverse=True)
 
     @property
-    def active_chats(self) -> list[DiscoverChat]:
+    def active_chats(self) -> list[Chat]:
         return self._ordered([chat for chat in self.chats if not chat.archived])
 
     @property
-    def archived_chats(self) -> list[DiscoverChat]:
+    def archived_chats(self) -> list[Chat]:
         return self._ordered([chat for chat in self.chats if chat.archived])
 
     @property
@@ -344,7 +344,7 @@ class DiscoverLibrary:
     def unread_chat_count(self) -> int:
         return sum(1 for chat in self.chats if not chat.archived and chat.has_new_output)
 
-    def visible_chats(self, include_archived: bool = False) -> list[DiscoverChat]:
+    def visible_chats(self, include_archived: bool = False) -> list[Chat]:
         ordered = self.active_chats + self.archived_chats if include_archived else self.active_chats
         needle = self.search_query.strip().lower()
         if not needle:
@@ -357,7 +357,7 @@ class DiscoverLibrary:
         ]
 
     @property
-    def selected_chat(self) -> DiscoverChat | None:
+    def selected_chat(self) -> Chat | None:
         if self.selected_chat_id is not None:
             for chat in self.chats:
                 if chat.id == self.selected_chat_id:
@@ -365,27 +365,27 @@ class DiscoverLibrary:
         active = self.active_chats
         return active[0] if active else None
 
-    def find_chat(self, chat_id: str) -> DiscoverChat:
+    def find_chat(self, chat_id: str) -> Chat:
         for chat in self.chats:
             if chat.id == chat_id:
                 return chat
-        error_message = f'discover chat not found: {chat_id}'
+        error_message = f'chat not found: {chat_id}'
         raise EntityNotFoundUsageError(error_message)
 
-    def create_chat(self, title: str = 'New Chat', *, now: float | None = None) -> DiscoverChat:
-        chat = DiscoverChat.create(title=title, now=now)
+    def create_chat(self, title: str = 'New Chat', *, now: float | None = None) -> Chat:
+        chat = Chat.create(title=title, now=now)
         self.chats.append(chat)
         self.selected_chat_id = chat.id
         self.enforce_auto_archive()
         return chat
 
-    def select_chat(self, chat_id: str) -> DiscoverChat:
+    def select_chat(self, chat_id: str) -> Chat:
         chat = self.find_chat(chat_id)
         self.selected_chat_id = chat.id
         chat.mark_read()
         return chat
 
-    def set_chat_archived(self, chat_id: str, archived: bool) -> DiscoverChat:
+    def set_chat_archived(self, chat_id: str, archived: bool) -> Chat:
         chat = self.find_chat(chat_id)
         chat.archived = archived
         if not archived:
@@ -444,10 +444,10 @@ class DiscoverLibrary:
         }
 
     @classmethod
-    def from_dict(cls, data: JsonObject) -> 'DiscoverLibrary':
+    def from_dict(cls, data: JsonObject) -> 'ChatLibrary':
         raw_chats = data.get('chats')
         chats = [
-            DiscoverChat.from_dict(item)
+            Chat.from_dict(item)
             for item in (raw_chats if isinstance(raw_chats, list) else [])
             if isinstance(item, dict)
         ]
@@ -457,6 +457,6 @@ class DiscoverLibrary:
             chats=chats,
             selected_chat_id=(str(selected_chat_id) if isinstance(selected_chat_id, str) else None),
             sidebar_width=(
-                int(raw_width) if isinstance(raw_width, int) else DEFAULT_DISCOVER_SIDEBAR_WIDTH
+                int(raw_width) if isinstance(raw_width, int) else DEFAULT_CHAT_SIDEBAR_WIDTH
             ),
         )

@@ -155,8 +155,8 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
     # Verify panel header filter inputs align flush with each FULL panel's list pane.
     for panel_id, list_pane_key in (
         ('explore', 'tree_pane'),
-        ('discover', 'sidebar_pane'),
-        ('spec', 'list_pane'),
+        ('chat', 'sidebar_pane'),
+        ('build', 'list_pane'),
     ):
         p_widgets = rects['widgets'].get(panel_id, {})
         search_rect = p_widgets.get('search')
@@ -512,33 +512,31 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         _check_rect('system_dropdown.rect', rects['system_dropdown']['rect'])
         _check_rect('system_dropdown.refresh', rects['system_dropdown']['refresh'])
 
-    discover_widgets = rects['widgets'].get('discover', {})
-    discover_dividers = [
-        div_rect for _label, div_rect in discover_widgets.get('section_dividers', [])
-    ]
-    if discover_dividers:
-        discover_body = rects['panels']['discover']
-        chat_rects = [row_rect for _cid, row_rect in discover_widgets.get('chat_rows', [])]
-        for div_index, div_rect in enumerate(discover_dividers):
-            _check_rect(f'discover.section_divider[{div_index}]', div_rect)
+    chat_widgets = rects['widgets'].get('chat', {})
+    chat_dividers = [div_rect for _label, div_rect in chat_widgets.get('section_dividers', [])]
+    if chat_dividers:
+        chat_body = rects['panels']['chat']
+        chat_rects = [row_rect for _cid, row_rect in chat_widgets.get('chat_rows', [])]
+        for div_index, div_rect in enumerate(chat_dividers):
+            _check_rect(f'chat.section_divider[{div_index}]', div_rect)
             if (
-                div_rect.left < discover_body.left
-                or div_rect.right > discover_body.right
-                or div_rect.top < discover_body.top
-                or div_rect.bottom > discover_body.bottom
+                div_rect.left < chat_body.left
+                or div_rect.right > chat_body.right
+                or div_rect.top < chat_body.top
+                or div_rect.bottom > chat_body.bottom
             ):
                 violations.append(
-                    f'discover.section_divider[{div_index}] outside panel body: {div_rect} vs {discover_body}'
+                    f'chat.section_divider[{div_index}] outside panel body: {div_rect} vs {chat_body}'
                 )
             for item_index, item_rect in enumerate(chat_rects):
                 if div_rect.colliderect(item_rect):
                     violations.append(
-                        f'discover.section_divider[{div_index}] overlaps chat[{item_index}]: {div_rect} vs {item_rect}'
+                        f'chat.section_divider[{div_index}] overlaps chat[{item_index}]: {div_rect} vs {item_rect}'
                     )
 
     item_lists: dict[str, list[pygame.Rect]] = {}
     section_dividers_by_panel: dict[str, list[pygame.Rect]] = {}
-    for panel_id in ('spec',):
+    for panel_id in ('build',):
         panel_widgets = rects['widgets'].get(panel_id, {})
         if 'cards' in panel_widgets:
             item_rects = [card_rect for _item_id, card_rect in panel_widgets['cards']]
@@ -611,20 +609,20 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
                         f'{panel_id}.item[{item_index}] gap {spacing} != shared gap {expected_gap}'
                     )
 
-    discover_widgets = rects['widgets'].get('discover', {})
-    if 'sidebar' in discover_widgets and 'chat_pane' in discover_widgets:
-        d_sidebar = discover_widgets['sidebar']
-        d_chat = discover_widgets['chat_pane']
-        _check_rect('discover.sidebar', d_sidebar)
-        _check_rect('discover.chat_pane', d_chat)
-        if d_sidebar.colliderect(d_chat):
-            violations.append(f'discover.sidebar overlaps chat_pane: {d_sidebar} vs {d_chat}')
+    chat_widgets = rects['widgets'].get('chat', {})
+    if 'sidebar' in chat_widgets and 'chat_pane' in chat_widgets:
+        c_sidebar = chat_widgets['sidebar']
+        c_chat = chat_widgets['chat_pane']
+        _check_rect('chat.sidebar', c_sidebar)
+        _check_rect('chat.chat_pane', c_chat)
+        if c_sidebar.colliderect(c_chat):
+            violations.append(f'chat.sidebar overlaps chat_pane: {c_sidebar} vs {c_chat}')
     if (
-        'chat_input' in discover_widgets
-        and 'send_btn' in discover_widgets
-        and discover_widgets['chat_input'].colliderect(discover_widgets['send_btn'])
+        'chat_input' in chat_widgets
+        and 'send_btn' in chat_widgets
+        and chat_widgets['chat_input'].colliderect(chat_widgets['send_btn'])
     ):
-        violations.append('discover.chat_input overlaps send_btn')
+        violations.append('chat.chat_input overlaps send_btn')
 
     def _check_non_overlapping(
         group_label: str, named_rects: list[tuple[str, pygame.Rect]]
@@ -640,9 +638,9 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
                     )
 
     for panel_id, header_keys, toolbar_keys in (
-        ('discover', ('toggle_archived', 'new_chat'), ()),
+        ('chat', ('toggle_archived', 'new_chat'), ()),
         (
-            'spec',
+            'build',
             ('toggle_archived', 'new_spec'),
             (
                 'edit_spec_name',
@@ -666,7 +664,7 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
         if toolbar_rects:
             _check_non_overlapping(f'{panel_id}.toolbar', toolbar_rects)
 
-    spec_widgets = rects['widgets'].get('spec', {})
+    spec_widgets = rects['widgets'].get('build', {})
     spec_pinned_rects = [
         (key, spec_widgets[key])
         for key in (

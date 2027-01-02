@@ -305,7 +305,7 @@ def test_branch_dropdown_refresh_button_and_external_commit_auto_refresh(tmp_pat
 
     service, app = _make_app(repo_dir)
     try:
-        service.select_panel('discover')
+        service.select_panel('chat')
         app.run_frame(0.016)
         assert service.explorer.explorer.git_changes.ahead_behind.ahead == 0
 

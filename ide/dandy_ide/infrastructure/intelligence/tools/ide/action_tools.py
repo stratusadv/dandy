@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any
 
 from dandy.domain.tool.tool import BaseTool
-from dandy_ide.domain.agent import DiscoverWorkspaceAction
+from dandy_ide.domain.agent import ChatWorkspaceAction
 from dandy_ide.domain.palette import discover_just_recipes, is_valid_just_recipe_name
 from dandy_ide.infrastructure.intelligence.tools.ide.inspection_tools import (
     find_plan_in_snapshot,
@@ -29,11 +29,11 @@ VALID_IDE_ACTIONS: frozenset[str] = frozenset(
     }
 )
 
-VALID_NAVIGATE_PANELS: frozenset[str] = frozenset({'explore', 'discover', 'spec'})
+VALID_NAVIGATE_PANELS: frozenset[str] = frozenset({'explore', 'chat', 'build'})
 VALID_NAVIGATE_VIEWS: frozenset[str] = frozenset({'changes', 'history', 'terminal'})
 
 
-# Dynamic seam: IDE workspace snapshot dictionaries passed across Discover tool boundaries.
+# Dynamic seam: IDE workspace snapshot dictionaries passed across Chat tool boundaries.
 def _available_just_recipes(
     project_root: Path | None, snapshot: dict[str, Any]
 ) -> dict[str, dict[str, Any]]:
@@ -62,9 +62,9 @@ def _available_just_recipes(
     }
 
 
-# Dynamic seam: IDE workspace snapshot dictionary consumed by Discover agent tools.
+# Dynamic seam: IDE workspace snapshot dictionary consumed by Chat agent tools.
 def build_ide_action_tools(
-    action_sink: list[DiscoverWorkspaceAction],
+    action_sink: list[ChatWorkspaceAction],
     ide_snapshot: dict[str, Any] | None = None,
     *,
     project_root: Path | None = None,
@@ -127,7 +127,7 @@ def build_ide_action_tools(
             ):
                 return 'Error: specify at least one field to update on the specification.'
             action_sink.append(
-                DiscoverWorkspaceAction(
+                ChatWorkspaceAction(
                     action='update_spec',
                     spec_id=resolved_id,
                     name=str(name or '').strip(),
@@ -194,7 +194,7 @@ def build_ide_action_tools(
             ):
                 return 'Error: provide name, planned_state, add_tasks, or steer_note for update.'
             action_sink.append(
-                DiscoverWorkspaceAction(
+                ChatWorkspaceAction(
                     action='manage_plan',
                     plan_id=resolved_id,
                     operation=op,
@@ -215,7 +215,7 @@ def build_ide_action_tools(
             "(pass deviation_id or plan_id), 'approve_plan', 'cancel_approval', "
             "'halt_agent', 'resume_spec', 'resume_plan', 'promote_spec', 'demote_spec', "
             "'archive_spec', 'unarchive_spec', or 'navigate' (spec_id, plan_id, file_path + "
-            "optional line, deviation_id, chat_id, setting_key, panel='explore'|'discover'|'spec', "
+            "optional line, deviation_id, chat_id, setting_key, panel='explore'|'chat'|'build', "
             "or target_view='changes'|'history'|'terminal')."
         )
         action_label = 'IDE Action'
@@ -302,7 +302,7 @@ def build_ide_action_tools(
                 )
 
             action_sink.append(
-                DiscoverWorkspaceAction(
+                ChatWorkspaceAction(
                     action=normalized,
                     spec_id=resolved_spec_id,
                     plan_id=resolved_plan_id,
@@ -359,7 +359,7 @@ def build_ide_action_tools(
                 str(arg).strip() for arg in (args or []) if isinstance(arg, str) and arg.strip()
             )
             action_sink.append(
-                DiscoverWorkspaceAction(
+                ChatWorkspaceAction(
                     action='run_just_command', just_recipe=cleaned_recipe, just_args=cleaned_args
                 )
             )

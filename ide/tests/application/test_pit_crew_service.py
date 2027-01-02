@@ -86,14 +86,14 @@ class _FakeBot(StubBotRunner):
         self.pending[jid] = None
         return jid
 
-    def start_discover_reply(
+    def start_chat_reply(
         self, message, history, context, project_root, *, chat_id=None, ide_snapshot=None
     ) -> str:
         jid = self._next_id()
         self.pending[jid] = None
         return jid
 
-    def start_discover_title(self, user_message, assistant_reply, current_title) -> str:
+    def start_chat_title(self, user_message, assistant_reply, current_title) -> str:
         jid = self._next_id()
         self.pending[jid] = None
         return jid

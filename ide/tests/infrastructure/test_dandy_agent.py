@@ -15,9 +15,9 @@ from dandy_ide.infrastructure.intelligence.bot.runner import extract_bot_result
 from dandy_ide.infrastructure.intelligence.bots import (
     CommitMessageBot,
     CriteriaSuggestionBot,
-    DiscoverTitleBot,
+    ChatTitleBot,
     IdeCodingBot,
-    IdeDiscoverBot,
+    IdeChatBot,
     IdeScoutBot,
     IdeValidatorBot,
     IdeZeroStateBot,
@@ -33,7 +33,7 @@ from dandy_ide.infrastructure.intelligence.prompts import (
     QUICK_AGENT_TASK,
     classify_spec_prompt,
     commit_message_prompt,
-    discover_title_prompt,
+    chat_title_prompt,
     plan_tasks_prompt,
     plans_and_tasks_prompt,
     spec_questions_prompt,
@@ -287,7 +287,7 @@ def test_halting_coding_agent_never_cancels_bot_runner_job():
         observed_bot_cancelled.append(current_cancellation_token().is_cancelled)
         return SimpleNamespace(text='still alive')
 
-    job_id = bot_runner_instance._submit_bot('discover', slow_bot)
+    job_id = bot_runner_instance._submit_bot('chat', slow_bot)
     assert bot_started.wait(timeout=2.0)
 
     agent_runner_instance.stop()
@@ -490,7 +490,7 @@ def test_intelligence_bots_and_prompts_follow_dandy_standard():
         CriteriaSuggestionBot(),
         PlansAndTasksBot(),
         PlanTasksBot(),
-        DiscoverTitleBot(),
+        ChatTitleBot(),
     ]
     for bot in structured_bots:
         assert isinstance(bot, Bot)
@@ -499,13 +499,7 @@ def test_intelligence_bots_and_prompts_follow_dandy_standard():
         assert issubclass(bot.intel_class, BaseIntel)
         assert bot.intel_class is not DefaultIntel
 
-    agent_bots = [
-        IdeCodingBot(),
-        IdeDiscoverBot(),
-        IdeScoutBot(),
-        IdeValidatorBot(),
-        IdeZeroStateBot(),
-    ]
+    agent_bots = [IdeCodingBot(), IdeChatBot(), IdeScoutBot(), IdeValidatorBot(), IdeZeroStateBot()]
     for bot in agent_bots:
         assert isinstance(bot, Bot)
         assert isinstance(bot.build_guidelines(), Prompt)
@@ -536,7 +530,7 @@ def test_intelligence_bots_and_prompts_follow_dandy_standard():
         plan_tasks_prompt(
             snapshot='repo', end_state='Add search', plan_name='Core', planned_state='Search works'
         ),
-        discover_title_prompt(
+        chat_title_prompt(
             user_message='How does caching work?',
             assistant_reply='It uses an LRU map.',
             current_title='New Chat',
@@ -958,10 +952,10 @@ def test_runner_reloads_agents_md_and_passes_execution_mode(tmp_path, monkeypatc
         def start_plan_tasks(self, *a, **kw):
             return 't1'
 
-        def start_discover_reply(self, *a, **kw):
+        def start_chat_reply(self, *a, **kw):
             return 'd1'
 
-        def start_discover_title(self, *a, **kw):
+        def start_chat_title(self, *a, **kw):
             return 'dt1'
 
         def start_classify_spec(self, *a, **kw):
@@ -1134,7 +1128,7 @@ def test_bot_runner_close_cancels_futures_and_closes_active_agents():
     f1 = CancellableFuture(done_after_cancel=True)
     f2 = CancellableFuture(done_after_cancel=False)
     agent = FakeActiveAgent()
-    runner._futures['j1'] = ('discover', f1)
+    runner._futures['j1'] = ('chat', f1)
     runner._futures['j2'] = ('task_scout', f2)
     runner._register_active_agent(agent)
 

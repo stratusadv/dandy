@@ -37,20 +37,20 @@ def test_discover_spec_and_plan_order_active_complete_archived_with_dividers(
     service = _make_service(tmp_path)
 
     # 1. Discover: Active > Archived with ARCHIVED divider only when Show Archived is on
-    chat_active = service.create_discover_chat('Active Thread')
-    chat_arch = service.create_discover_chat('Archived Thread')
-    service.discover.library.set_chat_archived(chat_arch.id, True)
-    service.select_discover_chat(chat_active.id)
-    service.select_panel('discover')
+    chat_active = service.create_chat('Active Thread')
+    chat_arch = service.create_chat('Archived Thread')
+    service.chat.library.set_chat_archived(chat_arch.id, True)
+    service.select_chat(chat_active.id)
+    service.select_panel('chat')
     service.tick(1.0)
 
     rects_hidden = layout((1440, 900), service)
-    assert rects_hidden['widgets']['discover']['section_dividers'] == []
-    assert [cid for cid, _r in rects_hidden['widgets']['discover']['chat_rows']] == [chat_active.id]
+    assert rects_hidden['widgets']['chat']['section_dividers'] == []
+    assert [cid for cid, _r in rects_hidden['widgets']['chat']['chat_rows']] == [chat_active.id]
 
-    service.set_show_archived('discover', True)
+    service.set_show_archived('chat', True)
     rects_shown = layout((1440, 900), service)
-    discover_w = rects_shown['widgets']['discover']
+    discover_w = rects_shown['widgets']['chat']
     assert [label for label, _r in discover_w['section_dividers']] == ['ARCHIVED']
     chat_rows = discover_w['chat_rows']
     assert [cid for cid, _r in chat_rows] == [chat_active.id, chat_arch.id]
@@ -67,13 +67,13 @@ def test_discover_spec_and_plan_order_active_complete_archived_with_dividers(
         service.add_criterion('Passes', spec.id)
     service.set_spec_status(WorkStatus.COMPLETE, spec_done.id)
     service.set_spec_archived(True, spec_arch.id)
-    service.set_show_archived('spec', True)
+    service.set_show_archived('build', True)
     service.select_spec(spec_open.id)
-    service.select_panel('spec')
+    service.select_panel('build')
     service.tick(1.0)
 
     rects_spec = layout((1440, 900), service)
-    spec_w = rects_spec['widgets']['spec']
+    spec_w = rects_spec['widgets']['build']
     assert [s.id for s in service.planning.library.visible_specs(include_archived=True)] == [
         spec_open.id,
         spec_done.id,

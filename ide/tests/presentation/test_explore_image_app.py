@@ -174,14 +174,14 @@ def test_explore_image_keyboard_controls_svg_source_toggle_and_corrupt_fallback(
         app.run_frame(0.016)
         assert preview.backdrop == IMAGE_BACKDROP_LIGHT
 
-        # Plain 'b' navigates back instead of cycling the backdrop.
-        service.select_panel('discover')
+        # Plain 'p' navigates back instead of cycling the backdrop.
+        service.select_panel('chat')
         service.select_panel('explore')
         service.explorer.explorer.focus_area = 'viewer'
         app.run_frame(0.016)
-        _post_key(pygame.K_b, 'b')
+        _post_key(pygame.K_p, 'p')
         app.run_frame(0.016)
-        assert service.workspace.active_panel == 'discover'
+        assert service.workspace.active_panel == 'chat'
         assert preview.backdrop == IMAGE_BACKDROP_LIGHT
         service.select_panel('explore')
         service.explorer.explorer.focus_area = 'viewer'

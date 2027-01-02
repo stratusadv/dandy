@@ -2,10 +2,10 @@ from pathlib import Path
 
 import pygame
 
-from dandy_ide.domain.discover import DiscoverChat, DiscoverLibrary, IdeLink
+from dandy_ide.domain.chat import Chat, ChatLibrary, IdeLink
 from dandy_ide.domain.planning import WorkStatus
 from dandy_ide.domain.workspace import PanelViewState
-from dandy_ide.infrastructure.workspace_renderer.discover.thinking import draw_thinking_badge
+from dandy_ide.infrastructure.workspace_renderer.chat.thinking import draw_thinking_badge
 from dandy_ide.infrastructure.workspace_renderer.geometry import (
     PanelWidgets,
     SelectableDocumentGeometry,
@@ -42,8 +42,8 @@ def _blend_color(
     )
 
 
-def _chat_status(chat: DiscoverChat) -> WorkStatus:
-    """Map Discover chat state onto the universal WorkStatus bullet palette."""
+def _chat_status(chat: Chat) -> WorkStatus:
+    """Map chat state onto the universal WorkStatus bullet palette."""
     if chat.running:
         return WorkStatus.IN_PROGRESS
     if chat.has_new_output:
@@ -131,7 +131,7 @@ def _draw_compact(
     painter: Painter,
     panel_rect: pygame.Rect,
     widgets: PanelWidgets,
-    library: DiscoverLibrary,
+    library: ChatLibrary,
     accent: tuple[int, int, int],  # noqa: ARG001
     *,
     mouse_pos: tuple[int, int] | None = None,
@@ -191,7 +191,7 @@ def draw(
     painter: Painter,
     panel_rect: pygame.Rect,
     widgets: PanelWidgets,
-    library: DiscoverLibrary,
+    library: ChatLibrary,
     active_field: str | None = None,
     buffer: str = '',
     cursor: int | None = None,
@@ -199,11 +199,11 @@ def draw(
     mouse_pos: tuple[int, int] | None = None,
     show_archived: bool = False,
     project_root: str = '',
-    discover_draft: str = '',
+    chat_draft: str = '',
 ) -> None:
     view_state: PanelViewState = widgets['view_state']
     theme = painter.theme
-    accent = theme.panel('discover')
+    accent = theme.panel('chat')
 
     if view_state != PanelViewState.FULL:
         _draw_compact(painter, panel_rect, widgets, library, accent, mouse_pos=mouse_pos)
@@ -221,7 +221,7 @@ def draw(
         1,
     )
 
-    chat_focused = library.focus_area == 'chat' or active_field == 'discover_input'
+    chat_focused = library.focus_area == 'chat' or active_field == 'chat_input'
 
     visible_chats = library.visible_chats(include_archived=show_archived)
     selected_chat = library.selected_chat
@@ -292,13 +292,13 @@ def draw(
                 list_capacity,
                 library.sidebar_scroll,
                 thumb_color=theme.accent if hot else None,
-                scroll_target='discover_list',
+                scroll_target='chat_list',
             )
 
     chat_header: pygame.Rect = widgets['chat_header']
     draw_detail_header(painter, chat_header, focused=chat_focused)
 
-    header_title = selected_chat.title if selected_chat is not None else 'Discover Chat'
+    header_title = selected_chat.title if selected_chat is not None else 'Chat'
     header_pad = painter.scaled_pixels(10)
     header_right = chat_header.right - header_pad
     if selected_chat is not None and selected_chat.messages:
@@ -320,7 +320,7 @@ def draw(
                     copy_chat_rect,
                     transcript,
                     'Copied conversation',
-                    scope='discover',
+                    scope='chat',
                     mouse_pos=mouse_pos,
                     accent=accent,
                 )
@@ -347,12 +347,12 @@ def draw(
     widgets['messages_max_scroll'] = 0
 
     if selected_chat is None or not selected_chat.messages:
-        new_chat_key = painter.hint_key('discover_new_chat')
+        new_chat_key = painter.hint_key('chat_new_chat')
         new_chat_cta = f'+ Chat or press {new_chat_key}' if new_chat_key else '+ Chat'
         prompt_hint = (
-            'Ask about the codebase, architecture, or ideas — Discover is read-only and never edits files.'
+            'Ask about the codebase, architecture, or ideas — Chat is read-only and never edits files.'
             if selected_chat is not None
-            else f'Start a new Discover chat ({new_chat_cta}) to explore the project read-only.'
+            else f'Start a new chat ({new_chat_cta}) to explore the project read-only.'
         )
         painter.wrapped_text(messages_area, prompt_hint, color=theme.muted, small=True)
     else:
@@ -733,7 +733,7 @@ def draw(
                     item_id = f'msg:{msg_index}'
                     item_span = selection_span_for_item(
                         painter,
-                        'discover',
+                        'chat',
                         selected_chat.id,
                         item_id,
                         len(measured_body.plain_text),
@@ -751,7 +751,7 @@ def draw(
                         diagram_toggle_buttons=diagram_toggle_buttons,
                         diagram_expand_buttons=diagram_expand_buttons,
                         mouse_pos=mouse_pos,
-                        copy_scope='discover',
+                        copy_scope='chat',
                         selection_item_id=item_id,
                         selection_span=item_span,
                         selection_collector=selectable_lines,
@@ -858,7 +858,7 @@ def draw(
                         msg_copy_rect,
                         message.content,
                         'Copied message',
-                        scope='discover',
+                        scope='chat',
                         mouse_pos=mouse_pos,
                         accent=accent,
                         idle_visible=msg_hovered,
@@ -910,7 +910,7 @@ def draw(
         if ordered_selection_items:
             painter.register_selectable_document(
                 SelectableDocumentGeometry(
-                    surface='discover',
+                    surface='chat',
                     scope_id=selected_chat.id,
                     clip_rect=messages_area.copy(),
                     ordered_items=tuple(ordered_selection_items),
@@ -931,7 +931,7 @@ def draw(
             scroll_fraction = selected_chat.scroll_offset / float(max_scroll)
             thumb_y = track_rect.top + round((track_rect.height - thumb_height) * scroll_fraction)
             thumb_rect = pygame.Rect(track_rect.left, thumb_y, track_rect.width, thumb_height)
-            bar_hot = painter.active_scrollbar == 'discover_messages' or (
+            bar_hot = painter.active_scrollbar == 'chat_messages' or (
                 mouse_pos is not None
                 and track_rect.inflate(painter.scaled_pixels(10), 0).collidepoint(mouse_pos)
             )
@@ -942,7 +942,7 @@ def draw(
                 border_radius=max(1, bar_width // 2),
             )
             painter.register_scrollbar(
-                'discover_messages',
+                'chat_messages',
                 track_rect,
                 thumb_rect,
                 max_scroll=float(max_scroll),
@@ -1037,10 +1037,10 @@ def draw(
             accent if attach_hovered else theme.icon,
         )
 
-    input_active = active_field == 'discover_input'
+    input_active = active_field == 'chat_input'
     input_rect: pygame.Rect = widgets['input']
     input_line_count = int(widgets.get('input_line_count', 1))
-    display_text = buffer if input_active else discover_draft
+    display_text = buffer if input_active else chat_draft
     use_multiline = bool(display_text) and (input_line_count > 1 or '\n' in display_text)
     if use_multiline:
         painter.wrapped_field(

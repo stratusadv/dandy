@@ -1,6 +1,6 @@
-from dandy_ide.domain.discover import (
+from dandy_ide.domain.chat import (
     AUTO_ARCHIVE_CHAT_LIMIT,
-    DiscoverLibrary,
+    ChatLibrary,
     IdeLink,
     parse_ide_link,
     parse_ide_links,
@@ -9,7 +9,7 @@ from dandy_ide.domain.discover import (
 
 
 def test_discover_library_orders_by_recent_update_and_auto_archives_beyond_twenty():
-    library = DiscoverLibrary()
+    library = ChatLibrary()
     created_ids: list[str] = []
     for index in range(23):
         chat = library.create_chat(f'Chat {index}', now=float(index + 1))
@@ -21,7 +21,7 @@ def test_discover_library_orders_by_recent_update_and_auto_archives_beyond_twent
     assert library.active_chats[-1].title == 'Chat 3'
     assert {chat.title for chat in library.archived_chats} == {'Chat 0', 'Chat 1', 'Chat 2'}
 
-    round_trip = DiscoverLibrary.from_dict(library.to_dict())
+    round_trip = ChatLibrary.from_dict(library.to_dict())
     assert len(round_trip.active_chats) == AUTO_ARCHIVE_CHAT_LIMIT
     assert round_trip.archived_chat_count == 3
 
@@ -45,7 +45,7 @@ def test_parse_and_strip_ide_links():
 
 
 def test_parse_file_line_references_and_markdown_file_links():
-    from dandy_ide.domain.discover import parse_file_line_reference
+    from dandy_ide.domain.chat import parse_file_line_reference
     from dandy_ide.domain.markdown import parse_inline
 
     assert parse_file_line_reference('dandy_ide/infrastructure/sound.py:27') == IdeLink(
@@ -90,7 +90,7 @@ def test_parse_file_line_references_and_markdown_file_links():
 
 
 def test_discover_chat_set_title_normalizes_and_bounds_words():
-    library = DiscoverLibrary()
+    library = ChatLibrary()
     chat = library.create_chat()
 
     assert chat.set_title('   ') is False
@@ -114,19 +114,19 @@ def test_discover_chat_set_title_normalizes_and_bounds_words():
 
 def test_discover_three_frame_breathing_cycle_and_next_step_delay():
     from dandy_ide.domain.animation import (
-        DISCOVER_BREATH_STEP_SECONDS,
-        discover_breath_frame,
-        seconds_until_next_discover_breath,
+        CHAT_BREATH_STEP_SECONDS,
+        chat_breath_frame,
+        seconds_until_next_chat_breath,
     )
 
-    step = DISCOVER_BREATH_STEP_SECONDS
-    frames = [discover_breath_frame(index * step + 0.01) for index in range(8)]
+    step = CHAT_BREATH_STEP_SECONDS
+    frames = [chat_breath_frame(index * step + 0.01) for index in range(8)]
     assert frames == [0, 1, 2, 1, 0, 1, 2, 1]
-    assert 0.0 < seconds_until_next_discover_breath(0.1) <= step
+    assert 0.0 < seconds_until_next_chat_breath(0.1) <= step
 
 
 def test_discover_reconcile_selection_keeps_preferred_index_slot():
-    library = DiscoverLibrary()
+    library = ChatLibrary()
     chats = []
     for idx in range(4):
         chat = library.create_chat(f'Chat {idx}')
@@ -150,7 +150,7 @@ def test_discover_reconcile_selection_keeps_preferred_index_slot():
 
 
 def test_parse_ide_links_deduplicates_variants_and_skips_hostnames():
-    from dandy_ide.domain.discover import deduplicate_ide_links
+    from dandy_ide.domain.chat import deduplicate_ide_links
 
     raw = (
         'Check [auth.py](ide://file/./app/auth.py#L12), '
@@ -182,7 +182,7 @@ def test_parse_ide_links_deduplicates_variants_and_skips_hostnames():
 
 
 def test_discover_message_image_paths_and_pending_images_roundtrip():
-    library = DiscoverLibrary()
+    library = ChatLibrary()
     assert library.add_pending_image('.dandy/attachments/a.png') is True
     assert library.add_pending_image('.dandy/attachments/a.png') is False
     assert library.add_pending_image('.dandy/attachments/b.png') is True
@@ -195,5 +195,5 @@ def test_discover_message_image_paths_and_pending_images_roundtrip():
     assert msg.image_paths == ('.dandy/attachments/mockup.png',)
     assert chat.title == 'Image attachment'
 
-    reloaded = DiscoverLibrary.from_dict(library.to_dict())
+    reloaded = ChatLibrary.from_dict(library.to_dict())
     assert reloaded.chats[0].messages[0].image_paths == ('.dandy/attachments/mockup.png',)

@@ -49,9 +49,9 @@ def _tension_kind_color(painter: Painter, kind: str) -> tuple[int, int, int]:
     if kind == TENSION_KIND_DEEPER_ROOT:
         return theme.accent
     if kind == TENSION_KIND_ALIEN_ANGLE:
-        return theme.panel('discover')
+        return theme.panel('chat')
     if kind == TENSION_KIND_BLIND_SPOT:
-        return theme.panel('spec')
+        return theme.panel('build')
     return theme.accent
 
 
@@ -92,7 +92,7 @@ def draw_tension_banner(
         solid_button = False
         disabled_button = True
     elif open_count > 0:
-        accent_color = theme.panel('discover')
+        accent_color = theme.panel('chat')
         fill = theme.box if banner_hovered else theme.surface
         painter.box(banner_rect, border=accent_color, fill=fill)
         icon_name = 'ui/sparkles'
@@ -558,7 +558,7 @@ def draw_tension_inspector(
     draw_theme_button(
         painter,
         spar_btn,
-        'Spar in Discover',
+        'Spar in Chat',
         solid=tension.is_open and not can_adopt,
         hovered=mouse_pos is not None and spar_btn.collidepoint(mouse_pos),
     )

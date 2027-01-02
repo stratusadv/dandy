@@ -403,7 +403,7 @@ def draw(
     line_h = max(14, painter.code_font.get_linesize() + painter.scaled_pixels(2))
     detail_content_h = len(wrapped_lines) * line_h
     max_detail_scroll = max(0.0, float(detail_content_h - detail_body.height))
-    state.clamp_scrolls(max_list_scroll, max_detail_scroll)
+    state.clamp_scrolls(max_list_scroll, max_detail_scroll, row_step=float(row_step))
 
     painter.surface.set_clip(detail_body)
     first_line = max(0, int(state.detail_scroll // max(1, line_h)))

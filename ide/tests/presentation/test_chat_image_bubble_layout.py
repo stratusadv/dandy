@@ -45,15 +45,15 @@ def test_discover_user_image_bubble_matches_max_image_width_and_uniform_margins(
         _write_png(tmp_path / img_narrow, 180, 100, (90, 140, 220))
         _write_png(tmp_path / img_wide, 240, 120, (220, 140, 90))
 
-        service.select_panel('discover')
-        chat = service.discover.library.create_chat('Image Margins')
+        service.select_panel('chat')
+        chat = service.chat.library.create_chat('Image Margins')
         chat.add_user_message('', image_paths=(img_narrow, img_wide), now=1.0)
-        service.select_discover_chat(chat.id)
+        service.select_chat(chat.id)
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
 
-        discover_widgets = app._last_layout['widgets']['discover']
+        discover_widgets = app._last_layout['widgets']['chat']
         bubbles = discover_widgets['user_message_rects']
         assert len(bubbles) == 1
         bubble = bubbles[0]
@@ -83,20 +83,20 @@ def test_discover_user_image_bubble_with_text_respects_user_width_cap(tmp_path: 
         img_path = '.dandy/attachments/small.png'
         _write_png(tmp_path / img_path, 160, 120, (120, 180, 140))
 
-        service.select_panel('discover')
-        chat = service.discover.library.create_chat('Text Plus Image')
+        service.select_panel('chat')
+        chat = service.chat.library.create_chat('Text Plus Image')
         chat.add_user_message(
             'Here is a fairly long user prompt alongside a small image attachment '
             'so wrapping happens cleanly within the user bubble cap.',
             image_paths=(img_path,),
             now=1.0,
         )
-        service.select_discover_chat(chat.id)
+        service.select_chat(chat.id)
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
 
-        discover_widgets = app._last_layout['widgets']['discover']
+        discover_widgets = app._last_layout['widgets']['chat']
         messages_area = discover_widgets['messages_area']
         content_width = max(80, messages_area.width - 10)
         max_user_bubble_width = max(80, int(content_width * 0.78))

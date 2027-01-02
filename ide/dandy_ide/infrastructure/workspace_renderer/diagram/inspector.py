@@ -23,7 +23,7 @@ from dandy_ide.infrastructure.workspace_renderer.modal_window import (
 from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
 if TYPE_CHECKING:
-    from dandy_ide.domain.discover.links import IdeLink
+    from dandy_ide.domain.chat.links import IdeLink
 
 
 def _draw_header_pill(
@@ -159,15 +159,15 @@ def draw(
         0, close_btn.left - (source_btn.left if has_diagram_controls else copy_btn.left)
     ) + painter.scaled_pixels(10)
 
-    discover_accent = theme.color('panel_discover')
+    chat_accent = theme.color('panel_chat')
     draw_modal_shell(
         painter,
         rect,
         close_btn,
         title=title_text,
-        icon_name='panels/discover',
-        icon_color=discover_accent,
-        border_color=discover_accent,
+        icon_name='panels/chat',
+        icon_color=chat_accent,
+        border_color=chat_accent,
         position=state.block_index,
         total=total_blocks if total_blocks > 1 else 0,
         mouse_pos=mouse_pos,
@@ -198,7 +198,7 @@ def draw(
         'Copied diagram' if has_diagram_controls else 'Copied code block',
         scope='diagram_inspector',
         mouse_pos=mouse_pos,
-        accent=discover_accent,
+        accent=chat_accent,
         icon_px=13,
     )
 

@@ -1,11 +1,11 @@
 from pathlib import Path
 
-from dandy_ide.application.discover.workspace_bridge import (
-    apply_discover_workspace_actions,
-    build_discover_ide_snapshot,
+from dandy_ide.application.chat.workspace_bridge import (
+    apply_chat_workspace_actions,
+    build_chat_ide_snapshot,
 )
 from dandy_ide.application.ide_service import IdeService
-from dandy_ide.domain.agent import AgentResult, BotResult, DiscoverWorkspaceAction
+from dandy_ide.domain.agent import AgentResult, BotResult, ChatWorkspaceAction
 from dandy_ide.domain.explorer import FileNode
 from dandy_ide.domain.palette import (
     PaletteCategory,
@@ -76,7 +76,7 @@ class _FakeBot:
     def poll(self, job_id: str) -> BotResult | None:
         return None
 
-    def drain_activity(self, channel: str = 'discover'):
+    def drain_activity(self, channel: str = 'chat'):
         return []
 
     def close(self, wait_timeout: float = 2.0) -> None:
@@ -261,8 +261,8 @@ def test_discover_chat_tools_inspect_and_run_justfile_recipes_in_new_terminal(
     service, spawner = _make_ide(tmp_path)
 
     # Without a justfile, run_just_command reports a clear error.
-    _summary, empty_snapshot = build_discover_ide_snapshot(service)
-    empty_sink: list[DiscoverWorkspaceAction] = []
+    _summary, empty_snapshot = build_chat_ide_snapshot(service)
+    empty_sink: list[ChatWorkspaceAction] = []
     empty_tools = {
         tool_cls.name: tool_cls()
         for tool_cls in build_ide_action_tools(empty_sink, empty_snapshot, project_root=tmp_path)
@@ -279,14 +279,14 @@ def test_discover_chat_tools_inspect_and_run_justfile_recipes_in_new_terminal(
         '    echo release {{tag}}\n',
         encoding='utf-8',
     )
-    _summary, snapshot = build_discover_ide_snapshot(service)
+    _summary, snapshot = build_chat_ide_snapshot(service)
     inspection_tools = {
         tool_cls.name: tool_cls() for tool_cls in build_ide_inspection_tools(snapshot)
     }
     status_text = inspection_tools['get_ide_status'].handle()
     assert 'Justfile recipes (2): visual, release' in status_text
 
-    action_sink: list[DiscoverWorkspaceAction] = []
+    action_sink: list[ChatWorkspaceAction] = []
     action_tools = {
         tool_cls.name: tool_cls()
         for tool_cls in build_ide_action_tools(action_sink, snapshot, project_root=tmp_path)
@@ -309,7 +309,7 @@ def test_discover_chat_tools_inspect_and_run_justfile_recipes_in_new_terminal(
     assert 'Queued `just release v3.0.1`' in queued_rel
     assert len(action_sink) == 2
 
-    applied, _links = apply_discover_workspace_actions(service, tuple(action_sink))
+    applied, _links = apply_chat_workspace_actions(service, tuple(action_sink))
     assert applied == 2
     assert service.terminal.is_open is True
     assert service.terminal.is_focused is True

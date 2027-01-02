@@ -263,7 +263,7 @@ def test_render_spec_plans_dropdown_with_large_unicode_outputs(tmp_path: Path) -
         surface = pygame.Surface((1600, 960))
         renderer = WorkspaceRenderer(surface)
 
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.workspace.spec_plans_expanded = True
         renderer.render(ide)
     finally:
@@ -316,7 +316,7 @@ def test_explore_file_displays_share_file_tree_row_spacing(tmp_path: Path) -> No
     assert all(rect.height == tree_height for rect in change_item_rects)
 
     explorer_model.set_mode('files')
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
     compact_scene = layout((1440, 900), ide)
     compact_rows = compact_scene['widgets']['explore']['compact_recent_rows']
@@ -347,13 +347,13 @@ def test_painter_clipped_never_bleeds_vertically_for_multiline_text() -> None:
 
 
 def test_discover_markdown_renders_shared_code_block_and_inline_links(tmp_path: Path) -> None:
-    from dandy_ide.domain.discover import parse_ide_links
+    from dandy_ide.domain.chat import parse_ide_links
     from dandy_ide.infrastructure.workspace_renderer import code_view
 
     pygame.font.init()
     try:
         ide = _build_ide(tmp_path)
-        chat = ide.create_discover_chat('Markdown Code')
+        chat = ide.create_chat('Markdown Code')
         reply = (
             '## Summary\n\n'
             'Inspect [`hello.py`](ide://file/hello.py#L2) and **check** `code_view`.\n\n'
@@ -364,8 +364,8 @@ def test_discover_markdown_renders_shared_code_block_and_inline_links(tmp_path: 
         )
         chat.add_user_message('Show `hello.py` example')
         chat.add_assistant_message(reply, links=parse_ide_links(reply), mark_unread=False)
-        ide.select_discover_chat(chat.id)
-        ide.select_panel('discover')
+        ide.select_chat(chat.id)
+        ide.select_panel('chat')
         ide.tick(1.0)
 
         viewport_calls: list[tuple[str, tuple[str, ...]]] = []
@@ -387,11 +387,11 @@ def test_discover_markdown_renders_shared_code_block_and_inline_links(tmp_path: 
             ('python', ('def greet(name: str) -> str:', "    return f'hello {name}'"))
         ]
 
-        link_buttons = rects['widgets']['discover']['link_buttons']
+        link_buttons = rects['widgets']['chat']['link_buttons']
         file_links = [rect for link, rect in link_buttons if link.kind == 'file' and link.line == 2]
         assert len(file_links) >= 2
 
-        messages_area = rects['widgets']['discover']['messages_area']
+        messages_area = rects['widgets']['chat']['messages_area']
         assert all(messages_area.contains(rect) for _link, rect in link_buttons)
     finally:
         pygame.quit()
@@ -401,18 +401,18 @@ def test_discover_first_user_message_preserves_right_border(tmp_path: Path) -> N
     pygame.font.init()
     try:
         ide = _build_ide(tmp_path)
-        chat = ide.create_discover_chat('Fresh Chat')
+        chat = ide.create_chat('Fresh Chat')
         chat.add_user_message('Walk me through how the renderer lays out bubbles.')
         chat.add_assistant_message('Assistant replies flow directly on the canvas.')
-        ide.select_discover_chat(chat.id)
-        ide.select_panel('discover')
+        ide.select_chat(chat.id)
+        ide.select_panel('chat')
         ide.tick(1.0)
 
         surface = pygame.Surface((1440, 900))
         renderer = WorkspaceRenderer(surface)
         rects = renderer.render(ide)
 
-        discover_widgets = rects['widgets']['discover']
+        discover_widgets = rects['widgets']['chat']
         messages_area = discover_widgets['messages_area']
         assert discover_widgets['messages_max_scroll'] == 0
         assert discover_widgets['target_messages_width'] == messages_area.width
@@ -438,8 +438,8 @@ def test_panel_headers_omit_total_counts(tmp_path: Path) -> None:
     from dandy_ide.infrastructure.workspace_renderer.frame import _header_title
 
     ide = _build_ide(tmp_path)
-    ide.create_discover_chat('Chat One')
-    ide.create_discover_chat('Chat Two')
+    ide.create_chat('Chat One')
+    ide.create_chat('Chat Two')
     spec = ide.create_spec('Build clean panel headers')
     spec.complete_zero_state(['Fact'])
     ide.add_criterion('Headers stay concise', spec.id)
@@ -447,12 +447,12 @@ def test_panel_headers_omit_total_counts(tmp_path: Path) -> None:
     ide.create_plan('Plan Two', 'State two', spec_id=spec.id)
 
     for state in (PanelViewState.COMPACT, PanelViewState.INFO, PanelViewState.FULL):
-        assert _header_title('discover', ide, state) == 'Discover'
-        assert _header_title('spec', ide, state) == 'Spec'
+        assert _header_title('chat', ide, state) == 'Chat'
+        assert _header_title('build', ide, state) == 'Build'
 
 
 def test_spec_criteria_heading_format(tmp_path: Path) -> None:
-    from dandy_ide.infrastructure.workspace_renderer.spec.spec import _criteria_heading
+    from dandy_ide.infrastructure.workspace_renderer.build.build import _criteria_heading
 
     ide = _build_ide(tmp_path)
     spec = ide.create_spec('Format criteria heading cleanly')
@@ -485,7 +485,7 @@ def test_panel_header_create_and_archive_buttons_are_seamless_cells(tmp_path: Pa
         surface = pygame.Surface((1440, 900))
         renderer = WorkspaceRenderer(surface)
 
-        for panel_id, create_key in (('spec', 'new_spec'),):
+        for panel_id, create_key in (('build', 'new_spec'),):
             ide.select_panel(panel_id)
             ide.tick(1.0)
             rects = renderer.render(ide)
@@ -528,7 +528,7 @@ def test_focused_panel_draws_outline_omitting_outer_window_edges(
         surface = pygame.Surface(viewport_size)
         renderer = WorkspaceRenderer(surface)
 
-        for panel_id in ('explore', 'discover', 'spec'):
+        for panel_id in ('explore', 'chat', 'build'):
             ide.select_panel(panel_id)
             ide.tick(1.0)
             rects = renderer.render(ide)
@@ -549,7 +549,7 @@ def test_focused_panel_draws_outline_omitting_outer_window_edges(
                 assert surface.get_at((header.left - 1, body.centery))[:3] == expected
                 assert surface.get_at((header.left, body.centery))[:3] != expected
 
-            if panel_id == 'spec':
+            if panel_id == 'build':
                 assert surface.get_at((header.right - 1, body.centery))[:3] != expected
             else:
                 assert surface.get_at((header.right, body.centery))[:3] == expected
@@ -570,38 +570,38 @@ def test_side_panel_footers_summarize_activity_and_align_with_focused_footer(
         ide.planning.library.specifications.clear()
         ide.planning.library.selected_spec_id = None
 
-        discover_idle = summarize_side_footer('discover', ide)
+        discover_idle = summarize_side_footer('chat', ide)
         assert discover_idle.label == 'Chats'
         assert discover_idle.value == ''
         assert discover_idle.centered is True
-        assert summarize_side_footer('spec', ide).label == 'No specs'
+        assert summarize_side_footer('build', ide).label == 'No specs'
 
-        chat = ide.create_discover_chat('Check architecture')
-        discover_active = summarize_side_footer('discover', ide)
+        chat = ide.create_chat('Check architecture')
+        discover_active = summarize_side_footer('chat', ide)
         assert discover_active.label == 'Chats'
         assert discover_active.value == ''
         assert discover_active.centered is True
         chat.has_new_output = True
-        assert summarize_side_footer('discover', ide).label == 'New reply'
-        assert summarize_side_footer('discover', ide).dot_role == 'accent'
+        assert summarize_side_footer('chat', ide).label == 'New reply'
+        assert summarize_side_footer('chat', ide).dot_role == 'accent'
         chat.running = True
-        assert summarize_side_footer('discover', ide).label == 'Thinking'
-        assert summarize_side_footer('discover', ide).dot_role == 'status_in_progress'
+        assert summarize_side_footer('chat', ide).label == 'Thinking'
+        assert summarize_side_footer('chat', ide).dot_role == 'status_in_progress'
 
         spec = ide.create_spec('Build side panel hint bars')
         spec.zero_state_working = True
-        assert summarize_side_footer('spec', ide).label == 'Zero state'
+        assert summarize_side_footer('build', ide).label == 'Zero state'
         spec.zero_state_working = False
         spec.complete_zero_state(['Layout ready'])
-        assert summarize_side_footer('spec', ide).label == 'Add criteria'
+        assert summarize_side_footer('build', ide).label == 'Add criteria'
         ide.add_criterion('Aligned with focused footer', spec.id)
         ide.add_criterion('Shows live status', spec.id)
         spec.completed_criteria = [spec.criteria[0]]
-        summary = summarize_side_footer('spec', ide)
+        summary = summarize_side_footer('build', ide)
         assert summary.label == 'Criteria'
         assert summary.value == '1/2'
         spec.validating_criteria = True
-        assert summarize_side_footer('spec', ide).label == 'Validating'
+        assert summarize_side_footer('build', ide).label == 'Validating'
         spec.validating_criteria = False
 
         plan = ide.create_plan('Footer Polish', 'Add hint bars', spec_id=spec.id)
@@ -610,23 +610,23 @@ def test_side_panel_footers_summarize_activity_and_align_with_focused_footer(
         ide.set_task_status(WorkStatus.COMPLETE, t1.id)
         plan.status = WorkStatus.APPROVED
         plan.approval_countdown = 3.8
-        countdown_summary = summarize_side_footer('spec', ide)
+        countdown_summary = summarize_side_footer('build', ide)
         assert countdown_summary.label == 'Starting'
         assert countdown_summary.value == '4s'
         plan.approval_countdown = 0.0
         ide.record_deviation('Adjusted padding', task_id=t2.id)
-        assert summarize_side_footer('spec', ide).label == 'Deviations'
-        assert summarize_side_footer('spec', ide).value == '1'
+        assert summarize_side_footer('build', ide).label == 'Deviations'
+        assert summarize_side_footer('build', ide).value == '1'
         ide.acknowledge_next_deviation()
         spec.status = WorkStatus.IN_PROGRESS
-        assert summarize_side_footer('spec', ide).label == 'Running'
-        assert summarize_side_footer('spec', ide).value == '1/2'
+        assert summarize_side_footer('build', ide).label == 'Running'
+        assert summarize_side_footer('build', ide).value == '1/2'
 
         ide.select_panel('explore')
         ide.tick(1.0)
         rects = layout((1440, 900), ide)
         explore_footer = rects['footers']['explore']
-        for side_id in ('discover', 'spec'):
+        for side_id in ('chat', 'build'):
             side_footer = rects['footers'][side_id]
             assert side_footer.top == explore_footer.top
             assert side_footer.bottom == explore_footer.bottom
@@ -662,7 +662,7 @@ def test_command_palette_scales_up_to_70_percent_viewport_height(tmp_path: Path)
 def test_discover_thinking_badge_animates_dandy_top_hat_across_themes_and_scales():
     from dandy_ide.domain.theme import build_theme
     from dandy_ide.infrastructure.fonts import load_font
-    from dandy_ide.infrastructure.workspace_renderer.discover.thinking import draw_thinking_badge
+    from dandy_ide.infrastructure.workspace_renderer.chat.thinking import draw_thinking_badge
     from dandy_ide.infrastructure.workspace_renderer.widgets import Painter
 
     pygame.font.init()
@@ -707,7 +707,7 @@ def test_all_four_panels_use_theme_accent_for_focused_display_header(tmp_path):
         spec.complete_zero_state(['Panels exist'])
         plan = ide.create_plan('Header Focus', 'Unified focus rail', spec.id)
         ide.create_task('Verify focus rail', plan.id)
-        chat = ide.create_discover_chat('Focus Rail Check')
+        chat = ide.create_chat('Focus Rail Check')
         chat.add_user_message('Hello')
         ide.tick(1.0)
 
@@ -723,18 +723,18 @@ def test_all_four_panels_use_theme_accent_for_focused_display_header(tmp_path):
         vh = rects['widgets']['explore']['viewer_header']
         assert surface.get_at((vh.centerx, vh.bottom - 1))[:3] == expected
 
-        ide.select_panel('discover')
-        ide.discover.set_focus_area('chat')
+        ide.select_panel('chat')
+        ide.chat.set_focus_area('chat')
         ide.tick(1.0)
         rects = renderer.render(ide)
-        ch = rects['widgets']['discover']['chat_header']
+        ch = rects['widgets']['chat']['chat_header']
         assert surface.get_at((ch.centerx, ch.bottom - 1))[:3] == expected
 
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.set_spec_focus_area('detail')
         ide.tick(1.0)
         rects = renderer.render(ide)
-        sh = rects['widgets']['spec']['detail_header']
+        sh = rects['widgets']['build']['detail_header']
         assert surface.get_at((sh.centerx, sh.bottom - 1))[:3] == expected
     finally:
         pygame.quit()
@@ -912,7 +912,7 @@ def test_code_font_is_used_in_explore_viewer_discover_code_blocks_and_console_ou
         ide.settings.code_font = 'JetBrains Mono'
         ide.settings.code_font_size = 16
         ide.explorer_open_file(str(sample))
-        chat = ide.discover.library.create_chat('Code Font Scope Check')
+        chat = ide.chat.library.create_chat('Code Font Scope Check')
         chat.add_assistant_message(
             'Prose paragraph stays in interface font.\n\n```python\nvalue = 123\n```'
         )
@@ -944,7 +944,7 @@ def test_code_font_is_used_in_explore_viewer_discover_code_blocks_and_console_ou
             assert code_font is not renderer.small_font
             assert any(f is code_font and 'greet' in text for f, text in glyph_calls)
 
-            ide.select_panel('discover')
+            ide.select_panel('chat')
             ide.tick(1.0)
             glyph_calls.clear()
             renderer.render(ide)
@@ -952,7 +952,7 @@ def test_code_font_is_used_in_explore_viewer_discover_code_blocks_and_console_ou
             assert any(f is renderer.small_font and 'Prose' in text for f, text in glyph_calls)
             assert not any(f is code_font and 'Prose' in text for f, text in glyph_calls)
 
-            ide.select_panel('spec')
+            ide.select_panel('build')
             ide.workspace.spec_plans_expanded = True
             ide.tick(1.0)
             ide.console.console.entries.clear()
@@ -992,7 +992,7 @@ def test_spec_validating_shows_list_row_header_pill_and_criteria_heading(tmp_pat
         spec.complete_zero_state(['Spec detail renders criteria checklist'])
         ide.add_criterion('Status pill displays Validating', spec.id)
         spec.validating_criteria = True
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.tick(1.0)
 
         surface = pygame.Surface((1440, 900))
@@ -1023,15 +1023,15 @@ def test_focused_panel_header_uses_distinct_subtle_background_across_themes(tmp_
         for mode in ('dark', 'light', 'cyan_light', 'one_dark', 'rose_pine'):
             ide = _build_ide(tmp_path)
             ide.settings.set('appearance.theme', mode)
-            ide.select_panel('spec')
+            ide.select_panel('build')
             ide.tick(1.0)
 
             surface = pygame.Surface((1440, 900))
             renderer = WorkspaceRenderer(surface)
             rects = renderer.render(ide)
 
-            focused_header = rects['headers']['spec']
-            unfocused_header = rects['headers']['discover']
+            focused_header = rects['headers']['build']
+            unfocused_header = rects['headers']['chat']
             focused_pixel = surface.get_at((focused_header.left + 6, focused_header.top + 4))[:3]
             unfocused_pixel = surface.get_at((unfocused_header.left + 6, unfocused_header.top + 4))[
                 :3
@@ -1116,14 +1116,14 @@ def test_spec_list_renders_completed_divider_reorder_controls_and_vertical_parit
         ide.add_criterion('Newest spec at top', newest_open.id)
 
         ide.select_spec(older_open.id)
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.set_spec_focus_area('list')
         ide.tick(1.0)
 
         surface = pygame.Surface((1440, 900))
         renderer = WorkspaceRenderer(surface)
         full_scene = renderer.render(ide)
-        full_spec = full_scene['widgets']['spec']
+        full_spec = full_scene['widgets']['build']
 
         assert [spec_id for spec_id, _rect in full_spec['cards']] == [
             newest_open.id,
@@ -1140,17 +1140,17 @@ def test_spec_list_renders_completed_divider_reorder_controls_and_vertical_parit
         assert open_bottom <= div_rect.top
         assert div_rect.bottom <= done_top
 
-        ide.select_panel('discover')
+        ide.select_panel('chat')
         ide.tick(1.0)
         info_scene = renderer.render(ide)
-        info_spec = info_scene['widgets']['spec']
+        info_spec = info_scene['widgets']['build']
         assert [rect.top for _id, rect in info_spec['cards']] == [
             rect.top for _id, rect in full_spec['cards']
         ]
         assert info_spec['section_dividers'][0][1].top == div_rect.top
 
         from dandy_ide.domain.workspace import PanelViewState
-        from dandy_ide.infrastructure.workspace_renderer.layout import spec as layout_spec
+        from dandy_ide.infrastructure.workspace_renderer.layout import build as layout_spec
         from dandy_ide.infrastructure.workspace_renderer.metrics import metrics_for_scale
 
         compact_spec = layout_spec.widgets(
@@ -1207,14 +1207,14 @@ def test_spec_plans_dropdown_renders_tasks_and_deviation_badges(tmp_path: Path) 
             plan_id=plan.id,
         )
         dev = ide.record_deviation('Adjusted atomic fsync fallback', task_id=long_task.id)
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.workspace.spec_plans_expanded = True
         ide.tick(1.0)
 
         surface = pygame.Surface((1440, 900))
         renderer = WorkspaceRenderer(surface)
         rects = renderer.render(ide)
-        spec_widgets = rects['widgets']['spec']
+        spec_widgets = rects['widgets']['build']
 
         assert spec_widgets['plans_header'] is not None
         assert spec_widgets['plans_box'] is not None
@@ -1249,14 +1249,14 @@ def test_spec_criteria_wrap_full_text_inline_with_pixel_scroll(tmp_path: Path) -
                 spec.id,
             )
         ide.select_spec(spec.id)
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.set_spec_focus_area('detail')
         ide.tick(1.0)
 
         surface = pygame.Surface((1024, 640))
         renderer = WorkspaceRenderer(surface)
         rects = renderer.render(ide)
-        spec_widgets = rects['widgets']['spec']
+        spec_widgets = rects['widgets']['build']
 
         rows_by_idx = {
             idx: (row_rect, remove_rect)
@@ -1282,7 +1282,7 @@ def test_spec_criteria_wrap_full_text_inline_with_pixel_scroll(tmp_path: Path) -
         ide.scroll_spec_detail(total_h - cap_h, max_scroll=total_h - cap_h)
         scrolled_rects = renderer.render(ide)
         scrolled_indices = [
-            idx for idx, _row, _rm in scrolled_rects['widgets']['spec']['criteria_rows']
+            idx for idx, _row, _rm in scrolled_rects['widgets']['build']['criteria_rows']
         ]
         assert len(spec.criteria) - 1 in scrolled_indices
     finally:
@@ -1291,16 +1291,16 @@ def test_spec_criteria_wrap_full_text_inline_with_pixel_scroll(tmp_path: Path) -
 
 def test_spec_detail_header_omits_jump_to_plans_button(tmp_path: Path) -> None:
     ide = _build_ide(tmp_path)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.tick(1.0)
-    full_widgets = layout((1440, 900), ide)['widgets']['spec']
+    full_widgets = layout((1440, 900), ide)['widgets']['build']
     assert 'view_plans' not in full_widgets
     assert 'generate_plans' not in full_widgets
 
     quick_spec = ide.create_spec('Quick tweak', name='Quick Spec', mode='quick')
     ide.create_plan('Quick Plan', 'Quick state', spec_id=quick_spec.id)
     ide.select_spec(quick_spec.id)
-    quick_widgets = layout((1440, 900), ide)['widgets']['spec']
+    quick_widgets = layout((1440, 900), ide)['widgets']['build']
     assert 'view_plans' not in quick_widgets
 
 
@@ -1308,7 +1308,7 @@ def test_discover_thinking_sparkles_grow_10px_per_second_and_clamp_at_panel_edge
     tmp_path: Path,
 ) -> None:
     from dandy_ide.domain.theme import build_theme
-    from dandy_ide.infrastructure.workspace_renderer.discover.thinking import (
+    from dandy_ide.infrastructure.workspace_renderer.chat.thinking import (
         THINKING_BASE_WIDTH_PX,
         THINKING_GROWTH_PX_PER_SECOND,
         draw_thinking_badge,
@@ -1324,7 +1324,7 @@ def test_discover_thinking_sparkles_grow_10px_per_second_and_clamp_at_panel_edge
     )
 
     ide = _build_ide(tmp_path)
-    chat = ide.create_discover_chat('Long analysis')
+    chat = ide.create_chat('Long analysis')
     chat.running = True
     ide.tick(2.5)
     assert chat.thinking_elapsed == pytest.approx(2.5)
@@ -1370,7 +1370,7 @@ def test_discover_thinking_sparkles_grow_10px_per_second_and_clamp_at_panel_edge
 
 def test_discover_thinking_sparkles_move_rightward_at_constant_velocity_while_expanding() -> None:
     from dandy_ide.domain.theme import build_theme
-    from dandy_ide.infrastructure.workspace_renderer.discover.thinking import (
+    from dandy_ide.infrastructure.workspace_renderer.chat.thinking import (
         _SPARKS,
         active_spark_positions,
         draw_thinking_badge,
@@ -1402,9 +1402,9 @@ def test_discover_thinking_sparkles_move_rightward_at_constant_velocity_while_ex
         rect = pygame.Rect(10, 10, 560, 40)
         painter = Painter(surface, load_font(14, 1.0), load_font(12, 1.0), theme=theme, scale=1.0)
         draw_thinking_badge(painter, rect, pulse_clock=50.0, thinking_elapsed=0.0)
-        hi_first = painter._scratch_surfaces['discover_thinking_hi']
+        hi_first = painter._scratch_surfaces['chat_thinking_hi']
         draw_thinking_badge(painter, rect, pulse_clock=50.1, thinking_elapsed=0.1)
-        assert painter._scratch_surfaces['discover_thinking_hi'] is hi_first
+        assert painter._scratch_surfaces['chat_thinking_hi'] is hi_first
         painter.clear_caches()
         assert not painter._scratch_surfaces
     finally:
@@ -1447,7 +1447,7 @@ def test_selected_list_items_have_no_left_border_stripe(tmp_path: Path) -> None:
     pygame.font.init()
     try:
         ide = _build_ide(tmp_path)
-        chat = ide.create_discover_chat('Inspect list rows')
+        chat = ide.create_chat('Inspect list rows')
         spec = ide.create_spec('Clean list selection', name='List polish')
         ide.add_criterion('Selected rows have no left border', spec.id)
         spec.complete_zero_state(['Checked'])
@@ -1471,13 +1471,13 @@ def test_selected_list_items_have_no_left_border_stripe(tmp_path: Path) -> None:
             == ide.theme.selected_row
         )
 
-        ide.select_panel('discover')
-        ide.select_discover_chat(chat.id)
+        ide.select_panel('chat')
+        ide.select_chat(chat.id)
         ide.tick(1.0)
         scene = renderer.render(ide)
         selected_chat_rect = next(
             row_rect
-            for chat_id, row_rect in scene['widgets']['discover']['chat_rows']
+            for chat_id, row_rect in scene['widgets']['chat']['chat_rows']
             if chat_id == chat.id
         )
         assert (
@@ -1485,12 +1485,12 @@ def test_selected_list_items_have_no_left_border_stripe(tmp_path: Path) -> None:
             == ide.theme.selected_row
         )
 
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.tick(1.0)
         scene = renderer.render(ide)
         selected_spec_rect = next(
             row_rect
-            for spec_id, row_rect, *_ in scene['widgets']['spec']['spec_rows']
+            for spec_id, row_rect, *_ in scene['widgets']['build']['spec_rows']
             if spec_id == spec.id
         )
         assert (
@@ -1505,7 +1505,7 @@ def test_discover_send_button_matches_spec_add_button(tmp_path: Path) -> None:
     pygame.font.init()
     try:
         ide = _build_ide(tmp_path)
-        chat = ide.create_discover_chat('Button parity')
+        chat = ide.create_chat('Button parity')
         spec = ide.create_spec('Button parity spec', name='Parity')
         ide.add_criterion('Match composer buttons', spec.id)
         spec.complete_zero_state(['Checked'])
@@ -1514,18 +1514,18 @@ def test_discover_send_button_matches_spec_add_button(tmp_path: Path) -> None:
         surface = pygame.Surface((1440, 900))
         renderer = WorkspaceRenderer(surface)
 
-        ide.select_panel('discover')
-        ide.select_discover_chat(chat.id)
+        ide.select_panel('chat')
+        ide.select_chat(chat.id)
         ide.tick(1.0)
         discover_scene = renderer.render(ide)
-        send_rect = discover_scene['widgets']['discover']['send']
+        send_rect = discover_scene['widgets']['chat']['send']
         assert surface.get_at((send_rect.left + 4, send_rect.top + 4))[:3] == ide.theme.surface
         assert surface.get_at((send_rect.centerx, send_rect.top))[:3] == ide.theme.border_strong
 
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.tick(1.0)
         spec_scene = renderer.render(ide)
-        add_criterion_rect = spec_scene['widgets']['spec']['add_criterion']
+        add_criterion_rect = spec_scene['widgets']['build']['add_criterion']
 
         assert send_rect.size == add_criterion_rect.size
     finally:
@@ -1541,7 +1541,7 @@ def test_generating_plans_drives_active_motion_footer_and_live_animation(tmp_pat
     spec.complete_zero_state(['Ready'])
     ide.add_criterion('Live progress indicator while drafting', spec.id)
     ide.select_spec(spec.id)
-    ide.select_panel('spec')
+    ide.select_panel('build')
     ide.notice = ''
     ide._notice_remaining = 0.0
     ide.tick(5.0)
@@ -1549,7 +1549,7 @@ def test_generating_plans_drives_active_motion_footer_and_live_animation(tmp_pat
 
     spec.generating_plans = True
     assert ide.has_active_motion() is True
-    spec_footer = summarize_side_footer('spec', ide)
+    spec_footer = summarize_side_footer('build', ide)
     assert spec_footer.label == 'Drafting'
     assert spec_footer.value == '1'
 
@@ -1562,8 +1562,8 @@ def test_generating_plans_drives_active_motion_footer_and_live_animation(tmp_pat
         ide.workspace.pulse_clock = 1.05
         WorkspaceRenderer(surf_b).render(ide)
 
-        status_rect = scene_a['widgets']['spec']['status_btn']
-        assert 'generate_plans' not in scene_a['widgets']['spec']
+        status_rect = scene_a['widgets']['build']['status_btn']
+        assert 'generate_plans' not in scene_a['widgets']['build']
         status_diff = sum(
             1
             for x in range(status_rect.left, status_rect.right, 2)
@@ -1577,11 +1577,11 @@ def test_generating_plans_drives_active_motion_footer_and_live_animation(tmp_pat
 
 def test_discover_chat_bullets_use_universal_status_dot_without_breathing(tmp_path: Path) -> None:
     ide = _build_ide(tmp_path)
-    viewed_chat = ide.create_discover_chat('Viewed chat')
+    viewed_chat = ide.create_chat('Viewed chat')
     viewed_chat.add_assistant_message('Already read.', mark_unread=False)
-    ready_chat = ide.create_discover_chat('Ready chat')
+    ready_chat = ide.create_chat('Ready chat')
     ready_chat.add_assistant_message('Fresh reply!', mark_unread=True)
-    running_chat = ide.create_discover_chat('Running chat')
+    running_chat = ide.create_chat('Running chat')
     running_chat.running = True
     ide.select_panel('explore')
     ide.tick(1.0)
@@ -1595,7 +1595,7 @@ def test_discover_chat_bullets_use_universal_status_dot_without_breathing(tmp_pa
         ide.workspace.pulse_clock = 1.15
         WorkspaceRenderer(surf_b).render(ide)
 
-        rows = dict(scene_a['widgets']['discover']['chat_rows'])
+        rows = dict(scene_a['widgets']['chat']['chat_rows'])
         running_rect = rows[running_chat.id]
         ready_rect = rows[ready_chat.id]
         viewed_rect = rows[viewed_chat.id]
@@ -1620,7 +1620,7 @@ def test_discover_chat_bullets_use_universal_status_dot_without_breathing(tmp_pa
             'status_in_progress'
         )
 
-        ide.select_discover_chat(ready_chat.id)
+        ide.select_chat(ready_chat.id)
         assert ready_chat.has_new_output is False
         surf_c = pygame.Surface((1440, 900))
         WorkspaceRenderer(surf_c).render(ide)
@@ -1654,7 +1654,7 @@ def test_all_panel_scrollbars_use_accent_and_border_strong_colors(tmp_path: Path
         surface = pygame.Surface((1280, 720))
         renderer = WorkspaceRenderer(surface)
 
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.tick(1.0)
         idle_spec = renderer.render(ide, mouse_pos=(0, 0))
         spec_bar = next(
@@ -1667,7 +1667,7 @@ def test_all_panel_scrollbars_use_accent_and_border_strong_colors(tmp_path: Path
             handle for handle in hovered_spec['scrollbars'] if handle.target == 'spec_detail'
         )
         assert surface.get_at(spec_bar_hot.thumb.center)[:3] == ide.theme.accent
-        assert surface.get_at(spec_bar_hot.thumb.center)[:3] != ide.theme.panel('spec')
+        assert surface.get_at(spec_bar_hot.thumb.center)[:3] != ide.theme.panel('build')
     finally:
         pygame.quit()
 
@@ -1685,10 +1685,10 @@ def test_spec_buttons_and_options_use_unified_theme_colors(tmp_path: Path, theme
         renderer = WorkspaceRenderer(surface)
 
         # 1. Spec new form: solid Create Spec + Auto/Quick/Full segmented option switcher.
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.tick(1.0)
         spec_new_layout = renderer.render(ide, creating_spec=True)
-        spec_widgets = spec_new_layout['widgets']['spec']
+        spec_widgets = spec_new_layout['widgets']['build']
         create_btn = spec_widgets['submit_spec']
         auto_seg = spec_widgets['spec_mode_auto'].inflate(-2, -2)
         assert surface.get_at((create_btn.left + 4, create_btn.centery))[:3] == ide.theme.accent
@@ -1704,11 +1704,11 @@ def test_spec_buttons_and_options_use_unified_theme_colors(tmp_path: Path, theme
         ide.add_criterion('All buttons follow theme', spec.id)
         spec.status = WorkStatus.REVIEWING
         ide.select_spec(spec.id)
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.tick(1.0)
 
         spec_layout = renderer.render(ide)
-        spec_w = spec_layout['widgets']['spec']
+        spec_w = spec_layout['widgets']['build']
         approve_btn = spec_w['approve_btn']
         assert approve_btn is not None
         add_btn = spec_w['add_criterion']
@@ -1726,13 +1726,13 @@ def test_spec_buttons_and_options_use_unified_theme_colors(tmp_path: Path, theme
         task = ide.create_task('Update buttons', plan_id=plan.id)
         ide.record_deviation('Unacknowledged deviation for banner check', task_id=task.id)
         dev_layout = renderer.render(ide)
-        assert dev_layout['widgets']['spec']['deviation_banner'] is not None
+        assert dev_layout['widgets']['build']['deviation_banner'] is not None
 
         # 3. Halted spec Resume button uses unified theme.accent.
         spec.status = WorkStatus.HALTED
         plan.status = WorkStatus.HALTED
         halted_layout = renderer.render(ide)
-        resume_btn = halted_layout['widgets']['spec']['approve_btn']
+        resume_btn = halted_layout['widgets']['build']['approve_btn']
         assert resume_btn is not None
         assert surface.get_at((resume_btn.left + 4, resume_btn.centery))[:3] == ide.theme.accent
         assert surface.get_at((resume_btn.left + 4, resume_btn.centery))[:3] != ide.theme.color(
@@ -1744,7 +1744,7 @@ def test_spec_buttons_and_options_use_unified_theme_colors(tmp_path: Path, theme
         plan.status = WorkStatus.APPROVED
         plan.approval_countdown = 4.0
         countdown_layout = renderer.render(ide)
-        cancel_btn = countdown_layout['widgets']['spec']['cancel_approval_btn']
+        cancel_btn = countdown_layout['widgets']['build']['cancel_approval_btn']
         assert cancel_btn is not None
         assert surface.get_at((cancel_btn.left + 3, cancel_btn.top + 3))[:3] == ide.theme.surface
         assert surface.get_at((cancel_btn.centerx, cancel_btn.top))[:3] == ide.theme.border_strong
@@ -1761,7 +1761,7 @@ def test_spec_detail_layout_caches_markdown_across_scroll_and_animation(
     pygame.font.init()
     try:
         ide = _build_ide(tmp_path)
-        chat = ide.create_discover_chat('Perf Chat')
+        chat = ide.create_chat('Perf Chat')
         spec = ide.planning.create_spec(
             '\n'.join(f'- End state requirement #{i}' for i in range(1, 18)),
             ide.project.root,
@@ -1800,7 +1800,7 @@ def test_spec_detail_layout_caches_markdown_across_scroll_and_animation(
         # Warm Spec on first frame of opening animation, then verify animation + scroll hit cache.
         ide.select_panel('explore')
         ide.tick(1.0)
-        ide.select_panel('spec')
+        ide.select_panel('build')
         ide.tick(0.016)
         renderer.render(ide)
         cold_spec_calls = measure_calls
@@ -1969,7 +1969,7 @@ def test_format_timestamp_converts_utc_iso_to_system_local_timezone(
 
 def test_quick_spec_list_row_displays_status_left_and_quick_right(tmp_path: Path) -> None:
     from dandy_ide.domain.planning import SpecQuestion, WorkStatus
-    from dandy_ide.infrastructure.workspace_renderer.spec.spec import _draw_spec_row
+    from dandy_ide.infrastructure.workspace_renderer.build.build import _draw_spec_row
 
     pygame.font.init()
     try:

@@ -17,7 +17,7 @@ from dandy_ide.presentation.copy_routing import allowed_copy_scopes
 UI_SELECTION_DRAG_THRESHOLD_PX = 4
 
 _SURFACE_TO_COPY_SCOPE: dict[str, str] = {
-    'discover': 'discover',
+    'chat': 'chat',
     'spec': 'spec',
     'explore_markdown': 'explore',
     'deviation_inspector': 'deviation_inspector',
@@ -26,7 +26,7 @@ _SURFACE_TO_COPY_SCOPE: dict[str, str] = {
 }
 
 _SURFACE_TO_SCROLL_TARGET: dict[str, str] = {
-    'discover': 'discover_messages',
+    'chat': 'chat_messages',
     'spec': 'spec_detail',
     'explore_markdown': 'explore_markdown',
     'deviation_inspector': 'deviation_inspector',
@@ -66,7 +66,7 @@ def hit_test_selectable_document(
         'deviation_inspector',
         'question_inspector',
         'tension_inspector',
-        'discover',
+        'chat',
         'spec',
         'explore_markdown',
     ):
@@ -88,8 +88,8 @@ def hit_test_selectable_document(
 def _is_interactive_control_hit(
     surface: str, position: tuple[int, int], rects: SceneLayout
 ) -> bool:
-    if surface == 'discover':
-        widgets = rects['widgets'].get('discover', {})
+    if surface == 'chat':
+        widgets = rects['widgets'].get('chat', {})
         for _link, link_rect in widgets.get('link_buttons', ()):
             if link_rect.collidepoint(position):
                 return True
@@ -102,7 +102,7 @@ def _is_interactive_control_hit(
         return False
 
     if surface == 'spec':
-        widgets = rects['widgets'].get('spec', {})
+        widgets = rects['widgets'].get('build', {})
         for _link, link_rect in widgets.get('link_buttons', ()):
             if link_rect.collidepoint(position):
                 return True

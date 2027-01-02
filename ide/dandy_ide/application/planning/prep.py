@@ -179,7 +179,7 @@ class SpecPrepCoordinator:
                     planning._log_console(
                         ConsoleEntryKind.BOT,
                         'Triage',
-                        f"Classified '{spec.title}' as Full — using {len(spec.zero_state)} pre-verified fact(s) from Discover",
+                        f"Classified '{spec.title}' as Full — using {len(spec.zero_state)} pre-verified fact(s) from Chat",
                     )
                     if not spec.has_unanswered_questions:
                         if not spec.criteria and spec.can_suggest_criteria:

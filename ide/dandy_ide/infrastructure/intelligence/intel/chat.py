@@ -1,5 +1,5 @@
 from dandy import BaseIntel
 
 
-class DiscoverTitleIntel(BaseIntel):
+class ChatTitleIntel(BaseIntel):
     title: str

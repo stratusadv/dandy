@@ -80,18 +80,18 @@ def _press_ctrl_a(app: WorkspaceApp) -> None:
 def test_discover_cross_message_drag_select_and_copy_with_emoji(tmp_path):
     app, service, clipboard = _make_app(tmp_path)
     try:
-        service.select_panel('discover')
-        chat = service.discover.library.create_chat('Emoji Chat')
+        service.select_panel('chat')
+        chat = service.chat.library.create_chat('Emoji Chat')
         chat.add_user_message('Ship 🚀 feature with 🇺🇸 flag')
         chat.add_assistant_message(
             'Confirmed ✅ ready with `inline_fn()` and 👨\u200d👩\u200d👧\u200d👦!'
         )
-        service.select_discover_chat(chat.id)
+        service.select_chat(chat.id)
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
 
-        doc = app._last_layout['selectable_documents']['discover']
+        doc = app._last_layout['selectable_documents']['chat']
         assert len(doc.lines) >= 2
         first_line = doc.lines[0]
         last_line = doc.lines[-1]
@@ -126,7 +126,7 @@ def test_spec_drag_selects_without_editing_while_clean_click_edits(tmp_path):
             context='Discussed Twemoji zip architecture.',
         )
         service.select_spec(spec.id)
-        service.select_panel('spec')
+        service.select_panel('build')
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
@@ -183,7 +183,7 @@ def test_spec_ctrl_a_copy_includes_spec_text(tmp_path):
     try:
         spec = _seed_valid_spec(service, tmp_path, 'Ship ✨ emoji rendering', 'Emoji')
         service.select_spec(spec.id)
-        service.select_panel('spec')
+        service.select_panel('build')
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
@@ -239,7 +239,7 @@ def test_deviation_inspector_drag_select_and_escape_clears_before_closing(tmp_pa
         deviation = task.record_deviation('Unexpected emoji 🚀 overflow in footer bar')
         service.select_spec(spec.id)
         service.select_plan(plan.id)
-        service.select_panel('spec')
+        service.select_panel('build')
         service.inspect_deviation(deviation.id)
         service.tick(1.0)
         app.run_frame(0.016)
@@ -280,15 +280,15 @@ def test_deviation_inspector_drag_select_and_escape_clears_before_closing(tmp_pa
 def test_discover_tabbed_code_block_selection_and_wrapped_deviation_copy(tmp_path):
     app, service, clipboard = _make_app(tmp_path)
     try:
-        service.select_panel('discover')
-        chat = service.discover.library.create_chat('Tabs Code')
+        service.select_panel('chat')
+        chat = service.chat.library.create_chat('Tabs Code')
         chat.add_assistant_message('```go\n\tfmt.Println("🚀")\n```')
-        service.select_discover_chat(chat.id)
+        service.select_chat(chat.id)
         service.tick(1.0)
         app.run_frame(0.016)
         assert app._last_layout is not None
 
-        doc = app._last_layout['selectable_documents']['discover']
+        doc = app._last_layout['selectable_documents']['chat']
         code_line = next(
             line for line in doc.lines if any(r.font_kind == 'code' for r in line.runs)
         )

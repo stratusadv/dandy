@@ -7,8 +7,8 @@ A hands-first AI software-crafting IDE built with [pygame-ce](https://pyga.me/) 
 Layers live under `dandy_ide/`, with dependencies enforced continuously by `import-linter`:
 
 - `shared/` — runtime Dandy settings builder (`build_runtime_settings` injected via `dandy.configure_settings`); imports nothing from outer IDE layers.
-- `domain/` — pure Python core, no `pygame`: workspace state, sliding panels, explorer (`tree`, `viewer`, `editor`, `git_changes`, `git_diff_parser`, `search`, `image_preview`), discover chats, specifications/plans/tasks/deviations, markdown AST, command palette, settings schema, theme palettes, keymap chords, and complete `typing.Protocol` ports (`repositories.py`, `ports/`).
-- `application/` — pure Python use-case services (`IdeService` facade, `WorkspaceService`, `ExplorerService`, `DiscoverService`, `PlanningService`, `ConsoleService`, `PaletteService`, `CodeService`, `GitWorkflowService`, `KeymapService`).
+- `domain/` — pure Python core, no `pygame`: workspace state, sliding panels, explorer (`tree`, `viewer`, `editor`, `git_changes`, `git_diff_parser`, `search`, `image_preview`), chats, specifications/plans/tasks/deviations, markdown AST, command palette, settings schema, theme palettes, keymap chords, and complete `typing.Protocol` ports (`repositories.py`, `ports/`).
+- `application/` — pure Python use-case services (`IdeService` facade, `WorkspaceService`, `ExplorerService`, `ChatService`, `PlanningService`, `ConsoleService`, `PaletteService`, `CodeService`, `GitWorkflowService`, `KeymapService`).
 - `infrastructure/` — adapters: `SqliteStateRepository` (WAL SQLite at `<project>/.dandy/ide/workspace.db`), `FileDocumentRepository`, `FileImageRepository`, `GitCodeRepository`, `DiskFileTreeRepository`, `ProcStatsRepository`, `GitStatusWorker`, `GitActionWorker`, `SentinelWorker`, `JsonSettingsRepository`, `JsonThemeRepository`, `JsonKeymapRepository`, `DefaultConnectionMonitor`, `EnvLlmConfigRepository`, `WorkspaceRenderer` + GPU/CRT/ambient shader effects, `visual_matrix/` headless visual verifier, and `intelligence/` (Dandy agents, bots, tools, usage monitor).
 - `presentation/` — inbound adapters: `launcher.py` (`dandy-ide` & `dandy-ide mcp`), `WorkspaceApp` (pygame-ce event/render loop + `DisplaySyncController` + `render_fingerprint`), `composition.py` (DI wiring), `mcp_server.py` (local headless MCP server), `smoke.py`, and `input_routing/`.
 
@@ -44,12 +44,11 @@ LLM_THINKING_MODEL=your-thinking-model
 
 ## Workspace & Panels
 
-Four sliding panels guide work from exploration to autonomous execution (`Explore → Discover → Spec → Plan`):
+Three sliding panels guide work from exploration to autonomous execution (`Explore → Chat → Build`):
 
-- **Explore** — project file tree, syntax-highlighted viewer & Quick Edit (`e`), image preview, repo-wide search, and full Git Changes & History workflow (staging, hunk staging, AI commit drafting, branch switcher, sync).
-- **Discover** — read-only AI codebase exploration chats with clickable `ide://` deep-links and opt-in workspace drafting (`create_spec`, `create_plan`, `update_spec`, `manage_plan`).
-- **Spec** — create Quick or Full specifications with AI Zero State discovery, clarifying questions, completion criteria, Back Planning, and non-editing criteria validation.
-- **Plan** — ordered plans and tasks executed by the Dandy coding agent with live steering, task pre-scouting, Sentinel verification, git checkpoints, and deviation acknowledgement.
+- **Explore** — project file tree, syntax-highlighted viewer & Quick Edit (`i` / `Ctrl+E`), image preview, repo-wide search, and full Git Changes & History workflow (staging, hunk staging, AI commit drafting, branch switcher, sync).
+- **Chat** — read-only AI codebase exploration chats with clickable `ide://` deep-links and opt-in workspace drafting (`create_spec`, `create_plan`, `update_spec`, `manage_plan`).
+- **Build** — create Quick or Full specifications with AI Zero State discovery, clarifying questions, Crucible tensions, completion criteria, non-editing criteria validation, and integrated Plans & Tasks executed by the Dandy coding agent with live steering, task pre-scouting, Sentinel verification, git checkpoints, and deviation acknowledgement.
 
 Additional UI surfaces include the `24px` top bar (project switcher, git branch & sync dropdown, LLM connection inspector/editor, settings, system pressure & token telemetry), collapsible bottom Agent Console (`` ` ``), Command Palette (`Ctrl+P`), and customizable themes, fonts, keybindings, and GPU shader effects.
 

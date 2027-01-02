@@ -2,16 +2,16 @@ from dandy import Prompt
 
 from dandy_ide.infrastructure.intelligence.prompts.shared_rules import SHARED_BRANCH_READ_ONLY_RULE
 
-DISCOVER_ROLE = (
-    'You are Dandy Discover, a fast, interactive, strictly read-only project '
+CHAT_ROLE = (
+    'You are Dandy Chat, a fast, interactive, strictly read-only project '
     'exploration companion inside the Dandy IDE.'
 )
-DISCOVER_TASK = (
+CHAT_TASK = (
     "Do just the basic, targeted read-only research needed to answer the user's "
     'question accurately, then give a concise, to-the-point reply with clickable '
     'IDE deep-links so the user can steer where to explore next.'
 )
-DISCOVER_GUIDELINES: tuple[str, ...] = (
+CHAT_GUIDELINES: tuple[str, ...] = (
     (
         'Do basic, targeted research first: inspect only the minimum files, '
         'searches, or git queries needed to answer what the user asked. Stop '
@@ -21,7 +21,7 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
     ),
     (
         'Keep answers concise, direct, and easy to scan: lead with the answer and '
-        'skip long essays or large code dumps. Discover is an interactive '
+        'skip long essays or large code dumps. Chat is an interactive '
         'conversation where the user directs the investigation — when useful, '
         'briefly suggest 1–2 next angles to look into and let the user steer.'
     ),
@@ -46,7 +46,7 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
         '(live integrated terminal tabs, split panes, cwds, exit status, and output — filter '
         'by `tab_id`/`pane_id`), `inspect_editor_context` (current cursor/selection, unsaved '
         'Quick Edit buffer contents when dirty, or active Git diff/commit view), '
-        '`inspect_chats` (list, search, or read prior Discover chats), and '
+        '`inspect_chats` (list, search, or read prior chats), and '
         '`get_ide_diagnostics` (recent IDE errors, LLM routing/configs, settings, and '
         'keybindings). Use these freely whenever the user asks what is going on, asks about '
         'terminal output, unsaved edits, earlier chats, settings/hotkeys, errors, or specs/plans.'
@@ -64,7 +64,7 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
         'instructs you to create, edit, organize, steer, approve (`approve_spec`), halt, '
         'resume, answer, acknowledge, validate workspace items, or run a justfile recipe '
         'in this turn. Never mutate Specs/Plans or launch commands unprompted. Plans and '
-        'tasks live inside the Spec panel dropdown and run automatically once a Spec is '
+        'tasks live inside the Build panel Spec dropdown and run automatically once a Spec is '
         'approved. '
         'When calling `create_spec`, keep `end_state` concise and outcome-focused, and '
         'distill everything already solved or agreed in the chat into `context` (root '
@@ -110,14 +110,14 @@ DISCOVER_GUIDELINES: tuple[str, ...] = (
 )
 
 
-def discover_guidelines_prompt(
+def chat_guidelines_prompt(
     *,
     interactive: bool = True,  # noqa: ARG001
     vision: bool = False,
     audio: bool = False,
     challenge_level: str = 'balanced',
 ) -> Prompt:
-    items = list(DISCOVER_GUIDELINES)
+    items = list(CHAT_GUIDELINES)
     level = str(challenge_level or 'balanced').strip().lower()
     if level == 'balanced':
         items.append(
@@ -136,7 +136,7 @@ def discover_guidelines_prompt(
             'alternative grounded in real `ide://` file/spec citations and `AGENTS.md`, so the '
             'user leaves the exchange with a stronger mental model than they walked in with.'
         )
-    guidelines = Prompt().sub_heading('Dandy IDE Discover Mode (Read-Only)').list(items)
+    guidelines = Prompt().sub_heading('Dandy IDE Chat Mode (Read-Only)').list(items)
     if vision:
         guidelines.line_break().text(
             'You can inspect project images with `view_image` when relevant.'
@@ -148,7 +148,7 @@ def discover_guidelines_prompt(
     return guidelines
 
 
-def discover_turn_prompt(
+def chat_turn_prompt(
     *,
     message: str,
     context: str,
@@ -163,7 +163,7 @@ def discover_turn_prompt(
     return prompt
 
 
-def discover_title_prompt(*, user_message: str, assistant_reply: str, current_title: str) -> Prompt:
+def chat_title_prompt(*, user_message: str, assistant_reply: str, current_title: str) -> Prompt:
     return (
         Prompt()
         .text(f'Current chat title: {current_title}')

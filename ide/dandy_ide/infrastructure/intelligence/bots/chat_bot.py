@@ -1,18 +1,18 @@
 from dandy import Bot, Prompt
 from dandy.application.coding.intelligence.bots.coding_bot import CodingBot
 from dandy.shared.settings.load import get_agent_llm_config
-from dandy_ide.infrastructure.intelligence.intel.discover import DiscoverTitleIntel
-from dandy_ide.infrastructure.intelligence.prompts.discover_prompts import (
-    DISCOVER_ROLE,
-    DISCOVER_TASK,
-    discover_guidelines_prompt,
-    discover_title_prompt,
+from dandy_ide.infrastructure.intelligence.intel.chat import ChatTitleIntel
+from dandy_ide.infrastructure.intelligence.prompts.chat_prompts import (
+    CHAT_ROLE,
+    CHAT_TASK,
+    chat_guidelines_prompt,
+    chat_title_prompt,
 )
 
 
-class IdeDiscoverBot(CodingBot):
-    role = DISCOVER_ROLE
-    task = DISCOVER_TASK
+class IdeChatBot(CodingBot):
+    role = CHAT_ROLE
+    task = CHAT_TASK
 
     def __init__(
         self,
@@ -39,7 +39,7 @@ class IdeDiscoverBot(CodingBot):
     def build_guidelines(
         self, *, interactive: bool = False, vision: bool = False, audio: bool = False
     ) -> Prompt:
-        return discover_guidelines_prompt(
+        return chat_guidelines_prompt(
             interactive=interactive,
             vision=vision,
             audio=audio,
@@ -47,10 +47,10 @@ class IdeDiscoverBot(CodingBot):
         )
 
 
-class DiscoverTitleBot(Bot):
-    intel_class = DiscoverTitleIntel
+class ChatTitleBot(Bot):
+    intel_class = ChatTitleIntel
     role = 'Concise Chat Title Summarizer'
-    task = 'Summarize the latest Discover exchange into a short 6 to 10 word title.'
+    task = 'Summarize the latest Chat exchange into a short 6 to 10 word title.'
 
     def __init__(self, *, config_name: str | None = None, **kwargs: object) -> None:
         self._config_override = config_name
@@ -66,12 +66,12 @@ class DiscoverTitleBot(Bot):
 
     def process(
         self, *, user_message: str, assistant_reply: str, current_title: str
-    ) -> DiscoverTitleIntel:
+    ) -> ChatTitleIntel:
         return self.llm.prompt_to_intel(
-            prompt=discover_title_prompt(
+            prompt=chat_title_prompt(
                 user_message=user_message,
                 assistant_reply=assistant_reply,
                 current_title=current_title,
             ),
-            intel_class=DiscoverTitleIntel,
+            intel_class=ChatTitleIntel,
         )

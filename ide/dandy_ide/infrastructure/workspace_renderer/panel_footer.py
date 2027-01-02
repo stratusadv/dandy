@@ -17,15 +17,15 @@ class SideFooterSummary:
 
 
 def summarize_side_footer(panel_id: str, ide: IdeService) -> SideFooterSummary:
-    if panel_id == 'discover':
-        return _summarize_discover(ide)
-    if panel_id == 'spec':
+    if panel_id == 'chat':
+        return _summarize_chat(ide)
+    if panel_id == 'build':
         return replace(_summarize_spec(ide), tone_role=None, dot_role=None)
     return SideFooterSummary(label='', value='')
 
 
-def _summarize_discover(ide: IdeService) -> SideFooterSummary:
-    library = ide.discover.library
+def _summarize_chat(ide: IdeService) -> SideFooterSummary:
+    library = ide.chat.library
     active_chats = library.active_chats
     running = library.running_chat_count
     if running > 0:

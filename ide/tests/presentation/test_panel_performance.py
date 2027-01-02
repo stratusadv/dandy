@@ -122,7 +122,7 @@ def _build_populated_app(tmp_path: Path) -> tuple[WorkspaceApp, _CountingCodeRep
         for task_index in range(5):
             ide.create_task(f'Task {task_index} instructions', plan.id)
     for chat_index in range(8):
-        chat = ide.create_discover_chat(f'Discover Chat {chat_index}')
+        chat = ide.create_chat(f'Discover Chat {chat_index}')
         for turn_index in range(4):
             chat.add_user_message(f'Question {turn_index} about module architecture')
             chat.add_assistant_message(
@@ -138,14 +138,14 @@ def test_panel_switching_stays_within_60fps_frame_budget_and_skips_idle_redraws(
 ) -> None:
     app, _code_repo = _build_populated_app(tmp_path)
     try:
-        for panel in ('discover', 'spec', 'explore'):
+        for panel in ('chat', 'build', 'explore'):
             app.service.select_panel(panel)
             for _ in range(4):
                 app.run_frame(0.016)
 
         rasterize_calls_before = len(app.renderer.painter.icons._surface_cache)
         frame_times_ms: list[float] = []
-        for panel in ('discover', 'spec', 'explore'):
+        for panel in ('chat', 'build', 'explore'):
             app.service.select_panel(panel)
             for _ in range(18):
                 started = time.perf_counter()
@@ -181,8 +181,8 @@ def test_hopping_between_non_explore_panels_does_not_run_synchronous_git_refresh
         app.run_frame(0.016)
         status_after_changes = code_repo.status_calls
 
-        app.service.select_panel('discover')
-        app.service.select_panel('spec')
+        app.service.select_panel('chat')
+        app.service.select_panel('build')
         app.service.step_panel(-1)
         assert code_repo.status_calls == status_after_changes
 
@@ -207,7 +207,7 @@ def test_panel_slide_avoids_per_row_pathlib_relative_to_allocations(
             return original_relative_to(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, 'relative_to', _counting_relative_to)
-        for panel in ('discover', 'spec', 'explore'):
+        for panel in ('chat', 'build', 'explore'):
             app.service.select_panel(panel)
             for _ in range(6):
                 app.run_frame(0.016)
@@ -220,7 +220,7 @@ def test_panel_slide_avoids_per_row_pathlib_relative_to_allocations(
 def test_busy_discover_chat_focus_slide_stays_smooth_and_caches_layout(tmp_path: Path) -> None:
     app, _code_repo = _build_populated_app(tmp_path)
     try:
-        busy_chat = app.service.create_discover_chat('Busy Architecture Session')
+        busy_chat = app.service.create_chat('Busy Architecture Session')
         long_reply = (
             'Detailed architectural walkthrough of the workspace renderer, domain layer, '
             'and input routing across modules. Inspect [module_0.py](ide://file/module_0.py#L12) '
@@ -231,12 +231,12 @@ def test_busy_discover_chat_focus_slide_stays_smooth_and_caches_layout(tmp_path:
                 f'Turn {turn_index}: Trace panel layout and caching behavior.'
             )
             busy_chat.add_assistant_message(f'Turn {turn_index}:\n{long_reply}', mark_unread=False)
-        app.service.select_discover_chat(busy_chat.id)
+        app.service.select_chat(busy_chat.id)
         app.service.select_panel('explore')
         app.run_frame(0.016)
 
         app.renderer.painter._chat_layout_cache.clear()
-        app.service.select_panel('discover')
+        app.service.select_panel('chat')
         frame_times_ms: list[float] = []
         for _ in range(18):
             started = time.perf_counter()
@@ -257,7 +257,7 @@ def test_compact_discover_running_dot_stays_static_with_zero_idle_redraws(tmp_pa
     try:
         app.service.select_panel('explore')
         app.service.tick(6.0)
-        chat = app.service.discover.library.active_chats[0]
+        chat = app.service.chat.library.active_chats[0]
         chat.running = True
         app.service.workspace.pulse_clock = 0.01
         app.run_frame(0.0)
@@ -300,7 +300,7 @@ def test_full_spec_focus_slide_stays_smooth_and_caches_wraps(tmp_path: Path) -> 
         app.run_frame(0.016)
 
         app.renderer.painter._wrap_cache.clear()
-        app.service.select_panel('spec')
+        app.service.select_panel('build')
         frame_times_ms: list[float] = []
         for _ in range(18):
             started = time.perf_counter()
@@ -347,7 +347,7 @@ def test_explore_markdown_reader_focus_slide_stays_smooth_and_caches_measure(
         app.run_frame(0.016)
         assert app.service.explorer.explorer.is_reading_markdown is True
 
-        app.service.select_panel('spec')
+        app.service.select_panel('build')
         app.service.tick(1.0)
         app.run_frame(0.016)
 
@@ -405,7 +405,7 @@ def test_explore_image_viewer_focus_slide_stays_smooth_and_caches_surface(tmp_pa
             app.run_frame(0.016)
             assert app.service.explorer.explorer.is_previewing_image is True
 
-            app.service.select_panel('spec')
+            app.service.select_panel('build')
             app.service.tick(1.0)
             app.run_frame(0.016)
 
@@ -433,11 +433,11 @@ def test_explore_image_viewer_focus_slide_stays_smooth_and_caches_surface(tmp_pa
 def test_large_workspace_with_archived_history_and_many_files_stays_responsive(
     tmp_path: Path,
 ) -> None:
-    from dandy_ide.application.discover.workspace_bridge import (
+    from dandy_ide.application.chat.workspace_bridge import (
         MAX_ARCHIVED_SPEC_SNAPSHOT_COUNT,
-        build_discover_ide_snapshot,
+        build_chat_ide_snapshot,
     )
-    from dandy_ide.domain.discover import DiscoverChat
+    from dandy_ide.domain.chat import Chat
     from dandy_ide.domain.explorer.tree import MAX_FILTERED_INDEX_MATCHES
     from dandy_ide.domain.planning import Plan, Specification, Task, WorkStatus
     from dandy_ide.infrastructure.sqlite_state import SqliteStateRepository
@@ -471,16 +471,16 @@ def test_large_workspace_with_archived_history_and_many_files_stays_responsive(
         ide.planning.library.specifications = specs
         ide.planning.library.selected_spec_id = specs[0].id
 
-        chats: list[DiscoverChat] = []
+        chats: list[Chat] = []
         for index in range(105):
-            chat = DiscoverChat.create(f'Chat {index}', now=1_700_000_000.0 + index)
+            chat = Chat.create(f'Chat {index}', now=1_700_000_000.0 + index)
             chat.add_user_message(f'Question {index}')
             chat.add_assistant_message(f'Answer {index}', mark_unread=False)
             if index >= 5:
                 chat.archived = True
             chats.append(chat)
-        ide.discover.library.chats = chats
-        ide.discover.library.selected_chat_id = chats[0].id
+        ide.chat.library.chats = chats
+        ide.chat.library.selected_chat_id = chats[0].id
 
         indexed_files = [
             f'pkg_{index // 250}/mod_{(index // 25) % 10}/module_{index:04d}.py'
@@ -497,7 +497,7 @@ def test_large_workspace_with_archived_history_and_many_files_stays_responsive(
         assert save_ms < 80.0, f'Incremental SQLite save too slow: {save_ms:.1f}ms'
         reloaded = state_repo.load_project(ide.project.root)
         assert len(reloaded['specifications']) == 105
-        assert len(reloaded['discover']['chats']) == 105
+        assert len(reloaded['chat']['chats']) == 105
 
         # Broad file search over 5k files stays bounded and fast.
         t_search = time.perf_counter()
@@ -510,7 +510,7 @@ def test_large_workspace_with_archived_history_and_many_files_stays_responsive(
 
         # Discover IDE snapshot bounds archived specs while keeping all active specs.
         t_snap = time.perf_counter()
-        _summary, snap = build_discover_ide_snapshot(ide)
+        _summary, snap = build_chat_ide_snapshot(ide)
         snap_ms = (time.perf_counter() - t_snap) * 1000.0
         assert snap_ms < 40.0, f'Discover snapshot too slow: {snap_ms:.1f}ms'
         assert len(snap['specs']) == 5 + MAX_ARCHIVED_SPEC_SNAPSHOT_COUNT

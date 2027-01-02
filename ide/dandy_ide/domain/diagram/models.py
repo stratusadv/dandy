@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.chat.links import IdeLink
 
 FlowDirection = Literal['TD', 'LR', 'BT', 'RL']
 NodeShape = Literal['rect', 'rounded', 'stadium', 'diamond', 'cylinder', 'circle', 'subroutine']

@@ -277,7 +277,7 @@ def widgets(
             header_rect.left + metrics.scaled_pixels(12) + title_text_w + metrics.scaled_pixels(10)
         )
         chip_right_limit = right_cursor - metrics.scaled_pixels(8)
-        active_workers = ide.planning.active_worker_count + ide.discover.active_worker_count
+        active_workers = ide.planning.active_worker_count + ide.chat.active_worker_count
         if active_workers > 0:
             badge_text = f'{active_workers} agent active'
             badge_text_w = (

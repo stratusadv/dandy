@@ -219,18 +219,18 @@ def test_agent_console_drag_select_copy_buttons_and_escape(app_fixture) -> None:
 
 def test_discover_code_block_message_and_chat_copy_targets(app_fixture) -> None:
     app, service, clipboard, _repo = app_fixture
-    service.select_panel('discover')
-    chat = service.discover.library.create_chat('Copy Test Chat')
+    service.select_panel('chat')
+    chat = service.chat.library.create_chat('Copy Test Chat')
     chat.add_user_message('Show me a helper')
     chat.add_assistant_message(
         'Here is the snippet:\n\n```python\ndef add(a, b):\n    return a + b\n```'
     )
-    service.select_discover_chat(chat.id)
+    service.select_chat(chat.id)
     service.tick(1.0)
     app.run_frame(0.016)
 
     assert app._last_layout is not None
-    discover_targets = [t for t in app._last_layout['copy_targets'] if t.scope == 'discover']
+    discover_targets = [t for t in app._last_layout['copy_targets'] if t.scope == 'chat']
     code_target = next(t for t in discover_targets if t.notice == 'Copied code block')
     convo_target = next(t for t in discover_targets if t.notice == 'Copied conversation')
 
@@ -273,7 +273,7 @@ def test_spec_plan_and_modal_copy_targets_respect_z_order(app_fixture) -> None:
     task = service.create_task('Add copy icon buttons to Spec and Plan headers', plan.id)
     task.record_deviation('Added copy icon to modal shell header as well')
 
-    service.select_panel('spec')
+    service.select_panel('build')
     service.tick(1.0)
     app.run_frame(0.016)
     spec_targets = {t.notice: t for t in app._last_layout['copy_targets'] if t.scope == 'spec'}

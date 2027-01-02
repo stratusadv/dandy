@@ -22,7 +22,7 @@ from dandy_ide.infrastructure.workspace_renderer.planning.timing_ui import (
     build_spec_timing_rows,
     measure_timing_box_height,
 )
-from dandy_ide.infrastructure.workspace_renderer.spec.execution_ui import (
+from dandy_ide.infrastructure.workspace_renderer.build.execution_ui import (
     MeasuredPlansSection,
     measure_plans_section,
 )

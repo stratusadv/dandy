@@ -267,7 +267,7 @@ def _format_file_label(target: str, line: int | None, end_line: int | None) -> s
 
 def parse_file_line_reference(raw_text: str, *, strict_extension: bool = True) -> IdeLink | None:
     cleaned = raw_text.strip()
-    if not cleaned or any(ch.isspace() for ch in cleaned):
+    if not cleaned or any(character.isspace() for character in cleaned):
         return None
     if cleaned.startswith('file://'):
         cleaned = unquote(cleaned[len('file://') :])

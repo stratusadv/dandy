@@ -651,12 +651,12 @@ def build_ide_inspection_tools(
     class InspectChatsTool(BaseTool):
         name = 'inspect_chats'
         description = (
-            'List, search, or read prior Discover chats in this project so you can recall '
+            'List, search, or read prior chats in this project so you can recall '
             'earlier decisions or link the user to a previous conversation (`ide://chat/<id>`). '
             'Leave `chat_id` and `query` empty to list chats; pass `chat_id` (or title substring) '
             'to read recent turns; or pass `query` to search across chat titles and messages.'
         )
-        action_label = 'Inspecting Discover Chats'
+        action_label = 'Inspecting Chats'
         can_mutate_state = False
         can_affect_system = False
 
@@ -673,7 +673,7 @@ def build_ide_inspection_tools(
         ) -> str:
             chats: list[dict[str, Any]] = list(snapshot.get('chats') or ())
             if not chats:
-                return 'No Discover chats found in this project.'
+                return 'No chats found in this project.'
             cleaned_id = str(chat_id or '').strip()
             cleaned_query = str(query or '').strip()
             clamped_msgs = max(1, min(int(max_messages or 20), 24))
@@ -686,7 +686,7 @@ def build_ide_inspection_tools(
                         (c for c in chats if lowered in str(c.get('title') or '').casefold()), None
                     )
                 if matched is None:
-                    return f"No Discover chat matched '{cleaned_id}'."
+                    return f"No chat matched '{cleaned_id}'."
                 header = (
                     f'Chat: {matched.get("title")} (id={matched.get("id")}, '
                     f'link: ide://chat/{matched.get("id")}) | '
@@ -737,7 +737,7 @@ def build_ide_inspection_tools(
                     f'- {chat.get("title")} (id={chat.get("id")}, link: ide://chat/{chat.get("id")}){tag_str} '
                     f'— {chat.get("message_count", 0)} message(s)'
                 )
-            return '\n'.join(lines) if lines else 'No active Discover chats found.'
+            return '\n'.join(lines) if lines else 'No active chats found.'
 
     class GetIdeDiagnosticsTool(BaseTool):
         name = 'get_ide_diagnostics'

@@ -1,6 +1,6 @@
 import pygame
 
-from dandy_ide.domain.discover.links import IdeLink
+from dandy_ide.domain.chat.links import IdeLink
 from dandy_ide.domain.markdown import parse_markdown
 from dandy_ide.domain.theme import DEFAULT_THEME, Theme
 from dandy_ide.infrastructure.fonts import load_font
@@ -66,7 +66,7 @@ sequenceDiagram
             clip,
             link_buttons=links,
             diagram_toggle_buttons=toggles,
-            copy_scope='discover',
+            copy_scope='chat',
         )
         assert len(toggles) == 2
         assert any(
@@ -111,7 +111,7 @@ classDiagram
             620,
             pygame.Rect(0, 0, 820, 640),
             diagram_toggle_buttons=toggles,
-            copy_scope='discover',
+            copy_scope='chat',
         )
         assert len(toggles) == 1
         assert toggles[0][0] == diagram_key

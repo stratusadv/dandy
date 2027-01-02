@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS questions (
 CREATE INDEX IF NOT EXISTS idx_questions_spec
     ON questions (project_key, spec_id, position);
 
-CREATE TABLE IF NOT EXISTS discover_chats (
+CREATE TABLE IF NOT EXISTS chats (
     project_key TEXT NOT NULL,
     id TEXT NOT NULL,
     position INTEGER NOT NULL,
@@ -113,10 +113,10 @@ CREATE TABLE IF NOT EXISTS discover_chats (
     payload_json TEXT NOT NULL,
     PRIMARY KEY (project_key, id)
 );
-CREATE INDEX IF NOT EXISTS idx_discover_chats_project_archived
-    ON discover_chats (project_key, archived, position);
+CREATE INDEX IF NOT EXISTS idx_chats_project_archived
+    ON chats (project_key, archived, position);
 
-CREATE TABLE IF NOT EXISTS discover_messages (
+CREATE TABLE IF NOT EXISTS chat_messages (
     project_key TEXT NOT NULL,
     chat_id TEXT NOT NULL,
     position INTEGER NOT NULL,
@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS discover_messages (
     payload_json TEXT NOT NULL,
     PRIMARY KEY (project_key, chat_id, position),
     FOREIGN KEY (project_key, chat_id)
-        REFERENCES discover_chats (project_key, id)
+        REFERENCES chats (project_key, id)
         ON DELETE CASCADE
 );
 

@@ -1,5 +1,5 @@
 from dandy_ide.infrastructure.intelligence.bots.coding_bot import IdeCodingBot
-from dandy_ide.infrastructure.intelligence.bots.discover_bot import DiscoverTitleBot, IdeDiscoverBot
+from dandy_ide.infrastructure.intelligence.bots.chat_bot import ChatTitleBot, IdeChatBot
 from dandy_ide.infrastructure.intelligence.bots.git_bot import CommitMessageBot
 from dandy_ide.infrastructure.intelligence.bots.planning_bots import (
     CriteriaSuggestionBot,
@@ -15,12 +15,12 @@ from dandy_ide.infrastructure.intelligence.bots.validator_bot import IdeValidato
 from dandy_ide.infrastructure.intelligence.bots.zero_state_bot import IdeZeroStateBot
 
 __all__ = [
+    'ChatTitleBot',
     'CommitMessageBot',
     'CriteriaSuggestionBot',
     'DeviationFixPlanBot',
-    'DiscoverTitleBot',
+    'IdeChatBot',
     'IdeCodingBot',
-    'IdeDiscoverBot',
     'IdeScoutBot',
     'IdeValidatorBot',
     'IdeZeroStateBot',

@@ -275,7 +275,7 @@ class BotRunner(Protocol):
         image_paths: tuple[str, ...] = (),
     ) -> str | None: ...
 
-    def start_discover_reply(
+    def start_chat_reply(
         self,
         message: str,
         history: list[tuple[str, str]],
@@ -289,7 +289,7 @@ class BotRunner(Protocol):
         challenge_level: str = 'balanced',
     ) -> str: ...
 
-    def start_discover_title(
+    def start_chat_title(
         self, user_message: str, assistant_reply: str, current_title: str
     ) -> str | None: ...
 

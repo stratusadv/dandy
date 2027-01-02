@@ -6,11 +6,11 @@ from dandy_ide.application.ide_service import IdeService
 from dandy_ide.domain.events import FeedbackEvent
 from dandy_ide.domain.exceptions import DandyUsageError
 from dandy_ide.domain.keymap import (
-    DISCOVER_SCOPE,
+    BUILD_SCOPE,
+    CHAT_SCOPE,
     EXPLORE_IMAGE_SCOPE,
     EXPLORE_SCOPE,
     GIT_SCOPE,
-    SPEC_SCOPE,
     KeyChord,
 )
 from dandy_ide.presentation.input_routing.outcome import (
@@ -532,7 +532,7 @@ def handle_spec_keys(
     *,
     is_repeat: bool = False,
 ) -> RoutingOutcome:
-    command = service.keymap.command_for(chord, SPEC_SCOPE)
+    command = service.keymap.command_for(chord, BUILD_SCOPE)
     if command is None:
         return None
     detail_focused = service.workspace.spec_focus_area == 'detail'
@@ -710,61 +710,61 @@ def handle_spec_keys(
     return None
 
 
-def handle_discover_keys(
+def handle_chat_keys(
     _event: pygame.event.Event,
     chord: KeyChord | None,
     service: IdeService,
     *,
     is_repeat: bool = False,
 ) -> RoutingOutcome:
-    command = service.keymap.command_for(chord, DISCOVER_SCOPE)
+    command = service.keymap.command_for(chord, CHAT_SCOPE)
     if command is None:
         return None
-    chat_focused = service.discover.library.focus_area == 'chat'
+    chat_focused = service.chat.library.focus_area == 'chat'
     if chat_focused:
-        if command == 'discover_nav_up':
-            return ScrollActiveView('discover_chat', delta_steps=-1.0)
-        if command == 'discover_nav_down':
-            return ScrollActiveView('discover_chat', delta_steps=1.0)
-        if command == 'discover_page_up':
-            return ScrollActiveView('discover_chat', page_delta=-1.0)
-        if command == 'discover_page_down':
-            return ScrollActiveView('discover_chat', page_delta=1.0)
-        if command == 'discover_scroll_top':
-            return ScrollActiveView('discover_chat', edge='top')
-        if command == 'discover_scroll_bottom':
-            return ScrollActiveView('discover_chat', edge='bottom')
+        if command == 'chat_nav_up':
+            return ScrollActiveView('chat_messages', delta_steps=-1.0)
+        if command == 'chat_nav_down':
+            return ScrollActiveView('chat_messages', delta_steps=1.0)
+        if command == 'chat_page_up':
+            return ScrollActiveView('chat_messages', page_delta=-1.0)
+        if command == 'chat_page_down':
+            return ScrollActiveView('chat_messages', page_delta=1.0)
+        if command == 'chat_scroll_top':
+            return ScrollActiveView('chat_messages', edge='top')
+        if command == 'chat_scroll_bottom':
+            return ScrollActiveView('chat_messages', edge='bottom')
     else:
-        if command == 'discover_nav_up':
-            service.step_discover_chat(-1)
+        if command == 'chat_nav_up':
+            service.step_chat(-1)
             return HandledClick()
-        if command == 'discover_nav_down':
-            service.step_discover_chat(1)
+        if command == 'chat_nav_down':
+            service.step_chat(1)
             return HandledClick()
     if is_repeat:
         return None
-    if command == 'discover_toggle_focus':
-        service.discover.toggle_focus_area()
+    if command == 'chat_toggle_focus':
+        service.chat.toggle_focus_area()
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
-    if command == 'discover_focus_chat' and not chat_focused:
-        service.discover.set_focus_area('chat')
+    if command == 'chat_focus_chat' and not chat_focused:
+        service.chat.set_focus_area('chat')
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
-    if command == 'discover_focus_sidebar' and chat_focused:
-        service.discover.set_focus_area('sidebar')
+    if command == 'chat_focus_sidebar' and chat_focused:
+        service.chat.set_focus_area('sidebar')
         service.emit(FeedbackEvent.NAVIGATE)
         return HandledClick()
-    if command == 'discover_filter':
-        service.discover.set_focus_area('sidebar')
-        return ActivateField('discover_search', service.discover.library.search_query)
-    if command == 'discover_new_chat':
-        service.create_discover_chat()
-        return ActivateField('discover_input', '')
-    if command == 'discover_compose':
-        service.discover.set_focus_area('chat')
-        return ActivateField('discover_input', '')
-    if command == 'discover_open_block':
-        service.open_latest_discover_block()
+    if command == 'chat_filter':
+        service.chat.set_focus_area('sidebar')
+        return ActivateField('chat_search', service.chat.library.search_query)
+    if command == 'chat_new_chat':
+        service.create_chat()
+        return ActivateField('chat_input', '')
+    if command == 'chat_compose':
+        service.chat.set_focus_area('chat')
+        return ActivateField('chat_input', '')
+    if command == 'chat_open_block':
+        service.open_latest_chat_block()
         return HandledClick()
     return None
