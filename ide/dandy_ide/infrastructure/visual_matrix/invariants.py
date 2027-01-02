@@ -510,7 +510,6 @@ def check_layout_invariants(rects: SceneLayout, viewport_size: tuple[int, int]) 
                 )
     if rects['system_dropdown'] is not None:
         _check_rect('system_dropdown.rect', rects['system_dropdown']['rect'])
-        _check_rect('system_dropdown.refresh', rects['system_dropdown']['refresh'])
 
     chat_widgets = rects['widgets'].get('chat', {})
     chat_dividers = [div_rect for _label, div_rect in chat_widgets.get('section_dividers', [])]

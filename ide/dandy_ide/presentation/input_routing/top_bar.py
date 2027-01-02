@@ -227,9 +227,6 @@ def handle_click(
 
     system_dropdown = rects['system_dropdown']
     if system_dropdown is not None:
-        if system_dropdown['refresh'].collidepoint(position):
-            service.refresh_stats()
-            return HandledClick()
         if system_dropdown['rect'].collidepoint(position):
             return HandledClick()
         if not rects['activity_icon'].collidepoint(position):

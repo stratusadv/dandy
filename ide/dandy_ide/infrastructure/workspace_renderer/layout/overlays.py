@@ -909,21 +909,11 @@ def system_dropdown_widgets(
         + network_section_height
         + divider_gap
         + agent_section_height
-        + metrics.gap
-        + metrics.button_height
     )
     rect = pygame.Rect(0, anchor.bottom + metrics.scaled_pixels(4), dropdown_width, dropdown_height)
     rect.right = anchor.right
     rect = clamp_to_window(rect, size, metrics.padding)
-
-    button_y = rect.bottom - metrics.padding - metrics.button_height
-    refresh = pygame.Rect(
-        rect.left + metrics.padding,
-        button_y,
-        rect.width - 2 * metrics.padding,
-        metrics.button_height,
-    )
-    return {'rect': rect, 'refresh': refresh}
+    return {'rect': rect}
 
 
 def deviation_inspector_widgets(

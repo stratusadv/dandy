@@ -162,10 +162,30 @@ def connect_workspace_db(db_path: Path) -> sqlite3.Connection:
     return connection
 
 
+_REQUIRED_TABLES: frozenset[str] = frozenset(
+    {
+        'workspace_meta',
+        'project_meta',
+        'specifications',
+        'plans',
+        'tasks',
+        'deviations',
+        'questions',
+        'chats',
+        'chat_messages',
+        'agent_metrics',
+    }
+)
+
+
 def ensure_schema(connection: sqlite3.Connection) -> None:
     """Create all normalized workspace tables and record ``PRAGMA user_version``."""
     current_version = int(connection.execute('PRAGMA user_version;').fetchone()[0])
-    if current_version >= SCHEMA_VERSION:
+    existing_tables = {
+        str(row[0])
+        for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table';")
+    }
+    if current_version >= SCHEMA_VERSION and _REQUIRED_TABLES.issubset(existing_tables):
         return
     connection.executescript(_SCHEMA_SQL)
     connection.execute(f'PRAGMA user_version = {SCHEMA_VERSION};')

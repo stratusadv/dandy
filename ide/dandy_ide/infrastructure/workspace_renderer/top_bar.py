@@ -1653,8 +1653,6 @@ def draw_system_dropdown(painter: Painter, widgets: SystemDropdownWidgets, ide: 
         rate_active=metrics.output_tokens_per_second > 0.0,
     )
 
-    painter.button(widgets['refresh'], 'Refresh', theme.muted)
-
 
 def _format_network_speed(kbps: float) -> str:
     rate = max(0.0, kbps)

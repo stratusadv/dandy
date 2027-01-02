@@ -296,3 +296,30 @@ def test_sqlite_state_enforces_foreign_keys_and_cascades_chat_deletes(tmp_path: 
         )
     finally:
         verify_conn.close()
+
+
+def test_sqlite_state_creates_missing_tables_even_when_user_version_matches(tmp_path: Path) -> None:
+    db_path = tmp_path / 'workspace.db'
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE workspace_meta (key TEXT PRIMARY KEY, value_json TEXT NOT NULL);
+            CREATE TABLE project_meta (
+                project_key TEXT NOT NULL,
+                key TEXT NOT NULL,
+                value_json TEXT NOT NULL,
+                PRIMARY KEY (project_key, key)
+            );
+            PRAGMA user_version = 1;
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    repo = SqliteStateRepository(db_path)
+    try:
+        assert repo.load() == {}
+    finally:
+        repo.close()

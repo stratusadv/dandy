@@ -265,7 +265,7 @@ def test_top_bar_buttons_and_splitter_resize(workspace_app: WorkspaceApp) -> Non
 
     open_rects = layout(workspace_app.screen.get_size(), workspace_app.service)
     assert open_rects['system_dropdown'] is not None
-    _post_click(open_rects['system_dropdown']['refresh'].center)
+    _post_click(open_rects['system_dropdown']['rect'].center)
     workspace_app.run_frame(0.016)
     assert workspace_app.service.workspace.system_dropdown_open
 

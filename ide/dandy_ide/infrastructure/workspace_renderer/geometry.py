@@ -524,7 +524,6 @@ class ConnectionDropdownWidgets(TypedDict):
 
 class SystemDropdownWidgets(TypedDict):
     rect: pygame.Rect
-    refresh: pygame.Rect
 
 
 class TerminalPaneGeometry(TypedDict):
